@@ -36,6 +36,7 @@ async function withMountedSessionWindow(
     mainTitle: string;
     hasMainOverlay: () => boolean;
     hasAuxOverlay: () => boolean;
+    sentReads: string[];
     waitUntil: (predicate: () => boolean, label: string) => Promise<void>;
     selectTarget: (target: "Main" | "Auxiliary") => Promise<void>;
     selectMainThread: (label: string) => Promise<void>;
@@ -69,6 +70,7 @@ async function withMountedSessionWindow(
   });
 
   const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=1"]);
+  const sentReads: string[] = [];
   const baseMain = (await api.getSession("benchmark-main"))!;
   const main: Session = {
     ...baseMain,
@@ -143,8 +145,11 @@ async function withMountedSessionWindow(
   /** 軽量ライブ状態購読の解除関数を返す。 */
   api.subscribeLiveSessionRunStatus = () => () => {};
   /** Main のスレッド投影（Coordinator では子スレッドを含む）と送信履歴の読取結果を返す。 */
-  api.readSessionExecution = (async (_owner: string, operation: string) => {
+  api.readSessionExecution = (async (_owner, operation, request) => {
     if (operation === "list_sent_instruction_cards") {
+      sentReads.push(
+        (request as { target: { sessionId: string } }).target.sessionId,
+      );
       return scenario.failSentDeliveries
         ? { ok: false, message: "Could not load sent messages." }
         : { ok: true, cursors: { receipts: null, steers: null }, items: [] };
@@ -296,6 +301,7 @@ async function withMountedSessionWindow(
       mainTitle: main.taskTitle,
       hasMainOverlay,
       hasAuxOverlay,
+      sentReads,
       waitUntil,
       selectTarget,
       selectMainThread,
@@ -460,8 +466,7 @@ test("SessionWindowApp はロール・実行状態・スレッド切替によら
     },
   );
 
-  // 5. 空の子スレッドで送信履歴の読取だけ失敗した Main 列を Aux から見ると、
-  //    本文領域に Retry Sent Messages のエラーが出ているため Main も非選択オーバーレイの対象になる。
+  // 5. 取得失敗は空の本文を暗くせず、その列のヘッダーから再試行できる。
   await withMountedSessionWindow(
     {
       sessionRole: "overall-coordinator",
@@ -476,15 +481,42 @@ test("SessionWindowApp はロール・実行状態・スレッド切替によら
       document,
       hasMainOverlay,
       hasAuxOverlay,
+      sentReads,
       selectTarget,
       selectMainThread,
+      waitUntil,
     }) => {
       await selectTarget("Auxiliary");
       await selectMainThread("Worker Empty");
-      assert.match(
-        document.querySelector("#session-main-chat-pane")?.textContent ?? "",
-        /Retry Sent Messages/,
+      const body = document.querySelector("#session-main-chat-pane");
+      assert.ok(body);
+      assert.doesNotMatch(
+        body.textContent ?? "",
+        /Could not load sent messages|Retry Sent Messages/,
       );
+      assert.equal(hasMainOverlay(), false);
+      assert.equal(hasAuxOverlay(), false);
+      const warning = document.querySelector<HTMLButtonElement>(
+        '.main-thread-header button[aria-label="Main Conversation Warnings"]',
+      );
+      assert.ok(warning);
+      await act(async () => warning.click());
+      const panel = document.querySelector(
+        '[role="dialog"][aria-label="Main Conversation Warnings"]',
+      );
+      const retry = panel?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Retry Sent Messages"]',
+      );
+      assert.ok(retry);
+      const readCount = sentReads.length;
+      await act(async () => retry.click());
+      await waitUntil(
+        () => sentReads.length > readCount,
+        "Main sent messages retry",
+      );
+      assert.deepEqual(sentReads.slice(readCount), ["benchmark-main"]);
+      assert.equal(hasMainOverlay(), false);
+      await selectMainThread("ALL");
       assert.equal(hasMainOverlay(), true);
       assert.equal(hasAuxOverlay(), false);
       await selectTarget("Main");

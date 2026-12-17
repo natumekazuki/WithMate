@@ -24,9 +24,13 @@ import type {
 } from "../../src-shared/session/session-turn-queue.js";
 
 /** 結果を一つの吹き出しにまとめても子ごとの本文と状態を取り違えず、内部の配送情報を表示しない。 */
-test("subagent return displays the source and result for each child without links", () => {
+test("subagent return keeps the parent's file context and each child's Markdown provider", async () => {
   const batch = [
-    ["Lemon", "completed", "Finished the check."],
+    [
+      "Lemon",
+      "completed",
+      'Finished the check.\n\nvisualize{"path":"C:/repo/report.html"}',
+    ],
     ["Mint", "failed", "Partial result."],
     ["Basil", "canceled", null],
   ].map(([title, status, response], i) => ({
@@ -37,7 +41,7 @@ test("subagent return displays the source and result for each child without link
     childIncarnationId: `internal-incarnation-${i}`,
     turnId: `internal-turn-${i}`,
     requestId: `internal-request-${i}`,
-    provider: "antigravity",
+    provider: i === 0 ? "codex" : "antigravity",
   }));
   const text = MANAGED_SUBAGENT_RESULT_PREFIX + JSON.stringify(batch);
   const origin: SessionTurnQueueOrigin = {
@@ -50,7 +54,11 @@ test("subagent return displays the source and result for each child without link
   const results = readManagedSubagentResults(text, origin);
   assert.ok(results);
   const html = renderToStaticMarkup(
-    <ManagedSubagentResultContent origin={origin} results={results} />,
+    <ManagedSubagentResultContent
+      origin={origin}
+      results={results}
+      responseProvider="antigravity"
+    />,
   );
   const { document } = new JSDOM(html).window;
   const rows = document.querySelectorAll(".managed-subagent-results > div");
@@ -84,9 +92,62 @@ test("subagent return displays the source and result for each child without link
     );
     assert.equal(row.querySelector("p")?.textContent ?? null, response);
   }
-  assert.equal(document.querySelector("button, a"), null);
+  assert.equal(
+    document.querySelector(".related-session-route :is(button, a)"),
+    null,
+  );
+  assert.match(rows[0]!.textContent!, /report\.html/);
+  assert.doesNotMatch(rows[0]!.textContent!, /visualize/);
   assert.doesNotMatch(html, /internal-|antigravity/);
   assert.equal(readManagedSubagentResults(text, undefined), null);
+
+  const dom = new JSDOM('<div id="root"></div>');
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.keys(globals).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  const fileReads: unknown[] = [];
+  Object.defineProperty(dom.window, "withmate", {
+    value: {
+      /** 子の保存済み旧記法で開くプレビューが親のファイル文脈を保つか記録する。 */
+      async readSessionHtmlPreview(request: unknown) {
+        fileReads.push(request);
+        throw new Error("The local path was not found.");
+      },
+    },
+  });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  try {
+    await act(async () =>
+      root.render(
+        <ManagedSubagentResultContent
+          origin={origin}
+          results={results}
+          markdownLinkFileContext={{ sessionId: "caller" }}
+        />,
+      ),
+    );
+    assert.deepEqual(fileReads, [
+      { sessionId: "caller", target: "C:/repo/report.html" },
+    ]);
+    assert.match(
+      dom.window.document.body.textContent!,
+      /local path was not found/,
+    );
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
 });
 
 // @test-value v2

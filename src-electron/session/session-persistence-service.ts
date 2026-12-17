@@ -312,6 +312,8 @@ export type SessionPersistenceServiceDeps = {
   closeSessionWindow(sessionId: string): void;
   /** Session削除時に、対象ウィンドウを破棄するための専用経路。 */
   discardSessionWindow?(sessionId: string): void;
+  /** 削除済み Session を監視保持と未復元候補から外す。ウィンドウ自体は閉じない。 */
+  forgetDeletedSessions?(sessionIds: readonly string[]): void;
   /** 変更対象を通知し、詳細が変わらない操作では詳細の更新を省略できる。 */
   broadcastSessions(sessionIds?: Iterable<string>, detailChanged?: false): void;
 };
@@ -1392,6 +1394,11 @@ export class SessionPersistenceService {
         );
       }
     }
+    if (result.deletedSessionIds.length > 0) {
+      projectDeletion(() =>
+        this.deps.forgetDeletedSessions?.(result.deletedSessionIds),
+      );
+    }
 
     projectDeletion(() =>
       this.deps.broadcastSessions(result.deletedSessionIds),
@@ -1472,12 +1479,19 @@ export class SessionPersistenceService {
     expectedMessageCount: number,
     queueId: string,
     turn: SessionTurnInput,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Promise<{ session: Session; turn: SessionTurnRecord }> {
     return this.enqueueSessionMutation(async () => {
       const result = await this.persistRunningTurnStartNow(
         nextSession,
         expectedMessageCount,
-        { queueId, turn },
+        {
+          queueId,
+          turn,
+          ...(commandCheckInRevocationState
+            ? { commandCheckInRevocationState }
+            : {}),
+        },
       );
       if (!result.turn)
         throw new Error(

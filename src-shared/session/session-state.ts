@@ -85,6 +85,8 @@ export type TurnInputMetadata = {
 
 /** 会話履歴の発言。本文のほか、返信先、実行結果、質問と回答の記録など、発言に付随する情報を持てる。 */
 export type Message = {
+  /** 保存済みの相談回答。来歴の詳細を取得できなくても受信側のファイル文脈を使わない。 */
+  isCoordinationAnswer?: true;
   replyTo?: SessionReply;
   mentionsUser?: true;
   output?: ProviderOutput;
@@ -646,6 +648,9 @@ export function normalizeMessage(value: unknown): Message | null {
   return {
     role: candidate.role,
     text: typeof candidate.text === "string" ? candidate.text : "",
+    ...(candidate.role === "user" && candidate.isCoordinationAnswer === true
+      ? { isCoordinationAnswer: true }
+      : {}),
     ...(candidate.replyTo === undefined
       ? {}
       : { replyTo: sessionReplySchema.parse(candidate.replyTo) }),

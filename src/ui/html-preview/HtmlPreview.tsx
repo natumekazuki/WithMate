@@ -8,6 +8,7 @@ import {
 } from "react";
 import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import { LoadingIndicator } from "../loading-indicator.js";
+import { markdownFileFailure } from "../markdown/markdown-file-feedback.js";
 import { HTML_PREVIEW_MAX_BYTES } from "../../../src-shared/file-explorer/session-html-preview-contract.js";
 import type {
   HtmlPreviewMountResult,
@@ -182,9 +183,11 @@ export function HtmlPreview({
           setState({
             loading: false,
             error:
-              error instanceof Error
-                ? error.message
-                : "HTML Preview failed to load.",
+              stableSource.kind === "link"
+                ? markdownFileFailure(error, "HTML Preview failed to load.")
+                : error instanceof Error
+                  ? error.message
+                  : "HTML Preview failed to load.",
           });
       },
     );

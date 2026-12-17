@@ -319,7 +319,7 @@ it("4Providerで新規/継続の共通prompt境界を保つ", () => {
       assert.match(prompt.systemBodyText, /# Session Role\n\nexecutor$/);
       assert.match(
         prompt.systemBodyText,
-        /submit a WithMate local PR.*wait for GUI approval.*merge through that PR/,
+        /Submission alone does not notify the user\..*call pr_request_approval for the latest version\..*Only the WithMate GUI user can allow host CI or approve or revoke approval\..*Wait for GUI approval before merging through the Local PR\. Do not substitute direct Git merge\./u,
       );
       assert.match(
         prompt.systemBodyText,

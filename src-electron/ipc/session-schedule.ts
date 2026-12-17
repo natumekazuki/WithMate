@@ -25,6 +25,7 @@ import {
   type ParsedSessionScheduleWindowCommand,
   type SessionCommandWindowItem,
   type SessionCommandWindowPage,
+  type SessionCommandWindowAcceptance,
   SESSION_SCHEDULE_LIST_TARGETS_CHANNEL,
   SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
   SESSION_SCHEDULE_NAVIGATE_RUN_CONVERSATION_EVENT,
@@ -64,7 +65,12 @@ export type MainIpcSessionScheduleDeps = MainIpcEventWindowDeps & {
   /** 正規の Home からの実行管理。 */
   command?(
     request: ParsedSessionScheduleWindowCommand,
-  ): Promise<SessionCommandWindowPage | SessionCommandWindowItem | void>;
+  ): Promise<
+    | SessionCommandWindowPage
+    | SessionCommandWindowItem
+    | SessionCommandWindowAcceptance
+    | void
+  >;
   /** 現在の Home ウィンドウを取得する。 */
   homeWindow(): BrowserWindow | null;
   /** 指定 Main 個体を所有する Session ウィンドウだけを解決する。 */

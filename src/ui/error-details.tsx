@@ -16,11 +16,17 @@ export function ErrorDetailsButton({
   label,
   neutral = false,
   icon,
+  children,
+  panelWidth = 420,
+  alignEnd = false,
 }: {
-  message: string;
+  message?: string;
   label: string;
   neutral?: boolean;
   icon?: ReactNode;
+  children?: ReactNode;
+  panelWidth?: number;
+  alignEnd?: boolean;
 }) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -32,7 +38,7 @@ export function ErrorDetailsButton({
   /** 詳細を閉じ、閉じ方に応じて開閉ボタンへフォーカスを戻す。 */
   const close = (restoreFocus: boolean) => {
     setOpen(false);
-    if (restoreFocus) triggerRef.current?.focus();
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
   };
 
   useLayoutEffect(() => {
@@ -42,7 +48,8 @@ export function ErrorDetailsButton({
       const anchor = triggerRef.current!;
       const panel = panelRef.current!;
       const rect = anchor.getBoundingClientRect();
-      const width = Math.min(420, window.innerWidth - 24);
+      const rightEdge = window.innerWidth - 12;
+      const width = Math.min(panelWidth, rightEdge - 12);
       const above = Math.max(0, rect.top - 20);
       const below = Math.max(0, window.innerHeight - rect.bottom - 20);
       const placeAbove =
@@ -55,7 +62,13 @@ export function ErrorDetailsButton({
           ),
         ),
         width,
-        left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
+        left: Math.max(
+          12,
+          Math.min(
+            alignEnd ? rect.right - width : rect.left,
+            rightEdge - width,
+          ),
+        ),
         ...(placeAbove
           ? { bottom: window.innerHeight - rect.top + 8 }
           : { top: rect.bottom + 8 }),
@@ -69,10 +82,11 @@ export function ErrorDetailsButton({
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [open]);
+  }, [open, panelWidth, alignEnd]);
 
   useLayoutEffect(() => {
-    if (open && position.visibility !== "hidden") panelRef.current?.focus();
+    if (open && position.visibility !== "hidden")
+      panelRef.current?.focus({ preventScroll: true });
   }, [open, position.visibility]);
 
   useEffect(() => {
@@ -104,29 +118,7 @@ export function ErrorDetailsButton({
         aria-haspopup="dialog"
         onClick={() => (open ? close(true) : setOpen(true))}
       >
-        {icon ?? (
-          <svg
-            viewBox="0 0 24 24"
-            width="18"
-            height="18"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            aria-hidden="true"
-          >
-            {neutral ? (
-              <>
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 11v6m0-10v1" />
-              </>
-            ) : (
-              <>
-                <path d="M12 3 2 21h20L12 3Z" />
-                <path d="M12 9v5m0 3v1" />
-              </>
-            )}
-          </svg>
-        )}
+        {icon ?? <ErrorDetailsIcon neutral={neutral} />}
       </button>
       {open &&
         createPortal(
@@ -138,17 +130,41 @@ export function ErrorDetailsButton({
             aria-label={label}
             tabIndex={-1}
             style={position}
+            onBlur={(event) => {
+              if (
+                children &&
+                event.relatedTarget &&
+                !event.currentTarget.contains(event.relatedTarget) &&
+                event.relatedTarget !== triggerRef.current
+              )
+                close(false);
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
                 close(true);
-              } else if (
-                event.key === "Tab" &&
-                (event.shiftKey || event.target !== event.currentTarget)
-              ) {
-                if (event.shiftKey) event.preventDefault();
-                close(true);
+              } else if (event.key === "Tab") {
+                if (children) {
+                  const controls = event.currentTarget.querySelectorAll(
+                    "button:not(:disabled)",
+                  );
+                  if (
+                    event.shiftKey
+                      ? event.target === event.currentTarget ||
+                        event.target === controls[0]
+                      : event.target === controls[controls.length - 1]
+                  ) {
+                    event.preventDefault();
+                    close(true);
+                  }
+                } else if (
+                  event.shiftKey ||
+                  event.target !== event.currentTarget
+                ) {
+                  if (event.shiftKey) event.preventDefault();
+                  close(true);
+                }
               }
             }}
           >
@@ -156,10 +172,37 @@ export function ErrorDetailsButton({
               ariaLabel={neutral ? "Close Details" : "Close Error Details"}
               onClose={() => close(true)}
             />
-            <p>{message}</p>
+            {children ?? <p>{message}</p>}
           </div>,
           document.body,
         )}
     </>
+  );
+}
+
+/** 診断の入口を用途に応じて警告または情報のアイコンで描画する。 */
+export function ErrorDetailsIcon({ neutral = false }: { neutral?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      aria-hidden="true"
+    >
+      {neutral ? (
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v6m0-10v1" />
+        </>
+      ) : (
+        <>
+          <path d="M12 3 2 21h20L12 3Z" />
+          <path d="M12 9v5m0 3v1" />
+        </>
+      )}
+    </svg>
   );
 }

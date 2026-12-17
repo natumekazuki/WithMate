@@ -699,6 +699,22 @@ export function ChatWindow({
   );
   const mainColumnElementRef = useRef<HTMLDivElement | null>(null);
   const auxiliaryColumnElementRef = useRef<HTMLDivElement | null>(null);
+  const [mainWarningSlot, setMainWarningSlot] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const [auxiliaryWarningSlot, setAuxiliaryWarningSlot] =
+    useState<HTMLDivElement | null>(null);
+  const mainWarningHeader = useMemo(
+    () => ({ slot: mainWarningSlot, label: "Main Conversation Warnings" }),
+    [mainWarningSlot],
+  );
+  const auxiliaryWarningHeader = useMemo(
+    () => ({
+      slot: auxiliaryWarningSlot,
+      label: "Auxiliary Conversation Warnings",
+    }),
+    [auxiliaryWarningSlot],
+  );
   const {
     selectedMode: messageViewMode,
     renderedMode: renderedMessageViewMode,
@@ -1590,6 +1606,12 @@ export function ChatWindow({
                     }
                   />
                 ) : null}
+                {!viewingMainChild ? (
+                  <div
+                    ref={setMainWarningSlot}
+                    className="conversation-warning-slot"
+                  />
+                ) : null}
               </div>
               {!viewingMainChild && mainThreads.error ? (
                 <div className="main-thread-feedback">
@@ -1641,6 +1663,7 @@ export function ChatWindow({
                   }
                 }
                 messageSourceKind="session"
+                warningHeader={mainWarningHeader}
                 composerRegistry={composerProps.composerController?.registry}
                 baseProps={{
                   ...resolvedMessageColumnProps,
@@ -1735,6 +1758,12 @@ export function ChatWindow({
                   }
                 />
               ) : null}
+              {!viewingAuxiliaryChild ? (
+                <div
+                  ref={setAuxiliaryWarningSlot}
+                  className="conversation-warning-slot"
+                />
+              ) : null}
             </div>
           ) : null
         }
@@ -1756,6 +1785,7 @@ export function ChatWindow({
                       }
                     }
                     messageSourceKind="auxiliary"
+                    warningHeader={auxiliaryWarningHeader}
                     composerRegistry={
                       composerProps.composerController?.registry
                     }

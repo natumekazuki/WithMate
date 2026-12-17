@@ -60,6 +60,7 @@ import {
   type SessionTurnQueueReceipt,
   type SessionTurnQueueCapturedInput,
 } from "../../src-shared/session/session-turn-queue.js";
+import { QueuedTurnPreStartCanceledError } from "./session-runtime-storage-contract.js";
 import {
   ManagedSubagentRequestResolvedError,
   QueuedInputPreDispatchError,
@@ -157,6 +158,7 @@ export type SessionRuntimeServiceDeps = {
     expectedMessageCount: number,
     queueId: string,
     turn: SessionTurnInput,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Awaitable<{ session: Session; turn: SessionTurnRecord }>;
   /** キューに捕捉した添付を送信前に検証し、利用不能なら開始を拒否する。 */
   assertCapturedComposerAttachmentsAvailable?(
@@ -733,9 +735,18 @@ type QueuedTurnContext = {
     userMessageSeq: number;
   }) => Promise<void>;
   isManagedRequestPending?: () => boolean;
+  commandCheckInRevocationState?: SharedArrayBuffer;
   startIssued?: boolean;
   outcome?: SessionTurnQueueDispatchResult;
 };
+
+/** 開始保存前の取消表示にも、実行枠と同じキュー受付の世代を使う。 */
+class SessionRunController extends AbortController {
+  /** 直接送信では、まだ確定していない保存世代を補わない。 */
+  constructor(readonly queuedIncarnationId?: string) {
+    super();
+  }
+}
 
 /** 受付時からの本文・添付の変更有無と、再実行や連携の来歴を Provider 用の入力情報にまとめる。 */
 function queuedInputProvenance(
@@ -757,11 +768,6 @@ function queuedInputProvenance(
 
 /** キュー入力を永続的に開始する前に確定できた前提条件違反。 */
 class QueuedTurnPreflightError extends Error {}
-
-/** 開始処理を発行する前に確定し、実行結果が不明な取消と区別できるキューの取消。 */
-class QueuedTurnPreStartCanceledError extends Error {
-  override name = "AbortError";
-}
 
 /** 親からの Steer で、送信元・対象 Turn・送信境界を越えたかどうかを保持する。 */
 type ParentSessionInput = {
@@ -807,7 +813,10 @@ export class SessionRuntimeService {
   private readonly unreleasedTurnIds = new Map<string, string>();
   private readonly waitingSessionRunAdmissions = new Set<string>();
   private readonly pendingSessionRunCancels = new Set<string>();
-  private readonly sessionRunControllers = new Map<string, AbortController>();
+  private readonly sessionRunControllers = new Map<
+    string,
+    SessionRunController
+  >();
   private readonly pendingSessionInputs = new Map<string, Promise<unknown>>();
   private readonly dispatchedSessionInputs = new Set<string>();
   private readonly finishingSessionTurns = new Set<string>();
@@ -816,7 +825,6 @@ export class SessionRuntimeService {
     SessionTurnQueueOwner & {
       turnId: string;
       mentionsUser: boolean;
-      sentToAnotherSession: boolean;
     }
   >();
   private readonly appendSessionInput = new Map<
@@ -916,16 +924,6 @@ export class SessionRuntimeService {
     return true;
   }
 
-  /** 送達の成功または確定受付を、送信元の Turn にだけ記録する。 */
-  recordAgentSend(owner: SessionTurnQueueOwner, turnId: string): void {
-    const audience = this.turnAudience.get(owner.sessionId);
-    if (
-      audience?.turnId === turnId &&
-      audience.incarnationId === owner.incarnationId
-    )
-      audience.sentToAnotherSession = true;
-  }
-
   /** 閉じる操作が後続実行へ作用しないよう、現在処理中の実行を識別するオブジェクトを返す。 */
   getCloseRunIdentity(sessionId: string): object | null {
     if (!this.isRunInFlight(sessionId)) return null;
@@ -954,14 +952,22 @@ export class SessionRuntimeService {
   private setRuntimeLiveState(
     sessionId: string,
     state: LiveSessionRunState | null,
+    runIncarnationId?: string,
   ): void {
     const cancellationState = this.cancellationState(sessionId);
+    /** 別世代の進捗やスレッドを取消中の実行へ引き継がない。 */
+    const forCurrentRun = (live: LiveSessionRunState | null) =>
+      runIncarnationId === undefined ||
+      live?.sessionIncarnationId === runIncarnationId
+        ? live
+        : null;
+    const compatibleState = forCurrentRun(state);
     const audience = this.turnAudience.get(sessionId);
-    const nextState = state
+    const nextState = compatibleState
       ? {
-          ...state,
+          ...compatibleState,
           runState:
-            state.runState ??
+            compatibleState.runState ??
             (this.inFlightSessionRuns.has(sessionId) ? "running" : "idle"),
           ...(this.finishingSessionTurns.has(sessionId)
             ? { inputAvailable: false }
@@ -969,7 +975,11 @@ export class SessionRuntimeService {
         }
       : null;
     if (nextState) {
-      if (audience?.mentionsUser && audience.turnId === nextState.sessionTurnId)
+      if (
+        audience?.mentionsUser &&
+        audience.turnId === nextState.sessionTurnId &&
+        audience.incarnationId === nextState.sessionIncarnationId
+      )
         nextState.mentionsUser = true;
       else delete nextState.mentionsUser;
     }
@@ -977,11 +987,14 @@ export class SessionRuntimeService {
       sessionId,
       cancellationState
         ? {
-            ...(nextState ??
-              buildEmptyLiveSessionRunState(
+            ...(nextState ?? {
+              ...buildEmptyLiveSessionRunState(
                 sessionId,
-                this.deps.getLiveSessionRun(sessionId)?.threadId ?? "",
-              )),
+                forCurrentRun(this.deps.getLiveSessionRun(sessionId))
+                  ?.threadId ?? "",
+              ),
+              sessionIncarnationId: runIncarnationId,
+            }),
             inputAvailable: false,
             cancellationState,
           }
@@ -1022,6 +1035,7 @@ export class SessionRuntimeService {
   private trackTerminatingSessionRun(
     sessionId: string,
     promise: Promise<unknown>,
+    runIncarnationId?: string,
   ): void {
     const trackedPromises =
       this.terminatingSessionRuns.get(sessionId) ?? new Set<Promise<unknown>>();
@@ -1030,7 +1044,11 @@ export class SessionRuntimeService {
     }
     trackedPromises.add(promise);
     this.terminatingSessionRuns.set(sessionId, trackedPromises);
-    this.setRuntimeLiveState(sessionId, this.deps.getLiveSessionRun(sessionId));
+    this.setRuntimeLiveState(
+      sessionId,
+      this.deps.getLiveSessionRun(sessionId),
+      runIncarnationId,
+    );
     this.deps.broadcastLiveSessionRun(sessionId);
     /** 成否を問わず完了した処理だけを除去し、他の追跡対象がなければ取消表示の解放を試みる。 */
     const release = () => {
@@ -1081,7 +1099,7 @@ export class SessionRuntimeService {
   /** 取消の重複を避けながら承認と質問の待機を解除し、停止シグナルか受付待ちの取消を記録する。 */
   private requestRunCancel(
     sessionId: string,
-    controller: AbortController | undefined,
+    controller: SessionRunController | undefined,
   ): void {
     if (this.pendingSessionRunCancels.has(sessionId)) {
       return;
@@ -1106,14 +1124,18 @@ export class SessionRuntimeService {
 
     this.pendingSessionRunCancels.add(sessionId);
     controller.abort();
-    this.setRuntimeLiveState(sessionId, this.deps.getLiveSessionRun(sessionId));
+    this.setRuntimeLiveState(
+      sessionId,
+      this.deps.getLiveSessionRun(sessionId),
+      controller.queuedIncarnationId,
+    );
     this.deps.broadcastLiveSessionRun(sessionId);
   }
 
   /** 照合済みのコントローラーが現在も有効で終端処理前の場合だけ、新たな停止を発行できる。 */
   private stopRunController(
     sessionId: string,
-    controller: AbortController,
+    controller: SessionRunController,
   ): boolean {
     if (
       this.sessionRunControllers.get(sessionId) !== controller ||
@@ -1796,6 +1818,7 @@ export class SessionRuntimeService {
     onStarted: QueuedTurnContext["onStarted"],
     control?: SessionTurnQueueDispatchControl,
     isManagedRequestPending?: () => boolean,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Promise<SessionTurnQueueDispatchResult> {
     if (!receipt.dispatched)
       throw new Error(
@@ -1806,8 +1829,9 @@ export class SessionRuntimeService {
       input: receipt.dispatched,
       onStarted,
       isManagedRequestPending,
+      commandCheckInRevocationState,
     };
-    const controller = new AbortController();
+    const controller = new SessionRunController(receipt.incarnationId);
     if (
       control &&
       !control.bindCancel(() =>
@@ -1874,7 +1898,7 @@ export class SessionRuntimeService {
     sessionId: string,
     request: RunSessionTurnRequest,
     queued?: QueuedTurnContext,
-    runAbortController = new AbortController(),
+    runAbortController = new SessionRunController(),
   ): Promise<Session> {
     const { clientRequestId, submitSource } =
       normalizeSessionTurnCorrelation(request);
@@ -1897,6 +1921,13 @@ export class SessionRuntimeService {
     let admitted = false;
     this.waitingSessionRunAdmissions.add(sessionId);
     this.sessionRunControllers.set(sessionId, runAbortController);
+    /** 受付・準備のどちらで期限を迎えても、この実行に捕捉した世代で終了を待つ。 */
+    const trackSetupTermination = (promise: Promise<unknown>) =>
+      this.trackTerminatingSessionRun(
+        sessionId,
+        promise,
+        runAbortController.queuedIncarnationId,
+      );
     /** 排他区間で競合を再確認し、受付待ちを準備中へ移す。待機中に届いた取消はここで引き継ぐ。 */
     const admit = () => {
       this.waitingSessionRunAdmissions.delete(sessionId);
@@ -1961,7 +1992,7 @@ export class SessionRuntimeService {
         () =>
           this.waitingSessionRunAdmissions.has(sessionId) ||
           this.startingSessionRuns.has(sessionId),
-        (promise) => this.trackTerminatingSessionRun(sessionId, promise),
+        trackSetupTermination,
       );
     } catch (error) {
       this.releaseCancellationState(sessionId);
@@ -1985,7 +2016,7 @@ export class SessionRuntimeService {
         runAbortController.signal,
         this.deps.providerCancelGraceMs ?? DEFAULT_PROVIDER_CANCEL_GRACE_MS,
         () => this.startingSessionRuns.has(sessionId),
-        (promise) => this.trackTerminatingSessionRun(sessionId, promise),
+        trackSetupTermination,
       );
     } finally {
       this.startingSessionRuns.delete(sessionId);
@@ -2193,12 +2224,20 @@ export class SessionRuntimeService {
       (await this.deps.resolveSessionCharacter?.(session)) ?? null;
     throwIfRunCanceled(runAbortController.signal, queued);
     let isAuxiliary: boolean;
+    let managedCaller: SessionTarget | null | undefined;
+    let directUserRequest: boolean;
     try {
       // 実行用の Auxiliary 投影には親の Role が残るため、所有者の種別は保存側で確認する。
       isAuxiliary = Boolean(await this.deps.isAuxiliarySession?.(sessionId));
       const source = queued
         ? await this.readOrchestrationSource(queued.receipt, queued.input)
         : { kind: "direct" as const };
+      const origin = queued?.input.retrySource?.origin ?? queued?.input.origin;
+      directUserRequest =
+        source.kind === "direct" && (!queued || origin?.kind === "gui");
+      managedCaller = isAuxiliary
+        ? await this.deps.getManagedSubagentCaller?.(sessionId)
+        : undefined;
       const currentSettings = await this.deps.getAppSettings();
       assertModelEnabled(
         currentSettings.modelAvailability,
@@ -2240,7 +2279,9 @@ export class SessionRuntimeService {
     throwIfRunCanceled(runAbortController.signal, queued);
     if (queued?.isManagedRequestPending?.() === false)
       throw new QueuedTurnPreStartCanceledError(
-        "The input request no longer exists.",
+        queued.input.origin?.kind === "command-check-in"
+          ? "The command is no longer running."
+          : "The input request no longer exists.",
       );
     const currentTimestampLabel =
       this.deps.currentTimestampLabel ?? defaultCurrentTimestampLabel;
@@ -2248,6 +2289,10 @@ export class SessionRuntimeService {
     let runningSession: Session;
     let initialLiveState: LiveSessionRunState;
     let runningTurn!: SessionTurnRecord;
+    let audience: SessionTurnQueueOwner & {
+      turnId: string;
+      mentionsUser: boolean;
+    };
     let queueReceipt: LiveSessionRunState["queueReceipt"];
     let setupLiveRun = false;
     let setupRunningSessionSaved = false;
@@ -2259,7 +2304,14 @@ export class SessionRuntimeService {
         runState: "running",
         messages: [
           ...session.messages,
-          { role: "user", text: nextMessage, ...(replyTo ? { replyTo } : {}) },
+          {
+            role: "user",
+            text: nextMessage,
+            ...(replyTo ? { replyTo } : {}),
+            ...(queued?.input.coordination?.operation === "answer"
+              ? { isCoordinationAnswer: true }
+              : {}),
+          },
         ],
         ...(session.messageCount !== undefined
           ? { messageCount: session.messageCount + 1 }
@@ -2279,6 +2331,7 @@ export class SessionRuntimeService {
             session: runningSession,
             executionOptions,
           }),
+          queued.commandCheckInRevocationState,
         );
         runningSession = started.session;
         runningTurn = started.turn;
@@ -2316,6 +2369,7 @@ export class SessionRuntimeService {
       this.inFlightSessionRuns.add(sessionId);
       initialLiveState = {
         ...buildEmptyLiveSessionRunState(sessionId, runningSession.threadId),
+        sessionIncarnationId: getSessionIncarnationId(runningSession),
         ...(queued
           ? { sessionTurnId: String(runningTurn.id), queueReceipt }
           : {}),
@@ -2323,11 +2377,10 @@ export class SessionRuntimeService {
           this.deps.getLiveSessionRun(sessionId)?.backgroundTasks ?? [],
         reasoningText: "",
       };
-      this.setRuntimeLiveState(sessionId, initialLiveState);
-      setupLiveRun = true;
-
       const runningTurnCreateStartedAt = Date.now();
       if (!queued) {
+        this.setRuntimeLiveState(sessionId, initialLiveState);
+        setupLiveRun = true;
         runningTurn = await this.deps.createSessionTurn(
           buildRunningTurn({
             sessionId,
@@ -2341,8 +2394,19 @@ export class SessionRuntimeService {
           ...initialLiveState,
           sessionTurnId: String(runningTurn.id),
         };
-        this.setRuntimeLiveState(sessionId, initialLiveState);
       }
+      audience = {
+        sessionId,
+        incarnationId: getSessionIncarnationId(runningSession),
+        turnId: String(runningTurn.id),
+        mentionsUser:
+          directUserRequest &&
+          runningSession.sessionKind === "default" &&
+          !managedCaller,
+      };
+      this.turnAudience.set(sessionId, audience);
+      this.setRuntimeLiveState(sessionId, initialLiveState);
+      setupLiveRun = true;
       logSessionRunStuckInvestigation("runtime.running-turn-create.done", {
         sessionId,
         turnId: runningTurn!.id,
@@ -2351,13 +2415,18 @@ export class SessionRuntimeService {
       });
       this.startingSessionRuns.delete(sessionId);
     } catch (error) {
+      this.turnAudience.delete(sessionId);
       this.deps.resolvePendingApprovalRequest(sessionId, "deny");
       this.deps.resolvePendingElicitationRequest(sessionId, {
         action: "cancel",
       });
       this.inFlightSessionRuns.delete(sessionId);
       if (setupLiveRun) {
-        this.setRuntimeLiveState(sessionId, null);
+        this.setRuntimeLiveState(
+          sessionId,
+          null,
+          getSessionIncarnationId(runningSession!),
+        );
       }
       if (setupRunningSessionSaved && !queued) {
         const failedSetup: Session = {
@@ -2526,6 +2595,20 @@ export class SessionRuntimeService {
             throw queuedInputRecoveryError;
           }
         }
+        if (
+          (queuedInput?.dispatched ?? queuedInput?.captured)?.coordination
+            ?.operation === "answer"
+        ) {
+          const lastInput = activeRunningSession.messages.at(-1);
+          if (lastInput?.role === "user")
+            activeRunningSession = {
+              ...activeRunningSession,
+              messages: [
+                ...activeRunningSession.messages.slice(0, -1),
+                { ...lastInput, isCoordinationAnswer: true },
+              ],
+            };
+        }
         this.deps.broadcastLiveSessionRun(sessionId);
       },
     );
@@ -2612,9 +2695,6 @@ export class SessionRuntimeService {
               String(runningTurn.id),
             )
           : undefined;
-      const managedCaller = isAuxiliary
-        ? await this.deps.getManagedSubagentCaller?.(sessionId)
-        : undefined;
       throwIfRunCanceled(runAbortController.signal);
       const providerPromise = providerAdapter.runSessionTurn(
         {
@@ -2735,6 +2815,7 @@ export class SessionRuntimeService {
           const currentLiveState = this.deps.getLiveSessionRun(sessionId);
           const nextLiveState: LiveSessionRunState = {
             ...state,
+            sessionIncarnationId: initialLiveState.sessionIncarnationId,
             sessionTurnId: String(runningTurn.id),
             queueReceipt,
             steps:
@@ -2794,14 +2875,6 @@ export class SessionRuntimeService {
       }
     };
 
-    const audience = {
-      sessionId,
-      incarnationId: getSessionIncarnationId(runningSession),
-      turnId: String(runningTurn.id),
-      mentionsUser: false,
-      sentToAnotherSession: false,
-    };
-    this.turnAudience.set(sessionId, audience);
     try {
       releaseSourceDisplays = this.deps.beginSourceDisplayTurn?.(
         runningSession,
@@ -2903,9 +2976,12 @@ export class SessionRuntimeService {
         storedStatus: storedCompletedSession.status,
       });
       activeRunningSession = storedCompletedSession;
+      const finalMessage = storedCompletedSession.messages.at(-1);
       if (
         !runAbortController.signal.aborted &&
-        (audience.mentionsUser || !audience.sentToAnotherSession)
+        finalMessage?.role === "assistant" &&
+        finalMessage.mentionsUser === true &&
+        finalMessage.text.trim()
       ) {
         notifySessionTurnTerminalBestEffort(
           this.deps.notifySessionTurnTerminal,
@@ -3091,11 +3167,16 @@ export class SessionRuntimeService {
             activeRunningSession.threadId,
           ),
           runState: activeRunningSession.runState,
+          sessionIncarnationId: initialLiveState.sessionIncarnationId,
           backgroundTasks: preservedBackgroundTasks,
           reasoningText: preservedReasoningText,
         });
       } else {
-        this.setRuntimeLiveState(sessionId, null);
+        this.setRuntimeLiveState(
+          sessionId,
+          null,
+          initialLiveState.sessionIncarnationId,
+        );
       }
       this.deps.broadcastLiveSessionRun(sessionId);
       logSessionRunStuckInvestigation("runtime.finally.done", {

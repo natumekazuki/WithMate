@@ -22,7 +22,7 @@ type Owner = {
   actionState: LiveState;
   controls: SessionRunControls;
   revision: number;
-  pending: boolean;
+  pending: Promise<void> | null;
   selections: Set<Selection>;
 };
 /** API ごとに一つの実行イベント購読を共有する接続状態。 */
@@ -130,11 +130,11 @@ function loadOwner(
   ingress: Ingress,
   id: string,
   owner: Owner,
-): void {
-  if (owner.pending || !api.getLiveSessionRun) return;
-  owner.pending = true;
+): Promise<void> | undefined {
+  if (owner.pending) return owner.pending;
+  if (!api.getLiveSessionRun) return;
   const revision = owner.revision;
-  void api
+  owner.pending = api
     .getLiveSessionRun(id)
     .then((state) => {
       if (ingress.owners.get(id) === owner && owner.revision === revision)
@@ -146,7 +146,7 @@ function loadOwner(
       }
     })
     .finally(() => {
-      owner.pending = false;
+      owner.pending = null;
       // 操作要素だけの読み取りがイベントで無効になった後から、詳細を表示する画面が購読に加わる場合がある。
       if (
         ingress.owners.get(id) === owner &&
@@ -157,6 +157,7 @@ function loadOwner(
         loadOwner(api, ingress, id, owner);
       }
     });
+  return owner.pending;
 }
 
 /** 指定セッションから取り出す投影と、変更の比較・通知方法。 */
@@ -183,7 +184,7 @@ function subscribeSelection<T>(
       actionState: null,
       controls: projectSessionRunControls(null),
       revision: 0,
-      pending: false,
+      pending: null,
       selections: new Set(),
     };
     ingress.owners.set(input.sessionId, owner);
@@ -225,6 +226,16 @@ export function subscribeSessionLiveSelection<T>(
   return subscribeSelection({ ...input, detail: true }, (owner) =>
     input.select(owner.fullState ?? null),
   );
+}
+
+/** 現在の購読を保ったまま、同じセッションの実行情報を読み直す。 */
+export function reloadSessionLiveSelection(
+  api: SessionLiveIngressApi,
+  id: string,
+) {
+  const ingress = getIngress(api);
+  const owner = ingress.owners.get(id);
+  return owner && loadOwner(api, ingress, id, owner);
 }
 
 /** 詳細保持を要求せず、操作に関わる項目が変わったときだけ新しい投影を通知する。 */

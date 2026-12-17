@@ -149,6 +149,7 @@ export function HomeSchedulesPanel({
     if (executionId && selectedTarget) {
       if (!keepDirtyDraft) {
         setShowCommands(true);
+        setStatusFilter("all");
         // 外部の完了通知から別詳細へ切り替える際はダイアログを別インスタンスにし、
         // 旧実行の表示・フォーカス・進行中操作（Pause/Resume や Copy 等）の漏れ込みを防ぐ。
         setDialogSessionKey((key) => key + 1);
@@ -309,6 +310,8 @@ export function HomeSchedulesPanel({
             value={showCommands ? "runs" : "schedules"}
             onChange={(event) => {
               setShowCommands(event.target.value === "runs");
+              if (statusFilter !== "errors" && statusFilter !== "deleted")
+                setStatusFilter("all");
             }}
           >
             <option value="schedules">Schedules</option>
@@ -336,23 +339,24 @@ export function HomeSchedulesPanel({
           }}
         />
 
-        {!showCommands ? (
-          <ScheduleSelect
-            className="home-schedules-filter-select"
-            aria-label="Filter By Status"
-            value={statusFilter}
-            onChange={(event) => {
-              setLiveAnnouncement("");
-              setStatusFilter(event.target.value as ScheduleStatusFilter);
-            }}
-          >
-            {SCHEDULE_STATUS_FILTER_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </ScheduleSelect>
-        ) : null}
+        <ScheduleSelect
+          className="home-schedules-filter-select"
+          aria-label="Filter By Status"
+          value={statusFilter}
+          onChange={(event) => {
+            setLiveAnnouncement("");
+            setStatusFilter(event.target.value as ScheduleStatusFilter);
+          }}
+        >
+          {SCHEDULE_STATUS_FILTER_OPTIONS.filter(
+            (opt) =>
+              !showCommands || ["all", "errors", "deleted"].includes(opt.value),
+          ).map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </ScheduleSelect>
 
         <span className="home-schedules-tz">{localTimeZoneName}</span>
 
@@ -442,6 +446,8 @@ export function HomeSchedulesPanel({
           api={api}
           target={selectedTarget}
           search={searchText}
+          unconfirmedOnly={statusFilter === "errors"}
+          deletedOnly={statusFilter === "deleted"}
           targetLabel={(target) =>
             formatTargetDisplayName(
               target,
@@ -615,6 +621,11 @@ export function HomeSchedulesPanel({
                         )}
                       </div>
 
+                      {schedule.unconfirmedRun ? (
+                        <span className="schedule-status-badge tone-warning">
+                          Unconfirmed Error
+                        </span>
+                      ) : null}
                       {schedule.latestRun && lastRunStatus ? (
                         <div className="home-schedule-last-run">
                           <span

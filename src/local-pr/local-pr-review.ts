@@ -1,5 +1,7 @@
 import type {
+  LocalPrActor,
   LocalPrComment,
+  LocalPrDetail,
   LocalPrReview,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
@@ -10,6 +12,14 @@ import {
 /** ローカル参照を短いブランチ名として表示する。 */
 export function branchName(ref: string | null): string {
   return ref?.replace(/^refs\/heads\//, "") ?? "Detached Head";
+}
+
+/** Local PR の作成者・コメント・判定で、本人と名前がない実行元を同じ表記にする。 */
+export function localPrParticipantTitle(
+  actor: LocalPrActor,
+  title?: string | null,
+): string {
+  return actor.kind === "user" ? "You" : title || "Agent";
 }
 
 const reviewLabels: Record<LocalPrReview["state"], string> = {
@@ -29,9 +39,34 @@ const reviewLabels: Record<LocalPrReview["state"], string> = {
   unavailable: "Git Unavailable",
 };
 
-/** Home と PR Window は、Service が返した実効状態に同じ表示名を使う。 */
+/** Git の照合結果と承認の効力を詳細の状態アイコンで伝える。 */
 export function localPrReviewLabel(review: LocalPrReview): string {
   return review.approved ? "Approved" : reviewLabels[review.state];
+}
+
+/** GUI の実効承認を優先し、承認依頼の進行を Git の比較結果と分けて表示する。 */
+export function localPrApprovalLabel(
+  request: LocalPrDetail["approvalRequest"],
+  approved: boolean | undefined,
+): string | null {
+  if (!request) return null;
+  if (approved) return "Approved";
+  return request === "awaiting-approval" ? "Awaiting Approval" : "Preparing";
+}
+
+/** 一覧では、依頼の進行と判断に必要な Git 状態を同じ行に並べる。 */
+export function localPrOpenRowStatusLabel(
+  item: Pick<LocalPrDetail, "approvalRequest" | "review">,
+): string | null {
+  const phase = localPrApprovalLabel(
+    item.approvalRequest,
+    item.review?.approved,
+  );
+  if (!phase) return null;
+  const review = item.review;
+  return review && review.state !== "reviewable"
+    ? `${phase} · ${reviewLabels[review.state]}`
+    : phase;
 }
 
 /** ファイル全体か、比較の片側にある単一行・行範囲かを表示する。 */

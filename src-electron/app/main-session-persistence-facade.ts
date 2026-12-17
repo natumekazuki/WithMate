@@ -113,10 +113,17 @@ export class MainSessionPersistenceFacade {
     expectedMessageCount: number,
     queueId: string,
     turn: SessionTurnInput,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Promise<{ session: Session; turn: SessionTurnRecord }> {
     return this.deps
       .getSessionPersistenceService()
-      .persistQueuedTurnStart(session, expectedMessageCount, queueId, turn);
+      .persistQueuedTurnStart(
+        session,
+        expectedMessageCount,
+        queueId,
+        turn,
+        commandCheckInRevocationState,
+      );
   }
 
   /** 実行中の Turn に追加入力を記録する。既存の履歴全体は置き換えない。 */

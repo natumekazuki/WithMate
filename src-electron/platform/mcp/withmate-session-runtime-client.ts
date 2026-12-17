@@ -44,19 +44,31 @@ export function createSessionTransportError(
       ? "unknown"
       : "none";
   if (operation && isSessionCommandOperation(operation)) {
-    const execution =
-      operation === "command_run"
-        ? sessionCommandRequestSchemas.command_run.safeParse(body)
-        : sessionCommandRequestSchemas.command_get.safeParse(body);
+    if (operation === "command_list")
+      return {
+        ok: false,
+        code: "SESSION_TRANSPORT_ERROR",
+        message:
+          "The command list response was not confirmed. Retry command_list with the same arguments.",
+        effect,
+      };
+    const execution = sessionCommandRequestSchemas[operation].safeParse(body);
     const executionId = execution.success
       ? "requestId" in execution.data
         ? execution.data.requestId
         : execution.data.executionId
       : null;
+    const statusOnly =
+      operation === "command_get" &&
+      execution.success &&
+      "statusOnly" in execution.data &&
+      execution.data.statusOnly === true;
     return {
       ok: false,
       code: "SESSION_TRANSPORT_ERROR",
-      message: `The command response was not confirmed. Check command_get${executionId ? ` with executionId ${executionId}` : ""}. Do not automatically resend a mutation or use a new ID.`,
+      message: statusOnly
+        ? `The command status response was not confirmed. Retry command_get${executionId ? ` with executionId ${executionId} and statusOnly: true` : " with statusOnly: true"}.`
+        : `The command response was not confirmed. Check command_get${executionId ? ` with executionId ${executionId}` : ""}. Do not automatically resend a mutation or use a new ID.`,
       effect,
     };
   }
@@ -69,7 +81,9 @@ export function createSessionTransportError(
         : operation && isSessionScheduleAgentOperation(operation)
           ? effect === "none"
             ? `The schedule response was not confirmed. Retry ${operation} with the same arguments.`
-            : "The schedule response was not confirmed. Use schedule_get with the same ID to check the saved state before retrying a change. Do not automatically resend a mutation."
+            : operation === "schedule_retry"
+              ? "The retry response was not confirmed. Use schedule_list_runs to check its history, or retry with the same requestId."
+              : "The schedule response was not confirmed. Use schedule_get with the same ID to check the saved state before retrying a change. Do not automatically resend a mutation."
           : operation === "set_instructions"
             ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement."
             : operation === "set_user_mention"

@@ -303,7 +303,10 @@ test("resolution and decode failures identify each target without discarding the
     ].join("\n"),
     async (target) => {
       if (target === "missing.png") return null;
-      if (target === "denied.png") throw new Error("Root denied");
+      if (target === "denied.png")
+        throw new Error(
+          "Error invoking remote method 'fixture:inspect': Error: File Preview navigation must use the current Preview resource as its base.",
+        );
       return "blob:bad-image";
     },
     controller.signal,
@@ -318,7 +321,7 @@ test("resolution and decode failures identify each target without discarding the
   );
   assert.match(
     result.imageErrors.find(({ nodeId }) => nodeId === "B")!.message,
-    /Root denied/,
+    /^The linked file is not authorized for this window\.$/,
   );
   assert.match(
     result.imageErrors.find(({ nodeId }) => nodeId === "C")!.message,

@@ -116,6 +116,7 @@ test("saved Crew logs page across real owners, sources and timestamp formats", a
       updatedAt: second,
       messages: [
         { role: "user", text: "dedicated command path" },
+        { role: "user", text: "private check-in notice" },
         { role: "user", text: "private scheduled prompt" },
         { role: "user", text: "saved retry input A" },
         {
@@ -208,11 +209,12 @@ test("saved Crew logs page across real owners, sources and timestamp formats", a
       );
       for (const [seq, kind] of [
         "command",
+        "command-check-in",
         "schedule",
         "command",
         "schedule",
       ].entries()) {
-        const retry = seq > 1;
+        const retry = seq > 2;
         addReceipt.run(
           `dedicated-${seq}`,
           leaf.id,
@@ -272,6 +274,7 @@ test("saved Crew logs page across real owners, sources and timestamp formats", a
       ),
       [
         ["command", null, undefined],
+        ["command-check-in", null, undefined],
         ["schedule", null, undefined],
         ["gui", null, undefined],
         ["gui", null, undefined],
@@ -281,6 +284,14 @@ test("saved Crew logs page across real owners, sources and timestamp formats", a
       { scope: "session", target: leafTarget },
       leafTarget,
     );
+    const ownCheckIn = ownLog.items[1];
+    assert(ownCheckIn?.type === "conversation");
+    assert.equal(ownCheckIn.source, "command-check-in");
+    assert.deepEqual(ownCheckIn.speaker, {
+      kind: "unknown",
+      participant: null,
+    });
+    assert.equal(ownCheckIn.preview?.text, "private check-in notice");
     const ownRetry = ownLog.items.at(-1);
     assert(ownRetry?.type === "conversation");
     assert.equal(ownRetry.preview?.text, "saved retry input B");

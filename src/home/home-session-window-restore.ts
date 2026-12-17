@@ -3,7 +3,7 @@ import type { SessionWindowRestoreResult } from "../../src-shared/window/session
 const FAILURE_LABELS = {
   missing: "Deleted",
   unreadable: "Unavailable",
-  "open-failed": "Could not open window",
+  "open-failed": "Could not add to Monitor",
 } as const;
 
 /** 復元の候補から既に開いている Session を除き、未復元の ID を元の順に残す。 */

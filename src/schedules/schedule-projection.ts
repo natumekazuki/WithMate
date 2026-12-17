@@ -4,7 +4,8 @@ import type {
   SessionScheduleActor,
   SessionScheduleRun,
   SessionScheduleRunStatus,
-  SessionScheduleState,
+  SessionScheduleRequest,
+  StoredSessionScheduleAction,
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
@@ -17,7 +18,8 @@ import type {
 } from "../../src-shared/session/session-schedule-window-contract.js";
 
 /** 一覧の状態フィルター種別。共有 list 契約の state に直接対応させる。 */
-export type ScheduleStatusFilter = "all" | SessionScheduleState;
+export type ScheduleStatusFilter =
+  "all" | "errors" | "deleted" | SessionSchedule["state"];
 
 /** 状態フィルターの表示ラベル。 */
 export const SCHEDULE_STATUS_FILTER_OPTIONS: ReadonlyArray<{
@@ -25,9 +27,11 @@ export const SCHEDULE_STATUS_FILTER_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: "all", label: "All" },
+  { value: "errors", label: "Unconfirmed Errors" },
   { value: "active", label: "Active" },
   { value: "paused", label: "Paused" },
   { value: "canceled", label: "Canceled" },
+  { value: "deleted", label: "Deleted" },
 ];
 
 /** 世代 (incarnationId) を含めて SessionTarget を一意に識別するキーを返す。 */
@@ -70,21 +74,7 @@ export function scheduleActorToTarget(
 /** 予約が有効な自動再試行待ちを持つか判定する。取消・一時停止後は再試行予定として扱わない。 */
 export function getActiveRetryAt(schedule: SessionSchedule): string | null {
   if (schedule.state !== "active") return null;
-  return schedule.latestRun?.retryAt ?? null;
-}
-
-/** 予約定義の自動停止や試行失敗・結果不明など、確認が必要な状態か判定する。 */
-export function scheduleNeedsAttention(schedule: SessionSchedule): boolean {
-  if (schedule.state === "canceled") return false;
-  if (schedule.pauseReason !== null) return true;
-  if (getActiveRetryAt(schedule) !== null) return true;
-  const status = schedule.latestRun?.status;
-  return (
-    status === "failed" ||
-    status === "rejected" ||
-    status === "interrupted" ||
-    status === "unknown"
-  );
+  return schedule.nextRetryAt ?? schedule.latestRun?.retryAt ?? null;
 }
 
 /** 一覧での次回実行予定時刻を返す。取消・一時停止中はなし、再試行待ち中はスキップされる定期回ではなく再試行予定を返す。 */
@@ -95,11 +85,17 @@ export function resolveEffectiveNextAt(
   return getActiveRetryAt(schedule) ?? schedule.nextAt;
 }
 
-/** 共有 list 契約へ渡す state フィルター値を返す。all のときは省略する。 */
-export function toScheduleListStateFilter(
+/** 未確認・削除済みは Pause や Cancel と独立した一覧条件。 */
+export function toScheduleListFilter(
   filter: ScheduleStatusFilter,
-): SessionScheduleState | undefined {
-  return filter === "all" ? undefined : filter;
+): Pick<
+  SessionScheduleRequest<"list">,
+  "state" | "unconfirmedOnly" | "deletedOnly"
+> {
+  if (filter === "all") return {};
+  if (filter === "errors") return { unconfirmedOnly: true };
+  if (filter === "deleted") return { deletedOnly: true };
+  return { state: filter };
 }
 
 /** 予約定義の状態表示ラベルを返す。受付済み Turn の状態とは分けて表示する。 */
@@ -107,12 +103,13 @@ export function formatScheduleDefinitionState(schedule: SessionSchedule): {
   label: string;
   tone: "active" | "paused" | "warning" | "muted";
 } {
+  if (schedule.deleted) return { label: "Deleted", tone: "muted" };
   if (schedule.state === "canceled") {
     return { label: "Canceled", tone: "muted" };
   }
   if (schedule.state === "paused") {
     return schedule.pauseReason
-      ? { label: "Paused (Attention Required)", tone: "warning" }
+      ? { label: "Automatically Paused", tone: "warning" }
       : { label: "Paused", tone: "paused" };
   }
   if (getActiveRetryAt(schedule) !== null) {
@@ -273,7 +270,9 @@ export function matchesScheduleSearch(
 }
 
 /** 通常入力とコマンドのどちらも一覧の主文に使う。 */
-export function scheduleActionText(input: SessionScheduleAction): string {
+export function scheduleActionText(
+  input: SessionScheduleAction | StoredSessionScheduleAction,
+): string {
   return "command" in input ? input.command : input.userMessage;
 }
 

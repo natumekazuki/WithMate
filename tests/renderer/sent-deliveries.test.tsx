@@ -230,6 +230,7 @@ test("sent deliveries load all bounded pages and refresh automatically", async (
 test("sent deliveries appear before later pages and recover from a read failure", async () => {
   let initial = true;
   let fail = false;
+  let retryRead: ReturnType<typeof Promise.withResolvers<Page>> | undefined;
   let resolveInitial!: (response: Page) => void;
   let rejectSecond!: (error: Error) => void;
   await harness(
@@ -247,6 +248,7 @@ test("sent deliveries appear before later pages and recover from a read failure"
         return new Promise((_, reject) => {
           rejectSecond = reject;
         });
+      if (retryRead) return retryRead.promise;
       return page([delivery(4)]);
     },
     async (h) => {
@@ -271,7 +273,16 @@ test("sent deliveries appear before later pages and recover from a read failure"
       ]);
       assert.match(h.current().error, /page unavailable/);
       fail = false;
+      retryRead = Promise.withResolvers<Page>();
       await act(async () => h.current().retry());
+      assert.equal(h.current().busy, true);
+      assert.equal(h.current().error, "page unavailable");
+      assert.deepEqual(h.current().items.map(sentInstructionKey), [
+        "receipt-1",
+        "receipt-2",
+        "receipt-3",
+      ]);
+      await act(async () => retryRead!.resolve(page([delivery(4)])));
       assert.deepEqual(h.current().items.map(sentInstructionKey), [
         "receipt-2",
         "receipt-4",

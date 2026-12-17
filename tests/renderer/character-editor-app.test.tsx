@@ -218,7 +218,45 @@ test("CharacterEditorApp は編集中の定義を読み取り専用のMarkdown�
       return detail;
     },
   });
-  const definition = `${detail.definitionMarkdown}\n\n- **Keep this**\n\n\`\`\`text\nexample\n\`\`\``;
+  const internal =
+    "withmate://open/local-pr/11111111-1111-4111-8111-111111111111";
+  const definition = [
+    detail.definitionMarkdown,
+    "- **Keep this**",
+    "a<br>b [PR](" + internal + ") [External](https://example.test/) [^one]",
+    "[^one]: Footnote text",
+    "| Column |\n| --- |\n| Cell |",
+    "$$\nx^2\n$$",
+    "![Picture](https://example.test/image.png)",
+    ':withmate-preview{path="C:/work/report.html"}',
+    "\`\`\`text\nexample\n\`\`\`",
+  ].join("\n\n");
+  const opened: string[] = [];
+  const copied: string[] = [];
+  const links: string[] = [];
+  Object.assign(editor.dom.window, {
+    /** 内部リンクの要求を OS へのパス起動と分けて捕捉する。 */
+    withmateOpenLink: async (target: string) => {
+      opened.push(target);
+      return { status: "opened" };
+    },
+    /** 外部リンクを実際には開かず、専用の経路を通ったことを記録する。 */
+    withmateOpenMarkdownPath: async (target: string) => {
+      opened.push(target);
+      return { status: "opened", targetType: "external-url", target };
+    },
+    /** ネイティブメニューへのコピー対象を、クリップボードを触らず確認する。 */
+    withmateMarkdownLinkContextMenu: async ({ target }: { target: string }) => {
+      links.push(target);
+      return { status: "link-copied" };
+    },
+  });
+  Object.defineProperty(editor.dom.window.navigator, "clipboard", {
+    value: {
+      /** フェンスを除いたコードだけがコピーされることを確認する。 */
+      writeText: async (text: string) => copied.push(text),
+    },
+  });
   try {
     await editor.click("character.md");
     await editor.fill('textarea[aria-label="character.md"]', definition);
@@ -231,7 +269,34 @@ test("CharacterEditorApp は編集中の定義を読み取り専用のMarkdown�
     assert.equal(preview.querySelector("h1")?.textContent, "Profile");
     assert.equal(preview.querySelector("li strong")?.textContent, "Keep this");
     assert.equal(preview.querySelector("pre code")?.textContent, "example");
-    assert.equal(preview.querySelector("textarea, button"), null);
+    assert.equal(preview.querySelector("textarea"), null);
+    assert.equal(preview.querySelector("table td")?.textContent, "Cell");
+    assert.ok(preview.querySelector("br"));
+    assert.ok(preview.querySelector("[data-footnotes]"));
+    assert.ok(preview.querySelector(".katex"));
+    assert.equal(preview.querySelector("img")?.alt, "Picture");
+    assert.ok(preview.querySelector(".message-file-preview-placeholder"));
+    const pr = preview.querySelector<HTMLAnchorElement>(
+      `a[href="${internal}"]`,
+    )!;
+    await act(async () => {
+      pr.click();
+      pr.dispatchEvent(
+        new editor.dom.window.MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      preview
+        .querySelector<HTMLAnchorElement>('a[href="https://example.test/"]')!
+        .click();
+      preview
+        .querySelector<HTMLButtonElement>('button[aria-label="Copy code"]')!
+        .click();
+    });
+    assert.deepEqual(opened, [internal, "https://example.test/"]);
+    assert.deepEqual(links, [internal]);
+    assert.deepEqual(copied, ["example"]);
 
     await editor.click("character.md");
     assert.equal(editor.container.querySelector("textarea")?.value, definition);

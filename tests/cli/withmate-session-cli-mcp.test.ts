@@ -881,7 +881,10 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
     assert.equal(schema.exit, 0);
     const cliOperations = schema.value.operations as Record<
       string,
-      { input: (typeof tools)[number]["inputSchema"] }
+      {
+        input: (typeof tools)[number]["inputSchema"];
+        success: Record<string, unknown>;
+      }
     >;
     for (const operation of [
       "create_child",
@@ -916,6 +919,28 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
       assert.equal(cliInput.additionalProperties, false, operation);
       assert.equal(mcpInput.additionalProperties, false, operation);
     }
+    // 通常 Turn 専用の commandCheckIn は get_execution 出力に含め、Steer 専用の list_sent_steers 出力からは両入口で除外する。
+    const mcpSteers = tools.find(
+      (tool) => tool.name === "session.list_sent_steers",
+    );
+    const mcpExecution = tools.find(
+      (tool) => tool.name === "session.get_execution",
+    );
+    assert.ok(mcpSteers?.outputSchema);
+    assert.ok(mcpExecution?.outputSchema);
+    assert.doesNotMatch(
+      JSON.stringify(cliOperations.list_sent_steers.success),
+      /"commandCheckIn"/,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(mcpSteers.outputSchema),
+      /"commandCheckIn"/,
+    );
+    assert.match(
+      JSON.stringify(cliOperations.get_execution.success),
+      /"commandCheckIn"/,
+    );
+    assert.match(JSON.stringify(mcpExecution.outputSchema), /"commandCheckIn"/);
   } finally {
     await client.close();
     await server.close();
@@ -996,17 +1021,34 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       SessionScheduleAgentOperation | SessionCommandOperation
     >;
     const inputs: Record<FixtureOperation, Record<string, unknown>> = {
+      pr_repository_conditions_list: { repositoryId: "repo-id" },
+      pr_repository_condition_update: {
+        repositoryId: "repo-id",
+        change: { action: "put", text: "Review boundaries" },
+      },
+      pr_conditions_list: pr,
+      pr_condition_update: {
+        ...pr,
+        change: {
+          action: "judge",
+          id: operationId,
+          expectedText: "Review boundaries",
+          judgment: { status: "OK", evidence: "Verified" },
+        },
+      },
       pr_list: {},
       pr_branches: {},
       pr_get: { prId },
       pr_create: { headCommit, targetBranch, title: "Review" },
       pr_submit: { prId, headCommit, expectedVersion: 1 },
+      pr_request_approval: pr,
       pr_update_description: {
         prId,
         expectedVersion: 1,
         description: "Evidence",
       },
       pr_close: pr,
+      pr_reopen: pr,
       pr_diff: { ...pr, mode: "full" },
       pr_comment: { ...pr, body: "Review" },
       pr_merge: pr,
@@ -1114,6 +1156,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         codexSandboxMode: "read-only",
       },
       list_subagents: {},
+      list_crew_subagents: {},
       get_catalog: {},
       list_messages: { target },
       get_message: { target, seq: 1 },
@@ -1213,12 +1256,14 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       targetBranch,
       sourceBranch: null,
       title: "Review",
+      markdownLink: `[Review](withmate://open/local-pr/${prId})`,
       description: "",
       createdBy: target,
       createdAt: "t",
       updatedAt: "t",
       state: "open",
       latestVersion: 1,
+      approvalRequest: "preparing",
       mergedCommit: null,
     };
     const comment = {
@@ -1261,6 +1306,37 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       error: null,
     };
     const values: Record<FixtureOperation, Record<string, unknown>> = {
+      pr_repository_conditions_list: {
+        data: { repositoryId: "repo-id", entries: [] },
+      },
+      pr_repository_condition_update: {
+        data: {
+          repositoryId: "repo-id",
+          entries: [{ id: operationId, text: "Review boundaries", tags: [] }],
+        },
+      },
+      pr_conditions_list: { data: { ...pr, editable: true, entries: [] } },
+      pr_condition_update: {
+        data: {
+          ...pr,
+          editable: true,
+          entries: [
+            {
+              id: operationId,
+              text: "Review boundaries",
+              tags: [],
+              origin: { kind: "pr" },
+              judgment: {
+                status: "OK",
+                evidence: "Verified",
+                actor: target,
+                actorTitle: "Reviewer",
+                judgedAt: "t",
+              },
+            },
+          ],
+        },
+      },
       pr_list: { data: { entries: [submission], hasMore: false } },
       pr_branches: {
         data: {
@@ -1274,8 +1350,10 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_get: { data: detail },
       pr_create: { data: detail },
       pr_submit: { data: detail },
+      pr_request_approval: { data: pr },
       pr_update_description: { data: detail },
-      pr_close: { data: { ...detail, state: "closed" } },
+      pr_close: { data: { ...detail, state: "closed", approvalRequest: null } },
+      pr_reopen: { data: detail },
       pr_diff: {
         data: {
           repositoryId: submission.repositoryId,
@@ -1565,6 +1643,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         },
       },
       list_subagents: { children: [] },
+      list_crew_subagents: { children: [] },
       get_catalog: {
         catalog: {
           providers: [
@@ -1790,6 +1869,35 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         { id: requestId },
         "unknown",
         /Use schedule_get with the same ID/,
+      ],
+      [
+        "command_get",
+        { executionId: requestId, statusOnly: true },
+        "none",
+        new RegExp(
+          `Retry command_get with executionId ${requestId} and statusOnly: true`,
+        ),
+      ],
+      [
+        "command_get",
+        { executionId: requestId },
+        "none",
+        new RegExp(
+          `Check command_get with executionId ${requestId}\\. Do not automatically resend`,
+        ),
+      ],
+      [
+        "command_run",
+        {
+          requestId,
+          command: "echo status",
+          cwd: process.cwd(),
+          checkInMinutes: 15,
+        },
+        "unknown",
+        new RegExp(
+          `Check command_get with executionId ${requestId}\\. Do not automatically resend`,
+        ),
       ],
     ] as const) {
       const command = await cli(

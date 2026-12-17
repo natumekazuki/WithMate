@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +32,7 @@ import {
   localPrAgentData,
   localPrAgentInput,
   type LocalPrData,
+  type LocalPrInput,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
@@ -60,6 +69,9 @@ async function createRepository(directory: string) {
           "commit.gpgsign=false",
           "-c",
           `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+          // 読み取り専用の照合で、OS の改行変換なしに追跡ファイルと blob を比べる。
+          "-c",
+          "core.autocrlf=false",
           ...args,
         ],
         { cwd: directory },
@@ -337,9 +349,17 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       cliSchema.pr_ci_run.description,
       /\.withmate\/ci\.yml[^\n]*:\ncommands:\n  - npm test/u,
     );
+    const ciLogTool = tools.find(
+      ({ name }) => name === `${toolPrefix}pr_ci_log`,
+    );
+    assert.equal(ciLogTool?.annotations?.readOnlyHint, true);
+    assert.equal(ciLogTool?.description, cliSchema.pr_ci_log.description);
     for (const operation of [
+      "pr_get",
       "pr_create",
       "pr_submit",
+      "pr_request_approval",
+      "pr_reopen",
       "pr_update_description",
       "pr_diff",
     ] as const) {
@@ -390,6 +410,10 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       [bundledCli, "help"],
       { env, cwd: directory, windowsHide: true },
     );
+    assert.match(
+      helpResult.stdout,
+      /Paste the full markdownLink .* into Markdown in WithMate so a user can click it to view the latest PR submission/u,
+    );
     const mcpInstructions = client.getInstructions() ?? "";
     for (const guidance of [helpResult.stdout, mcpInstructions]) {
       for (const pattern of [
@@ -399,6 +423,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         /pr_comment/u,
         /pr_diff.*mode:"full"/u,
         /"previous".*supplement/u,
+        /call pr_request_approval/u,
       ]) {
         assert.match(guidance, pattern);
       }
@@ -436,12 +461,18 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     for (const operation of [
       "pr_list",
       "pr_create",
+      "pr_request_approval",
+      "pr_reopen",
       "pr_comment",
       "pr_merge",
       "pr_ci_status",
       "pr_ci_run",
       "pr_ci_cancel",
       "pr_ci_log",
+      "pr_repository_conditions_list",
+      "pr_repository_condition_update",
+      "pr_conditions_list",
+      "pr_condition_update",
     ]) {
       const tool = tools.find(
         ({ name }) => name === `${toolPrefix}${operation}`,
@@ -760,6 +791,19 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     ).structuredContent as { ok: true; data: LocalPrData<"pr_create"> };
     assert.equal(secondPr.ok, true, JSON.stringify(secondPr));
     const idA: string = firstPr.value.data.id;
+    const markdownLink = `[Global PR](withmate://open/local-pr/${idA})`;
+    assert.equal(firstPr.value.data.markdownLink, markdownLink);
+    assert.equal(
+      secondPr.data.markdownLink,
+      `[Global PR](withmate://open/local-pr/${secondPr.data.id})`,
+    );
+    const mcpRead = (
+      await client.callTool({
+        name: `${toolPrefix}pr_get`,
+        arguments: { prId: idA },
+      })
+    ).structuredContent as { ok: true; data: LocalPrData<"pr_get"> };
+    assert.equal(mcpRead.data.markdownLink, markdownLink);
     const repositoryId: string = firstPr.value.data.repositoryId;
     assert.notEqual(repositoryId, secondPr.data.repositoryId);
     for (const prId of [idA, secondPr.data.id]) {
@@ -790,6 +834,80 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       (await cli("pr-get", { prId: idA })).value.data.repositoryId,
       repositoryId,
     );
+    /** 配布 CLI と HTTP MCP が同じ診断とレビュー情報を返すことを確認する。 */
+    const readPr = async (input: LocalPrInput<"pr_get">) => {
+      const command = await cli("pr-get", input);
+      assert.equal(command.exit, 0, JSON.stringify(command.value));
+      const tool = await client.callTool({
+        name: `${toolPrefix}pr_get`,
+        arguments: input,
+      });
+      assert.deepEqual(tool.structuredContent, command.value);
+      return localPrAgentData.pr_get.parse(command.value.data);
+    };
+    if (providerId === "codex") {
+      const request = { prId: idA, includeMergeAvailability: true };
+      const savedBefore = await worker.stores.localPr.readLocalPr(
+        repositoryId,
+        idA,
+        false,
+      );
+      const changesBefore = changes.length;
+      const refs = await gitA("show-ref");
+      const indexPath = join(repoA, ".git", "index");
+      const index = await readFile(indexPath);
+      const file = join(repoA, "example.txt");
+      const cleanContent = await readFile(file);
+
+      const clean = await readPr(request);
+      assert.deepEqual(clean.mergeAvailability, { state: "ready" });
+      assert.equal(clean.review?.state, "reviewable");
+      assert.ok(clean.review.approvalTarget);
+      assert.equal(clean.review.approved, false);
+      assert.equal(clean.approval, null);
+
+      await writeFile(file, "uncommitted target edit\n");
+      const dirty = await readPr(request);
+      assert.deepEqual(dirty.mergeAvailability, { state: "dirty" });
+      assert.deepEqual(dirty.review, clean.review);
+      const { mergeAvailability: _checkout, ...ordinary } = dirty;
+      assert.deepEqual(await readPr({ prId: idA }), ordinary);
+
+      const marker = join(repoA, ".git", "CHERRY_PICK_HEAD");
+      await writeFile(marker, `${headA}\n`);
+      assert.deepEqual((await readPr(request)).mergeAvailability, {
+        state: "operation-in-progress",
+      });
+      assert.equal(await readFile(marker, "utf8"), `${headA}\n`);
+      await rm(marker);
+
+      const attributes = join(repoA, ".git", "info", "attributes");
+      await writeFile(attributes, "example.txt filter=fixture\n");
+      await gitA(
+        "config",
+        "filter.fixture.clean",
+        "echo filter-ran > filter-ran; cat",
+      );
+      assert.deepEqual((await readPr(request)).mergeAvailability, {
+        state: "unavailable",
+      });
+      await assert.rejects(readFile(join(repoA, "filter-ran")), {
+        code: "ENOENT",
+      });
+      assert.equal(await readFile(file, "utf8"), "uncommitted target edit\n");
+      assert.equal(await gitA("show-ref"), refs);
+      assert.equal(await gitA("symbolic-ref", "HEAD"), "refs/heads/main");
+      assert.deepEqual(await readFile(indexPath), index);
+      assert.deepEqual(
+        await worker.stores.localPr.readLocalPr(repositoryId, idA, false),
+        savedBefore,
+      );
+      assert.equal(changes.length, changesBefore);
+
+      await gitA("config", "--unset", "filter.fixture.clean");
+      await rm(attributes);
+      await writeFile(file, cleanContent);
+    }
     const patch = await cli("pr-diff", {
       prId: idA,
       version: 1,
@@ -803,6 +921,120 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       arguments: { prId: idA, version: 1, mode: "full", path: "example.txt" },
     });
     assert.deepEqual(mcpPatch.structuredContent, patch.value);
+    const request = { prId: idA, version: 1 };
+    /** 認証済みの HTTP MCP から CLI と同じ入力を送る。 */
+    const requestTool = (arguments_: typeof request) =>
+      client.callTool({
+        name: `${toolPrefix}pr_request_approval`,
+        arguments: arguments_,
+      });
+    const cliDenied = await cli("pr-request-approval", request);
+    assert.equal(cliDenied.exit, 1);
+    assert.equal(cliDenied.value.code, "SESSION_BINDING_INVALID");
+    assert.equal(cliDenied.value.effect, "none");
+    assert.deepEqual(
+      (await requestTool(request)).structuredContent,
+      cliDenied.value,
+    );
+    const deniedReopen = await cli("pr-reopen", request);
+    assert.equal(deniedReopen.exit, 1);
+    assert.equal(deniedReopen.value.code, "SESSION_BINDING_INVALID");
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: `${toolPrefix}pr_reopen`,
+          arguments: request,
+        })
+      ).structuredContent,
+      deniedReopen.value,
+    );
+    saved = original;
+    const expectedRequest = { ok: true, data: request };
+    assert.equal(firstPr.value.data.approvalRequest, "preparing");
+    assert.deepEqual(
+      (await cli("pr-request-approval", request)).value,
+      expectedRequest,
+    );
+    assert.deepEqual(
+      (await requestTool(request)).structuredContent,
+      expectedRequest,
+    );
+    assert.equal(
+      (await cli("pr-get", { prId: idA })).value.data.approvalRequest,
+      "awaiting-approval",
+    );
+    assert.equal(
+      (await cli("pr-list", { repositoryId })).value.data.entries[0]
+        .approvalRequest,
+      "awaiting-approval",
+    );
+    /** 条件を公開経路で読み、同じ入力の配布 CLI と MCP を比較する。 */
+    const readConditions = async <
+      K extends "pr_conditions_list" | "pr_repository_conditions_list",
+    >(
+      operation: K,
+      input: LocalPrInput<K>,
+    ) => {
+      const command = await cli(operation.replaceAll("_", "-"), input);
+      assert.equal(command.exit, 0, JSON.stringify(command.value));
+      assert.deepEqual(
+        (
+          await client.callTool({
+            name: `${toolPrefix}${operation}`,
+            arguments: input,
+          })
+        ).structuredContent,
+        command.value,
+      );
+      return localPrAgentData[operation].parse(
+        command.value.data,
+      ) as LocalPrData<K>;
+    };
+    const conditionText = "Check render boundaries";
+    const repositoryAdded = await cli("pr-repository-condition-update", {
+      repositoryId,
+      change: {
+        action: "put",
+        text: conditionText,
+        tags: ["Renderer", "Accessibility", "renderer"],
+      },
+    });
+    assert.equal(
+      repositoryAdded.exit,
+      0,
+      JSON.stringify(repositoryAdded.value),
+    );
+    const [common] = (
+      await readConditions("pr_repository_conditions_list", {
+        repositoryId,
+        query: "rEnDer",
+        tags: ["ACCESSIBILITY", "renderer"],
+      })
+    ).entries;
+    assert.equal(common.text, conditionText);
+    assert.deepEqual(common.tags, ["Renderer", "Accessibility"]);
+    assert.deepEqual(
+      (
+        await readConditions("pr_repository_conditions_list", {
+          repositoryId,
+          tags: ["Renderer", "Not present"],
+        })
+      ).entries,
+      [],
+    );
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", { prId: idA, version: 1 }))
+        .entries,
+      [],
+    );
+    assert.deepEqual(
+      (
+        await readConditions("pr_repository_conditions_list", {
+          repositoryId: secondPr.data.repositoryId,
+        })
+      ).entries,
+      [],
+    );
     const guiPr = await globalApp.execute(
       null,
       { kind: "user" },
@@ -818,6 +1050,95 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     );
     assert.ok(guiPr.ok, JSON.stringify(guiPr));
     assert.deepEqual(guiPr.data.createdBy, { kind: "user" });
+    const guiVersion = { prId: guiPr.data.id, version: 1 };
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", guiVersion)).entries,
+      [
+        {
+          ...common,
+          origin: { kind: "repository", repositoryConditionId: common.id },
+          judgment: null,
+        },
+      ],
+    );
+    const repositoryEdited = await client.callTool({
+      name: `${toolPrefix}pr_repository_condition_update`,
+      arguments: {
+        repositoryId,
+        change: {
+          action: "put",
+          id: common.id,
+          expectedText: common.text,
+          text: "Check the updated boundaries",
+        },
+      },
+    });
+    assert.equal(
+      repositoryEdited.isError,
+      undefined,
+      JSON.stringify(repositoryEdited.structuredContent),
+    );
+    assert.equal(
+      (await readConditions("pr_conditions_list", guiVersion)).entries[0].text,
+      conditionText,
+    );
+    const includeCommon = {
+      prId: idA,
+      version: 1,
+      change: {
+        action: "include",
+        repositoryConditionId: common.id,
+        expectedText: common.text,
+      },
+    };
+    const staleInclusion = await cli("pr-condition-update", includeCommon);
+    assert.equal(staleInclusion.value.code, "CONDITION_CHANGED");
+    assert.equal(staleInclusion.value.effect, "none");
+    /** 公開経路の違いで、取り込みの拒否や重複の扱いが変わらないことを確かめる。 */
+    const includeViaMcp = async (input: typeof includeCommon) =>
+      (
+        await client.callTool({
+          name: `${toolPrefix}pr_condition_update`,
+          arguments: input,
+        })
+      ).structuredContent;
+    assert.deepEqual(await includeViaMcp(includeCommon), staleInclusion.value);
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", { prId: idA, version: 1 }))
+        .entries,
+      [],
+    );
+    includeCommon.change.expectedText = "Check the updated boundaries";
+    const included = await cli("pr-condition-update", includeCommon);
+    assert.equal(included.exit, 0, JSON.stringify(included.value));
+    assert.equal(
+      included.value.data.entries[0].text,
+      "Check the updated boundaries",
+    );
+    const duplicateInclusion = await includeViaMcp(includeCommon);
+    assert.ok(
+      typeof duplicateInclusion === "object" &&
+        duplicateInclusion !== null &&
+        "code" in duplicateInclusion,
+    );
+    assert.equal(duplicateInclusion.code, "CONDITION_ALREADY_INCLUDED");
+    assert.equal(
+      (
+        await cli("pr-repository-condition-update", {
+          repositoryId,
+          change: {
+            action: "remove",
+            id: common.id,
+            expectedText: "Check the updated boundaries",
+          },
+        })
+      ).exit,
+      0,
+    );
+    assert.equal(
+      (await readConditions("pr_conditions_list", guiVersion)).entries[0].text,
+      conditionText,
+    );
     const guiRead = await globalApp.execute(
       null,
       { kind: "user" },
@@ -926,7 +1247,14 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(approved.data.approval?.headCommit, headA);
     assert.deepEqual(
       changes.filter((kind) => kind !== "reviewed"),
-      ["created", "created", "created", "updated"],
+      [
+        "created",
+        "created",
+        "approval-requested",
+        "created",
+        "updated",
+        "updated",
+      ],
     );
     assert.equal(changes.at(-1), "reviewed");
     await assertMergeRejected(
@@ -956,6 +1284,20 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         )
       ).ok,
     );
+    const reportedFailure = await cli("pr-condition-update", {
+      ...guiVersion,
+      change: {
+        action: "judge",
+        id: common.id,
+        expectedText: common.text,
+        judgment: { status: "NG", evidence: "An independent check failed." },
+      },
+    });
+    assert.equal(
+      reportedFailure.exit,
+      0,
+      JSON.stringify(reportedFailure.value),
+    );
     const merged =
       providerId === "codex"
         ? (await cli("pr-merge", mergeRequest)).value
@@ -966,6 +1308,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(await gitA("show", "HEAD:example.txt"), "after");
 
     if (providerId === "codex") {
+      await gitA("branch", "release");
+      const releaseHead = await gitA("rev-parse", "refs/heads/release");
       await gitA("switch", "-qc", "stack-parent");
       await gitA("commit", "--allow-empty", "-qm", "Stack parent");
       const stackHead = await gitA("rev-parse", "HEAD");
@@ -1003,18 +1347,117 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         });
       }
       const [cliChild, mcpChild] = children;
+      const parentPending = await readPr({
+        prId: cliChild.prId,
+        includeMergeAvailability: true,
+      });
+      assert.deepEqual(parentPending.mergeAvailability, { state: "ready" });
+      assert.equal(parentPending.review?.state, "parent-pending");
+      assert.equal(parentPending.review.approvalTarget, null);
+      assert.equal(parentPending.review.approved, false);
+      for (const { prId } of children)
+        assert.equal(
+          (await cli("pr-request-approval", { prId, version: 1 })).exit,
+          0,
+        );
+
+      // 親マージ前でも任意の実在ローカルブランチへ CLI / MCP 両入口から retarget でき、拒否条件も一致する。
       assert.equal(
-        (await cli("pr-submit", cliChild)).value.code,
-        "STACK_TARGET_REQUIRED",
+        (
+          await cli("pr-submit", {
+            ...cliChild,
+            targetBranch: "refs/heads/missing-target",
+          })
+        ).value.code,
+        "BRANCH_NOT_FOUND",
       );
-      const blocked = await client.callTool({
+      const mcpMissing = await client.callTool({
         name: `${toolPrefix}pr_submit`,
-        arguments: mcpChild,
+        arguments: {
+          ...mcpChild,
+          targetBranch: "refs/heads/missing-target",
+        },
       });
       assert.equal(
-        (blocked.structuredContent as { code?: string } | undefined)?.code,
-        "STACK_TARGET_REQUIRED",
+        (mcpMissing.structuredContent as { code?: string } | undefined)?.code,
+        "BRANCH_NOT_FOUND",
       );
+      assert.equal(
+        (
+          await cli("pr-submit", {
+            ...cliChild,
+            targetBranch: "refs/heads/release",
+            expectedTargetCommit: "0".repeat(40),
+          })
+        ).value.code,
+        "TARGET_CHANGED",
+      );
+      const cliEarlyRetarget = await cli("pr-submit", {
+        ...cliChild,
+        targetBranch: "refs/heads/release",
+        expectedTargetCommit: releaseHead,
+      });
+      assert.equal(
+        cliEarlyRetarget.exit,
+        0,
+        JSON.stringify(cliEarlyRetarget.value),
+      );
+      assert.equal(
+        cliEarlyRetarget.value.data.targetBranch,
+        "refs/heads/release",
+      );
+      assert.equal(cliEarlyRetarget.value.data.latestVersion, 2);
+      assert.equal(cliEarlyRetarget.value.data.approvalRequest, "preparing");
+      assert.equal(cliEarlyRetarget.value.data.review.state, "reviewable");
+      assert.equal(cliEarlyRetarget.value.data.review.parent, undefined);
+      assert.equal(
+        cliEarlyRetarget.value.data.versions[1].headCommit,
+        childHead,
+      );
+      const mcpEarlyRetarget = await client.callTool({
+        name: `${toolPrefix}pr_submit`,
+        arguments: {
+          ...mcpChild,
+          targetBranch: "refs/heads/release",
+          expectedTargetCommit: releaseHead,
+        },
+      });
+      assert.equal(
+        (mcpEarlyRetarget.structuredContent as { ok?: boolean } | undefined)
+          ?.ok,
+        true,
+        JSON.stringify(mcpEarlyRetarget.structuredContent),
+      );
+      const old = { prId: cliChild.prId, version: 1 };
+      const stale = await cli("pr-request-approval", old);
+      assert.equal(stale.exit, 1);
+      assert.equal(stale.value.code, "VERSION_CHANGED");
+      assert.equal(stale.value.effect, "none");
+      assert.deepEqual((await requestTool(old)).structuredContent, stale.value);
+
+      // 親マージ後の従来経路（parent-merged 状態）も CLI / MCP 両入口で retarget できることを確認する。
+      const mergedChildren = [];
+      for (const title of [
+        "Parent-merged child via CLI",
+        "Parent-merged child via MCP",
+      ]) {
+        const created = await cli("pr-create", {
+          repositoryPath: repoA,
+          title,
+          description: "Keep evidence",
+          sourceBranch: "refs/heads/stack-child",
+          targetBranch: "refs/heads/stack-parent",
+          headCommit: childHead,
+        });
+        assert.equal(created.exit, 0, JSON.stringify(created.value));
+        assert.equal(created.value.data.review.state, "parent-pending");
+        mergedChildren.push({
+          prId: created.value.data.id,
+          expectedVersion: 1,
+          headCommit: childHead,
+          targetBranch: "refs/heads/main",
+        });
+      }
       assert.ok(
         (
           await globalApp.execute(
@@ -1032,23 +1475,35 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         version: 1,
       });
       assert.equal(stackMerge.exit, 0, JSON.stringify(stackMerge.value));
-      const cliRetarget = await cli("pr-submit", cliChild);
+      for (const target of mergedChildren) {
+        assert.equal(
+          (await cli("pr-request-approval", { prId: target.prId, version: 1 }))
+            .exit,
+          0,
+        );
+        const before = (await cli("pr-get", { prId: target.prId })).value.data;
+        assert.equal(before.review.state, "parent-merged");
+        assert.equal(before.review.parent.targetBranch, "refs/heads/main");
+      }
+      const [cliMergedChild, mcpMergedChild] = mergedChildren;
+      const cliRetarget = await cli("pr-submit", cliMergedChild);
       assert.equal(cliRetarget.exit, 0, JSON.stringify(cliRetarget.value));
       const mcpRetarget = await client.callTool({
         name: `${toolPrefix}pr_submit`,
-        arguments: mcpChild,
+        arguments: mcpMergedChild,
       });
       assert.equal(
         (mcpRetarget.structuredContent as { ok?: boolean } | undefined)?.ok,
         true,
         JSON.stringify(mcpRetarget.structuredContent),
       );
-      for (const target of children) {
+      for (const target of mergedChildren) {
         const retargeted = (await cli("pr-get", { prId: target.prId })).value
           .data;
         assert.equal(retargeted.id, target.prId);
         assert.equal(retargeted.targetBranch, target.targetBranch);
         assert.equal(retargeted.latestVersion, 2);
+        assert.equal(retargeted.approvalRequest, "preparing");
         assert.equal(
           retargeted.versions[0].targetBranch,
           "refs/heads/stack-parent",
@@ -1056,6 +1511,41 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         assert.equal(retargeted.description, "Keep evidence");
         assert.equal(retargeted.review.approved, false);
       }
+      // 親マージ前に release へ付け替えた PR も、GUI 承認後に新宛先 release へ統合できることを確認する。
+      assert.equal(
+        (await cli("pr-merge", { prId: cliChild.prId, version: 2 })).value.code,
+        "APPROVAL_REQUIRED",
+      );
+      assert.ok(
+        (
+          await globalApp.execute(
+            null,
+            { kind: "user" },
+            "gui",
+            "approve",
+            cliEarlyRetarget.value.data.review.approvalTarget,
+            () => {},
+          )
+        ).ok,
+      );
+      const mergedToRelease = await cli("pr-merge", {
+        prId: cliChild.prId,
+        version: 2,
+        expectedTargetCommit: releaseHead,
+      });
+      assert.equal(
+        mergedToRelease.exit,
+        0,
+        JSON.stringify(mergedToRelease.value),
+      );
+      assert.equal(
+        await gitA("rev-parse", "refs/heads/release"),
+        mergedToRelease.value.data.mergedCommit,
+      );
+      assert.equal(
+        await gitA("show", "refs/heads/release:stack.txt"),
+        "Stacked change",
+      );
     }
 
     /** HTTP MCP は共有クライアント経由で同じ隔離ストアだけを操作する。 */
@@ -1269,6 +1759,136 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     );
 
     const prIdB = secondPr.data.id;
+    const conditionVersion = { prId: prIdB, version: 1 };
+    const conditionAdded = await client.callTool({
+      name: `${toolPrefix}pr_condition_update`,
+      arguments: {
+        ...conditionVersion,
+        change: {
+          action: "put",
+          text: "Check saved review evidence",
+          tags: ["Persistence", "Review"],
+        },
+      },
+    });
+    assert.equal(
+      conditionAdded.isError,
+      undefined,
+      JSON.stringify(conditionAdded.structuredContent),
+    );
+    const [condition] = (
+      await readConditions("pr_conditions_list", {
+        ...conditionVersion,
+        query: "persist",
+        tags: ["review"],
+      })
+    ).entries;
+    assert.deepEqual(condition.origin, { kind: "pr" });
+    assert.equal(condition.judgment, null);
+    const currentText = "Check how v1 review evidence is retained";
+    const changedCondition = await client.callTool({
+      name: `${toolPrefix}pr_condition_update`,
+      arguments: {
+        ...conditionVersion,
+        change: {
+          action: "put",
+          id: condition.id,
+          expectedText: condition.text,
+          text: currentText,
+          tags: condition.tags,
+        },
+      },
+    });
+    assert.equal(
+      changedCondition.isError,
+      undefined,
+      JSON.stringify(changedCondition.structuredContent),
+    );
+    const judgment = {
+      status: "OutOfScope",
+      reason: "Persistence was excluded in v1.",
+    };
+    const judgeCondition = {
+      ...conditionVersion,
+      change: {
+        action: "judge",
+        id: condition.id,
+        expectedText: currentText,
+        judgment,
+      },
+    };
+    for (const change of [
+      { ...judgeCondition.change, expectedText: condition.text },
+      {
+        action: "put",
+        id: condition.id,
+        expectedText: condition.text,
+        text: "Another stale rewrite",
+      },
+      { action: "remove", id: condition.id, expectedText: condition.text },
+    ]) {
+      const body = { ...conditionVersion, change };
+      const command = await cli("pr-condition-update", body);
+      assert.equal(command.value.code, "CONDITION_CHANGED");
+      assert.equal(command.value.effect, "none");
+      assert.deepEqual(
+        (
+          await client.callTool({
+            name: `${toolPrefix}pr_condition_update`,
+            arguments: body,
+          })
+        ).structuredContent,
+        command.value,
+      );
+    }
+    for (const invalid of [
+      { status: "OutOfScope", evidence: "The reason is missing" },
+      { status: "OK", evidence: "Checked", reason: "Only for OutOfScope" },
+    ]) {
+      const body = {
+        ...judgeCondition,
+        change: { ...judgeCondition.change, judgment: invalid },
+      };
+      assert.equal((await cli("pr-condition-update", body)).exit, 2);
+      assert.equal(
+        (
+          await client.callTool({
+            name: `${toolPrefix}pr_condition_update`,
+            arguments: body,
+          })
+        ).isError,
+        true,
+      );
+    }
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", conditionVersion)).entries,
+      [{ ...condition, text: currentText }],
+    );
+    const judgedCondition = await cli("pr-condition-update", judgeCondition);
+    assert.equal(
+      judgedCondition.exit,
+      0,
+      JSON.stringify(judgedCondition.value),
+    );
+    const [judged] = (
+      await readConditions("pr_conditions_list", conditionVersion)
+    ).entries;
+    assert.deepEqual(judged.judgment?.actor, actor);
+    assert.equal(judged.judgment?.status, "OutOfScope");
+    assert.equal(judged.judgment.reason, judgment.reason);
+    const tagged = await cli("pr-condition-update", {
+      ...conditionVersion,
+      change: {
+        action: "put",
+        id: judged.id,
+        expectedText: judged.text,
+        text: judged.text,
+        tags: [...judged.tags, "Release"],
+      },
+    });
+    assert.equal(tagged.exit, 0, JSON.stringify(tagged.value));
+    const taggedCondition = { ...judged, tags: [...judged.tags, "Release"] };
+    assert.deepEqual(tagged.value.data.entries[0], taggedCondition);
     await gitB("switch", "-q", "topic");
     await mkdir(join(repoB, ".withmate"));
     await writeFile(
@@ -1288,6 +1908,93 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     });
     assert.equal(submit.exit, 0, JSON.stringify(submit.value));
     assert.equal(submit.value.data.latestVersion, 2);
+    assert.deepEqual(
+      await readConditions("pr_conditions_list", conditionVersion),
+      { ...conditionVersion, editable: false, entries: [taggedCondition] },
+    );
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", { prId: prIdB, version: 2 }))
+        .entries,
+      [{ ...taggedCondition, judgment: null }],
+    );
+    const staleCondition = await cli("pr-condition-update", {
+      ...conditionVersion,
+      change: { action: "remove", id: judged.id, expectedText: judged.text },
+    });
+    assert.equal(staleCondition.value.code, "VERSION_CHANGED");
+    assert.equal(staleCondition.value.effect, "none");
+    // 実行や許可を増やさず、通常ページ外の未確定履歴と別リポジトリの同じ ID を用意する。
+    const oldRun = {
+      id: randomUUID(),
+      headCommit: headB,
+      state: "running",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      endedAt: null,
+      source: "commands: []",
+      shell: process.platform === "win32" ? "cmd" : "sh",
+      timeoutSeconds: 60,
+      exitCode: null,
+      error: null,
+    } satisfies LocalPrData<"pr_ci_run">;
+    const ciStore = worker.stores.localPr;
+    const repoBId = secondPr.data.repositoryId;
+    await ciStore.saveCiRun(repoBId, prIdB, 1, oldRun);
+    await ciStore.saveCiRun(repositoryId, guiPr.data.id, 1, {
+      ...oldRun,
+      headCommit: headA,
+    });
+    for (let i = 1; i <= 20; i++) {
+      const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+      await ciStore.saveCiRun(repoBId, prIdB, 1, {
+        ...oldRun,
+        id: randomUUID(),
+        state: "succeeded",
+        startedAt: at,
+        endedAt: at,
+        exitCode: 0,
+      });
+    }
+    const ciChangesBefore = changes.length;
+    /** 一方の公開入口だけが照会結果を欠落させても検出する。 */
+    const readStatus = async (request: LocalPrInput<"pr_ci_status">) => {
+      const command = await cli("pr-ci-status", request);
+      assert.equal(command.exit, 0, JSON.stringify(command.value));
+      const tool = await client.callTool({
+        name: `${toolPrefix}pr_ci_status`,
+        arguments: request,
+      });
+      assert.deepEqual(tool.structuredContent, command.value);
+      return localPrAgentData.pr_ci_status.parse(command.value.data);
+    };
+    const oldVersion = { prId: prIdB, version: 1 };
+    const ciPage = await readStatus(oldVersion);
+    assert.equal(ciPage.allowed, false);
+    assert.equal(ciPage.headCommit, headB);
+    assert.equal(ciPage.runs.length, 20);
+    assert.equal(ciPage.hasMore, true);
+    assert.ok(ciPage.runs.every(({ id }) => id !== oldRun.id));
+    assert.equal(Object.hasOwn(ciPage, "selectedRun"), false);
+    assert.deepEqual(await readStatus({ ...oldVersion, runId: oldRun.id }), {
+      ...ciPage,
+      selectedRun: {
+        ...oldRun,
+        state: "interrupted",
+        error: "The final result was not recorded.",
+      },
+    });
+    assert.equal(
+      (await readStatus({ prId: guiPr.data.id, version: 1, runId: oldRun.id }))
+        .selectedRun?.headCommit,
+      headA,
+    );
+    for (const request of [
+      { ...oldVersion, runId: randomUUID() },
+      { prId: prIdB, version: 2, runId: oldRun.id },
+      { prId: idA, version: 1, runId: oldRun.id },
+    ]) {
+      assert.equal((await readStatus(request)).selectedRun, null);
+    }
+    assert.equal(changes.length, ciChangesBefore);
     assert.equal(
       submit.value.data.description,
       "## Evidence\n\n![after.png](C:/fixture/after.png)",
@@ -1355,19 +2062,37 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     await assertMergeRejected({ prId: prIdB, version: 2 }, "TARGET_CHANGED");
     assert.equal(await gitB("rev-parse", "HEAD"), advanced);
 
-    const commented = await client.callTool({
+    const commentInput = {
+      prId: prIdB,
+      version: 2,
+      body: "Reviewed from another workspace.",
+    };
+    const keyed = { ...commentInput, requestId: randomUUID() };
+    const [posted, commented] = await Promise.all([
+      cli("pr-comment", keyed),
+      client.callTool({ name: `${toolPrefix}pr_comment`, arguments: keyed }),
+    ]);
+    assert.equal(posted.exit, 0, JSON.stringify(posted.value));
+    assert.equal(posted.value.data.id, keyed.requestId);
+    assert.deepEqual(commented.structuredContent, posted.value);
+    assert.deepEqual(await cli("pr-comment", keyed), posted);
+
+    const changedBody = await cli("pr-comment", { ...keyed, body: "Changed" });
+    assert.equal(changedBody.exit, 1);
+    assert.equal(changedBody.value.code, "COMMENT_REQUEST_CONFLICT");
+    assert.equal(changedBody.value.effect, "none");
+    const changedPr = await client.callTool({
       name: `${toolPrefix}pr_comment`,
-      arguments: {
-        prId: prIdB,
-        version: 2,
-        body: "Reviewed from another workspace.",
-      },
+      arguments: { ...keyed, prId: idA, version: 1 },
     });
-    assert.equal(
-      commented.isError,
-      undefined,
-      JSON.stringify(commented.structuredContent),
-    );
+    assert.equal(changedPr.isError, true);
+    assert.deepEqual(changedPr.structuredContent, changedBody.value);
+
+    const firstUnkeyed = await cli("pr-comment", commentInput);
+    const secondUnkeyed = await cli("pr-comment", commentInput);
+    assert.equal(firstUnkeyed.exit, 0);
+    assert.equal(secondUnkeyed.exit, 0);
+    assert.notEqual(firstUnkeyed.value.data.id, secondUnkeyed.value.data.id);
     const closed = await client.callTool({
       name: `${toolPrefix}pr_close`,
       arguments: { prId: prIdB, version: 2 },
@@ -1382,6 +2107,188 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "closed",
     );
     const ciTarget = { prId: prIdB, version: 2 };
+    const logDirectory = join(directory, "ci", "logs");
+    await mkdir(logDirectory, { recursive: true });
+    const syntheticRunId = randomUUID();
+    const otherRunId = randomUUID();
+    for (const [id, text] of [
+      [syntheticRunId, "AAあ🙂Z"],
+      [otherRunId, "other run"],
+    ]) {
+      await worker.stores.localPr.saveCiRun(
+        secondPr.data.repositoryId,
+        prIdB,
+        2,
+        {
+          id,
+          headCommit: v2Head,
+          state: "succeeded",
+          startedAt: "2026-01-01T00:00:00Z",
+          endedAt: "2026-01-01T00:00:01Z",
+          source: "fixture",
+          shell: "sh",
+          timeoutSeconds: 1,
+          exitCode: 0,
+          error: null,
+        },
+      );
+      await writeFile(join(logDirectory, `${id}.log`), text);
+    }
+    /** CLI と認証済み HTTP MCP が保存済みの同じログ範囲を返すことを確かめる。 */
+    const readLog = async (
+      input: Record<string, unknown>,
+      errorCode?: string,
+    ) => {
+      const args = { ...ciTarget, runId: syntheticRunId, ...input };
+      const cliLog = await cli("pr-ci-log", args);
+      const mcpLog = await client.callTool({
+        name: `${toolPrefix}pr_ci_log`,
+        arguments: args,
+      });
+      assert.deepEqual(mcpLog.structuredContent, cliLog.value);
+      if (errorCode) {
+        assert.equal(mcpLog.isError, true);
+        assert.notEqual(cliLog.exit, 0);
+        assert.equal(cliLog.value.code, errorCode);
+        assert.equal(cliLog.value.effect, "none");
+      } else {
+        assert.equal(cliLog.exit, 0, JSON.stringify(cliLog.value));
+        assert.equal(mcpLog.isError, undefined);
+      }
+      return cliLog.value.data;
+    };
+    const tail = await readLog({ beforeOffset: null, limit: 6 });
+    assert.deepEqual(tail, {
+      text: "🙂Z",
+      startOffset: 5,
+      nextOffset: 10,
+      hasMore: false,
+    });
+    assert.deepEqual(
+      await readLog({ beforeOffset: tail.startOffset, limit: 6 }),
+      {
+        text: "AAあ",
+        startOffset: 0,
+        nextOffset: 5,
+        hasMore: true,
+      },
+    );
+    const first = await readLog({ offset: 0, limit: 6 });
+    assert.deepEqual(first, { text: "AAあ", nextOffset: 5, hasMore: true });
+    assert.deepEqual(await readLog({ offset: first.nextOffset }), {
+      text: "🙂Z",
+      nextOffset: 10,
+      hasMore: false,
+    });
+    assert.equal(
+      (await readLog({ runId: otherRunId, beforeOffset: null })).text,
+      "other run",
+    );
+    await readLog({ beforeOffset: null, version: 1 }, "CI_RUN_NOT_FOUND");
+    await readLog(
+      { beforeOffset: null, prId: idA, version: 1 },
+      "CI_RUN_NOT_FOUND",
+    );
+    await readLog({}, "SESSION_INVALID_REQUEST");
+
+    const staleReopen = { ...ciTarget, version: 1 };
+    const outdated = await cli("pr-reopen", staleReopen);
+    assert.equal(outdated.value.code, "VERSION_CHANGED");
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: `${toolPrefix}pr_reopen`,
+          arguments: staleReopen,
+        })
+      ).structuredContent,
+      outdated.value,
+    );
+    const reopened = (
+      providerId === "codex"
+        ? (await cli("pr-reopen", ciTarget)).value
+        : (
+            await client.callTool({
+              name: `${toolPrefix}pr_reopen`,
+              arguments: ciTarget,
+            })
+          ).structuredContent
+    ) as { ok: true; data: LocalPrData<"pr_reopen"> };
+    assert.equal(reopened.ok, true, JSON.stringify(reopened));
+    assert.equal(reopened.data.id, prIdB);
+    assert.equal(reopened.data.state, "open");
+    assert.equal(reopened.data.approvalRequest, "preparing");
+    assert.equal(reopened.data.approval, null);
+    assert.deepEqual(reopened.data.versions, edited.versions);
+    assert.deepEqual(
+      new Set(reopened.data.comments.map(({ id }) => id)),
+      new Set([
+        keyed.requestId,
+        firstUnkeyed.value.data.id,
+        secondUnkeyed.value.data.id,
+      ]),
+    );
+    const openIds: string[] = [];
+    for (const title of ["Older open PR", "Newer open PR"]) {
+      const result = await cli("pr-create", {
+        ...create,
+        title,
+        repositoryPath: repoB,
+        headCommit: v2Head,
+      });
+      assert.equal(result.exit, 0, JSON.stringify(result.value));
+      openIds.unshift(result.value.data.id);
+    }
+    assert.equal((await cli("pr-close", ciTarget)).value.data.state, "closed");
+
+    /** 両入口から隔離ストレージを読み、ページと Git のレビュー観測まで照合する。 */
+    const listPage = async (input: LocalPrInput<"pr_list">) => {
+      const result = await cli("pr-list", input);
+      assert.equal(result.exit, 0, JSON.stringify(result.value));
+      assert.deepEqual(await repositoryTool("pr_list", input), result.value);
+      return localPrAgentData.pr_list.parse(result.value.data);
+    };
+    const repoFilter = { repositoryId: secondPr.data.repositoryId };
+    const changesBeforeList = changes.length;
+    const allRepoB = await listPage(repoFilter);
+    assert.deepEqual(
+      allRepoB.entries.map(({ id }) => id),
+      [prIdB, ...openIds],
+    );
+    const closedPage = await listPage({ ...repoFilter, state: "closed" });
+    assert.deepEqual(
+      closedPage.entries.map(({ id }) => id),
+      [prIdB],
+    );
+    const mergedPage = await listPage({ state: "merged" });
+    assert.ok(mergedPage.entries.some(({ id }) => id === guiPr.data.id));
+    assert.ok(mergedPage.entries.every(({ state }) => state === "merged"));
+    assert.deepEqual(
+      (await listPage({ ...repoFilter, state: "merged" })).entries,
+      [],
+    );
+
+    for (const [offset, id] of openIds.entries()) {
+      const page = await listPage({
+        ...repoFilter,
+        state: "open",
+        limit: 1,
+        offset,
+      });
+      assert.deepEqual(page.entries, [allRepoB.entries[offset + 1]]);
+      assert.equal(page.entries[0].id, id);
+      assert.ok(page.entries[0].review);
+      assert.equal(page.hasMore, offset === 0);
+    }
+    const invalidState = { state: "reviewable" };
+    const badList = await cli("pr-list", invalidState);
+    assert.equal(badList.exit, 2);
+    assert.equal(badList.value.code, "SESSION_INVALID_REQUEST");
+    assert.deepEqual(
+      await repositoryTool("pr_list", invalidState),
+      badList.value,
+    );
+    assert.equal(changes.length, changesBeforeList);
+
     const pendingCi = await cli("pr-ci-run", ciTarget);
     assert.equal(pendingCi.value.code, "CI_NOT_ALLOWED");
     assert.match(

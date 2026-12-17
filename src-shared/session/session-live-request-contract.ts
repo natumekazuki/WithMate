@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  mainSessionTargetSchema,
-  sessionTargetSchema,
-} from "./session-target.js";
+import { sessionTargetSchema } from "./session-target.js";
 
 const fieldBase = z.object({
   name: z.string(),
@@ -111,7 +108,7 @@ export const sessionLiveRequestInput = {
   list_live_requests: z.object({ target: sessionTargetSchema }).strict(),
   answer_live_request: z
     .object({
-      target: mainSessionTargetSchema,
+      target: sessionTargetSchema,
       turnId,
       requestId,
       response: z.discriminatedUnion("action", [

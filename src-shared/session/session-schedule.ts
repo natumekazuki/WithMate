@@ -4,6 +4,7 @@ import { SESSION_TURN_CLIENT_REQUEST_ID_PATTERN } from "./runtime-state.js";
 import { sessionTargetSchema } from "./session-target.js";
 import {
   sessionCommandInputSchema,
+  storedSessionCommandInputSchema,
   sessionCommandExecutionIdSchema,
   sessionCommandSourceSchema,
   sessionCommandResultSchema,
@@ -90,6 +91,11 @@ export const sessionScheduleActionSchema = z.union([
   sessionScheduleInputSchema,
   sessionCommandInputSchema,
 ]);
+/** 保存済み予約の読み取り形。終端済みの旧コマンド予約では checkInMinutes が省略され得る。 */
+export const storedSessionScheduleActionSchema = z.union([
+  sessionScheduleInputSchema,
+  storedSessionCommandInputSchema,
+]);
 
 /**
  * 予約を登録・変更した主体。Agentは認証済みbindingの個体（Auxiliaryは所属Mainの個体を含む）と、
@@ -174,10 +180,23 @@ export const sessionScheduleRequestSchemas = {
     .object({ id: uuid, expectedRevision: revision.optional() })
     .strict(),
   get: z.object({ id: uuid }).strict(),
+  acknowledge: z.strictObject({
+    id: uuid,
+    occurrenceAt: isoDateTime,
+    attempt: z.number().int().positive(),
+  }),
+  retry: z.strictObject({
+    id: uuid,
+    requestId: uuid,
+    expectedRevision: revision.optional(),
+  }),
+  delete: z.strictObject({ id: uuid, expectedRevision: revision.optional() }),
   list: z
     .object({
       target: sessionTargetSchema.optional(),
       state: sessionScheduleStateSchema.optional(),
+      unconfirmedOnly: z.boolean().optional(),
+      deletedOnly: z.boolean().optional(),
       ...page,
     })
     .strict(),
@@ -225,6 +244,7 @@ export const sessionScheduleRunSchema = z
     retryAt: isoDateTime.nullable(),
     executionId: sessionCommandExecutionIdSchema.optional(),
     commandResult: sessionCommandResultSchema.optional(),
+    unconfirmedError: z.boolean().optional(),
   })
   .strict();
 
@@ -239,7 +259,7 @@ export const sessionScheduleSchema = z
     ]),
     startsAt: isoDateTime.nullable(),
     endsAt: isoDateTime.nullable(),
-    input: sessionScheduleActionSchema,
+    input: storedSessionScheduleActionSchema,
     commandSource: sessionCommandSourceSchema.nullable().optional(),
     registrar: sessionScheduleActorSchema,
     state: sessionScheduleStateSchema,
@@ -247,9 +267,12 @@ export const sessionScheduleSchema = z
     pauseReason: z.string().nullable(),
     revision,
     nextAt: isoDateTime.nullable(),
+    nextRetryAt: isoDateTime.optional(),
     createdAt: isoDateTime,
     updatedAt: isoDateTime,
     latestRun: sessionScheduleRunSchema.nullable(),
+    unconfirmedRun: sessionScheduleRunSchema.optional(),
+    deleted: z.boolean().optional(),
   })
   .strict();
 
@@ -281,6 +304,9 @@ export const sessionScheduleResponseSchemas = {
   get: sessionScheduleSchema,
   list: sessionSchedulePageSchema,
   list_runs: sessionScheduleRunPageSchema,
+  acknowledge: sessionScheduleSchema,
+  retry: sessionScheduleRunSchema,
+  delete: sessionScheduleSchema,
 } as const;
 
 /** 予約定義の起動条件。 */
@@ -291,6 +317,10 @@ export type SessionScheduleTriggerInput = z.infer<
 export type SessionScheduleInput = z.infer<typeof sessionScheduleInputSchema>;
 /** 通常 Turn またはコマンドの排他的な入力。 */
 export type SessionScheduleAction = z.infer<typeof sessionScheduleActionSchema>;
+/** 保存済み予約の通常 Turn またはコマンド入力。 */
+export type StoredSessionScheduleAction = z.infer<
+  typeof storedSessionScheduleActionSchema
+>;
 /** 予約の登録・変更主体。 */
 export type SessionScheduleActor = z.infer<typeof sessionScheduleActorSchema>;
 /** 予約管理の操作名。 */

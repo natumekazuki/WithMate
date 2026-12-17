@@ -7,6 +7,7 @@ import { createServer } from "vite";
 import {
   localPrGuiInput,
   type LocalPrComment,
+  type LocalPrCondition,
   type LocalPrDetail,
   type LocalPrInput,
   type LocalPrWindowApi,
@@ -106,6 +107,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     repositoryId: "repo-id",
     repositoryPath: "C:/a/sub/app/.git",
     title: "Review me",
+    markdownLink: `[Review me](withmate://open/local-pr/${id})`,
     description: "### Review notes\n\n**lowercase USER text**",
     targetBranch: "refs/heads/main",
     sourceBranch: "refs/heads/my-feature",
@@ -114,6 +116,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     updatedAt: "",
     state: "open",
     latestVersion: 1,
+    approvalRequest: "preparing",
     mergedCommit: null,
     currentTargetCommit: sha,
     review: {
@@ -281,8 +284,126 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let finishMerge: (() => void) | undefined;
   let approvalFailure = "PR_APPROVAL_CANCELED";
   const approvals: LocalPrInput<"approve">[] = [];
+  const approvalRequests: LocalPrInput<"pr_request_approval">[] = [];
+  const reopenRequests: LocalPrInput<"pr_reopen">[] = [];
+  const createRequests: LocalPrInput<"pr_create">[] = [];
+  let createFails = true;
+  const condition: LocalPrCondition = {
+    id: "047387cf-1023-48be-9072-62e88e1e8891",
+    text: "Review the submitted behavior",
+    tags: [],
+    origin: { kind: "pr" },
+    judgment: null,
+  };
+  const revisedCondition = {
+    ...condition,
+    text: "Review the revised behavior",
+  };
+  const latestText = "Review the verified revised behavior";
+  const common = {
+    id: "691cdf03-bc9a-4cad-8193-98cc2197befb",
+    text: "Check keyboard focus",
+    tags: [],
+  };
+  let catalog = [common];
+  const conditionsByVersion = new Map<number, LocalPrCondition[]>();
+  /** 版の切り替えと、同じ版の本文差し替えを独立して再現する。 */
+  const conditionsFor = (version: number) =>
+    conditionsByVersion.get(version) ?? [
+      version >= 4 ? revisedCondition : condition,
+    ];
+  let waitForConditionSave: Promise<void> | undefined;
+  const conditionUpdates: LocalPrInput<"pr_condition_update">[] = [];
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
+    if (operation === "pr_branches")
+      return {
+        ok: true,
+        data: {
+          branches: [
+            { ref: "refs/heads/feature", commit: sha },
+            { ref: "refs/heads/main", commit: sha },
+          ],
+        },
+      };
+    if (operation === "pr_create") {
+      createRequests.push(localPrGuiInput.pr_create.parse(input));
+      if (createFails)
+        return { ok: false, effect: "none", message: "Create failed" };
+      return { ok: true, data: { ...detail, id: randomUUID() } };
+    }
+    if (operation === "pr_repository_conditions_list") {
+      return {
+        ok: true,
+        data: { repositoryId: detail.repositoryId, entries: catalog },
+      };
+    }
+    if (operation === "pr_conditions_list") {
+      const { prId, version } = localPrGuiInput.pr_conditions_list.parse(input);
+      return {
+        ok: true,
+        data: {
+          prId,
+          version,
+          editable:
+            entries[0].state === "open" && version === entries[0].latestVersion,
+          entries: conditionsFor(version),
+        },
+      };
+    }
+    if (operation === "pr_condition_update") {
+      const request = localPrGuiInput.pr_condition_update.parse(input);
+      conditionUpdates.push(request);
+      await waitForConditionSave;
+      const { change, version } = request;
+      const stored = conditionsFor(version);
+      /** 反映済みと誤認せず、拒否された入力を再確認できる経路を通す。 */
+      const reject = (code: string) => ({
+        ok: false,
+        code,
+        message: code,
+        effect: "none",
+      });
+      if (change.action === "include") {
+        const source = catalog.find(
+          ({ id }) => id === change.repositoryConditionId,
+        );
+        if (source?.text !== change.expectedText)
+          return reject("CONDITION_CHANGED");
+        if (stored.some(({ id }) => id === source.id))
+          return reject("CONDITION_ALREADY_INCLUDED");
+      } else if ("id" in change) {
+        if (
+          stored.find(({ id }) => id === change.id)?.text !==
+          change.expectedText
+        )
+          return reject("CONDITION_CHANGED");
+      }
+      return {
+        ok: true,
+        data: {
+          prId: request.prId,
+          version: request.version,
+          editable: true,
+          entries: stored,
+        },
+      };
+    }
+    if (operation === "pr_request_approval") {
+      const request = localPrGuiInput.pr_request_approval.parse(input);
+      approvalRequests.push(request);
+      detail.approvalRequest = "awaiting-approval";
+      metadataChanged(request.prId);
+      return { ok: true, data: request };
+    }
+    if (operation === "pr_reopen") {
+      const request = localPrGuiInput.pr_reopen.parse(input);
+      reopenRequests.push(request);
+      detail.state = "open";
+      detail.approvalRequest = "preparing";
+      metadataChanged(request.prId);
+      return { ok: true, data: detail };
+    }
     if (operation === "approve") {
       approvals.push(localPrGuiInput.approve.parse(input));
       return {
@@ -463,7 +584,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           status: "failed",
           targetType: "external-url",
           target,
-          message: "Cannot open guide",
+          message: "The external URL could not be opened.",
         };
       return { status: "opened", targetType: "local-path", target };
     },
@@ -491,6 +612,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       };
     },
   };
+  (dom.window as unknown as Window).withmateOpenMarkdownPath =
+    api.openAttachment;
   const first = dom.window.document.getElementById("first");
   const second = dom.window.document.getElementById("second");
   assert.ok(first);
@@ -756,7 +879,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "C:/fixture/comment.txt",
       "https://example.test/docs",
     ]);
-    assert.deepEqual(alerts, ["Cannot open guide"]);
+    assert.deepEqual(alerts, ["The external URL could not be opened."]);
     await act(async () => image.dispatchEvent(new dom.window.Event("load")));
     await act(async () => image.closest("button")?.click());
     assert.ok(
@@ -866,6 +989,10 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       first.querySelector(".local-pr-review-bar")?.textContent ?? "",
       /Ready for Review/,
     );
+    assert.match(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /Preparing/,
+    );
     await act(async () => button("Approve").click());
     assert.deepEqual(approvals.at(-1), {
       prId: detail.id,
@@ -921,6 +1048,28 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.equal(statusButton().getAttribute("aria-expanded"), "false");
     assert.equal(dom.window.document.activeElement, statusButton());
+    fail = true;
+    await act(async () => button("Refresh Git Status").click());
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Review Unavailable",
+    );
+    assert.doesNotMatch(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /Approved|Preparing|Awaiting Approval/,
+    );
+    assert.match(first.querySelector("h2")?.textContent ?? "", /Review me/);
+    assert.equal(button("Merge").disabled, true);
+    fail = false;
+    await act(async () => button("Retry").click());
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Approved, Unresolved Conflicts",
+    );
+    assert.match(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /Approved/,
+    );
     detail.mergeAvailability = {
       state: "unavailable",
       worktreePath: "C:/fixture/checkout",
@@ -1034,6 +1183,21 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "Review Status: Review Required, Stale Approval",
     );
     assert.equal(button("Approve").disabled, true);
+    const requestMenu = first.querySelector<HTMLElement>(
+      "summary[aria-label='More Actions']",
+    )!;
+    await act(async () => requestMenu.click());
+    await act(async () => button("Request Approval").click());
+    assert.deepEqual(approvalRequests, [{ prId: detail.id, version: 1 }]);
+    assert.equal(button("Request Approval").disabled, true);
+    for (const viewer of [first, second]) {
+      for (const selector of [".local-pr-list-items", ".local-pr-pr-meta"])
+        assert.match(
+          viewer.querySelector(selector)?.textContent ?? "",
+          /Awaiting Approval/,
+        );
+    }
+    await act(async () => requestMenu.click());
     assert.ok(
       !Array.from(first.querySelectorAll("button")).some(
         (item) =>
@@ -1139,6 +1303,31 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       /^Review Status: Target Missing/,
     );
     assert.equal(button("Refresh Git Status").disabled, false);
+    assert.doesNotMatch(first.textContent ?? "", /Reopen PR/);
+    detail.state = "closed";
+    detail.approvalRequest = null;
+    await act(async () => metadataChanged(detail.id));
+    assert.equal(first.querySelector(".local-pr-list-item"), null);
+    assert.match(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /Closed/,
+    );
+    if (!menu.closest<HTMLDetailsElement>("details")?.open)
+      await act(async () => menu.click());
+    await act(async () => button("Reopen PR").click());
+    assert.deepEqual(reopenRequests, [{ prId: detail.id, version: 1 }]);
+    assert.match(
+      first.querySelector(".local-pr-list-item")?.textContent ?? "",
+      /Preparing/,
+    );
+    assert.match(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /OpenPreparing/,
+    );
+    assert.equal(
+      dom.window.document.activeElement,
+      first.querySelector("#local-pr-more-actions"),
+    );
     detail.state = "merged";
     detail.review = undefined;
     detail.currentTargetCommit = detail.mergedCommit = "b".repeat(40);
@@ -1146,6 +1335,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       metadataChanged(detail.id);
     });
     assert.match(first.textContent ?? "", /Merged/);
+    assert.doesNotMatch(first.textContent ?? "", /Reopen PR/);
     assert.doesNotMatch(first.textContent ?? "", /Target Branch Has Changed/);
     await act(async () => button("New PR").click());
     const attach = first.querySelector<HTMLButtonElement>(
@@ -1198,6 +1388,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     } finally {
       globalThis.requestAnimationFrame = previousAnimationFrame;
     }
+    await act(async () => button("Cancel").click());
 
     const another = {
       ...detail,
@@ -1287,6 +1478,90 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.equal(matches.length, 1);
     await act(async () => matches[0].click());
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
+
+    // 作成フォーム内のプレビューから開く場合も、失敗や一覧操作で下書きを失わない。
+    await act(async () => button("New PR").click());
+    const form = first.querySelector(".local-pr-form")!;
+    const title = form.querySelectorAll("input")[1];
+    const descriptionInput = form.querySelector("textarea")!;
+    const newTitle = "A new review";
+    await act(async () => {
+      const setInput = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      const setBody = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!;
+      setInput.call(title, newTitle);
+      title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      setBody.call(descriptionInput, detail.markdownLink);
+      descriptionInput.dispatchEvent(
+        new dom.window.Event("input", { bubbles: true }),
+      );
+      button("Load Branches").click();
+    });
+    const [sourceSelect, targetSelect] = form.querySelectorAll("select");
+    await act(async () => {
+      sourceSelect.value = "refs/heads/feature";
+      sourceSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+      targetSelect.value = "refs/heads/main";
+      targetSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+      button("Preview").click();
+    });
+    (dom.window as unknown as Window).withmateOpenLink = async () => {
+      openListeners.forEach((listener) => listener(detail.id));
+      return { status: "opened" };
+    };
+    const internalLink = form.querySelector<HTMLAnchorElement>(
+      "a[href^='withmate:']",
+    )!;
+    await act(async () => internalLink.click());
+    assert.ok(form.isConnected);
+    assert.equal(title.value, newTitle);
+    const row = first.querySelector<HTMLButtonElement>(".local-pr-list-item")!;
+    assert.equal(row.disabled, true);
+    await act(async () => row.click());
+    assert.ok(form.isConnected);
+    await act(async () => button("Create PR").click());
+    assert.match(
+      first.querySelector("[role='alert']")?.textContent ?? "",
+      /Create failed/,
+    );
+    assert.equal(title.value, newTitle);
+    assert.equal(createRequests[0].description, detail.markdownLink);
+
+    // 成功時は作成結果より、最後に届いていた明示的な表示先を優先する。
+    await act(async () =>
+      openListeners.forEach((listener) => listener(another.id)),
+    );
+    createFails = false;
+    await act(async () => button("Create PR").click());
+    assert.equal(form.isConnected, false);
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
+
+    await act(async () => button("New PR").click());
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    await act(async () => button("Cancel").click());
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      detail.id,
+    );
+    await act(async () => row.click());
     assert.equal(
       first.querySelector(".local-pr-id code")?.textContent,
       another.id,
@@ -1669,6 +1944,219 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
     await act(async () => button("Close").click());
+
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    await act(async () => button("Conditions").click());
+    await act(async () => button(`Judge: ${condition.text}`).click());
+    const judging = first.querySelector("dialog[open]");
+    assert.ok(judging);
+    const evidence = judging.querySelector<HTMLTextAreaElement>("textarea")!;
+    const evidenceDraft = "Evidence typed before resubmission";
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(evidence, evidenceDraft);
+      evidence.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.equal(
+      judging.querySelector<HTMLButtonElement>('button[type="submit"]')
+        ?.disabled,
+      false,
+    );
+    entries[0] = {
+      ...entries[0],
+      latestVersion: 4,
+      versions: [
+        ...entries[0].versions,
+        { ...entries[0].versions[0], version: 4 },
+      ],
+    };
+    const otherPr = entries[1];
+    await act(async () => {
+      metadataChanged(detail.id);
+      openListeners.forEach((listener) => listener(otherPr.id));
+    });
+    assert.equal(first.querySelector("dialog[open]"), judging);
+    assert.equal(
+      first.querySelector<HTMLSelectElement>('select[aria-label="Version"]')
+        ?.value,
+      "3",
+    );
+    assert.equal(evidence.value, evidenceDraft);
+    const saveCondition = judging.querySelector<HTMLButtonElement>(
+      'button[type="submit"]',
+    )!;
+    assert.equal(saveCondition.disabled, true);
+    await act(async () => {
+      judging
+        .querySelector("form")
+        ?.dispatchEvent(
+          new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+    assert.equal(conditionUpdates.length, 0);
+    await act(async () => button("Review Current").click());
+    assert.ok(judging.textContent?.includes(revisedCondition.text));
+    assert.equal(saveCondition.disabled, true);
+    await act(async () => button("Use Current").click());
+    assert.equal(evidence.value, evidenceDraft);
+    assert.equal(saveCondition.disabled, false);
+    await act(async () => {
+      judging
+        .querySelector("form")
+        ?.dispatchEvent(
+          new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+    assert.deepEqual(conditionUpdates, [
+      {
+        prId: detail.id,
+        version: 4,
+        change: {
+          action: "judge",
+          id: condition.id,
+          expectedText: revisedCondition.text,
+          judgment: { status: "OK", evidence: evidenceDraft },
+        },
+      },
+    ]);
+    assert.equal(first.querySelector("dialog[open]"), null);
+    assert.equal(
+      first.querySelector(".local-pr-heading h2")?.textContent,
+      otherPr.title,
+    );
+
+    /** React の追跡値を直接変えず、ネイティブ入力として変更を届ける。 */
+    const setInput = (
+      input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+      value: string,
+    ) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(
+          Object.getPrototypeOf(input),
+          "value",
+        )!.set!.call(input, value);
+        input.dispatchEvent(
+          new dom.window.Event(
+            input.tagName === "SELECT" ? "change" : "input",
+            { bubbles: true },
+          ),
+        );
+      });
+    /** 保存で表示版が切り替わった後も、現在の画面の版を読む。 */
+    const versionSelector = () =>
+      first.querySelector<HTMLSelectElement>('select[aria-label="Version"]')!;
+    /** 編集を開き直した後も、閉じた方ではなく操作中のダイアログを使う。 */
+    const conditionDialog = () =>
+      first.querySelector<HTMLDialogElement>("dialog[open]")!;
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    await setInput(versionSelector(), "3");
+    await setInput(versionSelector(), "4");
+    await act(async () => button("Conditions").click());
+    await act(async () => button(`Edit: ${revisedCondition.text}`).click());
+    const tagInput = conditionDialog().querySelector<HTMLInputElement>(
+      'input[aria-label="Tag"]',
+    )!;
+    await setInput(tagInput, "Keyboard");
+    await act(async () => button("Add Tag").click());
+    conditionsByVersion.set(4, [{ ...revisedCondition, text: latestText }]);
+    await act(async () => button("Save").click());
+    assert.match(conditionDialog().textContent!, /CONDITION_CHANGED/);
+
+    // 新しい対象を読む途中で PR が閉じられても、再開後に読み直して入力を保存できる。
+    entries[0] = { ...entries[0], state: "closed" };
+    await act(async () => button("Review Current").click());
+    assert.match(conditionDialog().textContent!, new RegExp(latestText));
+    assert.equal(conditionDialog().textContent?.includes("Use Current"), false);
+    entries[0] = { ...entries[0], state: "open" };
+    await act(async () => metadataChanged(detail.id));
+    await act(async () => button("Review Current").click());
+    await act(async () => button("Use Current").click());
+    const body = conditionDialog().querySelector("textarea")!;
+    assert.equal(body.value, latestText);
+    assert.match(conditionDialog().textContent!, /Keyboard ×/);
+    let finishConditionSave!: () => void;
+    waitForConditionSave = new Promise<void>((resolve) => {
+      finishConditionSave = resolve;
+    });
+    await act(async () => button("Save").click());
+    assert.equal(body.matches(":disabled"), true);
+    assert.equal(tagInput.matches(":disabled"), true);
+    assert.equal(button("Remove Tag: Keyboard").matches(":disabled"), true);
+    assert.deepEqual(conditionUpdates.at(-1), {
+      prId: detail.id,
+      version: 4,
+      change: {
+        action: "put",
+        id: revisedCondition.id,
+        expectedText: latestText,
+        text: latestText,
+        tags: ["Keyboard"],
+      },
+    });
+    await act(async () => finishConditionSave());
+    waitForConditionSave = undefined;
+    assert.equal(conditionDialog(), null);
+
+    await act(async () => button("Include Common Condition").click());
+    /** 再確認で選択肢が消えた場合は、古いラジオ要素を参照しない。 */
+    const radio = () =>
+      conditionDialog().querySelector<HTMLInputElement>('input[type="radio"]');
+    await act(async () => radio()!.click());
+    const updatedCommon = { ...common, text: "Check focus in both directions" };
+    catalog = [updatedCommon];
+    await act(async () => button("Include").click());
+    assert.match(conditionDialog().textContent!, /CONDITION_CHANGED/);
+    await act(async () => button("Review Current").click());
+    await act(async () => button("Use Current").click());
+    assert.match(
+      conditionDialog().textContent!,
+      new RegExp(updatedCommon.text),
+    );
+    assert.equal(radio()?.checked, false);
+    assert.equal(button("Include").matches(":disabled"), true);
+    await act(async () => radio()!.click());
+    conditionsByVersion.set(4, [
+      ...conditionsFor(4),
+      {
+        ...updatedCommon,
+        origin: { kind: "repository", repositoryConditionId: common.id },
+        judgment: null,
+      },
+    ]);
+    await act(async () => button("Include").click());
+    assert.match(conditionDialog().textContent!, /CONDITION_ALREADY_INCLUDED/);
+    await act(async () => button("Review Current").click());
+    await act(async () => button("Use Current").click());
+    assert.equal(radio(), null);
+    assert.equal(button("Include").matches(":disabled"), true);
+    await act(async () => button("Cancel").click());
+
+    // 数値で選択していた v4 が旧版になっても、新版に保存したら旧一覧に戻らない。
+    await act(async () => button("Add Condition").click());
+    const newBody = conditionDialog().querySelector("textarea")!;
+    await setInput(newBody, "Verify the accessibility tab");
+    entries[0] = {
+      ...entries[0],
+      latestVersion: 5,
+      versions: [
+        ...entries[0].versions,
+        { ...entries[0].versions[0], version: 5 },
+      ],
+    };
+    await act(async () => metadataChanged(detail.id));
+    assert.equal(versionSelector().value, "4");
+    await act(async () => button("Review Current").click());
+    await act(async () => button("Use Current").click());
+    assert.equal(newBody.value, "Verify the accessibility tab");
+    await act(async () => button("Save").click());
+    assert.equal(conditionUpdates.at(-1)?.version, 5);
+    assert.equal(versionSelector().value, "5");
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();
@@ -1704,6 +2192,7 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
     title: "Saved comparison",
     state: "open",
     latestVersion: 1,
+    approvalRequest: "preparing",
     targetBranch: "refs/heads/main",
   };
   const loaders: HomeLocalPrRowsInput[] = [];
@@ -1807,8 +2296,11 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
       loaders.map(({ inspect }) => inspect),
       [true, false],
     );
-    await act(async () => metadata.resolve([observed]));
+    await act(async () =>
+      metadata.resolve([{ ...observed, approvalRequest: "awaiting-approval" }]),
+    );
     assert.match(container.textContent ?? "", /Target Updated/);
+    assert.match(container.textContent ?? "", /Awaiting Approval/);
     const beforeMove = loaders.length;
     await act(async () =>
       callbacks.forEach((listener) =>
@@ -1824,7 +2316,8 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
       ),
     );
     assert.equal(container.querySelector("h2")?.textContent, "relocated");
-    assert.match(container.textContent ?? "", /Ready for Review/);
+    assert.match(container.textContent ?? "", /Preparing/);
+    assert.doesNotMatch(container.textContent ?? "", /Target Updated/);
     assert.deepEqual(loaders.slice(beforeMove), [
       { repositoryId, state: "open", inspect: true },
     ]);
@@ -1975,11 +2468,13 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     ),
     { version: 1, anchor: { ...anchor, startLine: 100, endLine: 100 } },
   );
+  const detailId = randomUUID();
   const detail: LocalPrDetail = {
-    id: randomUUID(),
+    id: detailId,
     repositoryId: "repo-id",
     repositoryPath: "C:/fixture/repo/.git",
     title: "Review diff",
+    markdownLink: `[Review diff](withmate://open/local-pr/${detailId})`,
     description: "",
     targetBranch: "refs/heads/main",
     sourceBranch: "refs/heads/feature",
@@ -1988,6 +2483,7 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     updatedAt: stamp,
     state: "open",
     latestVersion: 2,
+    approvalRequest: "preparing",
     mergedCommit: null,
     currentTargetCommit: sha,
     mergeAvailability: { state: "ready" },
@@ -2378,6 +2874,494 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     await act(async () => root.unmount());
     await vite.close();
     intersection.restore();
+    dom.window.close();
+    Object.assign(globalThis, previous);
+  }
+});
+
+/** 開いた PR の最新版なら任意ブランチへ宛先変更でき、推奨先の表示と古い選択・版ずれ・別 PR の誤送信を防ぐ。 */
+test("local PR Change Target works on latest open PRs, highlights parent-merged recommendation, and blocks stale submissions", async () => {
+  const vite = await createLocalPrTestServer();
+  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+    url: "http://localhost",
+    pretendToBeVisual: true,
+  });
+  Object.assign(dom.window.HTMLDialogElement.prototype, {
+    /** JSDOM でモーダルを開いた状態を open 属性で再現する。 */
+    showModal(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+    /** 閉じたダイアログが検索に残らないよう open 属性を外す。 */
+    close(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new dom.window.Event("close"));
+    },
+  });
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    ResizeObserver: class {
+      /** 差分の実寸を持たない DOM でも監視の登録を受け付ける。 */
+      observe() {}
+      /** 登録の解除を受け付ける。 */
+      disconnect() {}
+    },
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const { createRoot } = await import("react-dom/client");
+  const { default: LocalPrWindowApp } = await vite.ssrLoadModule(
+    "/src/local-pr/LocalPrWindowApp.tsx",
+  );
+  await vite.ssrLoadModule("/src/local-pr/LocalPrDescription.tsx");
+  const author = {
+    kind: "main",
+    sessionId: "fixture",
+    incarnationId: "fixture",
+  } as const;
+  const submittedHead = "a".repeat(40);
+  const movedSource = "b".repeat(40);
+  const mainCommit = "c".repeat(40);
+  const releaseCommit = "d".repeat(40);
+  const hotfixCommit = "e".repeat(40);
+  const prId = "3a6d37bc-5c9b-4a57-b3a8-7d6d5594c101";
+  const otherPrId = "9d8a2208-0a99-4a8e-8a6b-6f9e2f24d202";
+  const pr: LocalPrDetail = {
+    id: prId,
+    repositoryId: "repo-1",
+    repositoryPath: "C:/fixture/repo/.git",
+    title: "Retarget UI PR",
+    markdownLink: `[Retarget UI PR](withmate://open/local-pr/${prId})`,
+    description: "Keep original summary",
+    targetBranch: "refs/heads/main",
+    sourceBranch: "refs/heads/feature",
+    createdBy: author,
+    createdAt: "2026-12-14T10:00:00Z",
+    updatedAt: "2026-12-14T10:00:00Z",
+    state: "open",
+    latestVersion: 2,
+    approvalRequest: "preparing",
+    mergedCommit: null,
+    currentTargetCommit: mainCommit,
+    review: {
+      state: "reviewable",
+      approved: false,
+      approvalTarget: {
+        prId,
+        version: 2,
+        headCommit: submittedHead,
+        targetCommit: mainCommit,
+      },
+      sourceCommit: movedSource,
+    },
+    mergeAvailability: { state: "ready" },
+    approval: null,
+    comments: [],
+    versions: [
+      {
+        version: 1,
+        headCommit: "1".repeat(40),
+        targetCommit: mainCommit,
+        mergeBaseCommit: mainCommit,
+        targetBranch: "refs/heads/main",
+        submittedAt: "2026-12-14T09:00:00Z",
+        submittedBy: author,
+      },
+      {
+        version: 2,
+        headCommit: submittedHead,
+        targetCommit: mainCommit,
+        mergeBaseCommit: mainCommit,
+        targetBranch: "refs/heads/main",
+        sourceCommit: movedSource,
+        submittedAt: "2026-12-14T10:00:00Z",
+        submittedBy: author,
+      },
+    ],
+  };
+  const otherPr: LocalPrDetail = {
+    ...pr,
+    id: otherPrId,
+    title: "Other PR",
+    versions: [{ ...pr.versions[1], version: 1 }],
+    latestVersion: 1,
+  };
+  let branchesResponse = {
+    repositoryId: "repo-1" as string | null,
+    repositoryPath: pr.repositoryPath,
+    branches: [
+      { ref: "refs/heads/main", commit: mainCommit },
+      { ref: "refs/heads/release/v10", commit: releaseCommit },
+      { ref: "refs/heads/hotfix", commit: hotfixCommit },
+    ],
+    head: mainCommit,
+    headBranch: "refs/heads/main",
+  };
+  const submissions: Array<LocalPrInput<"pr_submit">> = [];
+  let submitError: { code: string; message: string } | null = null;
+  const listeners = new Set<(change: LocalPrWindowChange) => void>();
+  /** 対象 PR の再読込を画面へ通知する。 */
+  const notifyMetadata = (id?: string) =>
+    listeners.forEach((listener) => listener({ kind: "metadata", prId: id }));
+  const api: LocalPrWindowApi = {
+    /** 宛先変更に必要な PR 読み取り・ブランチ取得・再提出だけを応答する。 */
+    execute: (async (operation: string, input: unknown) => {
+      if (operation === "pr_list")
+        return {
+          ok: true,
+          data: { entries: [pr, otherPr], hasMore: false },
+        };
+      if (operation === "review_prs")
+        return { ok: true, data: { entries: [] } };
+      if (operation === "pr_get") {
+        const targetId = (input as { prId: string }).prId;
+        const found = targetId === otherPrId ? otherPr : pr;
+        return { ok: true, data: structuredClone(found) };
+      }
+      if (operation === "pr_branches")
+        return { ok: true, data: structuredClone(branchesResponse) };
+      if (operation === "pr_submit") {
+        const parsed = localPrGuiInput.pr_submit.parse(input);
+        submissions.push(parsed);
+        if (submitError)
+          return { ok: false, ...submitError, effect: "none" as const };
+        return { ok: true, data: structuredClone(pr) };
+      }
+      if (operation === "pr_ci_status")
+        return {
+          ok: true,
+          data: {
+            allowed: false,
+            headCommit: submittedHead,
+            definition: { state: "unconfigured", source: null, error: null },
+            runs: [],
+            hasMore: false,
+          },
+        };
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        message: operation,
+        effect: "none",
+      };
+    }) as LocalPrWindowApi["execute"],
+    /** この検証ではファイル添付を使わない。 */
+    pickAttachment: async () => [],
+    /** この検証ではクリップボードファイルを使わない。 */
+    clipboardFilePath: () => "",
+    /** この検証ではクリップボード画像を使わない。 */
+    saveClipboardImage: async () => "",
+    /** この検証では添付を開かない。 */
+    openAttachment: async (target) => ({
+      status: "opened",
+      targetType: "local-path",
+      target,
+    }),
+    /** この検証では画像を検査しない。 */
+    inspectImage: async () => {
+      throw new Error("unused");
+    },
+    /** この検証では画像を読み取らない。 */
+    readImageChunk: async () => {
+      throw new Error("unused");
+    },
+    /** 保存更新イベントの購読を登録する。 */
+    subscribeChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    /** この検証では CI 更新通知を使わない。 */
+    subscribeCiChanged: () => () => {},
+    /** この検証では外部オープン通知を使わない。 */
+    subscribeOpen: () => () => {},
+  };
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  /** 指定ラベルのボタンを検索する。 */
+  const findButton = (label: string, scope: ParentNode = container) =>
+    [...scope.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) =>
+        item.textContent?.trim() === label ||
+        item.getAttribute("aria-label") === label,
+    );
+  try {
+    await act(async () =>
+      root.render(
+        React.createElement(LocalPrWindowApp, { api, initialPrId: prId }),
+      ),
+    );
+
+    // 1. 通常の Open PR の最新版では More Actions に Change Target があり、旧版では無効化される。
+    const versionSelect = container.querySelector<HTMLSelectElement>(
+      "select[aria-label='Version']",
+    )!;
+    assert.equal(versionSelect.value, "2");
+    await act(async () => {
+      versionSelect.value = "1";
+      versionSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    assert.equal(findButton("Change Target")?.disabled, true);
+    await act(async () => {
+      versionSelect.value = "2";
+      versionSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    assert.equal(findButton("Change Target")?.disabled, false);
+
+    // 2. ダイアログを開くと現在宛先は (Current) で無効、読込後に選択欄へフォーカスし、別ブランチ選択で提出済み headCommit のまま送信する。
+    await act(async () => findButton("Change Target")!.click());
+    const dialog = container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    assert.ok(dialog);
+    const select = dialog.querySelector<HTMLSelectElement>("select")!;
+    assert.ok(
+      dom.window.document.activeElement === select,
+      `expected focus on target select, got ${dom.window.document.activeElement?.tagName}`,
+    );
+    assert.deepEqual(
+      [...select.options].map((option) => [
+        option.value,
+        option.textContent,
+        option.disabled,
+      ]),
+      [
+        ["", "Select Branch", false],
+        ["refs/heads/main", "main (Current)", true],
+        ["refs/heads/release/v10", "release/v10", false],
+        ["refs/heads/hotfix", "hotfix", false],
+      ],
+    );
+    assert.equal(findButton("Change Target", dialog)?.disabled, true);
+    await act(async () => {
+      select.value = "refs/heads/release/v10";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(findButton("Change Target", dialog)?.disabled, false);
+    await act(async () => findButton("Change Target", dialog)!.click());
+    assert.deepEqual(submissions, [
+      {
+        prId,
+        expectedVersion: 2,
+        headCommit: submittedHead,
+        targetBranch: "refs/heads/release/v10",
+        expectedTargetCommit: releaseCommit,
+      },
+    ]);
+
+    // 3. 選択していたブランチが再読込後に消えた場合は古い選択をクリアして送信させない。
+    await act(async () => findButton("Change Target")!.click());
+    const staleDialog =
+      container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    const staleSelect = staleDialog.querySelector<HTMLSelectElement>("select")!;
+    await act(async () => {
+      staleSelect.value = "refs/heads/hotfix";
+      staleSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    branchesResponse = {
+      ...branchesResponse,
+      branches: branchesResponse.branches.filter(
+        (b) => b.ref !== "refs/heads/hotfix",
+      ),
+    };
+    await act(async () => findButton("Refresh Branches", staleDialog)!.click());
+    assert.equal(staleSelect.value, "");
+    assert.equal(findButton("Change Target", staleDialog)?.disabled, true);
+
+    // 4. 開いている間に PR の版が進んだ場合は警告して送信を止める。
+    await act(async () => {
+      staleSelect.value = "refs/heads/release/v10";
+      staleSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    assert.equal(findButton("Change Target", staleDialog)?.disabled, false);
+    pr.latestVersion = 3;
+    pr.versions.push({ ...pr.versions[1], version: 3 });
+    await act(async () => notifyMetadata(prId));
+    assert.match(staleDialog.textContent ?? "", /Pull Request Changed/);
+    assert.equal(findButton("Change Target", staleDialog)?.disabled, true);
+    await act(async () => findButton("Cancel", staleDialog)!.click());
+
+    // 5. target-missing ではレビューバーに primary の Change Target が出て、失敗時は再取得回復・本文変更付き送信・元ボタン消失後のフォーカス復帰が動く。
+    pr.targetBranch = "refs/heads/deleted-branch";
+    pr.currentTargetCommit = null;
+    pr.review = {
+      state: "target-missing",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: movedSource,
+    };
+    await act(async () => notifyMetadata(prId));
+    const reviewBar = container.querySelector(".local-pr-review-bar")!;
+    const primaryBtn = findButton("Change Target", reviewBar);
+    assert.ok(primaryBtn && primaryBtn.classList.contains("local-pr-primary"));
+    assert.equal(primaryBtn.disabled, false);
+    await act(async () => primaryBtn.click());
+    const recoverDialog =
+      container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    const recoverSelect =
+      recoverDialog.querySelector<HTMLSelectElement>("select")!;
+    const movedReleaseCommit = "f".repeat(40);
+    await act(async () => {
+      recoverSelect.value = "refs/heads/release/v10";
+      recoverSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    submitError = {
+      code: "TARGET_CHANGED",
+      message: "The target branch moved. Refresh the target and resubmit.",
+    };
+    branchesResponse = {
+      ...branchesResponse,
+      branches: [
+        { ref: "refs/heads/main", commit: mainCommit },
+        { ref: "refs/heads/release/v10", commit: movedReleaseCommit },
+      ],
+    };
+    await act(async () => findButton("Change Target", recoverDialog)!.click());
+    assert.ok(recoverDialog.hasAttribute("open"));
+    assert.match(recoverDialog.textContent ?? "", /The target branch moved/);
+    submitError = null;
+    const descArea =
+      recoverDialog.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(descArea);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!;
+      setter.call(descArea, "Updated summary for release");
+      descArea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      descArea.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    pr.targetBranch = "refs/heads/release/v10";
+    pr.currentTargetCommit = movedReleaseCommit;
+    pr.review = {
+      state: "reviewable",
+      approved: false,
+      approvalTarget: {
+        prId,
+        version: 3,
+        headCommit: submittedHead,
+        targetCommit: movedReleaseCommit,
+      },
+      sourceCommit: movedSource,
+    };
+    await act(async () => findButton("Change Target", recoverDialog)!.click());
+    assert.equal(container.querySelector("dialog[open]"), null);
+    await act(async () => notifyMetadata(prId));
+    const lastSubmission: LocalPrInput<"pr_submit"> | undefined =
+      submissions.at(-1);
+    assert.equal(lastSubmission?.expectedTargetCommit, movedReleaseCommit);
+    assert.equal(lastSubmission?.description, "Updated summary for release");
+    assert.equal(
+      findButton("Change Target", reviewBar)?.classList.contains(
+        "local-pr-primary",
+      ),
+      false,
+    );
+    assert.ok(
+      dom.window.document.activeElement ===
+        container.querySelector("#local-pr-more-actions"),
+      `expected fallback focus on #local-pr-more-actions, got ${dom.window.document.activeElement?.tagName}#${dom.window.document.activeElement?.id}`,
+    );
+
+    // 6. parent-merged では検証済み targetCommit と先端が一致するときだけ (Recommended) で初期選択し、未検証・不一致時は自動選択しない。
+    pr.targetBranch = "refs/heads/parent-branch";
+    pr.review = {
+      state: "parent-merged",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: movedSource,
+      parent: {
+        prId: randomUUID(),
+        targetBranch: "refs/heads/main",
+      },
+    };
+    await act(async () => notifyMetadata(prId));
+    await act(async () => findButton("Change Target", reviewBar)!.click());
+    const unverifiedDialog =
+      container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    const unverifiedSelect =
+      unverifiedDialog.querySelector<HTMLSelectElement>("select")!;
+    assert.equal(unverifiedSelect.value, "");
+    assert.ok(
+      [...unverifiedSelect.options].some(
+        (option) =>
+          option.value === "refs/heads/main" && option.textContent === "main",
+      ),
+    );
+    await act(async () => findButton("Cancel", unverifiedDialog)!.click());
+
+    pr.review = {
+      state: "parent-merged",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: movedSource,
+      parent: {
+        prId: randomUUID(),
+        targetBranch: "refs/heads/main",
+        targetCommit: mainCommit,
+      },
+    };
+    await act(async () => notifyMetadata(prId));
+    await act(async () => findButton("Change Target", reviewBar)!.click());
+    const recDialog =
+      container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    const recSelect = recDialog.querySelector<HTMLSelectElement>("select")!;
+    assert.equal(recSelect.value, "refs/heads/main");
+    assert.ok(
+      [...recSelect.options].some(
+        (option) =>
+          option.value === "refs/heads/main" &&
+          option.textContent === "main (Recommended)",
+      ),
+    );
+    assert.equal(findButton("Change Target", recDialog)?.disabled, false);
+
+    // 先端コミットが検証済み targetCommit からずれた場合は (Recommended) を外す。
+    branchesResponse = {
+      ...branchesResponse,
+      branches: [
+        { ref: "refs/heads/main", commit: "9".repeat(40) },
+        { ref: "refs/heads/release/v10", commit: movedReleaseCommit },
+      ],
+    };
+    await act(async () => findButton("Refresh Branches", recDialog)!.click());
+    assert.equal(recSelect.value, "");
+    assert.ok(
+      [...recSelect.options].some(
+        (option) =>
+          option.value === "refs/heads/main" && option.textContent === "main",
+      ),
+    );
+
+    // 7. 別リポジトリのブランチ一覧が返った場合は送信不可にする。
+    branchesResponse = { ...branchesResponse, repositoryId: "other-repo" };
+    await act(async () => findButton("Refresh Branches", recDialog)!.click());
+    assert.match(recDialog.textContent ?? "", /Repository Changed/);
+    assert.equal(findButton("Change Target", recDialog)?.disabled, true);
+
+    // 8. 別 PR を選択するとダイアログが閉じて別 PR に誤送信されない。
+    const otherItem = [
+      ...container.querySelectorAll<HTMLButtonElement>(".local-pr-list-item"),
+    ].find((item) => item.textContent?.includes("Other PR"))!;
+    await act(async () => otherItem.click());
+    assert.equal(container.querySelector("dialog[open]"), null);
+  } finally {
+    await act(async () => root.unmount());
+    await vite.close();
     dom.window.close();
     Object.assign(globalThis, previous);
   }

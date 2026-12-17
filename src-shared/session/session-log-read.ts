@@ -92,6 +92,7 @@ const originKind = z.enum([
   "local-pr-review",
   "schedule",
   "command",
+  "command-check-in",
 ]);
 const turnReference = {
   turnId: turnId.nullable(),

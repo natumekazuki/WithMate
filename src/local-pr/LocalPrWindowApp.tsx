@@ -21,6 +21,9 @@ import {
   branchName,
   commentThreads,
   formatAnchor,
+  localPrApprovalLabel,
+  localPrOpenRowStatusLabel,
+  localPrParticipantTitle,
   localPrReviewLabel,
   unifiedReviewRows,
 } from "./local-pr-review.js";
@@ -50,6 +53,7 @@ import { ErrorDetailsButton } from "../ui/error-details.js";
 import { DiffViewer } from "../ui/DiffViewer.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import { LocalPrIcon } from "./LocalPrIcon.js";
+import { LocalPrConditions } from "./LocalPrConditions.js";
 import "./local-pr.css";
 
 const LocalPrCommentBody = lazy(async () => ({
@@ -65,10 +69,11 @@ const LocalPrDescriptionEditor = lazy(async () => ({
 /** PR 全体の比較と、一つ前の版との差分を区別する。 */
 type Mode = "full" | "previous";
 /** 選択中の PR に対する概要と変更のタブ。 */
-type Tab = "overview" | "changes" | "ci";
+type Tab = "overview" | "changes" | "conditions" | "ci";
 const sectionLabels: Record<Tab, string> = {
   overview: "Overview",
   changes: "Changes",
+  conditions: "Conditions",
   ci: "CI",
 };
 const ciStateLabels: Record<LocalPrCiRun["state"], string> = {
@@ -85,13 +90,26 @@ type Failure = { message: string; effect: "none" | "unknown" };
 
 /** 編集開始時に表示していた本文と、保存または再提出の対象を保持する。 */
 type DescriptionEdit =
-  | { kind: "edit"; description: string; version: number }
+  | { kind: "edit"; prId: string; description: string; version: number }
   | {
       kind: "resubmit";
+      prId: string;
       description: string;
       input: LocalPrInput<"pr_submit">;
       title: string;
       targetBranch?: string;
+    }
+  | {
+      kind: "retarget";
+      prId: string;
+      repositoryId: string;
+      description: string;
+      expectedVersion: number;
+      headCommit: string;
+      currentTargetBranch: string;
+      recommendedTargetBranch?: string;
+      recommendedTargetCommit?: string;
+      trigger?: HTMLElement | null;
     };
 
 const prStateLabels: Record<LocalPrDetail["state"], string> = {
@@ -323,6 +341,9 @@ export default function LocalPrWindowApp({
   const [busy, setBusy] = useState(false);
   const [descriptionEdit, setDescriptionEdit] =
     useState<DescriptionEdit | null>(null);
+  const [conditionEditVersion, setConditionEditVersion] = useState<
+    number | null
+  >(null);
   const [ciPermissions, setCiPermissions] = useState<{
     prId: string;
     version: number;
@@ -330,6 +351,7 @@ export default function LocalPrWindowApp({
     trigger: HTMLElement;
   } | null>(null);
   const deferredOpen = useRef<string | null>(null);
+  const retargetFallbackFocus = useRef(false);
   const [copyStatus, setCopyStatus] = useState("");
   const listLoad = useCallback(async () => {
     const entries: LocalPrData<"pr_list">["entries"] = [];
@@ -474,7 +496,9 @@ export default function LocalPrWindowApp({
   const detail = useRead(selected ?? "none", detailLoad, detailRevision);
   const pr = detail.data;
   const currentVersion =
-    pr?.versions.find((item) => item.version === version) ??
+    pr?.versions.find(
+      (item) => item.version === (conditionEditVersion ?? version),
+    ) ??
     pr?.versions.find((item) => item.version === pr.latestVersion) ??
     null;
   /** 入口にかかわらず、押した時点で表示中の提出版を確認対象にする。 */
@@ -532,6 +556,7 @@ export default function LocalPrWindowApp({
               result.code === "VERSION_CHANGED" ||
               result.code === "PR_CHANGED" ||
               result.code === "PR_NOT_OPEN" ||
+              result.code === "PR_NOT_CLOSED" ||
               result.code === "TARGET_CHANGED" ||
               result.code === "SOURCE_CHANGED" ||
               result.code === "STACK_TARGET_REQUIRED" ||
@@ -555,9 +580,11 @@ export default function LocalPrWindowApp({
 
   /** PR を開いたときは最新版を選択し、一覧の表示状態は変えない。 */
   const selectPr = useCallback((id: string) => {
+    deferredOpen.current = null;
     inspectDetail.current = id;
     setDetailRevision((value) => value + 1);
     setCiPermissions(null);
+    setDescriptionEdit(null);
     setCopyStatus("");
     setCreating(false);
     setSelected(id);
@@ -565,14 +592,22 @@ export default function LocalPrWindowApp({
     setAnchorComment(null);
     setTab("overview");
   }, []);
+  /** 編集が終わってから、最後に届いた明示指定を一度だけ開く。 */
+  const openDeferredPr = () => {
+    const id = deferredOpen.current;
+    if (!id) return false;
+    selectPr(id);
+    return true;
+  };
   useEffect(
     () =>
       api.subscribeOpen((id) => {
-        // 外部からの明示指定でも、説明の編集中は保存か取消まで切り替えない。
-        if (descriptionEdit) deferredOpen.current = id;
+        // 作成プレビュー内のリンクも同じ Window へ戻るため、入力を閉じずに待たせる。
+        if (creating || descriptionEdit || conditionEditVersion !== null)
+          deferredOpen.current = id;
         else selectPr(id);
       }),
-    [api, descriptionEdit, selectPr],
+    [api, creating, descriptionEdit, conditionEditVersion, selectPr],
   );
 
   return (
@@ -600,7 +635,9 @@ export default function LocalPrWindowApp({
               className="local-pr-primary local-pr-icon-control"
               aria-label="New PR"
               title="New PR"
+              disabled={creating}
               onClick={() => {
+                setDescriptionEdit(null);
                 setCreating(true);
                 setSelected(null);
                 setTab("overview");
@@ -671,6 +708,7 @@ export default function LocalPrWindowApp({
               className="local-pr-list-item"
               aria-current={selected === item.id ? "true" : undefined}
               key={item.id}
+              disabled={creating}
               onClick={() => selectPr(item.id)}
             >
               <strong>{item.title}</strong>
@@ -678,10 +716,8 @@ export default function LocalPrWindowApp({
                 {repositoryLabels.get(item.repositoryId)}
               </small>
               <span>
-                {item.review
-                  ? localPrReviewLabel(item.review)
-                  : prStateLabels[item.state]}{" "}
-                · v{item.latestVersion}
+                {localPrOpenRowStatusLabel(item) ?? prStateLabels[item.state]} ·
+                v{item.latestVersion}
               </span>
             </button>
           ))}
@@ -749,7 +785,18 @@ export default function LocalPrWindowApp({
       />
       <main className="local-pr-main">
         {creating ? (
-          <CreatePr api={api} run={run} busy={busy} onCreated={selectPr} />
+          <CreatePr
+            api={api}
+            run={run}
+            busy={busy}
+            onCreated={(id) => {
+              if (!openDeferredPr()) selectPr(id);
+            }}
+            onCancel={() => {
+              setFailure(null);
+              if (!openDeferredPr()) setCreating(false);
+            }}
+          />
         ) : selected ? (
           <>
             {pr && currentVersion && (
@@ -762,11 +809,13 @@ export default function LocalPrWindowApp({
                       <code>{pr.id}</code>
                       <button
                         type="button"
-                        aria-label="Copy PR ID"
-                        title="Copy PR ID"
+                        aria-label="Copy Markdown Link"
+                        title="Copy Markdown Link"
                         onClick={async () => {
                           try {
-                            await navigator.clipboard.writeText(pr.id);
+                            await navigator.clipboard.writeText(
+                              pr.markdownLink,
+                            );
                             setCopyStatus("Copied");
                           } catch {
                             setCopyStatus("Copy failed");
@@ -836,6 +885,7 @@ export default function LocalPrWindowApp({
                     onResubmit={(input, previousVersionAction) =>
                       setDescriptionEdit({
                         kind: "resubmit",
+                        prId: pr.id,
                         description: pr.description,
                         input,
                         title: previousVersionAction ?? "Resubmit Pull Request",
@@ -844,6 +894,30 @@ export default function LocalPrWindowApp({
                           (previousVersionAction ? pr.targetBranch : undefined),
                       })
                     }
+                    onRetarget={(trigger) => {
+                      const latest = pr.versions.find(
+                        (item) => item.version === pr.latestVersion,
+                      );
+                      if (!latest) return;
+                      const verifiedParent =
+                        pr.review?.state === "parent-merged" &&
+                        pr.review.parent?.targetCommit
+                          ? pr.review.parent
+                          : undefined;
+                      retargetFallbackFocus.current = false;
+                      setDescriptionEdit({
+                        kind: "retarget",
+                        prId: pr.id,
+                        repositoryId: pr.repositoryId,
+                        description: pr.description,
+                        expectedVersion: pr.latestVersion,
+                        headCommit: latest.headCommit,
+                        currentTargetBranch: pr.targetBranch,
+                        recommendedTargetBranch: verifiedParent?.targetBranch,
+                        recommendedTargetCommit: verifiedParent?.targetCommit,
+                        trigger,
+                      });
+                    }}
                   />
                 </header>
                 <PrSections
@@ -895,6 +969,7 @@ export default function LocalPrWindowApp({
                     onEditDescription={() =>
                       setDescriptionEdit({
                         kind: "edit",
+                        prId: pr.id,
                         description: pr.description,
                         version: pr.latestVersion,
                       })
@@ -906,53 +981,85 @@ export default function LocalPrWindowApp({
                     }}
                   />
                 )}
-                {descriptionEdit && (
-                  <DescriptionDialog
-                    api={api}
-                    prId={pr.id}
-                    description={descriptionEdit.description}
-                    title={
-                      descriptionEdit.kind === "edit"
-                        ? "Edit Description"
-                        : descriptionEdit.title
-                    }
-                    action={
-                      descriptionEdit.kind === "edit" ? "Save" : "Resubmit"
-                    }
-                    targetBranch={
-                      descriptionEdit.kind === "resubmit"
-                        ? descriptionEdit.targetBranch
-                        : undefined
-                    }
-                    busy={busy}
-                    saveDisabled={detail.loading || !!detail.error}
-                    failure={failure}
-                    onClose={() => {
-                      setDescriptionEdit(null);
-                      const next = deferredOpen.current;
-                      deferredOpen.current = null;
-                      if (next) selectPr(next);
-                    }}
-                    onSave={async (text, original) => {
-                      if (descriptionEdit.kind === "edit")
-                        return (
-                          text === original ||
-                          !!(await run("pr_update_description", {
-                            prId: pr.id,
-                            expectedVersion: descriptionEdit.version,
-                            description: text,
-                          }))
-                        );
+                {descriptionEdit?.prId === pr.id &&
+                  (descriptionEdit.kind === "retarget" ? (
+                    <ChangeTargetDialog
+                      api={api}
+                      pr={pr}
+                      target={descriptionEdit}
+                      busy={busy}
+                      saveDisabled={detail.loading || !!detail.error}
+                      failure={failure}
+                      onClose={() => {
+                        const fallback = retargetFallbackFocus.current;
+                        retargetFallbackFocus.current = false;
+                        const trigger = descriptionEdit.trigger;
+                        setDescriptionEdit(null);
+                        if (openDeferredPr()) return;
+                        if (!fallback && trigger?.isConnected) trigger.focus();
+                        else
+                          document
+                            .getElementById("local-pr-more-actions")
+                            ?.focus();
+                      }}
+                      onSubmit={async (input) => {
+                        const saved = await run("pr_submit", input);
+                        if (saved) {
+                          setVersion(null);
+                          if (
+                            saved.review?.state !== "parent-merged" &&
+                            saved.review?.state !== "target-missing"
+                          )
+                            retargetFallbackFocus.current = true;
+                        }
+                        return !!saved;
+                      }}
+                    />
+                  ) : (
+                    <DescriptionDialog
+                      api={api}
+                      prId={pr.id}
+                      description={descriptionEdit.description}
+                      title={
+                        descriptionEdit.kind === "edit"
+                          ? "Edit Description"
+                          : descriptionEdit.title
+                      }
+                      action={
+                        descriptionEdit.kind === "edit" ? "Save" : "Resubmit"
+                      }
+                      targetBranch={
+                        descriptionEdit.kind === "resubmit"
+                          ? descriptionEdit.targetBranch
+                          : undefined
+                      }
+                      busy={busy}
+                      saveDisabled={detail.loading || !!detail.error}
+                      failure={failure}
+                      onClose={() => {
+                        setDescriptionEdit(null);
+                        openDeferredPr();
+                      }}
+                      onSave={async (text, original) => {
+                        if (descriptionEdit.kind === "edit")
+                          return (
+                            text === original ||
+                            !!(await run("pr_update_description", {
+                              prId: pr.id,
+                              expectedVersion: descriptionEdit.version,
+                              description: text,
+                            }))
+                          );
 
-                      const saved = await run("pr_submit", {
-                        ...descriptionEdit.input,
-                        ...(text !== original ? { description: text } : {}),
-                      });
-                      if (saved) setVersion(null);
-                      return !!saved;
-                    }}
-                  />
-                )}
+                        const saved = await run("pr_submit", {
+                          ...descriptionEdit.input,
+                          ...(text !== original ? { description: text } : {}),
+                        });
+                        if (saved) setVersion(null);
+                        return !!saved;
+                      }}
+                    />
+                  ))}
                 {tab === "changes" && (
                   <Changes
                     key={`changes:${pr.id}:${currentVersion.version}`}
@@ -967,6 +1074,29 @@ export default function LocalPrWindowApp({
                         ? anchorComment
                         : null
                     }
+                  />
+                )}
+                {tab === "conditions" && (
+                  <PrConditions
+                    key={`conditions:${pr.id}:${currentVersion.version}`}
+                    api={api}
+                    pr={pr}
+                    version={currentVersion.version}
+                    revision={contentRevision + detailRevision}
+                    disabled={busy || detail.loading || !!detail.error}
+                    onEditing={(active, savedVersion) => {
+                      setConditionEditVersion(
+                        active ? currentVersion.version : null,
+                      );
+                      if (
+                        !active &&
+                        !openDeferredPr() &&
+                        version !== null &&
+                        savedVersion !== undefined &&
+                        savedVersion !== version
+                      )
+                        setVersion(savedVersion);
+                    }}
                   />
                 )}
               </>
@@ -989,6 +1119,46 @@ export default function LocalPrWindowApp({
           )}
         </div>
       </main>
+    </div>
+  );
+}
+
+/** 既存の版選択と変更通知で、参照する条件のスナップショットを切り替える。 */
+function PrConditions({
+  api,
+  pr,
+  version,
+  revision,
+  disabled,
+  onEditing,
+}: {
+  api: LocalPrWindowApi;
+  pr: LocalPrDetail;
+  version: number;
+  revision: number;
+  disabled: boolean;
+  onEditing: (active: boolean, savedVersion?: number) => void;
+}) {
+  const [reload, setReload] = useState(0);
+  const load = useCallback(
+    () => api.execute("pr_conditions_list", { prId: pr.id, version }),
+    [api, pr.id, version],
+  );
+  const state = useRead(`${pr.id}:${version}`, load, revision + reload);
+  return (
+    <div className="local-pr-scroll">
+      <ReadState state={state} retry={() => setReload((value) => value + 1)} />
+      {state.data && (
+        <LocalPrConditions
+          api={api}
+          repositoryId={pr.repositoryId}
+          data={state.data}
+          latestVersion={pr.latestVersion}
+          open={pr.state === "open"}
+          disabled={disabled || !!state.error || state.loading}
+          onEditing={onEditing}
+        />
+      )}
     </div>
   );
 }
@@ -2327,11 +2497,13 @@ function CreatePr({
   run,
   busy,
   onCreated,
+  onCancel,
 }: {
   api: LocalPrWindowApi;
   run: Run;
   busy: boolean;
   onCreated: (id: string) => void;
+  onCancel: () => void;
 }) {
   const form = useRef<HTMLElement>(null);
   const [retry, setRetry] = useState(0);
@@ -2438,36 +2610,45 @@ function CreatePr({
           ))}
         </select>
       </label>
-      <ActionButton
-        className="local-pr-primary"
-        disabled={
-          busy ||
-          attachmentBusy ||
-          branches.loading ||
-          !!branches.error ||
-          loadedPath !== repositoryPath.trim() ||
-          !title.trim() ||
-          !targetRef ||
-          !localPrCommitSchema.safeParse(headCommit.trim()).success
-        }
-        onAction={() =>
-          targetRef && loadedPath !== null
-            ? run("pr_create", {
-                title,
-                description,
-                ...(loadedPath ? { repositoryPath: loadedPath } : {}),
-                headCommit: headCommit.trim(),
-                ...(source ? { sourceBranch: source } : {}),
-                targetBranch: targetRef.ref,
-                expectedTargetCommit: targetRef.commit,
-              }).then((result) => {
-                if (result && form.current) onCreated(result.id);
-              })
-            : undefined
-        }
-      >
-        Create PR
-      </ActionButton>
+      <div className="local-pr-actions local-pr-create-actions">
+        <button
+          type="button"
+          disabled={busy || attachmentBusy}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+        <ActionButton
+          className="local-pr-primary"
+          disabled={
+            busy ||
+            attachmentBusy ||
+            branches.loading ||
+            !!branches.error ||
+            loadedPath !== repositoryPath.trim() ||
+            !title.trim() ||
+            !targetRef ||
+            !localPrCommitSchema.safeParse(headCommit.trim()).success
+          }
+          onAction={() =>
+            targetRef && loadedPath !== null
+              ? run("pr_create", {
+                  title,
+                  description,
+                  ...(loadedPath ? { repositoryPath: loadedPath } : {}),
+                  headCommit: headCommit.trim(),
+                  ...(source ? { sourceBranch: source } : {}),
+                  targetBranch: targetRef.ref,
+                  expectedTargetCommit: targetRef.commit,
+                }).then((result) => {
+                  if (result && form.current) onCreated(result.id);
+                })
+              : undefined
+          }
+        >
+          Create PR
+        </ActionButton>
+      </div>
     </section>
   );
 }
@@ -2489,7 +2670,7 @@ function ReviewStatus({
       </span>
     );
 
-  const review = selectedLatest ? pr.review : undefined;
+  const review = selectedLatest && !detailFailed ? pr.review : undefined;
   const mergeState = detailFailed
     ? "unavailable"
     : (pr.mergeAvailability?.state ?? "unavailable");
@@ -2518,22 +2699,20 @@ function ReviewStatus({
   const labels = [
     !selectedLatest
       ? "Previous Submission"
-      : review && !detailFailed
+      : review
         ? localPrReviewLabel(review)
         : "Review Unavailable",
   ];
-  if (selectedLatest && pr.approval && !review?.approved)
+  if (selectedLatest && !detailFailed && pr.approval && !review?.approved)
     labels.push("Stale Approval");
   if (review?.approved && review.state === "prediction-unavailable")
     labels.push("Prediction Unavailable");
   if (showMergeIssue) labels.push(mergeIssue);
-  const waiting =
-    !detailFailed && review?.state === "parent-pending" && labels.length === 1;
+  const waiting = review?.state === "parent-pending" && labels.length === 1;
   const neutral =
     !selectedLatest ||
     waiting ||
-    (!detailFailed &&
-      labels.length === 1 &&
+    (labels.length === 1 &&
       (review?.approved === true ||
         review?.state === "reviewable" ||
         review?.state === "already-included"));
@@ -2555,6 +2734,11 @@ function ReviewStatus({
       <span className="local-pr-status" data-state={pr.state}>
         {prStateLabels[pr.state]}
       </span>
+      {selectedLatest && !detailFailed && (
+        <span>
+          {localPrApprovalLabel(pr.approvalRequest, review?.approved)}
+        </span>
+      )}
       <span className="sr-only" role="status">
         {showMergeIssue ? mergeIssue : null}
       </span>
@@ -2573,6 +2757,7 @@ function ReviewControls({
   onOpenCiPermissions,
   onSelectVersion,
   onResubmit,
+  onRetarget,
 }: {
   pr: LocalPrDetail;
   submission: LocalPrDetail["versions"][number];
@@ -2586,6 +2771,7 @@ function ReviewControls({
     input: LocalPrInput<"pr_submit">,
     previousVersionAction?: string,
   ) => void;
+  onRetarget: (trigger: HTMLElement | null) => void;
 }) {
   const open = pr.state === "open";
   const [confirmClose, setConfirmClose] = useState(false);
@@ -2600,7 +2786,6 @@ function ReviewControls({
   const review = pr.review;
   const approvalTarget = review?.approvalTarget;
   const isApproved = selectedLatest && review?.approved === true;
-  const parent = review?.state === "parent-merged" ? review.parent : undefined;
   const currentSource = review?.sourceCommit;
   const submitBase =
     open &&
@@ -2636,18 +2821,10 @@ function ReviewControls({
           expectedSourceCommit: currentSource,
         }
       : null;
-  const retargetInput =
-    latest &&
-    parent?.targetCommit &&
-    (!pr.sourceBranch || !!review?.sourceCommit)
-      ? {
-          prId: pr.id,
-          expectedVersion: pr.latestVersion,
-          headCommit: latest.headCommit,
-          targetBranch: parent.targetBranch,
-          expectedTargetCommit: parent.targetCommit,
-        }
-      : null;
+  const primaryRetarget =
+    open &&
+    selectedLatest &&
+    (review?.state === "parent-merged" || review?.state === "target-missing");
   const approval = pr.approval;
   const submitInMenu = !!approvalTarget || review?.state === "merge-conflict";
   const primarySubmit =
@@ -2716,13 +2893,12 @@ function ReviewControls({
           <span aria-hidden="true">↻</span>
         </button>
       )}
-      {open && selectedLatest && parent && (
+      {primaryRetarget && (
         <button
+          type="button"
           className="local-pr-primary"
-          disabled={busy || !retargetInput}
-          onClick={() => {
-            if (retargetInput) onResubmit(retargetInput);
-          }}
+          disabled={busy || !latest}
+          onClick={(event) => onRetarget(event.currentTarget)}
         >
           Change Target
         </button>
@@ -2761,6 +2937,7 @@ function ReviewControls({
         }}
       >
         <summary
+          id="local-pr-more-actions"
           ref={detailsToggle}
           className="local-pr-icon-control"
           aria-label="More Actions"
@@ -2772,6 +2949,21 @@ function ReviewControls({
           <div className="local-pr-actions">
             {open && (
               <>
+                <ActionButton
+                  disabled={
+                    busy ||
+                    !selectedLatest ||
+                    pr.approvalRequest === "awaiting-approval"
+                  }
+                  onAction={() =>
+                    run("pr_request_approval", {
+                      prId: pr.id,
+                      version: submission.version,
+                    })
+                  }
+                >
+                  Request Approval
+                </ActionButton>
                 <ActionButton
                   disabled={busy || !approval}
                   onAction={() =>
@@ -2789,6 +2981,19 @@ function ReviewControls({
                     ? `Revoke Approval (v${approval.version})`
                     : "Revoke Approval"}
                 </ActionButton>
+                {!primaryRetarget && (
+                  <button
+                    type="button"
+                    disabled={busy || !selectedLatest || !latest}
+                    onClick={(event) => {
+                      const menu = event.currentTarget.closest("details");
+                      if (menu) menu.open = false;
+                      onRetarget(detailsToggle.current);
+                    }}
+                  >
+                    Change Target
+                  </button>
+                )}
                 {reviewedSubmit && reviewedSubmit !== primarySubmit && (
                   <button
                     type="button"
@@ -2827,6 +3032,25 @@ function ReviewControls({
                   Close PR
                 </button>
               </>
+            )}
+            {pr.state === "closed" && (
+              <ActionButton
+                disabled={busy || !selectedLatest}
+                onAction={() =>
+                  run("pr_reopen", {
+                    prId: pr.id,
+                    version: submission.version,
+                  }).then((result) => {
+                    if (!result) return;
+                    const trigger = detailsToggle.current;
+                    const menu = trigger?.closest("details");
+                    if (menu) menu.open = false;
+                    trigger?.focus();
+                  })
+                }
+              >
+                Reopen PR
+              </ActionButton>
             )}
             <button
               type="button"
@@ -3076,6 +3300,284 @@ function CiPermissionsDialog({
   );
 }
 
+/** 実在するローカルブランチから新しい宛先を選び、提出済み head を変えずに新版として記録する。 */
+function ChangeTargetDialog({
+  api,
+  pr,
+  target,
+  busy,
+  saveDisabled,
+  failure,
+  onClose,
+  onSubmit,
+}: {
+  api: LocalPrWindowApi;
+  pr: LocalPrDetail;
+  target: Extract<DescriptionEdit, { kind: "retarget" }>;
+  busy: boolean;
+  saveDisabled: boolean;
+  failure: Failure | null;
+  onClose: () => void;
+  onSubmit: (input: LocalPrInput<"pr_submit">) => Promise<boolean>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const initialActive = useRef<Element | null>(null);
+  const focusedSelect = useRef(false);
+  const [original] = useState(target.description);
+  const [text, setText] = useState(target.description);
+  const [attaching, setAttaching] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const [branchRevision, setBranchRevision] = useState(0);
+  const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
+  const branchesLoad = useCallback(
+    () => api.execute("pr_branches", { repositoryPath: pr.repositoryPath }),
+    [api, pr.repositoryPath],
+  );
+  const branches = useRead(
+    `${pr.id}:${pr.repositoryId}:${pr.repositoryPath}`,
+    branchesLoad,
+    branchRevision,
+  );
+  const latestVersion = pr.versions.find(
+    (item) => item.version === pr.latestVersion,
+  );
+  const prChanged =
+    pr.id !== target.prId ||
+    pr.state !== "open" ||
+    pr.latestVersion !== target.expectedVersion ||
+    pr.targetBranch !== target.currentTargetBranch ||
+    pr.repositoryId !== target.repositoryId ||
+    latestVersion?.headCommit !== target.headCommit;
+  const repositoryMatches =
+    !!branches.data && branches.data.repositoryId === pr.repositoryId;
+  const branchList = useMemo(
+    () => (branches.data && repositoryMatches ? branches.data.branches : []),
+    [repositoryMatches, branches.data],
+  );
+  const recommended = target.recommendedTargetBranch;
+  const recommendedCommit = target.recommendedTargetCommit;
+  const recommendedAvailable =
+    !!recommended &&
+    !!recommendedCommit &&
+    recommended !== target.currentTargetBranch &&
+    branchList.some(
+      (branch) =>
+        branch.ref === recommended && branch.commit === recommendedCommit,
+    );
+  const effectiveTarget =
+    selectedTarget !== null
+      ? selectedTarget
+      : recommendedAvailable
+        ? recommended
+        : "";
+  const selectedBranch =
+    branchList.find(
+      (branch) =>
+        branch.ref === effectiveTarget &&
+        branch.ref !== target.currentTargetBranch,
+    ) ?? null;
+  useEffect(() => {
+    if (
+      !branches.loading &&
+      repositoryMatches &&
+      selectedTarget &&
+      !branchList.some(
+        (branch) =>
+          branch.ref === selectedTarget &&
+          branch.ref !== target.currentTargetBranch,
+      )
+    ) {
+      setSelectedTarget("");
+    }
+  }, [
+    branches.loading,
+    repositoryMatches,
+    selectedTarget,
+    branchList,
+    target.currentTargetBranch,
+  ]);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) {
+      element.showModal();
+      initialActive.current = element.ownerDocument.activeElement;
+    }
+  }, []);
+  useEffect(() => {
+    if (
+      focusedSelect.current ||
+      branches.loading ||
+      !repositoryMatches ||
+      prChanged ||
+      busy ||
+      saveDisabled
+    )
+      return;
+    focusedSelect.current = true;
+    const select = selectRef.current;
+    const owner = select?.ownerDocument;
+    const active = owner?.activeElement;
+    if (
+      select &&
+      (!active ||
+        active === owner?.body ||
+        active === dialog.current ||
+        active === initialActive.current)
+    )
+      select.focus();
+  }, [branches.loading, repositoryMatches, prChanged, busy, saveDisabled]);
+  return (
+    <dialog
+      ref={dialog}
+      className="local-pr-dialog"
+      aria-labelledby="local-pr-change-target-dialog-title"
+      onClose={onClose}
+      onCancel={(event) => {
+        if (busy || attaching) event.preventDefault();
+      }}
+    >
+      <h3 id="local-pr-change-target-dialog-title">Change Target</h3>
+      <div className="local-pr-target-current">
+        Current Target <code>{branchName(target.currentTargetBranch)}</code>
+      </div>
+      <div className="local-pr-target-picker">
+        <label>
+          Target Branch
+          <select
+            ref={selectRef}
+            value={selectedBranch ? selectedBranch.ref : ""}
+            disabled={
+              busy ||
+              saveDisabled ||
+              prChanged ||
+              branches.loading ||
+              !repositoryMatches
+            }
+            onChange={(event) => {
+              setSelectedTarget(event.currentTarget.value);
+              setAttempted(false);
+            }}
+          >
+            <option value="">Select Branch</option>
+            {branchList.map((branch) => {
+              const isCurrent = branch.ref === target.currentTargetBranch;
+              const isRecommended =
+                !isCurrent &&
+                branch.ref === recommended &&
+                !!recommendedCommit &&
+                branch.commit === recommendedCommit;
+              return (
+                <option
+                  key={branch.ref}
+                  value={branch.ref}
+                  disabled={isCurrent}
+                >
+                  {branchName(branch.ref)}
+                  {isCurrent
+                    ? " (Current)"
+                    : isRecommended
+                      ? " (Recommended)"
+                      : ""}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        <button
+          type="button"
+          className="local-pr-icon-control"
+          aria-label="Refresh Branches"
+          title="Refresh Branches"
+          aria-busy={branches.loading}
+          disabled={busy || branches.loading}
+          onClick={() => {
+            setAttempted(false);
+            setBranchRevision((value) => value + 1);
+          }}
+        >
+          <ButtonContent busy={branches.loading} busyLabel="Loading Branches">
+            ↻
+          </ButtonContent>
+        </button>
+      </div>
+      <ReadState
+        state={branches}
+        retry={() => {
+          setAttempted(false);
+          setBranchRevision((value) => value + 1);
+        }}
+        loadingLabel="Loading Branches"
+      />
+      <Suspense fallback={<LoadingIndicator inline label="Loading Editor" />}>
+        <LocalPrDescriptionEditor
+          api={api}
+          prId={pr.id}
+          text={text}
+          onChange={setText}
+          disabled={busy || saveDisabled || prChanged}
+          onAttachmentBusy={setAttaching}
+        />
+      </Suspense>
+      {prChanged && (
+        <p className="local-pr-warning" role="alert">
+          Pull Request Changed
+        </p>
+      )}
+      {branches.data && !repositoryMatches && (
+        <p className="local-pr-warning" role="alert">
+          Repository Changed
+        </p>
+      )}
+      {attempted && failure && (
+        <p className="local-pr-warning" role="alert">
+          {failure.message}
+        </p>
+      )}
+      <div className="local-pr-actions">
+        <button
+          type="button"
+          disabled={busy || attaching}
+          onClick={() => dialog.current?.close()}
+        >
+          Cancel
+        </button>
+        <ActionButton
+          className="local-pr-primary"
+          disabled={
+            busy ||
+            attaching ||
+            saveDisabled ||
+            prChanged ||
+            branches.loading ||
+            !!branches.error ||
+            !repositoryMatches ||
+            !selectedBranch
+          }
+          onAction={async () => {
+            if (prChanged || !selectedBranch) return;
+            setAttempted(true);
+            if (
+              await onSubmit({
+                prId: target.prId,
+                expectedVersion: target.expectedVersion,
+                headCommit: target.headCommit,
+                targetBranch: selectedBranch.ref,
+                expectedTargetCommit: selectedBranch.commit,
+                ...(text !== original ? { description: text } : {}),
+              })
+            )
+              dialog.current?.close();
+            else setBranchRevision((value) => value + 1);
+          }}
+        >
+          Change Target
+        </ActionButton>
+      </div>
+    </dialog>
+  );
+}
+
 /** PR の説明を変更し、保存が失敗した場合は編集中の内容を保持する。 */
 function DescriptionDialog({
   api,
@@ -3237,9 +3739,11 @@ function Participant({
   busy: boolean;
   open: () => Promise<unknown>;
 }) {
-  if (author.kind === "user") return <strong>You</strong>;
-  const title = savedTitle || participant?.title || "Agent";
-  if (!participant) return <strong>{title}</strong>;
+  const title = localPrParticipantTitle(
+    author,
+    savedTitle || participant?.title,
+  );
+  if (author.kind === "user" || !participant) return <strong>{title}</strong>;
   return (
     <div className="local-pr-participant">
       <CharacterAvatar
