@@ -48,7 +48,7 @@ export function MarkdownHtmlPreview({
   const unavailable = unsupported
     ? "Only HTML files (.html or .htm) can be previewed."
     : !linkFileContext
-      ? "HTML preview requires a session."
+      ? "No file source is available for this preview."
       : null;
 
   useEffect(() => {

@@ -73,7 +73,7 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
     cancel: () => sendDecision(false),
   } satisfies LocalPrApprovalWindowApi);
 } else {
-  exposeMarkdownOpenLink();
+  exposeMarkdownOpenLink(LOCAL_PR_OPEN_ATTACHMENT);
   let pendingPrId: string | undefined;
   let openListener: ((prId: string) => void) | undefined;
   ipcRenderer.on(LOCAL_PR_OPEN, (_event, prId: string) => {

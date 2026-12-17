@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -48,6 +49,21 @@ function responseLabel(item: CoordinationSummary): string | null {
   return item.state === "open" ? null : stateLabel(item.state);
 }
 const loadingOriginLabel = "Loading Originating Session";
+
+/** 添付の所有元だけを渡し、別Crewの相談にもファイル操作の権限は付けない。 */
+function CoordinationMarkdown({
+  text,
+  ownerSessionId,
+}: {
+  text: string;
+  ownerSessionId?: string;
+}) {
+  const fileContext = useMemo(
+    () => (ownerSessionId ? { sessionId: ownerSessionId } : undefined),
+    [ownerSessionId],
+  );
+  return <MessageRichText text={text} markdownLinkFileContext={fileContext} />;
+}
 /** 相談ごとの編集中の回答・取下げ理由と、再試行に必要な元の操作や確認済み回答。 */
 type Draft = {
   body: string;
@@ -162,6 +178,10 @@ export function CoordinationPane({
     detail.result && "record" in detail.result
       ? detail.result.initiatorTarget
       : undefined;
+  const attachmentSessionId =
+    initiatorTarget?.kind === "auxiliary"
+      ? initiatorTarget.mainSessionId
+      : initiatorTarget?.sessionId;
   const identities = useCoordinationIdentities(
     selectedId
       ? record
@@ -380,7 +400,14 @@ export function CoordinationPane({
                 </button>
               ) : null}
             </div>
-            <MessageRichText text={answer.body} embeddedMedia="text" />
+            <CoordinationMarkdown
+              text={answer.body}
+              ownerSessionId={
+                answer.actor.kind === "user"
+                  ? attachmentSessionId
+                  : answer.actor.sessionId
+              }
+            />
             {answer.selectedChoices.length > 0 &&
             answer.body !== answer.selectedChoices.join("\n") ? (
               <p>{answer.selectedChoices.join(" · ")}</p>
@@ -401,10 +428,6 @@ export function CoordinationPane({
       item.respondent.kind === "user" &&
       !answerAcquired &&
       (!latestUserAnswer || draft.editing || Boolean(draft.pendingRequest));
-    const attachmentSessionId =
-      initiatorTarget?.kind === "auxiliary"
-        ? initiatorTarget.mainSessionId
-        : initiatorTarget?.sessionId;
     const answerBody = draft.body.trim() || draft.choices.join("\n");
     /** 送信ボタンと自由回答エディターのショートカットで同じ回答を送る。 */
     const submitAnswer = () => {
@@ -565,11 +588,17 @@ export function CoordinationPane({
           </p>
         ) : null}
         <section className="coordination-body" aria-label="Consultation">
-          <MessageRichText text={item.body} embeddedMedia="text" />
+          <CoordinationMarkdown
+            text={item.body}
+            ownerSessionId={initiatorTarget?.sessionId}
+          />
         </section>
         {item.escalationBody ? (
           <section className="coordination-body" aria-label="Escalation">
-            <MessageRichText text={item.escalationBody} embeddedMedia="text" />
+            <CoordinationMarkdown
+              text={item.escalationBody}
+              ownerSessionId={initiatorTarget?.sessionId}
+            />
           </section>
         ) : null}
         {item.state === "withdrawn" ? (

@@ -379,9 +379,6 @@ export function SessionTurnQueueRow(
                   results={read.managedResults}
                   context={props.inputReadContext}
                   onError={read.setReadError}
-                  resolveImageSource={props.resolveImageSource}
-                  markdownImageContext={props.markdownImageContext}
-                  markdownLinkFileContext={props.markdownImageContext}
                 />
               )
             ) : read.coordination && props.inputReadContext ? (

@@ -3390,16 +3390,6 @@ export function SessionMessageColumn({
                                           context={inputReadContext}
                                           onError={read.setReadError}
                                           displayMode={messageViewMode}
-                                          onOpenPath={onOpenPath}
-                                          resolveImageSource={
-                                            resolveImageSource
-                                          }
-                                          markdownImageContext={
-                                            markdownLinkFileContext
-                                          }
-                                          markdownLinkFileContext={
-                                            markdownLinkFileContext
-                                          }
                                         />
                                       )
                                     ) : shouldRenderFullMessage &&

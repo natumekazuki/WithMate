@@ -285,11 +285,6 @@ export class LocalPrWindowService {
     return { entry, assertCurrent };
   }
 
-  /** 本文とコメントのMarkdownから開くときも、登録と保存世代の照合を省略しない。 */
-  authorizeMarkdownOpenLink(event: IpcMainInvokeEvent): Promise<void> {
-    return this.requirePrWindow(event, true).assertCurrent();
-  }
-
   /** 開いている PR ウィンドウへ再取得が必要になったことを通知する。 */
   notify(change: LocalPrWindowChange): void {
     this.broadcast(LOCAL_PR_CHANGED, change);

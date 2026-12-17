@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { isSupportedExternalUrlScheme } from "../../src-shared/window/external-link-scheme.js";
 import { isWithMateLink } from "../../src-shared/window/withmate-open-link.js";
 
 import type {
@@ -88,16 +89,6 @@ function isWindowsFileUrl(url: URL): boolean {
   return (
     /^\/[a-zA-Z]:\//.test(url.pathname) ||
     /^\/\/[^/]+\/[^/]+(?:\/|$)/.test(url.pathname)
-  );
-}
-
-/** 小文字化したスキームが外部アプリで開く対象かを判定する。 */
-function isSupportedExternalUrlScheme(scheme: string): boolean {
-  return (
-    scheme === "http" ||
-    scheme === "https" ||
-    scheme === "mailto" ||
-    scheme === "tel"
   );
 }
 

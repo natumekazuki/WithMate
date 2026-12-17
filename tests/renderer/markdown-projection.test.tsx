@@ -16,6 +16,12 @@ import type { Root as HastRoot } from "hast";
 import { createMarkdownParseProjection } from "../../src/ui/markdown/markdown-parse-projection.js";
 import { createKatexProjectionPlugin } from "../../src/ui/markdown/markdown-katex-projection.js";
 import { MessageRichText } from "../../src/ui/markdown/MessageRichText.js";
+import {
+  LocalPrCommentBody,
+  LocalPrDescription,
+  LocalPrDescriptionEditor,
+} from "../../src/local-pr/LocalPrDescription.js";
+import type { LocalPrWindowApi } from "../../src-shared/local-pr/local-pr-contract.js";
 import ReactMarkdown from "react-markdown";
 import {
   markdownComponents,
@@ -36,6 +42,7 @@ test("a copied Markdown link opens the saved PR without using the file path hand
   const globals = {
     window: dom.window,
     document: dom.window.document,
+    navigator: dom.window.navigator,
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   const previous = Object.keys(globals).map(
@@ -95,6 +102,161 @@ test("a copied Markdown link opens the saved PR without using the file path hand
       "This WithMate link is not supported.",
       "The WithMate link could not be opened.",
     ]);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});
+
+/** PR の各表示面に同じ文書を置き、共通操作と未所属ファイルの扱いを比較する。 */
+test("PR descriptions, comments and editor previews share Markdown actions without reading unowned files", async () => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.keys(globals).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  const prId = "11111111-1111-4111-8111-111111111111";
+  const href = `withmate://open/local-pr/${prId}`;
+  const source = [
+    "---\nstate: review\n---",
+    "| A |\n| - |\n| B |",
+    "First<br>second[^n]",
+    "[^n]: Footnote",
+    "$$\nx^2\n$$",
+    "```text\ncopy me\n```",
+    ':withmate-preview{path="C:/outside/report.pdf"}',
+    `[PR](${href}) [External](https://example.test) [Relative](./relative.md)`,
+  ].join("\n\n");
+  const opened: string[] = [];
+  const copied: string[] = [];
+  const codeValues: string[] = [];
+  const alerts: string[] = [];
+  Object.defineProperty(dom.window.navigator, "clipboard", {
+    value: {
+      /** コード本文だけがコピーされることを確認する。 */
+      writeText: async (value: string) => codeValues.push(value),
+    },
+  });
+  Object.assign(dom.window, {
+    /** 保存済み PR リンク専用の経路を通ったことを記録する。 */
+    withmateOpenLink: async (target: string) => {
+      opened.push(target);
+      return { status: "opened" };
+    },
+    /** 明示された URL だけがパス起動処理を通ったことを記録する。 */
+    withmateOpenMarkdownPath: async (target: string) => {
+      opened.push(target);
+      return { status: "opened", targetType: "external-url", target };
+    },
+    /** 同じリンク文字列が各画面からメニューへ渡ることを記録する。 */
+    withmateMarkdownLinkContextMenu: async ({ target }: { target: string }) => {
+      copied.push(target);
+      return { status: "link-copied" };
+    },
+    /** 起点のないリンクを開かず理由を表示したことを記録する。 */
+    alert: (message: string) => alerts.push(message),
+  });
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  const api = {} as LocalPrWindowApi;
+  try {
+    await act(async () =>
+      root.render(
+        <>
+          <LocalPrDescription
+            api={api}
+            prId={prId}
+            text={source}
+            revision={1}
+          />
+          <LocalPrCommentBody
+            api={api}
+            prId={prId}
+            commentId="comment"
+            text={source}
+            revision={1}
+          />
+          <LocalPrDescriptionEditor
+            api={api}
+            prId={prId}
+            text={source}
+            onChange={() => {}}
+            disabled={false}
+            onAttachmentBusy={() => {}}
+          />
+        </>,
+      ),
+    );
+    assert.equal(container.querySelector("textarea")?.value, source);
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Preview"]')!
+        .click(),
+    );
+    const previews = [...container.querySelectorAll(".local-pr-description")];
+    assert.equal(previews.length, 3);
+    for (const preview of previews) {
+      for (const selector of [
+        "table",
+        "br",
+        "[data-footnote-ref]",
+        ".katex",
+        'button[aria-label="Copy code"]',
+      ])
+        assert.ok(preview.querySelector(selector), selector);
+      assert.equal(
+        preview.querySelector('[aria-label="YAML frontmatter"] td')
+          ?.textContent,
+        "review",
+      );
+      assert.match(preview.textContent!, /No file source is available/);
+      const internal = preview.querySelector<HTMLAnchorElement>(
+        `a[href="${href}"]`,
+      )!;
+      await act(async () => {
+        internal.click();
+        internal.dispatchEvent(
+          new dom.window.MouseEvent("contextmenu", { bubbles: true }),
+        );
+        preview
+          .querySelector<HTMLAnchorElement>('a[href="https://example.test"]')!
+          .click();
+        preview
+          .querySelector<HTMLAnchorElement>('a[href="./relative.md"]')!
+          .click();
+      });
+      assert.match(dom.window.document.body.textContent!, /Link copied/);
+      await act(async () =>
+        preview
+          .querySelector<HTMLButtonElement>('button[aria-label="Copy code"]')!
+          .click(),
+      );
+    }
+    assert.deepEqual(opened, [
+      href,
+      "https://example.test",
+      href,
+      "https://example.test",
+      href,
+      "https://example.test",
+    ]);
+    assert.deepEqual(copied, [href, href, href]);
+    assert.deepEqual(codeValues, ["copy me", "copy me", "copy me"]);
+    assert.deepEqual(
+      alerts,
+      Array(3).fill("No base path is available for this relative link."),
+    );
   } finally {
     await act(async () => root.unmount());
     for (const [key, descriptor] of previous) {

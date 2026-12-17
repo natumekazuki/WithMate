@@ -26,7 +26,11 @@ import type {
 /** 結果を一つの吹き出しにまとめても子ごとの本文と状態を取り違えず、内部の配送情報を表示しない。 */
 test("subagent return displays the source and result for each child without links", () => {
   const batch = [
-    ["Lemon", "completed", "Finished the check."],
+    [
+      "Lemon",
+      "completed",
+      'Finished the check.\n\nvisualize{"path":"C:/repo/report.html"}',
+    ],
     ["Mint", "failed", "Partial result."],
     ["Basil", "canceled", null],
   ].map(([title, status, response], i) => ({
@@ -37,7 +41,7 @@ test("subagent return displays the source and result for each child without link
     childIncarnationId: `internal-incarnation-${i}`,
     turnId: `internal-turn-${i}`,
     requestId: `internal-request-${i}`,
-    provider: "antigravity",
+    provider: i === 0 ? "codex" : "antigravity",
   }));
   const text = MANAGED_SUBAGENT_RESULT_PREFIX + JSON.stringify(batch);
   const origin: SessionTurnQueueOrigin = {
@@ -50,7 +54,11 @@ test("subagent return displays the source and result for each child without link
   const results = readManagedSubagentResults(text, origin);
   assert.ok(results);
   const html = renderToStaticMarkup(
-    <ManagedSubagentResultContent origin={origin} results={results} />,
+    <ManagedSubagentResultContent
+      origin={origin}
+      results={results}
+      responseProvider="antigravity"
+    />,
   );
   const { document } = new JSDOM(html).window;
   const rows = document.querySelectorAll(".managed-subagent-results > div");
@@ -84,7 +92,12 @@ test("subagent return displays the source and result for each child without link
     );
     assert.equal(row.querySelector("p")?.textContent ?? null, response);
   }
-  assert.equal(document.querySelector("button, a"), null);
+  assert.equal(
+    document.querySelector(".related-session-route :is(button, a)"),
+    null,
+  );
+  assert.match(rows[0]!.textContent!, /report\.html/);
+  assert.doesNotMatch(rows[0]!.textContent!, /visualize/);
   assert.doesNotMatch(html, /internal-|antigravity/);
   assert.equal(readManagedSubagentResults(text, undefined), null);
 });

@@ -4869,7 +4869,17 @@ test("sent deliveries render full content with the source conversation file cont
         request: { sessionId: string; target: string };
       }> = [];
       const links: string[] = [];
-      const text = `[Source File](src/foo.ts)\n\n![Local Diagram](docs/diagram.svg)\n\n${"Saved content. ".repeat(30)}\n\nvisualize{"path":"C:/workspace/docs/report.html"}\n\nvisualize{"path":"C:/workspace/docs/report.pdf"}`;
+      const internalLinks: string[] = [];
+      const prLink =
+        "withmate://open/local-pr/48592f3c-73dc-4276-902b-ad52f877a2c0";
+      Object.defineProperty(dom.window, "withmateOpenLink", {
+        /** 配送カードのクリックが外部パス処理でなく PR を表示することを記録する。 */
+        value: async (target: string) => {
+          internalLinks.push(target);
+          return { status: "opened" };
+        },
+      });
+      const text = `[Source File](src/foo.ts)\n\n[Related PR](${prLink})\n\n![Local Diagram](docs/diagram.svg)\n\n${"Saved content. ".repeat(30)}\n\n:withmate-preview{path="C:/workspace/docs/report.html"}\n\nvisualize{"path":"C:/workspace/docs/report.pdf"}`;
       const origin = {
         kind: "session",
         actorKind: sessionId === "sender-main" ? "main" : "auxiliary",
@@ -5035,7 +5045,11 @@ test("sent deliveries render full content with the source conversation file cont
         await act(async () =>
           row.querySelector<HTMLAnchorElement>('a[href="src/foo.ts"]')!.click(),
         );
+        await act(async () =>
+          row.querySelector<HTMLAnchorElement>(`a[href="${prLink}"]`)!.click(),
+        );
         assert.deepEqual(links, ["src/foo.ts"]);
+        assert.deepEqual(internalLinks, [prLink]);
         assert.deepEqual(
           requests
             .map(({ kind, request }) => [

@@ -16,6 +16,7 @@ import {
 import { MessageRichText } from "../ui/markdown/MessageRichText.js";
 import { PdfFilePreview, type PdfFilePreviewHandle } from "./PdfFilePreview.js";
 import { MermaidDiagram } from "../ui/markdown/markdown-code.js";
+import { openMarkdownPathTarget } from "../ui/markdown/markdown-links.js";
 import { HtmlPreview } from "../ui/html-preview/HtmlPreview.js";
 import { useMarkdownImageResolver } from "../ui/markdown/image-resource-loader.js";
 import {
@@ -1519,13 +1520,11 @@ export function SessionFilePreview({
         return;
       }
       const revision = loadRevisionRef.current;
-      void api
-        .openSessionFilePreviewWindow({
-          kind: "link",
-          sessionId: request.sessionId,
-          target: trimmedTarget,
-          baseResource: request,
-        })
+      void openMarkdownPathTarget(
+        trimmedTarget,
+        { sessionId: request.sessionId, baseResource: request },
+        api,
+      )
         .then((result) => {
           if (loadRevisionRef.current === revision) {
             setFeedback(result.status === "opened" ? "" : result.message);

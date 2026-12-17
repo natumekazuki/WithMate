@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 
 import type { CharacterDetail } from "../../src-shared/character/character-catalog.js";
 import {
@@ -51,7 +49,7 @@ import { CharacterAvatar } from "../ui/ui-utils.js";
 import { LoadingIndicator, type ReadStatus } from "../ui/loading-indicator.js";
 import { CharacterEditorReadError } from "./character-editor-read-error.js";
 import { ButtonContent } from "../ui/button-content.js";
-import { markdownComponents } from "../ui/markdown/markdown-components.js";
+import { MessageRichText } from "../ui/markdown/MessageRichText.js";
 
 /** ウィンドウの URL で指定された編集先を返し、ID が空またはウィンドウがなければ新規扱いにする。 */
 function getCharacterEditorCharacterIdFromLocation(): string | null {
@@ -1103,22 +1101,7 @@ export default function CharacterEditorApp() {
                           </>
                         ) : null}
                       </p>
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        components={{
-                          ...markdownComponents,
-                          /** リンクは操作を追加せず、ラベルを本文として表示する。 */
-                          a: ({ children }) => <span>{children}</span>,
-                          /** 画像の読み込みはせず、定義にある代替テキストを表示する。 */
-                          img: ({ alt }) => alt,
-                          /** コード例をコピー操作なしで整形する。 */
-                          pre: ({ children }) => (
-                            <pre className="message-code-block">{children}</pre>
-                          ),
-                        }}
-                      >
-                        {runtimePromptPreview}
-                      </ReactMarkdown>
+                      <MessageRichText text={runtimePromptPreview} />
                     </>
                   ) : null}
                 </div>

@@ -12,7 +12,7 @@ import { CrewMaintenanceCoordinator } from "./session/crew-maintenance-coordinat
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import {
   app,
@@ -1538,35 +1538,12 @@ const localPrWindowService = new LocalPrWindowService({
 function authorizeMarkdownOpenLink(event: Electron.IpcMainInvokeEvent) {
   const frame = event.senderFrame;
   const window = BrowserWindow.fromWebContents(event.sender);
-  const document = frame && URL.parse(frame.url);
-  if (window && document) {
-    const entry = document.pathname.split("/").at(-1);
-    if (
-      entry === "session.html" ||
-      entry === "file-preview.html" ||
-      entry === "local-pr.html"
-    ) {
-      const expected = devServerUrl
-        ? new URL(`/${entry}`, devServerUrl).href
-        : pathToFileURL(path.join(rendererDistPath, entry)).href;
-      const sessionId = document.searchParams.get("sessionId");
-      const token = document.searchParams.get("token");
-      document.search = "";
-      document.hash = "";
-      if (document.href === expected) {
-        if (entry === "local-pr.html")
-          return localPrWindowService.authorizeMarkdownOpenLink(event);
-        if (
-          entry === "session.html"
-            ? sessionId &&
-              requireSessionWindowBridge().getWindow(sessionId) === window
-            : token &&
-              requireAuxWindowService().isFilePreviewTokenWindow(window, token)
-        )
-          return;
-      }
-    }
-  }
+  if (
+    window &&
+    frame &&
+    requireWindowEntryLoader().isAppDocument(window, frame.url)
+  )
+    return;
   throw new Error("WithMate links are only available in app documents.");
 }
 

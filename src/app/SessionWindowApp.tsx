@@ -199,6 +199,7 @@ import {
   resolveOpenPathFeedback,
   showOpenPathFeedback,
 } from "../file-explorer/open-path-result.js";
+import { openMarkdownPathTarget } from "../ui/markdown/markdown-links.js";
 import {
   isSessionWorkspaceAvailable,
   resolveSessionWorkspaceExecutionGate,
@@ -2626,11 +2627,11 @@ export default function AgentSessionWindowApp() {
     inlinePathOperationRevisionRef.current.advance();
     const operationRevision = inlinePathOperationRevisionRef.current.capture();
     try {
-      const result = await withmateApi.openSessionFilePreviewWindow({
-        kind: "link",
-        sessionId: ownerSessionId,
+      const result = await openMarkdownPathTarget(
         target,
-      });
+        { sessionId: ownerSessionId },
+        withmateApi,
+      );
       if (
         !inlinePathOperationRevisionRef.current.isCurrent(operationRevision)
       ) {

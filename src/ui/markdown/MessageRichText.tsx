@@ -18,7 +18,8 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import type { PluggableList, Plugin } from "unified";
 import type { Root } from "mdast";
-import { remarkProviderResponse } from "../../../src-shared/text/provider-response-markdown.js";
+import { remarkMarkdownFileReferences } from "../../../src-shared/text/provider-response-markdown.js";
+import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 
 import type {
   MarkdownLinkContextMenuRequest,
@@ -35,15 +36,15 @@ import {
   type MessageCopyFeedback,
 } from "./markdown-context.js";
 import { markdownUrlTransform } from "./markdown-links.js";
-import type {
-  MarkdownImageContext,
-  MarkdownImageResolver,
+import {
+  useMarkdownImageResolver,
+  type MarkdownImageContext,
+  type MarkdownImageResolver,
 } from "./image-resource-loader.js";
 import {
   markdownComponents,
   renderMarkdownFrontmatter,
 } from "./markdown-components.js";
-import { MarkdownCodeBlock } from "./markdown-code.js";
 import {
   createFootnoteLabelIdPlugin,
   remarkHtmlLineBreaks as sharedRemarkHtmlLineBreaks,
@@ -106,7 +107,6 @@ const inlineMarkdownComponents = {
 /** メッセージ本文と原文位置を受け取り、メディア解決や会話操作を呼び出し側へ接続する入力。 */
 type MessageRichTextProps = {
   text: string;
-  embeddedMedia?: "allow" | "text";
   sourceStart?: number;
   inlineContent?: MessageInlineContent | readonly MessageInlineContent[];
   selectedRanges?: Array<{ start: number; end: number }>;
@@ -248,7 +248,6 @@ function useStreamingMarkdownText(
 /** メッセージごとに脚注を分離してMarkdownを変換し、検索範囲・埋め込み・コピー通知を描画へつなぐ。 */
 function MessageMarkdownPreview({
   text,
-  embeddedMedia = "allow",
   sourceStart,
   inlineContent,
   selectedRanges,
@@ -279,6 +278,13 @@ function MessageMarkdownPreview({
     isStreaming,
     forceFullRender || streamingTextPresented,
   );
+  const imageContext = markdownImageContext ?? markdownLinkFileContext;
+  const sessionImageResolver = useMarkdownImageResolver(
+    !resolveImageSource && imageContext ? getWithMateApi() : null,
+    imageContext,
+  );
+  const imageResolver =
+    resolveImageSource ?? (imageContext && sessionImageResolver);
   const [copyFeedback, setCopyFeedback] = useState<MessageCopyFeedback | null>(
     null,
   );
@@ -325,24 +331,24 @@ function MessageMarkdownPreview({
       onCodeBlockCopyResult: handleCodeBlockCopyResult,
       onLinkContextMenuResult: handleLinkContextMenuResult,
       linkFileContext: markdownLinkFileContext,
-      imageContext: markdownImageContext,
+      imageContext,
       onOpenPath,
       onCopyText,
       onQuoteText,
       onFind,
-      resolveImageSource,
+      resolveImageSource: imageResolver,
     }),
     [
       handleCodeBlockCopyResult,
       handleLinkContextMenuResult,
       isStreaming,
       markdownLinkFileContext,
-      markdownImageContext,
+      imageContext,
       onOpenPath,
       onCopyText,
       onQuoteText,
       onFind,
-      resolveImageSource,
+      imageResolver,
       renderText,
     ],
   );
@@ -369,7 +375,7 @@ function MessageMarkdownPreview({
       remarkFrontmatter,
       remarkGfm,
       [remarkMath, { singleDollarTextMath: false }],
-      [remarkProviderResponse, responseProvider],
+      [remarkMarkdownFileReferences, responseProvider],
       parseProjection,
       sharedRemarkHtmlLineBreaks,
       remarkReferenceSourceRanges,
@@ -385,19 +391,7 @@ function MessageMarkdownPreview({
   const markdownContent = useMemo(
     () => (
       <ReactMarkdown
-        components={
-          embeddedMedia === "text"
-            ? {
-                ...inlineMarkdownComponents,
-                /** メディアを読み込まない表示では、画像を代替テキストのある参照に置き換える。 */
-                img: ({ alt }) => (
-                  <span>{alt ? `[Image: ${alt}]` : "[Image]"}</span>
-                ),
-                /** Mermaidの展開やコピー操作を付けず、コードブロックとして表示する。 */
-                pre: MarkdownCodeBlock,
-              }
-            : inlineMarkdownComponents
-        }
+        components={inlineMarkdownComponents}
         rehypePlugins={rehypePlugins}
         urlTransform={markdownUrlTransform}
         remarkPlugins={remarkPlugins}
@@ -409,7 +403,7 @@ function MessageMarkdownPreview({
         {renderText}
       </ReactMarkdown>
     ),
-    [embeddedMedia, footnotePrefix, rehypePlugins, remarkPlugins, renderText],
+    [footnotePrefix, rehypePlugins, remarkPlugins, renderText],
   );
 
   useEffect(() => {

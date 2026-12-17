@@ -781,7 +781,10 @@ export function ManagedSubagentResultContent({
   origin,
   context,
   onError,
-  ...messageContext
+  displayMode,
+  onFind,
+  onCopyText,
+  onQuoteText,
 }: Omit<ComponentProps<typeof MessageRichText>, "text"> & {
   results: NonNullable<ReturnType<typeof readManagedSubagentResults>>;
   origin: SessionTurnQueueOrigin | SessionSteerOrigin;
@@ -799,7 +802,15 @@ export function ManagedSubagentResultContent({
             onError={onError}
           />
           {result.response ? (
-            <MessageRichText {...messageContext} text={result.response} />
+            <MessageRichText
+              text={result.response}
+              displayMode={displayMode}
+              onFind={onFind}
+              onCopyText={onCopyText}
+              onQuoteText={onQuoteText}
+              responseProvider={result.provider}
+              markdownLinkFileContext={{ sessionId: result.childSessionId }}
+            />
           ) : null}
         </div>
       ))}

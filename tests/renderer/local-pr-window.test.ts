@@ -528,6 +528,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       };
     },
   };
+  (dom.window as unknown as Window).withmateOpenMarkdownPath =
+    api.openAttachment;
   const first = dom.window.document.getElementById("first");
   const second = dom.window.document.getElementById("second");
   assert.ok(first);

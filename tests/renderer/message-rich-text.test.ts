@@ -890,11 +890,10 @@ test("MessageRichText は fenced code blockだけにaccessibleなcopy操作を�
   );
 });
 
-/** メディアを展開しない分岐でも、段落内コードの装飾がコードブロックに適用されない DOM を検証する。 */
-test("MessageRichText はメディアを展開しない表示でもコードブロックを段落内コードと区別する", () => {
+/** 提供元がない本文でも、インラインコード・フェンス・図を共通の描画部品へ分ける。 */
+test("MessageRichText は提供元がなくてもコードコピーとMermaidを区別する", () => {
   const html = renderToStaticMarkup(
     React.createElement(MessageRichText, {
-      embeddedMedia: "text",
       text: [
         "Status: `ready`",
         "",
@@ -920,21 +919,22 @@ test("MessageRichText はメディアを展開しない表示でもコードブ�
 
   assert.deepEqual(
     Array.from(
-      document.querySelectorAll("pre.message-code-block > code"),
+      document.querySelectorAll(
+        "pre.message-code-block > code:not(.language-mermaid)",
+      ),
       (code) => code.textContent,
     ),
-    [
-      "sample first\nsample second",
-      "plain fence",
-      "indented code",
-      "flowchart LR\n  A --> B",
-    ],
+    ["sample first\nsample second", "plain fence", "indented code"],
   );
   assert.equal(
     document.querySelector("p > code.message-inline-code")?.textContent,
     "ready",
   );
-  assert.equal(document.querySelector(".message-code-block-shell"), null);
+  assert.equal(
+    document.querySelectorAll(".message-code-block-shell.copyable").length,
+    2,
+  );
+  assert.ok(document.querySelector(".message-code-block-shell.mermaid"));
 });
 
 // @test-value v2
