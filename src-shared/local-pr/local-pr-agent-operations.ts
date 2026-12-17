@@ -31,6 +31,8 @@ export const LOCAL_PR_AGENT_READS = [
   "pr_branches",
   "pr_get",
   "pr_diff",
+  "pr_repository_conditions_list",
+  "pr_conditions_list",
   "pr_ci_status",
   "pr_ci_log",
 ] as const satisfies readonly LocalPrAgentOperation[];
@@ -41,6 +43,14 @@ export const LOCAL_PR_AGENT_WORKFLOW =
 
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 export const LOCAL_PR_AGENT_DESCRIPTIONS = {
+  pr_repository_conditions_list:
+    "List the common conditions of a registered repository by repositoryId. Search with query (condition text or tag), or filter by all supplied tags, case-insensitively.",
+  pr_repository_condition_update:
+    'Manage common conditions by repositoryId. change.action:"put" adds a condition with text and optional tags. To replace it with "put" or remove it with "remove", supply id and expectedText from the condition you reviewed. CONDITION_CHANGED means reread it before retrying. Existing PRs and version history are not changed.',
+  pr_conditions_list:
+    "Read both PR-specific and copied repository conditions by prId and exact version, with their origins and judgments (null means unjudged). Use query or tags to search or filter.",
+  pr_condition_update:
+    'Change conditions on the exact latest version of an open PR. change.action:"put" adds a PR-specific condition. Use "include" with repositoryConditionId and expectedText to explicitly copy a reviewed common condition. Replacing with "put", removing with "remove", and judging with "judge" require id and expectedText from the condition you reviewed; reread it on CONDITION_CHANGED. Editing text clears its judgment; editing only tags does not. A judgment requires evidence for OK or NG, and reason for OutOfScope. The authenticated caller is recorded as judge. Submission inherits conditions, not judgments; there is no approval or merge gate.',
   pr_list:
     "Page through Local PRs from all repositories, or filter by repositoryId, saved state (open, closed, merged), or both before paging. Open entries include approvalRequest and the current Git review state, which is separate from the saved state filter. Reading does not send notifications.",
   pr_branches:

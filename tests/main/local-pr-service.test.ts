@@ -1180,6 +1180,9 @@ async function fixture(
         readLocalPrSubmitter: store.readLocalPrSubmitter,
         readLocalPrRepositoryId: store.readLocalPrRepositoryId,
         readLocalPrDiffVersions: store.readLocalPrDiffVersions,
+        readRepositoryConditions: store.readRepositoryConditions,
+        saveRepositoryConditions: store.saveRepositoryConditions,
+        readVersionConditions: store.readVersionConditions,
         /** コメントを含む読み取りが実 Worker に渡った回数を観測できるようにする。 */
         readLocalPr: async (...args) => {
           options.onReadLocalPr?.();

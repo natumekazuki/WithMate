@@ -7,6 +7,7 @@ import { createServer } from "vite";
 import {
   localPrGuiInput,
   type LocalPrComment,
+  type LocalPrCondition,
   type LocalPrDetail,
   type LocalPrInput,
   type LocalPrWindowApi,
@@ -284,8 +285,91 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const approvals: LocalPrInput<"approve">[] = [];
   const approvalRequests: LocalPrInput<"pr_request_approval">[] = [];
   const reopenRequests: LocalPrInput<"pr_reopen">[] = [];
+  const condition: LocalPrCondition = {
+    id: "047387cf-1023-48be-9072-62e88e1e8891",
+    text: "Review the submitted behavior",
+    tags: [],
+    origin: { kind: "pr" },
+    judgment: null,
+  };
+  const revisedCondition = {
+    ...condition,
+    text: "Review the revised behavior",
+  };
+  const latestText = "Review the verified revised behavior";
+  const common = {
+    id: "691cdf03-bc9a-4cad-8193-98cc2197befb",
+    text: "Check keyboard focus",
+    tags: [],
+  };
+  let catalog = [common];
+  const conditionsByVersion = new Map<number, LocalPrCondition[]>();
+  /** 版の切り替えと、同じ版の本文差し替えを独立して再現する。 */
+  const conditionsFor = (version: number) =>
+    conditionsByVersion.get(version) ?? [
+      version >= 4 ? revisedCondition : condition,
+    ];
+  let waitForConditionSave: Promise<void> | undefined;
+  const conditionUpdates: LocalPrInput<"pr_condition_update">[] = [];
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
+    if (operation === "pr_repository_conditions_list") {
+      return {
+        ok: true,
+        data: { repositoryId: detail.repositoryId, entries: catalog },
+      };
+    }
+    if (operation === "pr_conditions_list") {
+      const { prId, version } = localPrGuiInput.pr_conditions_list.parse(input);
+      return {
+        ok: true,
+        data: {
+          prId,
+          version,
+          editable:
+            entries[0].state === "open" && version === entries[0].latestVersion,
+          entries: conditionsFor(version),
+        },
+      };
+    }
+    if (operation === "pr_condition_update") {
+      const request = localPrGuiInput.pr_condition_update.parse(input);
+      conditionUpdates.push(request);
+      await waitForConditionSave;
+      const { change, version } = request;
+      const stored = conditionsFor(version);
+      /** 反映済みと誤認せず、拒否された入力を再確認できる経路を通す。 */
+      const reject = (code: string) => ({
+        ok: false,
+        code,
+        message: code,
+        effect: "none",
+      });
+      if (change.action === "include") {
+        const source = catalog.find(
+          ({ id }) => id === change.repositoryConditionId,
+        );
+        if (source?.text !== change.expectedText)
+          return reject("CONDITION_CHANGED");
+        if (stored.some(({ id }) => id === source.id))
+          return reject("CONDITION_ALREADY_INCLUDED");
+      } else if ("id" in change) {
+        if (
+          stored.find(({ id }) => id === change.id)?.text !==
+          change.expectedText
+        )
+          return reject("CONDITION_CHANGED");
+      }
+      return {
+        ok: true,
+        data: {
+          prId: request.prId,
+          version: request.version,
+          editable: true,
+          entries: stored,
+        },
+      };
+    }
     if (operation === "pr_request_approval") {
       const request = localPrGuiInput.pr_request_approval.parse(input);
       approvalRequests.push(request);
@@ -1754,6 +1838,219 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
     await act(async () => button("Close").click());
+
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    await act(async () => button("Conditions").click());
+    await act(async () => button(`Judge: ${condition.text}`).click());
+    const judging = first.querySelector("dialog[open]");
+    assert.ok(judging);
+    const evidence = judging.querySelector<HTMLTextAreaElement>("textarea")!;
+    const evidenceDraft = "Evidence typed before resubmission";
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(evidence, evidenceDraft);
+      evidence.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.equal(
+      judging.querySelector<HTMLButtonElement>('button[type="submit"]')
+        ?.disabled,
+      false,
+    );
+    entries[0] = {
+      ...entries[0],
+      latestVersion: 4,
+      versions: [
+        ...entries[0].versions,
+        { ...entries[0].versions[0], version: 4 },
+      ],
+    };
+    const otherPr = entries[1];
+    await act(async () => {
+      metadataChanged(detail.id);
+      openListeners.forEach((listener) => listener(otherPr.id));
+    });
+    assert.equal(first.querySelector("dialog[open]"), judging);
+    assert.equal(
+      first.querySelector<HTMLSelectElement>('select[aria-label="Version"]')
+        ?.value,
+      "3",
+    );
+    assert.equal(evidence.value, evidenceDraft);
+    const saveCondition = judging.querySelector<HTMLButtonElement>(
+      'button[type="submit"]',
+    )!;
+    assert.equal(saveCondition.disabled, true);
+    await act(async () => {
+      judging
+        .querySelector("form")
+        ?.dispatchEvent(
+          new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+    assert.equal(conditionUpdates.length, 0);
+    await act(async () => button("Review Current").click());
+    assert.ok(judging.textContent?.includes(revisedCondition.text));
+    assert.equal(saveCondition.disabled, true);
+    await act(async () => button("Use Current").click());
+    assert.equal(evidence.value, evidenceDraft);
+    assert.equal(saveCondition.disabled, false);
+    await act(async () => {
+      judging
+        .querySelector("form")
+        ?.dispatchEvent(
+          new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+    assert.deepEqual(conditionUpdates, [
+      {
+        prId: detail.id,
+        version: 4,
+        change: {
+          action: "judge",
+          id: condition.id,
+          expectedText: revisedCondition.text,
+          judgment: { status: "OK", evidence: evidenceDraft },
+        },
+      },
+    ]);
+    assert.equal(first.querySelector("dialog[open]"), null);
+    assert.equal(
+      first.querySelector(".local-pr-heading h2")?.textContent,
+      otherPr.title,
+    );
+
+    /** React の追跡値を直接変えず、ネイティブ入力として変更を届ける。 */
+    const setInput = (
+      input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+      value: string,
+    ) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(
+          Object.getPrototypeOf(input),
+          "value",
+        )!.set!.call(input, value);
+        input.dispatchEvent(
+          new dom.window.Event(
+            input.tagName === "SELECT" ? "change" : "input",
+            { bubbles: true },
+          ),
+        );
+      });
+    /** 保存で表示版が切り替わった後も、現在の画面の版を読む。 */
+    const versionSelector = () =>
+      first.querySelector<HTMLSelectElement>('select[aria-label="Version"]')!;
+    /** 編集を開き直した後も、閉じた方ではなく操作中のダイアログを使う。 */
+    const conditionDialog = () =>
+      first.querySelector<HTMLDialogElement>("dialog[open]")!;
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    await setInput(versionSelector(), "3");
+    await setInput(versionSelector(), "4");
+    await act(async () => button("Conditions").click());
+    await act(async () => button(`Edit: ${revisedCondition.text}`).click());
+    const tagInput = conditionDialog().querySelector<HTMLInputElement>(
+      'input[aria-label="Tag"]',
+    )!;
+    await setInput(tagInput, "Keyboard");
+    await act(async () => button("Add Tag").click());
+    conditionsByVersion.set(4, [{ ...revisedCondition, text: latestText }]);
+    await act(async () => button("Save").click());
+    assert.match(conditionDialog().textContent!, /CONDITION_CHANGED/);
+
+    // 新しい対象を読む途中で PR が閉じられても、再開後に読み直して入力を保存できる。
+    entries[0] = { ...entries[0], state: "closed" };
+    await act(async () => button("Review Current").click());
+    assert.match(conditionDialog().textContent!, new RegExp(latestText));
+    assert.equal(conditionDialog().textContent?.includes("Use Current"), false);
+    entries[0] = { ...entries[0], state: "open" };
+    await act(async () => metadataChanged(detail.id));
+    await act(async () => button("Review Current").click());
+    await act(async () => button("Use Current").click());
+    const body = conditionDialog().querySelector("textarea")!;
+    assert.equal(body.value, latestText);
+    assert.match(conditionDialog().textContent!, /Keyboard ×/);
+    let finishConditionSave!: () => void;
+    waitForConditionSave = new Promise<void>((resolve) => {
+      finishConditionSave = resolve;
+    });
+    await act(async () => button("Save").click());
+    assert.equal(body.matches(":disabled"), true);
+    assert.equal(tagInput.matches(":disabled"), true);
+    assert.equal(button("Remove Tag: Keyboard").matches(":disabled"), true);
+    assert.deepEqual(conditionUpdates.at(-1), {
+      prId: detail.id,
+      version: 4,
+      change: {
+        action: "put",
+        id: revisedCondition.id,
+        expectedText: latestText,
+        text: latestText,
+        tags: ["Keyboard"],
+      },
+    });
+    await act(async () => finishConditionSave());
+    waitForConditionSave = undefined;
+    assert.equal(conditionDialog(), null);
+
+    await act(async () => button("Include Common Condition").click());
+    /** 再確認で選択肢が消えた場合は、古いラジオ要素を参照しない。 */
+    const radio = () =>
+      conditionDialog().querySelector<HTMLInputElement>('input[type="radio"]');
+    await act(async () => radio()!.click());
+    const updatedCommon = { ...common, text: "Check focus in both directions" };
+    catalog = [updatedCommon];
+    await act(async () => button("Include").click());
+    assert.match(conditionDialog().textContent!, /CONDITION_CHANGED/);
+    await act(async () => button("Review Current").click());
+    await act(async () => button("Use Current").click());
+    assert.match(
+      conditionDialog().textContent!,
+      new RegExp(updatedCommon.text),
+    );
+    assert.equal(radio()?.checked, false);
+    assert.equal(button("Include").matches(":disabled"), true);
+    await act(async () => radio()!.click());
+    conditionsByVersion.set(4, [
+      ...conditionsFor(4),
+      {
+        ...updatedCommon,
+        origin: { kind: "repository", repositoryConditionId: common.id },
+        judgment: null,
+      },
+    ]);
+    await act(async () => button("Include").click());
+    assert.match(conditionDialog().textContent!, /CONDITION_ALREADY_INCLUDED/);
+    await act(async () => button("Review Current").click());
+    await act(async () => button("Use Current").click());
+    assert.equal(radio(), null);
+    assert.equal(button("Include").matches(":disabled"), true);
+    await act(async () => button("Cancel").click());
+
+    // 数値で選択していた v4 が旧版になっても、新版に保存したら旧一覧に戻らない。
+    await act(async () => button("Add Condition").click());
+    const newBody = conditionDialog().querySelector("textarea")!;
+    await setInput(newBody, "Verify the accessibility tab");
+    entries[0] = {
+      ...entries[0],
+      latestVersion: 5,
+      versions: [
+        ...entries[0].versions,
+        { ...entries[0].versions[0], version: 5 },
+      ],
+    };
+    await act(async () => metadataChanged(detail.id));
+    assert.equal(versionSelector().value, "4");
+    await act(async () => button("Review Current").click());
+    await act(async () => button("Use Current").click());
+    assert.equal(newBody.value, "Verify the accessibility tab");
+    await act(async () => button("Save").click());
+    assert.equal(conditionUpdates.at(-1)?.version, 5);
+    assert.equal(versionSelector().value, "5");
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();

@@ -15159,6 +15159,37 @@ var localPrCiRunSchema = strictObject({
 });
 /** 取得サイズの上限は GUI・CLI・MCP で共通。 */
 var localPrCiLogLimit = 16384;
+// src-shared/local-pr/local-pr-conditions.ts
+var tag = string().trim().min(1).max(100);
+/** 比較に使う条件本文も、保存する本文と同じ長さ・空白の規則に従う。 */
+var localPrConditionText = string().trim().min(1).max(4e3);
+/** 出所にかかわらず共通の条件本文とタグ。 */
+var localPrConditionContents = strictObject({
+	text: localPrConditionText,
+	tags: array(tag).optional()
+});
+/** リポジトリ共通観点のコピーと PR 固有条件を区別する。 */
+var localPrConditionOrigin = discriminatedUnion("kind", [strictObject({ kind: literal("pr") }), strictObject({
+	kind: literal("repository"),
+	repositoryConditionId: uuid$1()
+})]);
+/** OK・NG の根拠は、確認した内容を示す証跡として記録する。 */
+var localPrConditionOutcome = strictObject({
+	status: _enum(["OK", "NG"]),
+	evidence: string().trim().min(1).max(1e4)
+});
+/** 対象外では、確認の代わりに対象外とした理由を記録する。 */
+var localPrConditionOutOfScope = strictObject({
+	status: literal("OutOfScope"),
+	reason: string().trim().min(1).max(4e3)
+});
+/** 判定区分に応じた根拠を必須とし、別区分の欄は受け付けない。 */
+var localPrConditionJudgment = discriminatedUnion("status", [localPrConditionOutcome, localPrConditionOutOfScope]);
+/** 検索は本文・タグ、絞り込みは指定した全タグとの一致を見る。 */
+var localPrConditionFilter = strictObject({
+	query: string().trim().optional(),
+	tags: array(tag).optional()
+});
 // src-shared/local-pr/local-pr-contract.ts
 var id$2 = uuid$1();
 /** PRの名前や本文に許容長を設定し、空白だけの入力を拒否する。 */
@@ -15358,8 +15389,75 @@ var submitInput = {
 	headCommit: localPrCommitSchema,
 	expectedTargetCommit: localPrCommitSchema.optional()
 };
+var repositoryCondition = localPrConditionContents.extend({
+	id: id$2,
+	tags: localPrConditionContents.shape.tags.unwrap()
+});
+var judgmentAuthor = {
+	actor: localPrActorSchema,
+	actorTitle: string().nullable(),
+	judgedAt: stamp
+};
+var prCondition = repositoryCondition.extend({
+	origin: localPrConditionOrigin,
+	judgment: discriminatedUnion("status", [localPrConditionOutcome.extend(judgmentAuthor), localPrConditionOutOfScope.extend(judgmentAuthor)]).nullable()
+});
+var repositoryConditions = { repositoryId: path$1 };
+var conditionTarget = {
+	id: id$2,
+	expectedText: localPrConditionText
+};
+var removeCondition = strictObject({
+	action: literal("remove"),
+	...conditionTarget
+});
+var addCondition = localPrConditionContents.extend({ action: literal("put") });
+var editCondition = addCondition.extend(conditionTarget);
+var repositoryConditionsData = strictObject({
+	...repositoryConditions,
+	entries: array(repositoryCondition)
+});
+var prConditionsData = strictObject({
+	...prVersion,
+	editable: boolean(),
+	entries: array(prCondition)
+});
 /** Agent 向けの全操作。GUI 専用の操作には、意図的にここで公開スキーマを定義しない。 */
 var localPrAgentInput = {
+	pr_repository_conditions_list: strictObject({
+		...repositoryConditions,
+		...localPrConditionFilter.shape
+	}),
+	pr_repository_condition_update: strictObject({
+		...repositoryConditions,
+		change: union([
+			addCondition,
+			editCondition,
+			removeCondition
+		])
+	}),
+	pr_conditions_list: strictObject({
+		...prVersion,
+		...localPrConditionFilter.shape
+	}),
+	pr_condition_update: strictObject({
+		...prVersion,
+		change: union([
+			addCondition,
+			editCondition,
+			removeCondition,
+			strictObject({
+				action: literal("include"),
+				repositoryConditionId: id$2,
+				expectedText: localPrConditionText
+			}),
+			strictObject({
+				action: literal("judge"),
+				...conditionTarget,
+				judgment: localPrConditionJudgment
+			})
+		])
+	}),
 	pr_list: strictObject({
 		repositoryId: path$1.optional(),
 		state: prSummary.shape.state.optional(),
@@ -15418,6 +15516,10 @@ var localPrAgentInput = {
 };
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 var localPrAgentData = {
+	pr_repository_conditions_list: repositoryConditionsData,
+	pr_repository_condition_update: repositoryConditionsData,
+	pr_conditions_list: prConditionsData,
+	pr_condition_update: prConditionsData,
 	pr_list: strictObject({
 		entries: array(localPrListEntrySchema),
 		hasMore: boolean()
@@ -15528,6 +15630,8 @@ var LOCAL_PR_AGENT_READS = [
 	"pr_branches",
 	"pr_get",
 	"pr_diff",
+	"pr_repository_conditions_list",
+	"pr_conditions_list",
 	"pr_ci_status",
 	"pr_ci_log"
 ];
@@ -15535,6 +15639,10 @@ var LOCAL_PR_AGENT_READS = [
 var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Keep PR descriptions as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment instead of replacing the description with per-version deltas or review-response notes. Review and accept PRs using pr_diff with mode:\"full\", treating \"previous\" only as a supplement to trace changes since the prior version. Submission alone does not notify the user. When ready for the user to review, call pr_request_approval for the latest version. Only the WithMate GUI user can allow host CI or approve or revoke approval. CI runs a submitted version with the user's OS permissions; it is not the provider shell. Use normal Session send for discussion outside the PR. Wait for GUI approval before merging through the Local PR. Do not substitute direct Git merge.";
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
+	pr_repository_conditions_list: "List the common conditions of a registered repository by repositoryId. Search with query (condition text or tag), or filter by all supplied tags, case-insensitively.",
+	pr_repository_condition_update: "Manage common conditions by repositoryId. change.action:\"put\" adds a condition with text and optional tags. To replace it with \"put\" or remove it with \"remove\", supply id and expectedText from the condition you reviewed. CONDITION_CHANGED means reread it before retrying. Existing PRs and version history are not changed.",
+	pr_conditions_list: "Read both PR-specific and copied repository conditions by prId and exact version, with their origins and judgments (null means unjudged). Use query or tags to search or filter.",
+	pr_condition_update: "Change conditions on the exact latest version of an open PR. change.action:\"put\" adds a PR-specific condition. Use \"include\" with repositoryConditionId and expectedText to explicitly copy a reviewed common condition. Replacing with \"put\", removing with \"remove\", and judging with \"judge\" require id and expectedText from the condition you reviewed; reread it on CONDITION_CHANGED. Editing text clears its judgment; editing only tags does not. A judgment requires evidence for OK or NG, and reason for OutOfScope. The authenticated caller is recorded as judge. Submission inherits conditions, not judgments; there is no approval or merge gate.",
 	pr_list: "Page through Local PRs from all repositories, or filter by repositoryId, saved state (open, closed, merged), or both before paging. Open entries include approvalRequest and the current Git review state, which is separate from the saved state filter. Reading does not send notifications.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
 	pr_get: "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest. Set includeMergeAvailability: true to also observe the target checkout for an open PR. mergeAvailability.state is a read-only snapshot, not approval or a mergeability guarantee; check review separately for commit comparison, approval and parent PR status.",
@@ -19429,6 +19537,10 @@ pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
+pr-repository-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_conditions_list}
+pr-repository-condition-update: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_condition_update}
+pr-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_conditions_list}
+pr-condition-update: ${SESSION_OPERATION_DESCRIPTIONS.pr_condition_update}
 pr-ci-log: ${SESSION_OPERATION_DESCRIPTIONS.pr_ci_log}
 Use schema for exact shared input schemas and operation descriptions.
 `;

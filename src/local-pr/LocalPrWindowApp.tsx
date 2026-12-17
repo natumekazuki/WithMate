@@ -23,6 +23,7 @@ import {
   formatAnchor,
   localPrApprovalLabel,
   localPrOpenRowStatusLabel,
+  localPrParticipantTitle,
   localPrReviewLabel,
   unifiedReviewRows,
 } from "./local-pr-review.js";
@@ -52,6 +53,7 @@ import { ErrorDetailsButton } from "../ui/error-details.js";
 import { DiffViewer } from "../ui/DiffViewer.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import { LocalPrIcon } from "./LocalPrIcon.js";
+import { LocalPrConditions } from "./LocalPrConditions.js";
 import "./local-pr.css";
 
 const LocalPrCommentBody = lazy(async () => ({
@@ -67,10 +69,11 @@ const LocalPrDescriptionEditor = lazy(async () => ({
 /** PR 全体の比較と、一つ前の版との差分を区別する。 */
 type Mode = "full" | "previous";
 /** 選択中の PR に対する概要と変更のタブ。 */
-type Tab = "overview" | "changes" | "ci";
+type Tab = "overview" | "changes" | "conditions" | "ci";
 const sectionLabels: Record<Tab, string> = {
   overview: "Overview",
   changes: "Changes",
+  conditions: "Conditions",
   ci: "CI",
 };
 const ciStateLabels: Record<LocalPrCiRun["state"], string> = {
@@ -338,6 +341,9 @@ export default function LocalPrWindowApp({
   const [busy, setBusy] = useState(false);
   const [descriptionEdit, setDescriptionEdit] =
     useState<DescriptionEdit | null>(null);
+  const [conditionEditVersion, setConditionEditVersion] = useState<
+    number | null
+  >(null);
   const [ciPermissions, setCiPermissions] = useState<{
     prId: string;
     version: number;
@@ -490,7 +496,9 @@ export default function LocalPrWindowApp({
   const detail = useRead(selected ?? "none", detailLoad, detailRevision);
   const pr = detail.data;
   const currentVersion =
-    pr?.versions.find((item) => item.version === version) ??
+    pr?.versions.find(
+      (item) => item.version === (conditionEditVersion ?? version),
+    ) ??
     pr?.versions.find((item) => item.version === pr.latestVersion) ??
     null;
   /** 入口にかかわらず、押した時点で表示中の提出版を確認対象にする。 */
@@ -583,14 +591,21 @@ export default function LocalPrWindowApp({
     setAnchorComment(null);
     setTab("overview");
   }, []);
+  /** モーダルを閉じた時点で、編集中に届いた表示要求を適用する。 */
+  const openDeferredPr = () => {
+    const next = deferredOpen.current;
+    deferredOpen.current = null;
+    if (next) selectPr(next);
+    return next !== null;
+  };
   useEffect(
     () =>
       api.subscribeOpen((id) => {
-        // 外部からの明示指定でも、説明の編集中は保存か取消まで切り替えない。
-        if (descriptionEdit) deferredOpen.current = id;
+        if (descriptionEdit || conditionEditVersion !== null)
+          deferredOpen.current = id;
         else selectPr(id);
       }),
-    [api, descriptionEdit, selectPr],
+    [api, descriptionEdit, conditionEditVersion, selectPr],
   );
 
   return (
@@ -963,11 +978,8 @@ export default function LocalPrWindowApp({
                         retargetFallbackFocus.current = false;
                         const trigger = descriptionEdit.trigger;
                         setDescriptionEdit(null);
-                        const next = deferredOpen.current;
-                        deferredOpen.current = null;
-                        if (next) selectPr(next);
-                        else if (!fallback && trigger?.isConnected)
-                          trigger.focus();
+                        if (openDeferredPr()) return;
+                        if (!fallback && trigger?.isConnected) trigger.focus();
                         else
                           document
                             .getElementById("local-pr-more-actions")
@@ -1009,9 +1021,7 @@ export default function LocalPrWindowApp({
                       failure={failure}
                       onClose={() => {
                         setDescriptionEdit(null);
-                        const next = deferredOpen.current;
-                        deferredOpen.current = null;
-                        if (next) selectPr(next);
+                        openDeferredPr();
                       }}
                       onSave={async (text, original) => {
                         if (descriptionEdit.kind === "edit")
@@ -1049,6 +1059,29 @@ export default function LocalPrWindowApp({
                     }
                   />
                 )}
+                {tab === "conditions" && (
+                  <PrConditions
+                    key={`conditions:${pr.id}:${currentVersion.version}`}
+                    api={api}
+                    pr={pr}
+                    version={currentVersion.version}
+                    revision={contentRevision + detailRevision}
+                    disabled={busy || detail.loading || !!detail.error}
+                    onEditing={(active, savedVersion) => {
+                      setConditionEditVersion(
+                        active ? currentVersion.version : null,
+                      );
+                      if (
+                        !active &&
+                        !openDeferredPr() &&
+                        version !== null &&
+                        savedVersion !== undefined &&
+                        savedVersion !== version
+                      )
+                        setVersion(savedVersion);
+                    }}
+                  />
+                )}
               </>
             )}
           </>
@@ -1069,6 +1102,46 @@ export default function LocalPrWindowApp({
           )}
         </div>
       </main>
+    </div>
+  );
+}
+
+/** 既存の版選択と変更通知で、参照する条件のスナップショットを切り替える。 */
+function PrConditions({
+  api,
+  pr,
+  version,
+  revision,
+  disabled,
+  onEditing,
+}: {
+  api: LocalPrWindowApi;
+  pr: LocalPrDetail;
+  version: number;
+  revision: number;
+  disabled: boolean;
+  onEditing: (active: boolean, savedVersion?: number) => void;
+}) {
+  const [reload, setReload] = useState(0);
+  const load = useCallback(
+    () => api.execute("pr_conditions_list", { prId: pr.id, version }),
+    [api, pr.id, version],
+  );
+  const state = useRead(`${pr.id}:${version}`, load, revision + reload);
+  return (
+    <div className="local-pr-scroll">
+      <ReadState state={state} retry={() => setReload((value) => value + 1)} />
+      {state.data && (
+        <LocalPrConditions
+          api={api}
+          repositoryId={pr.repositoryId}
+          data={state.data}
+          latestVersion={pr.latestVersion}
+          open={pr.state === "open"}
+          disabled={disabled || !!state.error || state.loading}
+          onEditing={onEditing}
+        />
+      )}
     </div>
   );
 }
@@ -3638,9 +3711,11 @@ function Participant({
   busy: boolean;
   open: () => Promise<unknown>;
 }) {
-  if (author.kind === "user") return <strong>You</strong>;
-  const title = savedTitle || participant?.title || "Agent";
-  if (!participant) return <strong>{title}</strong>;
+  const title = localPrParticipantTitle(
+    author,
+    savedTitle || participant?.title,
+  );
+  if (author.kind === "user" || !participant) return <strong>{title}</strong>;
   return (
     <div className="local-pr-participant">
       <CharacterAvatar
