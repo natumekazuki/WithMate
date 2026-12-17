@@ -154,8 +154,9 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     throw new Error("Unexpected non-PR operation.");
   };
   let operatingPolicy: SessionOperatingPolicyService | undefined;
+  const readSessionScope = fixtureSessionManagementScope(() => [saved]);
   const application = new SessionManagementApplication({
-    readSessionScope: fixtureSessionManagementScope(() => [saved]),
+    readSessionScope,
     /** 配布CLIとHTTP MCPからPRと同じリポジトリの方針を照会する。 */
     operatingPolicy: (actor, operation, request, current) =>
       operatingPolicy?.execute(
@@ -650,6 +651,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     const changes: LocalPrChangeEvent["kind"][] = [];
     const core = new LocalPrService({
       repositoryOperations,
+      readSessionScope,
       ciDirectory: join(directory, "ci"),
       mergeWorktreeDirectory: join(directory, "merge-worktrees"),
       /** テストで初期化した SQLite のみを使う。 */

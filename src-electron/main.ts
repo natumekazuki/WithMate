@@ -1312,8 +1312,12 @@ function getLocalPrStore() {
 }
 
 const repositoryOperations = new RepositoryOperationQueue();
+const readSavedSessionScope = createSessionManagementScopeReader(
+  () => mainStoreContext.activePersistentStoreOwner,
+);
 const localPrCore = new LocalPrService({
   repositoryOperations,
+  readSessionScope: readSavedSessionScope,
   ciDirectory: path.join(app.getPath("userData"), "local-pr-ci"),
   /** CI の許可はリポジトリの全PRに影響する。 */
   onCiChanged: () => localPrWindowService.notifyCi(),
@@ -1936,9 +1940,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         change,
         assertCurrent,
       ),
-    readSessionScope: createSessionManagementScopeReader(
-      () => mainStoreContext.activePersistentStoreOwner,
-    ),
+    readSessionScope: readSavedSessionScope,
     liveRequests: new SessionLiveRequestManagement({
       /** GUI が操作する現在の承認サービスを参照する。 */
       get approvals() {

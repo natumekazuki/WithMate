@@ -217,11 +217,8 @@ export class SessionManagementRuntimeService {
                 assertCurrent,
               },
               /** 既存 PR の変更では保存済みの Session identity を再確認する。 */
-              readSavedScope: (actor, target) =>
-                this.deps.application.deps.readSessionScope(
-                  actor,
-                  target ? { target } : null,
-                ),
+              readSavedScope: (target) =>
+                this.deps.application.deps.readSessionScope(target, null),
             })
           : this.deps.application.execute(operation, request.body, {
               actor: actor.data,

@@ -36,6 +36,8 @@ import {
 } from "../repository/git-repository.js";
 import { repositoryPathKey } from "../repository/repository-path.js";
 import type { RepositoryOperationQueue } from "../repository/repository-operation-queue.js";
+import type { SessionManagementApplicationDeps } from "../session/session-management-application.js";
+import { matchesRelatedSession } from "../session/session-relationship-resolver.js";
 import type {
   RegisteredRepository,
   RepositoryStore,
@@ -137,6 +139,8 @@ type ReconcileReview = {
   initial?: boolean;
   submitted?: boolean;
   actor?: LocalPrActor;
+  /** 観測した PR と別の PR に対する操作で生じた変化。 */
+  sourcePrId?: string;
   changes?: LocalPrReviewNotice["changes"];
   approvedTargetCommit?: string;
   batch?: LocalPrReviewEntry[];
@@ -186,6 +190,8 @@ export type LocalPrServiceDeps = {
   ): Promise<void>;
   /** 現在のストレージ Worker の Local PR 操作を取得する。利用できなければ null。 */
   getStore(): LocalPrStore | null;
+  /** 窓口設定は PR に記録された担当と、保存済みの Crew を照合して許可する。 */
+  readSessionScope: SessionManagementApplicationDeps["readSessionScope"];
   /** 保存済みの Git 共通ディレクトリと、固定IDの対応を扱う。 */
   getRepositoryStore(): RepositoryStore | null;
   repositoryOperations: RepositoryOperationQueue;
@@ -1392,6 +1398,7 @@ export class LocalPrService {
           await this.recordObservation(store, repositoryId, subject, observed, {
             assertOwner: ctx.assertOwner,
             actor: ctx.actor,
+            sourcePrId: parentId,
             batch,
           });
         this.publishReviews(repositoryId, batch, ctx.assertOwner);
@@ -1426,7 +1433,7 @@ export class LocalPrService {
     >,
     targetCommit: string | null,
     changes: LocalPrReviewNotice["changes"],
-    { assertOwner, actor }: ReconcileReview,
+    { assertOwner, actor, sourcePrId }: ReconcileReview,
   ) {
     // 統合先の先端移動や宛先変更だけでは Agent Turn を起こさず、他の通知理由と重なった時だけ合わせて届ける。
     if (
@@ -1455,7 +1462,9 @@ export class LocalPrService {
         targetCommit,
         changes,
       },
-      actor,
+      subject.reviewContact && sourcePrId && sourcePrId !== subject.id
+        ? undefined
+        : actor,
       subject.reviewContact !== undefined,
     );
   }
@@ -2010,6 +2019,54 @@ export class LocalPrService {
     record: LocalPrRecord,
     input: LocalPrInput<"pr_set_review_contact">,
   ): Promise<LocalPrData<"pr_set_review_contact">> {
+    const { actor } = ctx;
+    const creator = record.summary.createdBy;
+    // GUI 起票では最初の Session 提出を担当の起点にし、窓口や後続の提出で変更権限を移さない。
+    const responsible =
+      creator.kind === "user"
+        ? record.versions
+            .map(({ submittedBy }) => submittedBy)
+            .find((submittedBy) => submittedBy.kind !== "user")
+        : creator;
+    if (actor.kind === "user" || !responsible)
+      throw new LocalPrError(
+        "PR_FORBIDDEN",
+        "This PR has no Session responsible for its review contact.",
+      );
+    const { actor: editor, target: owner } = await this.deps.readSessionScope(
+      actor,
+      { target: responsible },
+    );
+    if (
+      !editor ||
+      !matchesRelatedSession(editor, actor) ||
+      !owner ||
+      !matchesRelatedSession(owner, responsible) ||
+      owner.rootSessionId !== editor.rootSessionId
+    )
+      throw new LocalPrError(
+        "PR_FORBIDDEN",
+        "Only the PR's responsible Crew can change its review contact.",
+      );
+    if (input.contact) {
+      const { actor: current, target: contact } =
+        await this.deps.readSessionScope(actor, { target: input.contact });
+      if (
+        !current ||
+        !matchesRelatedSession(current, actor) ||
+        current.rootSessionId !== owner.rootSessionId ||
+        !contact ||
+        !matchesRelatedSession(contact, input.contact) ||
+        contact.rootSessionId !== owner.rootSessionId ||
+        contact.managedCaller
+      )
+        throw new LocalPrError(
+          "SESSION_NOT_FOUND",
+          "Select a current normal Session in the PR's responsible Crew.",
+        );
+    }
+    ctx.assertOwner();
+    await ctx.assertCaller?.();
     const { reviewContact, ...summary } = record.summary;
     if (!isDeepStrictEqual(reviewContact ?? null, input.contact))
       await this.save(ctx, record, {
@@ -2045,21 +2102,7 @@ export class LocalPrService {
         "TARGET_CHANGED",
         "Review the current target commit before requesting approval.",
       );
-    // 旧データでは依頼した版だけが残るため、その版の提出時の組を引き継ぐ。
-    const previousRequest = record.summary.lastApprovalRequest;
-    const legacyVersion = record.versions.find(
-      ({ version }) => version === previousRequest?.version,
-    );
-    const notifiedPairs =
-      record.summary.notifiedApprovalPairs ??
-      (legacyVersion
-        ? [
-            {
-              headCommit: legacyVersion.headCommit,
-              targetCommit: legacyVersion.targetCommit,
-            },
-          ]
-        : []);
+    const notifiedPairs = record.summary.notifiedApprovalPairs ?? [];
     const notificationPair =
       targetCommit &&
       !observed.review.approved &&
@@ -2326,6 +2369,7 @@ export class LocalPrService {
               assertOwner: ctx.assertOwner,
               initial: true,
               actor: ctx.actor,
+              sourcePrId: summary.id,
               changes,
               batch,
             },

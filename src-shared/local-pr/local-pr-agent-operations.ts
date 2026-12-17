@@ -69,7 +69,7 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_request_approval:
     "After technical acceptance, request user approval for the latest submitted version of an open PR. Pass expectedTargetCommit to reject movement from the target you reviewed. Only an explicit request can notify the user, subject to their settings, at most once for each submitted head and current target commit pair. This does not grant approval or change Git, CI permissions, or merge requirements.",
   pr_set_review_contact:
-    "Set the single Session that receives future actionable review notices for a saved PR. Set contact to a current normal Session target in your Crew, or null to restore default delivery. Read the override as reviewContact in pr_get. This does not replay notices or grant PR, approval, merge, or CI permissions.",
+    "Set the single Session that receives future actionable review notices for a saved PR. Only the Crew of the PR's creating Session (or the first Session submitter for a GUI-created PR) may set or clear it. Set contact to a current normal Session in that Crew, or null to restore default delivery. Read the override as reviewContact in pr_get. This does not replay notices or grant PR, approval, merge, or CI permissions.",
   pr_update_description:
     "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
   pr_close: "Close an open PR at its expected version without merging it.",
