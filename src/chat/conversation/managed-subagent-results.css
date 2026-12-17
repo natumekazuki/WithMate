@@ -38,3 +38,26 @@ span.related-session-route:hover .related-session-title {
 .managed-subagent-results > div {
   min-width: 0;
 }
+
+.managed-subagent-result-stack
+  > .message-card-content
+  > .message-text-wrapper.has-message-collapse-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+
+  /* 共通操作を結果のリンクに重ねず、ホバーやフォーカスでも結果の幅を変えない。 */
+  > .message-collapse-control {
+    grid-area: 1 / 2;
+    position: sticky;
+    inset: 8px auto auto;
+    align-self: start;
+    display: grid;
+    gap: 6px;
+
+    > button {
+      position: static;
+      margin: 0;
+    }
+  }
+}
