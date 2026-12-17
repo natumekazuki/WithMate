@@ -31,6 +31,7 @@ import { MarkdownRenderContext } from "../../src/ui/markdown/markdown-context.js
 import { markdownUrlTransform } from "../../src/ui/markdown/markdown-links.js";
 import { formatWithMateMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
 import { remarkHtmlLineBreaks } from "../../src/ui/markdown/markdown-plugins.js";
+import { installIntersectionObserver } from "../support/intersection-observer.js";
 import {
   rehypeSourceRanges,
   remarkReferenceSourceRanges,
@@ -197,6 +198,83 @@ test("Markdown file actions and previews keep known reasons without exposing IPC
       else Reflect.deleteProperty(globalThis, key);
     }
     dom.window.close();
+  }
+});
+
+/** PR画像の未添付と管理対象外は添付案内にし、それ以外の失敗から内部情報を出さない。 */
+test("Local PR Markdown asks for an attachment only for known image authorization failures", async () => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.keys(globals).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  const intersection = installIntersectionObserver();
+  const inspected: Array<[string, string | undefined]> = [];
+  const api = {
+    /** 認可結果は本番と同じ固定理由または未知のIPCエラーとして返す。 */
+    async inspectImage(target: string, id?: string) {
+      inspected.push([target, id]);
+      const reason = target.endsWith("unattached.png")
+        ? "The image is not attached to this Pull Request."
+        : target.endsWith("unmanaged.png")
+          ? "The image is not stored in the Pull Request attachment directory."
+          : "private failure at C:/internal/secret";
+      throw new Error(
+        `Error invoking remote method 'fixture:private': Error: ${reason}`,
+      );
+    },
+    /** 検査を拒否された画像のバイトを読み出してはならない。 */
+    async readImageChunk() {
+      assert.fail("A denied PR image must not be read.");
+    },
+  } satisfies Pick<LocalPrWindowApi, "inspectImage" | "readImageChunk">;
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <LocalPrDescription
+          api={api as unknown as LocalPrWindowApi}
+          prId="pr"
+          revision={1}
+          text={[
+            "![Missing](C:/work/unattached.png)",
+            "![Unmanaged](C:/work/unmanaged.png)",
+            "![Unexpected](C:/work/unexpected.png)",
+          ].join("\n\n")}
+        />,
+      ),
+    );
+    assert.equal(inspected.length, 3);
+    assert.ok(inspected.every(([, id]) => id === "pr"));
+    assert.deepEqual(
+      [...container.querySelectorAll("[role=alert]")].map(
+        (el) => el.textContent,
+      ),
+      [
+        "Attach the image to this Pull Request before previewing it.",
+        "Attach the image to this Pull Request before previewing it.",
+        "Image could not be loaded.",
+      ],
+    );
+    assert.doesNotMatch(
+      container.textContent!,
+      /fixture:private|C:\/internal\/secret/,
+    );
+  } finally {
+    await act(async () => root.unmount());
+    intersection.restore();
+    dom.window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
   }
 });
 

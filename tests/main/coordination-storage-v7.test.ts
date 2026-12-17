@@ -448,6 +448,11 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
       sessions.getSession(source.id)?.messages[0]?.text,
       "A is correct",
     );
+    assert.equal(
+      sessions.getConversationPage(source.id)?.messages[0]
+        ?.isCoordinationAnswer,
+      true,
+    );
     assert.deepEqual(finished.accepted, beforeRun.accepted);
     assert.deepEqual(finished.captured, beforeRun.captured);
     assert.deepEqual(finished.dispatched, beforeRun.dispatched);
@@ -487,8 +492,11 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
         finished.id,
       );
       db.prepare(
-        "UPDATE session_messages_v6 SET body=json_set(body,'$.text',?) WHERE session_id=? AND seq=0",
+        "UPDATE session_messages_v6 SET body=json_set(json_remove(body,'$.isCoordinationAnswer'),'$.text',?) WHERE session_id=? AND seq=0",
       ).run(legacy.request.userMessage, source.id);
+      const legacyPage = sessions.getConversationPage(source.id)!;
+      assert.equal(legacyPage.messages[0]?.isCoordinationAnswer, true);
+      assert.equal(legacyPage.messages[1]?.isCoordinationAnswer, undefined);
       assert.deepEqual(get().coordination, {
         id: original.id,
         text: "A is correct",
@@ -1622,6 +1630,11 @@ test("Managed child accepts a GUI Coordination answer and acquires it with the T
     assert.equal(
       auxiliaries.getAuxiliarySession(aux.id)?.messages[0]?.text,
       "Proceed",
+    );
+    assert.equal(
+      auxiliaries.getConversationPage(aux.id)?.messages[0]
+        ?.isCoordinationAnswer,
+      true,
     );
     assert.ok(
       record(

@@ -3427,9 +3427,20 @@ export function SessionMessageColumn({
                                             ownerSessionId={
                                               read.coordination.fileSessionId
                                             }
+                                            fileSourceUnresolved={
+                                              message.isCoordinationAnswer &&
+                                              !read.coordination.fileSessionId
+                                            }
                                           />
                                         </ReceivedCoordinationContent>
                                       </>
+                                    ) : shouldRenderFullMessage &&
+                                      message.isCoordinationAnswer ? (
+                                      <CoordinationMarkdown
+                                        text={read.text}
+                                        displayMode={messageViewMode}
+                                        fileSourceUnresolved
+                                      />
                                     ) : shouldRenderFullMessage ? (
                                       <InlineResponseContent
                                         sessionId={sessionId}

@@ -1,5 +1,7 @@
 const fileAccessDenied = "The linked file is not authorized for this window.";
 const fileNotFound = "The local path was not found.";
+const attachPrImage =
+  "Attach the image to this Pull Request before previewing it.";
 
 // Electron は例外をメッセージだけで返す。表示できる既知の理由を固定し、IPC 名や診断を表示しない。
 const expectedReasons = new Map<string, string>([
@@ -11,6 +13,13 @@ const expectedReasons = new Map<string, string>([
   ["Preview link base does not belong to this Session.", fileAccessDenied],
   ["The preview resource is not authorized.", fileAccessDenied],
   ["The specified path is outside the file root.", fileAccessDenied],
+  ["Select a local PR image attachment.", attachPrImage],
+  ["The image is not attached to this Pull Request.", attachPrImage],
+  [
+    "The image is not stored in the Pull Request attachment directory.",
+    attachPrImage,
+  ],
+  ["The PR attachment is not a managed image.", attachPrImage],
   ...[
     fileNotFound,
     "The session could not be found.",

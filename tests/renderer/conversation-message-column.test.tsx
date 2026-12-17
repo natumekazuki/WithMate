@@ -5405,6 +5405,157 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
   }
 });
 
+/** 回答来歴の取得待ちと失敗の間、通常発言はそのままに配送回答のファイル参照だけを待たせる。 */
+test("saved Coordination answers never use recipient files while provenance is pending or failed", async () => {
+  const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.keys(globals).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    offsetHeight: { /** 本文行の計測高を固定する。 */ get: () => 720 },
+    offsetWidth: { /** Markdownの表示幅を固定する。 */ get: () => 800 },
+    clientHeight: { /** 3つの本文を可視領域に含める。 */ get: () => 720 },
+  });
+  const intersection = installIntersectionObserver();
+  const pending = Promise.withResolvers<unknown>();
+  const failed = Promise.withResolvers<unknown>();
+  const pathRequests: unknown[] = [];
+  const imageRequests: unknown[] = [];
+  const normalLinks: string[] = [];
+  const alerts: string[] = [];
+  const savedAnswer = "[Answer file](./same.md)\n\n![Same name](./same.png)";
+  Object.defineProperty(dom.window, "withmate", {
+    value: {
+      /** 2件の回答来歴を保留し、通常発言との違いを観測する。 */
+      async readSessionExecution(
+        _owner: string,
+        operation: string,
+        request: { messageSeq?: number },
+      ) {
+        if (operation === "list_sent_instruction_cards")
+          return {
+            ok: true,
+            items: [],
+            cursors: { receipts: null, steers: null },
+          };
+        if (operation === "list_issued_coordinations")
+          return { ok: true, items: [], nextCursor: null };
+        if (request.messageSeq === 10) return pending.promise;
+        if (request.messageSeq === 11) return failed.promise;
+        return { ok: true, origin: null };
+      },
+      /** ファイルの読込先を検査し、画像自体は返さない。 */
+      async inspectSessionImage(request: unknown) {
+        imageRequests.push(request);
+        throw new Error("The local path was not found.");
+      },
+      /** ファイルを開く要求先だけを記録し、実ファイルは開かない。 */
+      async openSessionFilePreviewWindow(request: unknown) {
+        pathRequests.push(request);
+        return { status: "opened" };
+      },
+    },
+  });
+  /** 出所がない間はコピー済みの文脈で開かず、案内に留める。 */
+  dom.window.alert = (message) => alerts.push(String(message));
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  /** 表示された本文のファイルリンクを通常のクリックで開く。 */
+  const clickLink = async (index: number) =>
+    act(async () =>
+      dom.window.document
+        .querySelectorAll("[data-message-body]")
+        [index]!.querySelector<HTMLAnchorElement>("a[href='./same.md']")!
+        .click(),
+    );
+  try {
+    await act(async () =>
+      root.render(
+        <SessionMessageColumn
+          {...createBaseProps("receiver")}
+          inputReadContext={{
+            ownerSessionId: "receiver",
+            target: {
+              kind: "main",
+              sessionId: "receiver",
+              incarnationId: "inc",
+            },
+          }}
+          messages={[
+            {
+              role: "user",
+              text: savedAnswer,
+              historyIndex: 10,
+              isCoordinationAnswer: true,
+            },
+            {
+              role: "user",
+              text: savedAnswer,
+              historyIndex: 11,
+              isCoordinationAnswer: true,
+            },
+            { role: "user", text: "[Normal](./same.md)", historyIndex: 12 },
+          ]}
+          messageKeys={["pending", "failed", "normal"]}
+          onOpenPath={(target) => normalLinks.push(target)}
+        />,
+      ),
+    );
+    await clickLink(0);
+    await act(async () =>
+      failed.resolve({ ok: false, message: "Read failed" }),
+    );
+    await clickLink(1);
+    await clickLink(2);
+    assert.deepEqual(imageRequests, []);
+    assert.deepEqual(pathRequests, []);
+    assert.deepEqual(normalLinks, ["./same.md"]);
+    assert.deepEqual(
+      alerts,
+      Array(2).fill(
+        "The file source for this Coordination answer is unavailable.",
+      ),
+    );
+    await act(async () =>
+      pending.resolve({
+        ok: true,
+        origin: null,
+        coordination: {
+          id: "answer",
+          text: savedAnswer,
+          consultation: "Original question",
+          fileSessionId: "respondent",
+        },
+      }),
+    );
+    await clickLink(0);
+    assert.deepEqual(imageRequests, [
+      { sessionId: "respondent", target: "./same.png" },
+    ]);
+    assert.deepEqual(pathRequests, [
+      { kind: "link", sessionId: "respondent", target: "./same.md" },
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    intersection.restore();
+    dom.window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "複数宛先および同一宛先への複数送信は、実行中と保存後の対応するassistant本文内に、それぞれ一度ずつ順に表示する"

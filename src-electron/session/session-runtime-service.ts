@@ -2253,7 +2253,14 @@ export class SessionRuntimeService {
         runState: "running",
         messages: [
           ...session.messages,
-          { role: "user", text: nextMessage, ...(replyTo ? { replyTo } : {}) },
+          {
+            role: "user",
+            text: nextMessage,
+            ...(replyTo ? { replyTo } : {}),
+            ...(queued?.input.coordination?.operation === "answer"
+              ? { isCoordinationAnswer: true }
+              : {}),
+          },
         ],
         ...(session.messageCount !== undefined
           ? { messageCount: session.messageCount + 1 }
@@ -2525,6 +2532,20 @@ export class SessionRuntimeService {
             );
             throw queuedInputRecoveryError;
           }
+        }
+        if (
+          (queuedInput?.dispatched ?? queuedInput?.captured)?.coordination
+            ?.operation === "answer"
+        ) {
+          const lastInput = activeRunningSession.messages.at(-1);
+          if (lastInput?.role === "user")
+            activeRunningSession = {
+              ...activeRunningSession,
+              messages: [
+                ...activeRunningSession.messages.slice(0, -1),
+                { ...lastInput, isCoordinationAnswer: true },
+              ],
+            };
         }
         this.deps.broadcastLiveSessionRun(sessionId);
       },
