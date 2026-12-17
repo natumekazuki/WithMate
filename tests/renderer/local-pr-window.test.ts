@@ -500,7 +500,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           status: "failed",
           targetType: "external-url",
           target,
-          message: "Cannot open guide",
+          message: "The external URL could not be opened.",
         };
       return { status: "opened", targetType: "local-path", target };
     },
@@ -795,7 +795,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "C:/fixture/comment.txt",
       "https://example.test/docs",
     ]);
-    assert.deepEqual(alerts, ["Cannot open guide"]);
+    assert.deepEqual(alerts, ["The external URL could not be opened."]);
     await act(async () => image.dispatchEvent(new dom.window.Event("load")));
     await act(async () => image.closest("button")?.click());
     assert.ok(

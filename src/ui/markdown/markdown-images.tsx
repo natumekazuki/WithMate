@@ -27,6 +27,7 @@ import {
 } from "./markdown-context.js";
 import type { MarkdownImageResolver } from "./image-resource-loader.js";
 import { resolveMarkdownImageTarget } from "./image-resource-source.js";
+import { markdownFileFailure } from "./markdown-file-feedback.js";
 import {
   isDirectMarkdownImageSource,
   shouldLoadMarkdownImageEagerly,
@@ -156,6 +157,10 @@ export const MarkdownImage = memo(function MarkdownImage({
   const [resolvedSource, setResolvedSource] = useState(
     canLoadDirectly ? source : "",
   );
+  const [resolutionError, setResolutionError] = useState<{
+    resource: typeof resource;
+    message: string;
+  }>();
   const [loadStatus, setLoadStatus] = useState<
     "deferred" | "resolving" | "loading" | "ready" | "error"
   >(
@@ -226,6 +231,7 @@ export const MarkdownImage = memo(function MarkdownImage({
     const controller = new AbortController();
     let active = true;
     let ownedObjectUrl: string | null = null;
+    setResolutionError(undefined);
     setLoadStatus("resolving");
     void resolveImageSource(source, controller.signal)
       .then((resolved) => {
@@ -244,10 +250,14 @@ export const MarkdownImage = memo(function MarkdownImage({
         setResolvedSource(resolved);
         setLoadStatus("loading");
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (active) {
           clearLoadingIndicatorTimer();
           setResolvedSource("");
+          setResolutionError({
+            resource,
+            message: markdownFileFailure(error, "Image could not be loaded."),
+          });
           setLoadStatus("error");
         }
       });
@@ -256,7 +266,13 @@ export const MarkdownImage = memo(function MarkdownImage({
       controller.abort();
       if (ownedObjectUrl) URL.revokeObjectURL(ownedObjectUrl);
     };
-  }, [clearLoadingIndicatorTimer, resolveImageSource, shouldResolve, source]);
+  }, [
+    clearLoadingIndicatorTimer,
+    resolveImageSource,
+    resource,
+    shouldResolve,
+    source,
+  ]);
   const isLoading = loadStatus === "resolving" || loadStatus === "loading";
   const showLoadingIndicator = isLoading && isLoadingIndicatorVisible;
   const isResolvingWithoutSource =
@@ -359,7 +375,9 @@ export const MarkdownImage = memo(function MarkdownImage({
       ) : null}
       {loadStatus === "error" ? (
         <span className="message-image-error" role="alert" title={source}>
-          Image could not be loaded.
+          {resolutionError?.resource === resource
+            ? resolutionError.message
+            : "Image could not be loaded."}
         </span>
       ) : null}
       {resolvedSource ? (

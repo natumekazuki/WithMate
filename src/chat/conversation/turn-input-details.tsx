@@ -5,8 +5,8 @@ import {
   type ReactNode,
 } from "react";
 import {
-  coordinationDeliveryText,
-  readCoordinationNotification,
+  coordinationDeliveryDisplay,
+  coordinationDeliveryFileSessionId,
 } from "../../../src-shared/coordination/coordination-delivery.js";
 import type { Message } from "../../../src-shared/session/session-state.js";
 import { conversationInputSpeaker } from "../../../src-shared/session/conversation-page.js";
@@ -411,22 +411,22 @@ export function useTurnInputRead(
       current = false;
     };
   }, [identity, active]);
-  const text =
-    message.role === "user"
-      ? receipt?.captured.coordination
-        ? coordinationDeliveryText(receipt.dispatched ?? receipt.captured)
-        : (observed?.coordination?.text ?? message.text)
-      : message.text;
+  const localCoordination = captured && coordinationDeliveryDisplay(captured);
   const coordination =
     message.role !== "user"
       ? null
-      : captured?.coordination
+      : captured && localCoordination
         ? {
-            id: captured.coordination.id,
+            ...localCoordination,
             consultation:
-              readCoordinationNotification(captured)?.consultation ?? text,
+              localCoordination.consultation ?? localCoordination.text,
+            fileSessionId: coordinationDeliveryFileSessionId(
+              captured,
+              context?.ownerSessionId,
+            ),
           }
         : (observed?.coordination ?? null);
+  const text = coordination?.text ?? message.text;
   const readError =
     currentRead?.error ??
     (routeError?.key === referenceIdentity ? routeError.message : "");
@@ -785,6 +785,10 @@ export function ManagedSubagentResultContent({
   onFind,
   onCopyText,
   onQuoteText,
+  onOpenPath,
+  resolveImageSource,
+  markdownImageContext,
+  markdownLinkFileContext,
 }: Omit<ComponentProps<typeof MessageRichText>, "text"> & {
   results: NonNullable<ReturnType<typeof readManagedSubagentResults>>;
   origin: SessionTurnQueueOrigin | SessionSteerOrigin;
@@ -809,7 +813,10 @@ export function ManagedSubagentResultContent({
               onCopyText={onCopyText}
               onQuoteText={onQuoteText}
               responseProvider={result.provider}
-              markdownLinkFileContext={{ sessionId: result.childSessionId }}
+              onOpenPath={onOpenPath}
+              resolveImageSource={resolveImageSource}
+              markdownImageContext={markdownImageContext}
+              markdownLinkFileContext={markdownLinkFileContext}
             />
           ) : null}
         </div>

@@ -10,6 +10,7 @@ import {
 } from "../../../src-shared/session/session-turn-queue.js";
 import { formatSystemNoticeDisplayText } from "../../../src-shared/session/conversation-page.js";
 import { MessageRichText } from "../../ui/markdown/MessageRichText.js";
+import { CoordinationMarkdown } from "../../coordination/CoordinationMarkdown.js";
 import type {
   MarkdownImageContext,
   MarkdownImageResolver,
@@ -379,6 +380,9 @@ export function SessionTurnQueueRow(
                   results={read.managedResults}
                   context={props.inputReadContext}
                   onError={read.setReadError}
+                  resolveImageSource={props.resolveImageSource}
+                  markdownImageContext={props.markdownImageContext}
+                  markdownLinkFileContext={props.markdownImageContext}
                 />
               )
             ) : read.coordination && props.inputReadContext ? (
@@ -392,11 +396,9 @@ export function SessionTurnQueueRow(
                   text={read.text}
                   consultation={read.coordination.consultation}
                 >
-                  <MessageRichText
+                  <CoordinationMarkdown
                     text={read.text}
-                    resolveImageSource={props.resolveImageSource}
-                    markdownImageContext={props.markdownImageContext}
-                    markdownLinkFileContext={props.markdownImageContext}
+                    ownerSessionId={read.coordination.fileSessionId}
                   />
                 </ReceivedCoordinationContent>
               </>

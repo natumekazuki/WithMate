@@ -1530,15 +1530,6 @@ export function SessionFilePreview({
             setFeedback(result.status === "opened" ? "" : result.message);
           }
         })
-        .catch((error) => {
-          if (loadRevisionRef.current === revision) {
-            setFeedback(
-              error instanceof Error
-                ? error.message
-                : "The link could not be opened.",
-            );
-          }
-        })
         .finally(() => {
           finishAction(actionRevision);
         });

@@ -5177,7 +5177,7 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
             id: "answer",
             revision: 1,
             actor,
-            body: "Use the **agreed approach**.",
+            body: "Use the **agreed approach**.\n\n[Files](./answer.md)",
             selectedChoices: [],
             createdAt: "now",
           },
@@ -5236,6 +5236,25 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
           updatedAt: "now",
           captured,
         };
+        const fileOpens: unknown[] = [];
+        const alerts: string[] = [];
+        const fileApi = {
+          /** 送信元の Workspace には入れないが、受信側には同名ファイルがある状況を再現する。 */
+          async openSessionFilePreviewWindow(request: { sessionId: string }) {
+            fileOpens.push(request);
+            if (request.sessionId === actor.sessionId)
+              throw new Error(
+                "Error invoking remote method 'fixture:open': Error: File Preview navigation must use the current Preview resource as its base.",
+              );
+            return { status: "opened" };
+          },
+        };
+        /** 認可エラーから利用者向けの案内だけが出ることを確認する。 */
+        dom.window.alert = (message) => alerts.push(String(message));
+        Object.defineProperty(dom.window, "withmate", {
+          configurable: true,
+          value: fileApi,
+        });
         for (const legacy of [false, true]) {
           const input = structuredClone(captured);
           if (legacy) {
@@ -5264,8 +5283,13 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
           if (operation === "answer") {
             assert.equal(content.closest("details:not([open])"), null);
             assert.equal(
-              content.querySelector(".rich-text")?.textContent,
+              content.querySelector(".rich-text p")?.textContent,
               "Use the agreed approach.",
+            );
+            await act(async () =>
+              content
+                .querySelector<HTMLAnchorElement>('a[href="./answer.md"]')!
+                .click(),
             );
           }
         }
@@ -5273,6 +5297,7 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
         Object.defineProperty(dom.window, "withmate", {
           configurable: true,
           value: {
+            ...fileApi,
             /** 保存発言の番号ごとに出自を判定し、相談行だけに保存された主体と本文を返す。 */ readSessionExecution:
               async (
                 _owner: string,
@@ -5298,6 +5323,7 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
                           id: "consultation",
                           text,
                           consultation: notification.consultation,
+                          fileSessionId: actor.sessionId,
                         },
                       }
                     : {}),
@@ -5335,11 +5361,33 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
             null,
           );
         assert.equal(
-          rows[0]?.querySelector('[aria-label="Received Content"] .rich-text')
+          rows[0]?.querySelector('[aria-label="Received Content"] .rich-text p')
             ?.textContent,
           operation === "answer" ? "Use the agreed approach." : undefined,
         );
-        assert.equal(rows[1]?.textContent, raw.replaceAll("**", ""));
+        if (operation === "answer") {
+          await act(async () =>
+            rows[0]!
+              .querySelector<HTMLAnchorElement>('a[href="./answer.md"]')!
+              .click(),
+          );
+          assert.deepEqual(
+            fileOpens,
+            Array.from({ length: 3 }, () => ({
+              kind: "link",
+              sessionId: actor.sessionId,
+              target: "./answer.md",
+            })),
+          );
+          assert.deepEqual(
+            alerts,
+            Array(3).fill("The linked file is not authorized for this window."),
+          );
+        }
+        assert.equal(
+          rows[1]?.textContent,
+          raw.replaceAll("**", "").replace("[Files](./answer.md)", "Files"),
+        );
         assert.match(
           dom.window.document.querySelector(".message-row.session-origin")
             ?.textContent ?? "",

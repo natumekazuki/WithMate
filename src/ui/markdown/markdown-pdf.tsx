@@ -14,6 +14,7 @@ import {
 } from "../../file-explorer/file-preview-utils.js";
 import { LoadingIndicator } from "../loading-indicator.js";
 import { MarkdownRenderContext } from "./markdown-context.js";
+import { markdownFileFailure } from "./markdown-file-feedback.js";
 import {
   MarkdownFilePreviewFrame,
   type MarkdownFilePreviewProps,
@@ -132,10 +133,7 @@ export function MarkdownPdfPreview({
         if (active)
           setState({
             status: "error",
-            message:
-              error instanceof Error
-                ? error.message
-                : "PDF could not be loaded.",
+            message: markdownFileFailure(error, "PDF could not be loaded."),
           });
       } finally {
         accumulator.release();

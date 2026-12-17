@@ -85,6 +85,7 @@ import {
   sentInstructionKey,
 } from "./use-sent-deliveries.js";
 import { SentDeliveryRow } from "./sent-delivery-row.js";
+import { CoordinationMarkdown } from "../../coordination/CoordinationMarkdown.js";
 import { ReplyQuote, replySelectionKey } from "./reply-quote.js";
 import type { SessionReply } from "../../../src-shared/session/session-reply.js";
 import { conversationPeerKey } from "../../../src-shared/session/conversation-threads.js";
@@ -3390,6 +3391,16 @@ export function SessionMessageColumn({
                                           context={inputReadContext}
                                           onError={read.setReadError}
                                           displayMode={messageViewMode}
+                                          onOpenPath={onOpenPath}
+                                          resolveImageSource={
+                                            resolveImageSource
+                                          }
+                                          markdownImageContext={
+                                            markdownLinkFileContext
+                                          }
+                                          markdownLinkFileContext={
+                                            markdownLinkFileContext
+                                          }
                                         />
                                       )
                                     ) : shouldRenderFullMessage &&
@@ -3410,18 +3421,11 @@ export function SessionMessageColumn({
                                             read.coordination.consultation
                                           }
                                         >
-                                          <MessageRichText
+                                          <CoordinationMarkdown
                                             text={read.text}
                                             displayMode={messageViewMode}
-                                            onOpenPath={onOpenPath}
-                                            resolveImageSource={
-                                              resolveImageSource
-                                            }
-                                            markdownImageContext={
-                                              markdownLinkFileContext
-                                            }
-                                            markdownLinkFileContext={
-                                              markdownLinkFileContext
+                                            ownerSessionId={
+                                              read.coordination.fileSessionId
                                             }
                                           />
                                         </ReceivedCoordinationContent>

@@ -112,6 +112,94 @@ test("a copied Markdown link opens the saved PR without using the file path hand
   }
 });
 
+/** ファイルを開く操作と成果物の読み込みで、認可の案内だけを返し、内部の例外詳細を隠す。 */
+test("Markdown file actions and previews keep known reasons without exposing IPC errors", async () => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.keys(globals).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  const alerts: string[] = [];
+  const denied =
+    "Error invoking remote method 'fixture:private': Error: File Preview navigation must use the current Preview resource as its base.";
+  const unexpected =
+    "Error invoking remote method 'fixture:private': Error: internal path C:/private/details";
+  Object.assign(dom.window, {
+    /** 認可拒否と想定外の失敗を、Electron と同じ形式で返す。 */
+    withmate: {
+      /** 認可の拒否と、生の診断を含む失敗結果を区別する。 */
+      async openSessionFilePreviewWindow(request: { target: string }) {
+        if (request.target === "./denied.md") throw new Error(denied);
+        return { status: "failed", message: unexpected };
+      },
+      /** 認可されないHTMLは内容を返さない。 */
+      async readSessionHtmlPreview() {
+        throw new Error(denied);
+      },
+      /** PDFの内部読取例外には画面に出せない情報が含まれている。 */
+      async inspectSessionPdf() {
+        throw new Error(unexpected);
+      },
+    },
+    /** リンクを開けない場合の利用者向け案内だけを観測する。 */
+    alert: (message: string) => alerts.push(message),
+  });
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <MessageRichText
+          text={[
+            "[Denied](./denied.md) [Failed](./failed.md)",
+            ':withmate-preview{path="C:/work/access.html"}',
+            ':withmate-preview{path="C:/work/broken.pdf"}',
+          ].join("\n\n")}
+          markdownLinkFileContext={{ sessionId: "document-owner" }}
+        />,
+      ),
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLAnchorElement>('a[href="./denied.md"]')!
+        .click();
+      container
+        .querySelector<HTMLAnchorElement>('a[href="./failed.md"]')!
+        .click();
+    });
+    assert.deepEqual(alerts, [
+      "The linked file is not authorized for this window.",
+      "The link could not be opened.",
+    ]);
+    assert.deepEqual(
+      [...container.querySelectorAll(".message-file-preview [role=alert]")].map(
+        (el) => el.textContent,
+      ),
+      [
+        "The linked file is not authorized for this window.",
+        "PDF could not be loaded.",
+      ],
+    );
+    assert.doesNotMatch(
+      container.textContent!,
+      /fixture:private|C:\/private|Error:/,
+    );
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});
+
 /** PR の各表示面に同じ文書を置き、共通操作と未所属ファイルの扱いを比較する。 */
 test("PR descriptions, comments and editor previews share Markdown actions without reading unowned files", async () => {
   const dom = new JSDOM('<div id="root"></div>');

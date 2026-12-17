@@ -1,7 +1,6 @@
 import {
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -18,7 +17,8 @@ import { getWithMateApi } from "../app/renderer-withmate-api.js";
 import { ButtonContent } from "../ui/button-content.js";
 import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
-import { MessageRichText } from "../ui/markdown/MessageRichText.js";
+import { coordinationFileSessionId } from "../../src-shared/coordination/coordination-delivery.js";
+import { CoordinationMarkdown } from "./CoordinationMarkdown.js";
 import { useCoordinationQuery } from "./use-coordination-query.js";
 import {
   CoordinationAnswerDelivery,
@@ -50,20 +50,6 @@ function responseLabel(item: CoordinationSummary): string | null {
 }
 const loadingOriginLabel = "Loading Originating Session";
 
-/** 添付の所有元だけを渡し、別Crewの相談にもファイル操作の権限は付けない。 */
-function CoordinationMarkdown({
-  text,
-  ownerSessionId,
-}: {
-  text: string;
-  ownerSessionId?: string;
-}) {
-  const fileContext = useMemo(
-    () => (ownerSessionId ? { sessionId: ownerSessionId } : undefined),
-    [ownerSessionId],
-  );
-  return <MessageRichText text={text} markdownLinkFileContext={fileContext} />;
-}
 /** 相談ごとの編集中の回答・取下げ理由と、再試行に必要な元の操作や確認済み回答。 */
 type Draft = {
   body: string;
@@ -402,11 +388,10 @@ export function CoordinationPane({
             </div>
             <CoordinationMarkdown
               text={answer.body}
-              ownerSessionId={
-                answer.actor.kind === "user"
-                  ? attachmentSessionId
-                  : answer.actor.sessionId
-              }
+              ownerSessionId={coordinationFileSessionId(
+                answer.actor,
+                attachmentSessionId,
+              )}
             />
             {answer.selectedChoices.length > 0 &&
             answer.body !== answer.selectedChoices.join("\n") ? (
@@ -590,14 +575,14 @@ export function CoordinationPane({
         <section className="coordination-body" aria-label="Consultation">
           <CoordinationMarkdown
             text={item.body}
-            ownerSessionId={initiatorTarget?.sessionId}
+            ownerSessionId={coordinationFileSessionId(item.initiator)}
           />
         </section>
         {item.escalationBody ? (
           <section className="coordination-body" aria-label="Escalation">
             <CoordinationMarkdown
               text={item.escalationBody}
-              ownerSessionId={initiatorTarget?.sessionId}
+              ownerSessionId={coordinationFileSessionId(item.caller)}
             />
           </section>
         ) : null}

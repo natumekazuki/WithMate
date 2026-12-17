@@ -7,10 +7,7 @@ import { defaultUrlTransform, type UrlTransform } from "react-markdown";
 
 import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import { toLocalFileUrl } from "../local-file-url.js";
-import {
-  resolveOpenPathFeedback,
-  showOpenPathFeedback,
-} from "../../file-explorer/open-path-result.js";
+import { showOpenPathFeedback } from "../../file-explorer/open-path-result.js";
 import type {
   MarkdownLinkContextMenuRequest,
   MarkdownLinkContextMenuResult,
@@ -20,6 +17,7 @@ import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-
 import { isSupportedExternalUrlScheme } from "../../../src-shared/window/external-link-scheme.js";
 import { MarkdownRenderContext } from "./markdown-context.js";
 import { resolveMarkdownImageTarget } from "./image-resource-source.js";
+import { markdownFileFailure } from "./markdown-file-feedback.js";
 import {
   isWithMateLink,
   type WithMateOpenLinkResult,
@@ -99,14 +97,17 @@ export const markdownUrlTransform: UrlTransform = (url, key) => {
   return url.startsWith("//") ? `https:${url}` : url;
 };
 
+/** ファイルプレビュー専用の preload からも利用する、リンクを開くための最小 API。 */
+type MarkdownPathApi = Pick<
+  WithMateWindowApi,
+  "openPath" | "openSessionFilePreviewWindow"
+>;
+
 /** 表示先の選択だけを共通化し、セッションの基準リソースの検証は既存のプレビューAPIに任せる。 */
-export async function openMarkdownPathTarget(
+async function dispatchMarkdownPathTarget(
   target: string,
   fileContext?: MarkdownLinkContextMenuRequest["fileContext"],
-  api: Pick<
-    WithMateWindowApi,
-    "openPath" | "openSessionFilePreviewWindow"
-  > | null = getWithMateApi(),
+  api?: MarkdownPathApi | null,
 ) {
   const external = isExternalMarkdownLink(target);
   if (!isWithMateLink(target)) {
@@ -138,6 +139,28 @@ export async function openMarkdownPathTarget(
   };
 }
 
+/** 呼び出し元の表示方法にかかわらず、同じファイル操作の失敗を同じ案内にする。 */
+export async function openMarkdownPathTarget(
+  target: string,
+  fileContext?: MarkdownLinkContextMenuRequest["fileContext"],
+  api: MarkdownPathApi | null = getWithMateApi(),
+) {
+  const fallback = "The link could not be opened.";
+  try {
+    const result = await dispatchMarkdownPathTarget(target, fileContext, api);
+    if (result.status === "opened") return result;
+    return {
+      ...result,
+      message: markdownFileFailure(result.message, fallback),
+    };
+  } catch (error) {
+    return {
+      status: "failed" as const,
+      message: markdownFileFailure(error, fallback),
+    };
+  }
+}
+
 /** 内部リンクを外部へ流さず、ファイル参照は文書に紐付いた解決起点から開く。 */
 export function openMarkdownLink(
   target: string,
@@ -162,10 +185,9 @@ export function openMarkdownLink(
     onOpenPath(target);
     return;
   }
-  void resolveOpenPathFeedback(
-    () => openMarkdownPathTarget(target, fileContext),
-    "The path could not be opened.",
-  ).then(showOpenPathFeedback);
+  void openMarkdownPathTarget(target, fileContext).then((result) => {
+    if (result.status !== "opened") showOpenPathFeedback(result.message);
+  });
 }
 /** 有効な主ボタンクリックの参照を復号せずに開き、ページ内アンカーはブラウザーの既定動作に任せる。 */
 export function handleMarkdownLinkClick(
@@ -242,10 +264,7 @@ export async function handleMarkdownLinkContextMenu(
   } catch (error) {
     return {
       status: "failed",
-      message:
-        error instanceof Error
-          ? error.message
-          : "Could not open the link menu.",
+      message: markdownFileFailure(error, "Could not open the link menu."),
     };
   }
 }

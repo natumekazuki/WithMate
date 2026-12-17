@@ -64,7 +64,8 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     initiator,
     initiatorTurnId: "turn",
     originReceiptId: null,
-    caller: null,
+    caller: identity("actual-caller"),
+    escalationBody: "See the [escalation file](./consultation.md).",
     body: "Keep the consultation visible<br>next line\n\n[Files](./consultation.md)",
     choices: [],
     respondent,
@@ -101,6 +102,9 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     }
   >();
   const markdownLinks: unknown[] = [];
+  const alerts: string[] = [];
+  /** 別 Workspace の認可エラーを利用者向けの案内にしたことを確認する。 */
+  dom.window.alert = (message) => alerts.push(String(message));
   dom.window.withmate = {
     /** 識別子ごとの取得を保留し、各名前の状態を別々に切り替えられるようにする。 */
     getCoordinationIdentity: (value) =>
@@ -119,6 +123,10 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     /** 相談と回答のリンクが各作成者のファイル文脈を渡すか記録する。 */
     async openSessionFilePreviewWindow(request) {
       markdownLinks.push(request);
+      if ("sessionId" in request && request.sessionId === "actual-caller")
+        throw new Error(
+          "Error invoking remote method 'fixture:open': Error: File Preview navigation must use the current Preview resource as its base.",
+        );
       return {
         status: "opened",
         targetType: "external-url",
@@ -205,10 +213,17 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
         .querySelector<HTMLAnchorElement>('a[href="./consultation.md"]')!
         .click();
       answer.querySelector<HTMLAnchorElement>('a[href="./answer.md"]')!.click();
+      doc
+        .querySelector<HTMLAnchorElement>('[aria-label="Escalation"] a')!
+        .click();
     });
     assert.deepEqual(markdownLinks, [
       { kind: "link", sessionId: "origin", target: "./consultation.md" },
       { kind: "link", sessionId: "answerer", target: "./answer.md" },
+      { kind: "link", sessionId: "actual-caller", target: "./consultation.md" },
+    ]);
+    assert.deepEqual(alerts, [
+      "The linked file is not authorized for this window.",
     ]);
     await act(async () => {
       pending.get("origin")!.resolve({
