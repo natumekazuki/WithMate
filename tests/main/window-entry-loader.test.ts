@@ -25,6 +25,40 @@ function createWindowStub() {
   };
 }
 
+/** 後から追加されたアプリ画面も同じ登録を通り、別ウィンドウや似たURLには権限を与えない。 */
+test("Markdown document identity follows the entry loaded into the owning window", async () => {
+  const { window } = createWindowStub();
+  const other = createWindowStub().window;
+  const loader = new WindowEntryLoader({
+    devServerUrl: "http://localhost:5173",
+    rendererDistPath: "F:/dist",
+  });
+  const character =
+    "http://localhost:5173/character-editor.html?characterId=char%201";
+  await loader.loadCharacterEditorEntry(window, "char 1");
+  assert.equal(loader.isAppDocument(window, `${character}#footnote`), true);
+  assert.equal(loader.isAppDocument(other, character), false);
+  for (const url of [
+    character.replace("localhost", "example.test"),
+    character.replace("char%201", "different"),
+    "file:///F:/dist/character-editor.html",
+  ]) {
+    assert.equal(loader.isAppDocument(window, url), false);
+  }
+  await loader.loadHomeEntry(window);
+  assert.equal(loader.isAppDocument(window, character), false);
+  assert.equal(loader.isAppDocument(window, "http://localhost:5173/"), true);
+  const prod = new WindowEntryLoader({ rendererDistPath: "F:/dist" });
+  await prod.loadFilePreviewEntry(window, "preview#1");
+  assert.equal(
+    prod.isAppDocument(
+      window,
+      "file:///F:/dist/file-preview.html?token=preview%231",
+    ),
+    true,
+  );
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "WindowEntryLoader は dev server 使用時に loadURL する"

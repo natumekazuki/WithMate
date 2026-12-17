@@ -270,6 +270,29 @@ export function readConversationPage(
             startIndex,
             CONVERSATION_PAGE_SIZE,
           ) as ConversationQueryRow[]);
+  const userIndexes = rows
+    .filter((row) => row.role === "user")
+    .map((row) => row.seq);
+  // 来歴の別読取を待つ前に、古い履歴も保存済みの配送受付だけから回答と識別する。
+  const answerIndexes = new Set(
+    userIndexes.length &&
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_turn_queue_v6'",
+        )
+        .get()
+      ? (
+          db
+            .prepare(
+              `SELECT DISTINCT user_message_seq AS seq FROM session_turn_queue_v6
+          WHERE ${owner} = ? ${table === "session_messages_v6" ? "AND auxiliary_session_id IS NULL" : ""}
+            AND incarnation_id = ? AND user_message_seq IN (${userIndexes.map(() => "?").join(",")})
+            AND json_extract(COALESCE(dispatched_json, captured_json), '$.coordination.operation') = 'answer'`,
+            )
+            .all(sessionId, incarnationId, ...userIndexes) as { seq: number }[]
+        ).map((row) => row.seq)
+      : [],
+  );
   const messages = rows.map((row) => {
     const message = normalizeMessage({
       ...JSON.parse(row.body),
@@ -280,6 +303,9 @@ export function readConversationPage(
     return {
       ...withMessageRunFailure(message, row.runFailure),
       historyIndex: row.seq,
+      ...(answerIndexes.has(row.seq)
+        ? { isCoordinationAnswer: true as const }
+        : {}),
     };
   });
   return { sessionId, incarnationId, messages, startIndex, totalCount };

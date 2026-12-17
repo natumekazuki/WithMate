@@ -633,7 +633,9 @@ export const executionWindowResultSchemas = {
     retrySource: description.shape.retrySource,
     retryInputUnchanged: z.boolean().nullable(),
     senderTheme: z.object({ main: z.string(), sub: z.string() }).nullable(),
-    coordination: coordinationDisplay.optional(),
+    coordination: coordinationDisplay
+      .extend({ fileSessionId: id.optional() })
+      .optional(),
     receiptId: nullableId,
     receiptState: nullableId,
     turnId: nullableId,
