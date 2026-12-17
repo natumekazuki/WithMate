@@ -5825,6 +5825,17 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
     getAuxiliarySession: async () => ({
       ...managedChildSummary,
       composerDraft: "",
+      characterRuntimeSnapshot: {
+        characterId: "char-1",
+        name: "Airi",
+        description: "",
+        iconFilePath: "",
+        theme: { main: "#123456", sub: "#abcdef" },
+        definitionMarkdown: "",
+        definitionSha256: "",
+        definitionByteSize: 0,
+        snapshotAt: "2026-12-11T01:00:00.000Z",
+      },
       messages: [
         { role: "assistant" as const, text: "Managed reply", historyIndex: 0 },
       ],
@@ -5981,6 +5992,18 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
     await settle();
     assert.equal(hasMainOverlay(), true);
     assert.equal(hasAuxOverlay(), false);
+    assert.equal(
+      auxiliaryColumn
+        .querySelector<HTMLElement>(".conversation-message-column")
+        ?.style.getPropertyValue("--character-main"),
+      "#123456",
+    );
+    assert.notEqual(
+      mainColumn
+        .querySelector<HTMLElement>(".conversation-message-column")
+        ?.style.getPropertyValue("--character-main"),
+      "#123456",
+    );
 
     columnWidth = 700;
     await act(async () => resizeCallbacks.get(columns)?.());

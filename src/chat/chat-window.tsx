@@ -1219,6 +1219,7 @@ export function ChatWindow({
             characterId: managedChild.characterId,
             character: managedChild.character,
             characterIconPath: managedChild.characterIconPath,
+            characterThemeColors: detail?.characterRuntimeSnapshot?.theme,
           }}
           messageSourceKind="auxiliary"
           enabled={isConversationVisible}
