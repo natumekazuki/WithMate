@@ -145,7 +145,7 @@ async function mountHome(
 
 // @test-value v2
 // kind = "contract"
-// claim = "Restore成功は待ち時間中のタブ選択、Schedulesのビュー・絞り込み・予約フォーム、通知によるCommand Run遷移を上書きしない"
+// claim = "Restore成功は待ち時間中のタブ選択、Home検索編集、Schedulesのビュー・絞り込み・予約フォーム、通知によるCommand Run遷移を上書きしない"
 // oracle = { type = "contract", ref = "ISSUE-658 A Local PR v1 review" }
 // fault = "Restore開始時と現在のタブ名だけを比べるか、通知による遷移を明示選択として扱わない"
 // observable = "Homeの選択タブ、Schedulesの選択値、予約フォームの入力、通知が指定するCommand Runの本文、部分失敗の案内"
@@ -154,7 +154,7 @@ async function mountHome(
 // lifecycle = "permanent"
 // @end-test-value
 /** Restoreを保留して、後続の画面選択とコマンド実行詳細を優先することを確かめる。 */
-test("Restore待ちのタブ選択・Schedulesの絞り込み・予約フォーム・Command Runを保つ", async () => {
+test("Restore待ちのタブ選択・Home検索・Schedulesの操作を保つ", async () => {
   const target = {
     kind: "main",
     sessionId: "notify-main",
@@ -272,6 +272,52 @@ test("Restore待ちのタブ選択・Schedulesの絞り込み・予約フォー�
       await choose("Characters");
       await finishRestore();
       assert.equal(selected(), "Characters");
+    }
+
+    await choose("Recent Sessions");
+    const search = home.container.querySelector<HTMLInputElement>(
+      '[aria-label="Search Sessions And Characters"]',
+    );
+    assert.ok(search);
+    for (const { value, composing } of [
+      { value: "Pending search", composing: false },
+      { value: "復元中の検索", composing: true },
+    ]) {
+      await act(async () => home.restoreButton().click());
+      search.focus();
+      await act(async () => {
+        if (composing) {
+          search.dispatchEvent(
+            new home.dom.window.CompositionEvent("compositionstart", {
+              bubbles: true,
+            }),
+          );
+        }
+        Object.getOwnPropertyDescriptor(
+          home.dom.window.HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(search, value);
+        search.dispatchEvent(
+          new home.dom.window.InputEvent("input", {
+            bubbles: true,
+            isComposing: composing,
+          }),
+        );
+      });
+      await finishRestore();
+      assert.equal(selected(), "Recent Sessions");
+      assert.equal(search.value, value);
+      assert.equal(home.dom.window.document.activeElement, search);
+      if (composing) {
+        await act(async () =>
+          search.dispatchEvent(
+            new home.dom.window.CompositionEvent("compositionend", {
+              bubbles: true,
+              data: value,
+            }),
+          ),
+        );
+      }
     }
 
     await choose("Schedules");

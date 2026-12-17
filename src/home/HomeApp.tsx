@@ -127,13 +127,17 @@ export default function HomeApp() {
     !isSettingsWindowMode,
     openSessionWindowIds,
   );
+  const homeViewRevisionRef = useRef(0);
+  const markHomeViewInteraction = useCallback(() => {
+    homeViewRevisionRef.current += 1;
+  }, []);
   const {
     inputText: searchInputText,
     searchText: sessionSearchText,
     onChangeInputText,
     onCompositionStart,
     onCompositionEnd,
-  } = useHomeSearchInput();
+  } = useHomeSearchInput(markHomeViewInteraction);
   const [pendingSessionPinIds, setPendingSessionPinIds] = useState<string[]>(
     [],
   );
@@ -165,13 +169,15 @@ export default function HomeApp() {
     useState<SessionTarget | null>(null);
   const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
-  const homeViewRevisionRef = useRef(0);
   /** タブの選び直しや、そのタブ内での後続の画面操作も優先する。 */
-  const changeHomeView = useCallback((view: HomeRightPaneView) => {
-    homeViewRevisionRef.current += 1;
-    setRightPaneView(view);
-    if (view !== "schedules") setScheduleExecutionId(undefined);
-  }, []);
+  const changeHomeView = useCallback(
+    (view: HomeRightPaneView) => {
+      markHomeViewInteraction();
+      setRightPaneView(view);
+      if (view !== "schedules") setScheduleExecutionId(undefined);
+    },
+    [markHomeViewInteraction],
+  );
   const localPrWindowOpen = useHomeLocalPrOpen(openLocalPrWindow);
   useEffect(() => {
     if (isSettingsWindowMode || isMonitorWindowMode) return;
@@ -927,6 +933,9 @@ export default function HomeApp() {
   const launchCreationDetail = retryRequest
     ? launchFeedbackState.message
     : undefined;
+  /** タブや別の起動ダイアログを切り替えても、未解決の結果を残す。 */
+  const onLaunchIssue = (issue: HomeLaunchIssue) =>
+    setLaunchIssues((current) => [issue, ...current]);
   const randomLaunchWaiting = randomLaunchReadiness !== null;
   useEffect(() => {
     if (!randomLaunchWaiting) {
@@ -943,8 +952,7 @@ export default function HomeApp() {
     launchDialogAttemptRef,
     launchStarting,
     launchLifetimeRef,
-    /** タブや別の起動ダイアログを切り替えても、未解決の結果を残す。 */
-    onLaunchIssue: (issue) => setLaunchIssues((current) => [issue, ...current]),
+    onLaunchIssue,
     mateState,
     mateProfile,
     enabledLaunchProviders,
@@ -1291,7 +1299,21 @@ export default function HomeApp() {
           if (modelCatalogLoadStatus === "error")
             baseSettingsContentProps.onRetryModelCatalog?.();
         },
-        onClose: homeLaunchHandlers.onCloseLaunchDialog,
+        /** Cancel は下書きと再試行 ID を破棄するが、保存の成否は確定しない。 */
+        onClose: () => {
+          if (
+            launchFeedbackState.source === "creation-unconfirmed" &&
+            launchRequest?.clientRequestId
+          ) {
+            onLaunchIssue({
+              kind: "unconfirmed",
+              requestId: launchRequest.clientRequestId,
+              title: launchRequest.taskTitle,
+              detail: launchFeedbackState.message,
+            });
+          }
+          homeLaunchHandlers.onCloseLaunchDialog();
+        },
         onChangeTitle: homeLaunchHandlers.onChangeTitle,
         onSelectRole: homeLaunchHandlers.onSelectLaunchRole,
         onChangeWorkspacePath: homeLaunchHandlers.onChangeWorkspacePath,

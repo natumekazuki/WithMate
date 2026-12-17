@@ -387,14 +387,14 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
         await act(async () => button(dialog(), "Cancel").click());
         assert.equal(newSession().parentElement, toolbar);
         assert.equal(tab("Monitor").getAttribute("aria-selected"), "true");
-        if (outcome === "success") {
+        const failure = errors();
+        if (outcome === "success" && nextState === "editing") {
           assert.equal(
-            errors(),
+            failure,
             null,
             "ダイアログを閉じた後の成功は履歴にだけ反映する",
           );
         } else {
-          const failure = errors();
           assert.ok(failure);
           assert.match(
             failure.querySelector('[role="status"]')?.textContent ?? "",
@@ -402,17 +402,25 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
           );
           assert.equal(failure.querySelector('[role="alert"]'), null);
           assert.doesNotMatch(failure.textContent ?? "", /Old attempt failed/);
-          if (nextState === "editing") {
+          for (const issueTitle of [
+            ...(outcome === "error" ? [`Old ${label}`] : []),
+            ...(nextState === "editing" ? [] : [`New ${label}`]),
+          ]) {
             const details = button(
               failure,
-              `Session Creation Details for Old ${label}`,
+              `Session Creation Details for ${issueTitle}`,
             );
             await act(async () => details.click());
             const panel = dom.window.document.querySelector(
               '[role="dialog"][aria-label^="Session Creation Details"]',
             );
             assert.ok(panel);
-            assert.match(panel.textContent ?? "", /Old attempt failed/);
+            assert.match(
+              panel.textContent ?? "",
+              issueTitle.startsWith("Old")
+                ? /Old attempt failed/
+                : /New attempt failed/,
+            );
             await act(async () => details.click());
           }
           await act(async () => button(failure, "Recent Sessions").click());
@@ -421,9 +429,11 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
             "true",
           );
           assert.equal(requests.length, beforeRequests);
-          await act(async () =>
-            button(failure, `Dismiss Launch Issue for Old ${label}`).click(),
-          );
+          for (const dismiss of failure.querySelectorAll<HTMLButtonElement>(
+            '[aria-label^="Dismiss Launch Issue for "]',
+          )) {
+            await act(async () => dismiss.click());
+          }
           assert.equal(errors(), null);
           await act(async () => tab("Monitor").click());
         }
@@ -468,7 +478,18 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
     );
     assert.equal(button(dialog(), "Retry").disabled, false);
     assert.equal(errors(), null);
-    await act(async () => button(dialog(), "Cancel").click());
+    await act(async () => button(dialog(), "Retry").click());
+    const retry = requests.at(-1)!;
+    assert.equal(retry.input.clientRequestId, noResponse.input.clientRequestId);
+    await act(async () => {
+      succeed(retry);
+    });
+    assert.equal(container.querySelector('[role="dialog"]'), null);
+    assert.equal(
+      errors(),
+      null,
+      "同じ試行の Retry が成功したら復旧行を残さない",
+    );
 
     await openDraft("Creation not confirmed");
     const unconfirmed = await start();
@@ -514,44 +535,81 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
     );
     assert.equal(errors(), null);
 
-    await openDraft("Saved without notification");
-    const unpublished = await start();
-    await act(async () => button(dialog(), "Cancel").click());
-    const unpublishedSession = saveSession(unpublished);
-    await act(async () =>
-      unpublished.response.reject(new Error("Could not publish saved session")),
-    );
-    const recent = container.querySelector("#home-panel-recentSessions")!;
-    assert.doesNotMatch(recent.textContent ?? "", /Saved without notification/);
-    const unpublishedIssue = errors();
-    assert.ok(unpublishedIssue);
-    const requestsBeforeRecovery = requests.length;
-    recentReadFailure = true;
-    await act(async () => button(unpublishedIssue, "Recent Sessions").click());
-    assert.match(
-      recent.querySelector('[role="alert"]')?.textContent ?? "",
-      /History temporarily unavailable/,
-    );
-    assert.match(recent.textContent ?? "", /Normal success/);
-    assert.doesNotMatch(recent.textContent ?? "", /Saved without notification/);
-    recentReadFailure = false;
-    await act(async () => button(recent, "Retry").click());
-    assert.equal(recent.querySelector('[role="alert"]'), null);
-    const recoveredFromHistory = Array.from(
-      recent.querySelectorAll<HTMLButtonElement>(".home-session-card-open"),
-    ).find((entry) =>
-      entry.textContent?.includes(unpublishedSession.taskTitle),
-    );
-    assert.ok(recoveredFromHistory);
-    await act(async () => recoveredFromHistory.click());
-    assert.equal(opened.at(-1), unpublishedSession.id);
-    assert.equal(requests.length, requestsBeforeRecovery);
-    await act(async () =>
-      button(
-        unpublishedIssue,
-        "Dismiss Launch Issue for Saved without notification",
-      ).click(),
-    );
+    for (const { title, cancelBeforeResponse } of [
+      { title: "Saved without notification", cancelBeforeResponse: true },
+      { title: "Saved before Cancel", cancelBeforeResponse: false },
+    ]) {
+      await openDraft(title);
+      const unpublished = await start();
+      if (cancelBeforeResponse) {
+        await act(async () => button(dialog(), "Cancel").click());
+      }
+      const unpublishedSession = saveSession(unpublished);
+      await act(async () =>
+        unpublished.response.reject(
+          new Error("Could not publish saved session"),
+        ),
+      );
+      if (!cancelBeforeResponse) {
+        assert.match(
+          dialog().querySelector('.launch-error [role="status"]')
+            ?.textContent ?? "",
+          /Creation Unconfirmed/,
+        );
+        assert.equal(errors(), null);
+        await act(async () => button(dialog(), "Cancel").click());
+        assert.equal(dom.window.document.activeElement, newSession());
+      }
+      const recent = container.querySelector("#home-panel-recentSessions")!;
+      assert.ok(!recent.textContent?.includes(title));
+      const unpublishedIssue = errors();
+      assert.ok(unpublishedIssue);
+      assert.ok(
+        unpublishedIssue.textContent?.includes(
+          `${title}: Creation Unconfirmed`,
+        ),
+      );
+      assert.doesNotMatch(
+        unpublishedIssue.textContent ?? "",
+        /Could not publish saved session/,
+      );
+      const requestsBeforeRecovery = requests.length;
+      recentReadFailure = true;
+      await act(async () =>
+        button(unpublishedIssue, "Recent Sessions").click(),
+      );
+      assert.match(
+        recent.querySelector('[role="alert"]')?.textContent ?? "",
+        /History temporarily unavailable/,
+      );
+      assert.match(recent.textContent ?? "", /Normal success/);
+      assert.ok(!recent.textContent?.includes(title));
+      recentReadFailure = false;
+      await act(async () => button(recent, "Retry").click());
+      assert.equal(recent.querySelector('[role="alert"]'), null);
+      const recoveredFromHistory = Array.from(
+        recent.querySelectorAll<HTMLButtonElement>(".home-session-card-open"),
+      ).find((entry) => entry.textContent?.includes(title));
+      assert.ok(recoveredFromHistory);
+      await act(async () => recoveredFromHistory.click());
+      assert.equal(opened.at(-1), unpublishedSession.id);
+      assert.equal(requests.length, requestsBeforeRecovery);
+      await act(async () =>
+        button(unpublishedIssue, `Dismiss Launch Issue for ${title}`).click(),
+      );
+      if (!cancelBeforeResponse) {
+        await openDraft(title);
+        const differentAttempt = await start();
+        assert.notEqual(
+          differentAttempt.input.clientRequestId,
+          unpublished.input.clientRequestId,
+        );
+        await act(async () => {
+          succeed(differentAttempt);
+        });
+        assert.equal(errors(), null);
+      }
+    }
 
     const delayedWindow = deferred<void>();
     windowResponse = delayedWindow.promise;
