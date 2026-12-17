@@ -2477,7 +2477,7 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     );
     assert.match(
       start.input[0].text,
-      /Queued messages: 1\nUnresolved Coordinations with answers: 2/u,
+      /Thread: null\n\n# WithMate Turn Context\n\nQueued messages: 1\nUnresolved Coordinations with answers: 2\n\n# User Input/u,
     );
     assert.doesNotMatch(
       start.input[0].text,

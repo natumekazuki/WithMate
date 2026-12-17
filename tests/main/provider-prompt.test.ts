@@ -349,6 +349,43 @@ it("CodexだけRoleと日時を入力にまとめ、他Providerのprompt境界�
     }
 });
 
+/** 待機入力の照会を始める合図を、件数があるときだけ実際のCodex入力に載せる。 */
+it("CodexのWithMate Turn Contextは待機入力があるときだけ件数を示す", () => {
+  const base = input();
+  const adapter = new CodexAdapter();
+  for (const [summary, counts] of [
+    [{ queuedMessageCount: 0, unresolvedCoordinationCount: 0 }, ""],
+    [
+      { queuedMessageCount: 1, unresolvedCoordinationCount: 0 },
+      "Queued messages: 1",
+    ],
+    [
+      { queuedMessageCount: 0, unresolvedCoordinationCount: 2 },
+      "Unresolved Coordinations with answers: 2",
+    ],
+  ] as const) {
+    const prompt = adapter.composePrompt({
+      ...base,
+      turnContextSummary: summary,
+    });
+    const details = prompt.inputBodyText.split(
+      "\n\n# WithMate Turn Context\n\n",
+    );
+    assert.equal(details.length, counts ? 2 : 1);
+    assert.doesNotMatch(
+      details[0]!,
+      /Queued messages:|Unresolved Coordinations with answers:/u,
+    );
+    assert.doesNotMatch(prompt.systemBodyText, /# WithMate Turn Context/u);
+    assert.doesNotMatch(
+      prompt.logicalPrompt.composedText,
+      /get_turn_context|get-turn-context/u,
+    );
+    if (counts)
+      assert.equal(details[1], counts + "\n\n# User Input\n\n依頼本文");
+  }
+});
+
 /** 受信済みの通知は観測時の事実を一度だけ渡し、GUIの再送・編集とは区別する。 */
 it("CodexのLocal PR通知は対象の組・記録イベントを保ち、編集時は本文を残す", () => {
   const adapter = new CodexAdapter();

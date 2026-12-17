@@ -402,6 +402,9 @@ export function composeProviderPrompt(
         ]
       : []),
   ];
+  const turnContextSection = turnContext.length
+    ? ["# WithMate Turn Context", "", ...turnContext].join("\n")
+    : "";
   const systemPromptBody = [
     characterPromptBody,
     outputBoundaryBody,
@@ -422,13 +425,9 @@ export function composeProviderPrompt(
     input.sessionInstructions
       ? "# Session Instructions\n\n" + input.sessionInstructions
       : "",
-    turnContext.length && !compactContext
-      ? [
-          "# WithMate Turn Context",
-          "",
-          ...turnContext,
-          "Inspect only if needed: session.get_turn_context or withmate-session get-turn-context.",
-        ].join("\n")
+    turnContextSection && !compactContext
+      ? turnContextSection +
+        "\nInspect only if needed: session.get_turn_context or withmate-session get-turn-context."
       : "",
   ]
     .filter((section) => section.trim().length > 0)
@@ -459,9 +458,9 @@ export function composeProviderPrompt(
         ...(mainConversationFrame !== undefined
           ? [`Thread: ${JSON.stringify(mainConversationFrame)}`]
           : []),
-        ...turnContext,
       ].join("\n"),
     );
+    if (turnContextSection) inputSections.push(turnContextSection);
   } else if (!isCharacterAuthoringSession && currentDate) {
     inputSections.push("# Current Date\n\n" + currentDate);
   }
