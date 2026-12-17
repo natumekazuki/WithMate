@@ -82,6 +82,7 @@ ${LOCAL_PR_AGENT_WORKFLOW}
 pr-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_list}
 pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
+pr-set-review-contact: ${SESSION_OPERATION_DESCRIPTIONS.pr_set_review_contact}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
 pr-repository-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_conditions_list}

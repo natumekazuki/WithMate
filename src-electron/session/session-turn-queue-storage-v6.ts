@@ -313,8 +313,11 @@ export class SessionTurnQueueStorageV6 {
     );
   }
 
-  /** 担当と直属のタスク統括だけを通知対象にし、作成受付の記録で再作成された統括や管理 Subagent を除外する。 */
-  listLocalPrReviewRecipients(responsible: SessionTarget): SessionTarget[] {
+  /** 明示された窓口へは単独で届ける。既定配送では直属のタスク統括も候補にする。 */
+  listLocalPrReviewRecipients(
+    responsible: SessionTarget,
+    contactOnly = false,
+  ): SessionTarget[] {
     const mainId =
       responsible.kind === "main"
         ? responsible.sessionId
@@ -345,6 +348,7 @@ export class SessionTurnQueueStorageV6 {
       return [];
 
     const recipients = [responsible];
+    if (contactOnly) return recipients;
     if (responsible.kind === "auxiliary" && main.role === "task-coordinator") {
       recipients.push({
         kind: "main",

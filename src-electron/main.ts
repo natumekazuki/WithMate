@@ -1339,14 +1339,14 @@ const localPrCore = new LocalPrService({
     assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
     requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
   },
-  /** 担当と直属のタスク統括だけに、受信者の保存済み設定で通常 Turn を用意する。 */
-  notifyReview: async (responsible, notice, actor) => {
+  /** 指定の窓口、または既定の担当と直属のタスク統括に通常 Turn を用意する。 */
+  notifyReview: async (responsible, notice, actor, contactOnly) => {
     const owner =
       requireActivePersistentStoreOwnerForFactory("Local PR review");
     const queue = owner.storageWorker?.stores.queue;
     if (!queue) return;
     for (const target of excludeLocalPrReviewActor(
-      await queue.listLocalPrReviewRecipients(responsible),
+      await queue.listLocalPrReviewRecipients(responsible, contactOnly),
       actor,
     )) {
       try {

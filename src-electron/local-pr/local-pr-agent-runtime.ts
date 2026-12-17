@@ -40,7 +40,10 @@ export async function executeLocalPrAgentOperation<
     workspacePath: unknown;
     providerId: string;
   };
-  readSavedScope: (actor: SessionTarget) => Promise<SessionManagementScope>;
+  readSavedScope: (
+    actor: SessionTarget,
+    target: SessionTarget | null,
+  ) => Promise<SessionManagementScope>;
 }): Promise<LocalPrResult<K>> {
   const { deps, operation, body, binding } = input;
   const parsed = localPrAgentInput[operation].safeParse(body);
@@ -56,6 +59,7 @@ export async function executeLocalPrAgentOperation<
   if (
     operation === "pr_submit" ||
     operation === "pr_request_approval" ||
+    operation === "pr_set_review_contact" ||
     operation === "pr_update_description" ||
     operation === "pr_close" ||
     operation === "pr_reopen" ||
@@ -66,7 +70,14 @@ export async function executeLocalPrAgentOperation<
     operation === "pr_ci_run" ||
     operation === "pr_ci_cancel"
   ) {
-    const { actor: saved } = await input.readSavedScope(binding.actor);
+    const contact =
+      operation === "pr_set_review_contact"
+        ? (parsed.data as LocalPrInput<"pr_set_review_contact">).contact
+        : null;
+    const { actor: saved, target } = await input.readSavedScope(
+      binding.actor,
+      contact,
+    );
     binding.assertCurrent();
     if (
       !saved ||
@@ -77,6 +88,19 @@ export async function executeLocalPrAgentOperation<
         ok: false,
         code: "SESSION_BINDING_INVALID",
         message: "The bound Session or provider is no longer current.",
+        effect: "none",
+      };
+    if (
+      contact &&
+      (!target ||
+        !matchesRelatedSession(target, contact) ||
+        target.rootSessionId !== saved.rootSessionId ||
+        target.managedCaller)
+    )
+      return {
+        ok: false,
+        code: "SESSION_NOT_FOUND",
+        message: "Select a current normal Session in the same Crew.",
         effect: "none",
       };
   }

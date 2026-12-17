@@ -43,8 +43,10 @@ export type LocalPrSummary = Omit<
   | keyof RegisteredRepository
   | "review"
 > & {
-  /** 最後に依頼した版を残し、Close 後に同じ版で再依頼しても再通知しない。 */
+  /** 依頼状態は、マージや GUI 承認とは別に版に結び付ける。 */
   lastApprovalRequest?: { version: number; active: boolean };
+  /** 依頼を閉じたり比較先が戻ったりしても、一度通知対象にした組は再発行しない。 */
+  notifiedApprovalPairs?: Pick<LocalPrVersion, "headCommit" | "targetCommit">[];
 };
 
 /** 旧データや別の版の依頼を、現在の承認待ちとして扱わない。 */
@@ -63,8 +65,11 @@ export function projectLocalPrApprovalRequest(
 
 /** 内部の依頼履歴は返さず、現在の版の依頼状態を公開する。 */
 export function projectLocalPrSummary(summary: LocalPrSummary) {
-  const { lastApprovalRequest: _lastApprovalRequest, ...publicSummary } =
-    summary;
+  const {
+    lastApprovalRequest: _lastApprovalRequest,
+    notifiedApprovalPairs: _notifiedApprovalPairs,
+    ...publicSummary
+  } = summary;
   return {
     ...publicSummary,
     approvalRequest: projectLocalPrApprovalRequest(summary),
@@ -77,7 +82,13 @@ type LocalPrListRow = LocalPrData<"pr_list">["entries"][number];
 /** 親の特定に使う保存済みのブランチと提出履歴。本文や会話は取得しない。 */
 export type LocalPrStackEntry = Pick<
   LocalPrSummary,
-  "id" | "title" | "sourceBranch" | "targetBranch" | "state" | "mergedCommit"
+  | "id"
+  | "title"
+  | "sourceBranch"
+  | "targetBranch"
+  | "state"
+  | "mergedCommit"
+  | "reviewContact"
 > &
   Pick<LocalPrRecord, "revision" | "approval" | "observation"> & {
     latest: LocalPrVersion;
@@ -99,6 +110,8 @@ export type LocalPrRecord = RegisteredRepository & {
 export type LocalPrChange = {
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
+  /** 明示依頼と同じ保存で、新しい組を記録した場合だけ通知する。 */
+  notifyApprovalRequest?: boolean;
   observation?: LocalPrRecordedObservation;
   version?: LocalPrVersion;
   previousTargetBranch?: string;
@@ -432,6 +445,7 @@ export class LocalPrStorage {
         `
       SELECT p.id, p.revision, p.approval_json AS approval,
         p.summary_json -> '$.observation' AS observation,
+        p.summary_json -> '$.reviewContact' AS reviewContact,
         json_extract(p.summary_json, '$.title') AS title,
         json_extract(p.summary_json, '$.sourceBranch') AS sourceBranch,
         json_extract(p.summary_json, '$.targetBranch') AS targetBranch,
@@ -450,17 +464,32 @@ export class LocalPrStorage {
       .all(repositoryId) as Array<
       Omit<
         LocalPrStackEntry,
-        "latest" | "submittedHeads" | "approval" | "observation"
+        | "latest"
+        | "submittedHeads"
+        | "approval"
+        | "observation"
+        | "reviewContact"
       > & {
         latest: string;
         submittedHeads: string;
         approval: string | null;
         observation: string | null;
+        reviewContact: string | null;
       }
     >;
     return rows.map(
-      ({ latest, submittedHeads, approval, observation, ...entry }) => ({
+      ({
+        latest,
+        submittedHeads,
+        approval,
+        observation,
+        reviewContact,
+        ...entry
+      }) => ({
         ...entry,
+        ...(reviewContact
+          ? { reviewContact: JSON.parse(reviewContact) as SessionTarget }
+          : {}),
         approval: approval
           ? (JSON.parse(approval) as LocalPrRecord["approval"])
           : null,

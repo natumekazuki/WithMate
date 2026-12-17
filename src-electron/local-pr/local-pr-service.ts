@@ -114,6 +114,7 @@ type GitCoreRequest = Exclude<
       | "pr_get"
       | "pr_diff"
       | "pr_request_approval"
+      | "pr_set_review_contact"
       | "pr_reopen"
       | "review_prs"
       | "pr_repository_conditions_list"
@@ -176,11 +177,12 @@ export type LocalPrServiceDeps = {
     target: SessionTarget,
     completion: LocalPrCiCompletion,
   ): Promise<void>;
-  /** 確定したレビュー状態を提出担当へ届ける。 */
+  /** 確定したレビュー状態を、指定の窓口または既定の提出担当へ届ける。 */
   notifyReview?(
     target: SessionTarget,
     notice: LocalPrReviewNotice,
     actor?: LocalPrActor,
+    contactOnly?: boolean,
   ): Promise<void>;
   /** 現在のストレージ Worker の Local PR 操作を取得する。利用できなければ null。 */
   getStore(): LocalPrStore | null;
@@ -223,6 +225,7 @@ const operations = new Set<LocalPrCoreOperation>([
   "pr_create",
   "pr_submit",
   "pr_request_approval",
+  "pr_set_review_contact",
   "pr_update_description",
   "pr_close",
   "pr_reopen",
@@ -513,7 +516,8 @@ export class LocalPrService {
       if (
         !parsed.success ||
         !identity.success ||
-        (origin === "agent" && identity.data.kind === "user")
+        (origin === "agent" && identity.data.kind === "user") ||
+        (origin === "gui" && operation === "pr_set_review_contact")
       )
         throw new LocalPrError(
           "INVALID_REQUEST",
@@ -916,6 +920,7 @@ export class LocalPrService {
           const { repositoryPath } = registration;
           if (
             request.operation === "pr_request_approval" ||
+            request.operation === "pr_set_review_contact" ||
             request.operation === "pr_reopen"
           ) {
             const record = requireLocalPr(
@@ -927,6 +932,12 @@ export class LocalPrService {
             );
             await assertCaller?.();
             const registeredContext = { ...context, repository: registration };
+            if (request.operation === "pr_set_review_contact")
+              return this.setReviewContact(
+                registeredContext,
+                record,
+                request.input,
+              );
             return request.operation === "pr_reopen"
               ? this.reopen(registeredContext, record, request.input.version)
               : this.requestApproval(registeredContext, record, request.input);
@@ -1232,7 +1243,13 @@ export class LocalPrService {
     repositoryId: string,
     subject: Pick<
       LocalPrStackEntry,
-      "id" | "title" | "targetBranch" | "latest" | "revision" | "observation"
+      | "id"
+      | "title"
+      | "targetBranch"
+      | "latest"
+      | "revision"
+      | "observation"
+      | "reviewContact"
     >,
     observed: LocalPrObservation,
     options: ReconcileReview,
@@ -1405,7 +1422,7 @@ export class LocalPrService {
     repositoryId: string,
     subject: Pick<
       LocalPrStackEntry,
-      "id" | "title" | "targetBranch" | "latest"
+      "id" | "title" | "targetBranch" | "latest" | "reviewContact"
     >,
     targetCommit: string | null,
     changes: LocalPrReviewNotice["changes"],
@@ -1420,9 +1437,10 @@ export class LocalPrService {
     assertOwner();
     const submitter = subject.latest.submittedBy;
     const recipient =
-      submitter.kind === "user"
+      subject.reviewContact ??
+      (submitter.kind === "user"
         ? await store.readLocalPrSubmitter(repositoryId, subject.id)
-        : submitter;
+        : submitter);
     assertOwner();
     if (!recipient) return;
     await this.deps.notifyReview(
@@ -1432,11 +1450,13 @@ export class LocalPrService {
         prId: subject.id,
         title: subject.title,
         version: subject.latest.version,
+        headCommit: subject.latest.headCommit,
         targetBranch: subject.targetBranch,
         targetCommit,
         changes,
       },
       actor,
+      subject.reviewContact !== undefined,
     );
   }
 
@@ -1984,7 +2004,24 @@ export class LocalPrService {
     );
   }
 
-  /** 依頼は保存済みの最新版に対して行い、Git の照合や GUI 承認の可否を条件にしない。 */
+  /** 窓口だけを保存し、レビューの観測履歴や承認には触れない。 */
+  private async setReviewContact(
+    ctx: Execution<RegisteredRepository>,
+    record: LocalPrRecord,
+    input: LocalPrInput<"pr_set_review_contact">,
+  ): Promise<LocalPrData<"pr_set_review_contact">> {
+    const { reviewContact, ...summary } = record.summary;
+    if (!isDeepStrictEqual(reviewContact ?? null, input.contact))
+      await this.save(ctx, record, {
+        summary: input.contact
+          ? { ...summary, reviewContact: input.contact }
+          : summary,
+        approval: record.approval,
+      });
+    return input;
+  }
+
+  /** 依頼状態は版に、OS 通知は明示依頼時に確認できたコミットの組に結び付ける。 */
   private async requestApproval(
     ctx: Execution<RegisteredRepository>,
     record: LocalPrRecord,
@@ -1999,28 +2036,78 @@ export class LocalPrService {
     ).catch(() => null);
     const observed = await this.observe(ctx.store, repository, record, latest);
     await ctx.assertCaller?.();
-    const savedObservation = alreadyRequested
-      ? undefined
-      : recordableObservation(observed, latest.version, record.observation);
-    // 新しい依頼は実効承認の観測と一緒に確定し、再依頼では観測だけを更新する。
-    if (savedObservation)
+    const targetCommit = observed.currentTargetCommit;
+    if (
+      input.expectedTargetCommit &&
+      input.expectedTargetCommit !== targetCommit
+    )
+      throw new LocalPrError(
+        "TARGET_CHANGED",
+        "Review the current target commit before requesting approval.",
+      );
+    // 旧データでは依頼した版だけが残るため、その版の提出時の組を引き継ぐ。
+    const previousRequest = record.summary.lastApprovalRequest;
+    const legacyVersion = record.versions.find(
+      ({ version }) => version === previousRequest?.version,
+    );
+    const notifiedPairs =
+      record.summary.notifiedApprovalPairs ??
+      (legacyVersion
+        ? [
+            {
+              headCommit: legacyVersion.headCommit,
+              targetCommit: legacyVersion.targetCommit,
+            },
+          ]
+        : []);
+    const notificationPair =
+      targetCommit &&
+      !observed.review.approved &&
+      !notifiedPairs.some(
+        (pair) =>
+          pair.headCommit === latest.headCommit &&
+          pair.targetCommit === targetCommit,
+      )
+        ? { headCommit: latest.headCommit, targetCommit }
+        : null;
+    const savedObservation =
+      !alreadyRequested || notificationPair
+        ? recordableObservation(observed, latest.version, record.observation)
+        : undefined;
+    const subject = {
+      ...record.summary,
+      latest,
+      revision: record.revision,
+      observation: record.observation,
+    };
+    if (savedObservation) {
       await this.save(ctx, record, {
         summary: {
-          ...this.touched(record),
+          ...(alreadyRequested ? record.summary : this.touched(record)),
           lastApprovalRequest: { version: input.version, active: true },
+          notifiedApprovalPairs: notificationPair
+            ? [...notifiedPairs, notificationPair]
+            : notifiedPairs,
         },
         approval: record.approval,
         observation: savedObservation,
+        notifyApprovalRequest: notificationPair !== null,
       });
+      // 再依頼と一緒に観測を保存した場合も、従来の一覧向け通知を維持する。
+      if (
+        alreadyRequested &&
+        !isDeepStrictEqual(savedObservation, record.observation)
+      )
+        this.publishReviews(
+          record.repositoryId,
+          [projectReviewEntry(record.repositoryId, subject, observed)],
+          ctx.assertOwner,
+        );
+    }
     await this.recordObservation(
       ctx.store,
       record.repositoryId,
-      {
-        ...record.summary,
-        latest,
-        revision: record.revision,
-        observation: record.observation,
-      },
+      subject,
       observed,
       {
         assertOwner: ctx.assertOwner,
@@ -2028,7 +2115,7 @@ export class LocalPrService {
         savedObservation,
       },
     );
-    return input;
+    return { prId: input.prId, version: input.version };
   }
 
   /** 古くなった GUI 承認の組は取り消せるが、変更されたマージ先の承認には使えない。 */
@@ -2448,17 +2535,15 @@ export class LocalPrService {
         ? { kind: "submitted", pr: change.summary }
         : change.summary.state !== record.summary.state
           ? { kind: "state", pr: change.summary }
-          : projectLocalPrApprovalRequest(change.summary) ===
+          : change.notifyApprovalRequest ||
+              (projectLocalPrApprovalRequest(change.summary) ===
                 "awaiting-approval" &&
-              projectLocalPrApprovalRequest(record.summary) !==
-                "awaiting-approval"
+                projectLocalPrApprovalRequest(record.summary) !==
+                  "awaiting-approval")
             ? {
                 kind: "approval-requested",
                 pr: change.summary,
-                notifyUser:
-                  !change.observation?.review.approved &&
-                  record.summary.lastApprovalRequest?.version !==
-                    change.summary.latestVersion,
+                notifyUser: change.notifyApprovalRequest === true,
               }
             : { kind: "updated" },
     );
