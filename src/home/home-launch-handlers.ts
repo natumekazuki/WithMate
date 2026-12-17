@@ -50,6 +50,7 @@ type HomeLaunchHandlersContext = {
   launchStarting: boolean;
   launchLifetimeRef: { current: HomeLaunchLifetime };
   onLaunchIssue: (failure: HomeLaunchIssue) => void;
+  onLaunchIssueResolved: (requestId: string) => void;
   mateState: MateStorageState | null;
   mateProfile: MateProfile | null;
   enabledLaunchProviders: readonly ModelCatalogProvider[];
@@ -94,7 +95,7 @@ export type HomeLaunchHandlers = {
   onSelectRandomLaunchCharacter: () => void;
   onChangeTitle: (value: string) => void;
   onChangeWorkspacePath: (value: string) => void;
-  onStartSession: (unconfirmedRequest?: CreateSessionRequest) => void;
+  onStartSession: () => void;
 };
 
 /** 起動欄のイベントを現在の下書きと試行へ接続し、閉じた欄の取得結果を次の欄に反映しない。 */
@@ -104,6 +105,7 @@ export function buildHomeLaunchHandlers({
   launchStarting,
   launchLifetimeRef,
   onLaunchIssue,
+  onLaunchIssueResolved,
   mateState,
   mateProfile,
   enabledLaunchProviders,
@@ -186,6 +188,8 @@ export function buildHomeLaunchHandlers({
 
   /** 起動欄を閉じて検証と参照を無効化する。すでに送った作成要求そのものは取り消さない。 */
   const onCloseLaunchDialog = () => {
+    const { unconfirmedIssue } = launchLifetimeRef.current;
+    if (unconfirmedIssue) onLaunchIssue(unconfirmedIssue);
     launchDialogAttemptRef.current = null;
     launchLifetimeRef.current = { starting: false };
     cancelWorkspaceValidation();
@@ -205,22 +209,22 @@ export function buildHomeLaunchHandlers({
   };
 
   /** 同じ欄の二重開始を防ぎ、同じ入力なら未確定の作成要求をそのまま再送する。 */
-  const onStartSession = async (unconfirmedRequest?: CreateSessionRequest) => {
-    const lifetime = launchLifetimeRef.current;
-    if (!launchDraft.open || launchStarting || lifetime.starting) {
+  const onStartSession = async () => {
+    const previous = launchLifetimeRef.current;
+    if (!launchDraft.open || launchStarting || previous.starting) {
       return;
     }
-    lifetime.starting = true;
     if (
-      !matchesHomeLaunchRequest(launchDraft, lifetime.draft, lifetime.request)
+      !matchesHomeLaunchRequest(launchDraft, previous.draft, previous.request)
     ) {
-      lifetime.draft = launchDraft;
-      delete lifetime.request;
+      if (previous.unconfirmedIssue) onLaunchIssue(previous.unconfirmedIssue);
+      launchLifetimeRef.current = { draft: launchDraft, starting: false };
     }
+    const lifetime = launchLifetimeRef.current;
+    lifetime.starting = true;
     try {
       await startHomeLaunch({
         creationAttempt: lifetime,
-        unconfirmedRequest,
         draft: launchDraft,
         launchStarting,
         mateState,
@@ -241,6 +245,7 @@ export function buildHomeLaunchHandlers({
         /** 作成応答が、現在も表示している起動欄の試行に属しているか確かめる。 */
         isCurrentAttempt: () => launchLifetimeRef.current === lifetime,
         onLaunchIssue,
+        onLaunchIssueResolved,
       });
     } finally {
       lifetime.starting = false;
@@ -304,7 +309,6 @@ export function buildHomeLaunchHandlers({
       scheduleWorkspaceValidation(value);
     },
     /** 画面の開始操作から、その欄に紐付く非同期の作成を開始する。 */
-    onStartSession: (unconfirmedRequest) =>
-      void onStartSession(unconfirmedRequest),
+    onStartSession: () => void onStartSession(),
   };
 }

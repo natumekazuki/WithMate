@@ -150,6 +150,8 @@ function createStartHomeLaunchHarness(
       isCurrentAttempt: () => true,
       /** 既定ケースは現行試行を扱うため、閉じた試行の通知は記録しない。 */
       onLaunchIssue: () => {},
+      /** 既定ケースは閉じた試行の復旧行を持たない。 */
+      onLaunchIssueResolved: () => {},
       mateState: "active" as const,
       mateProfile: createMateProfile(),
       characterEntries: createCharacterEntries(),
@@ -381,7 +383,6 @@ describe("home-launch-actions", () => {
 
     const retry = {
       ...harness.input,
-      unconfirmedRequest,
       sessionCharacterUsageLoadStatus: "error" as const,
       openSessionWindowIdsLoadStatus: "error" as const,
       /** 失敗した取得情報から再抽選してはいけない。 */
@@ -389,7 +390,7 @@ describe("home-launch-actions", () => {
         assert.fail("An existing request must not draw a Character again."),
     };
     for (const blocked of [
-      { unconfirmedRequest: undefined },
+      { creationAttempt: { request: unconfirmedRequest } },
       { creationAttempt: {} },
       { selectedProviderId: null },
       { selectedProviderId: "copilot" },

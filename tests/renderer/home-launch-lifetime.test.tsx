@@ -491,6 +491,32 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
       "同じ試行の Retry が成功したら復旧行を残さない",
     );
 
+    for (const resolved of [true, false]) {
+      const title = `Cancel during Retry ${resolved}`;
+      await openDraft(title);
+      const first = await start();
+      const stored = saveSession(first);
+      await act(async () => first.response.reject(new Error("Response lost")));
+      await act(async () => button(dialog(), "Retry").click());
+      const retrying = requests.at(-1)!;
+      assert.equal(retrying.input.clientRequestId, first.input.clientRequestId);
+      await act(async () => button(dialog(), "Cancel").click());
+      assert.match(errors()?.textContent ?? "", /Creation Unconfirmed/);
+      await act(async () => {
+        if (resolved) retrying.response.resolve(stored);
+        else retrying.response.reject(new Error("Retry response lost"));
+      });
+      if (resolved) {
+        assert.equal(errors(), null);
+      } else {
+        const rows = errors()?.querySelectorAll('[role="status"]');
+        assert.equal(rows?.length, 1);
+        await act(async () =>
+          button(errors()!, `Dismiss Launch Issue for ${title}`).click(),
+        );
+      }
+    }
+
     await openDraft("Creation not confirmed");
     const unconfirmed = await start();
     await act(async () => button(dialog(), "Cancel").click());
@@ -535,35 +561,66 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
     );
     assert.equal(errors(), null);
 
-    for (const { title, cancelBeforeResponse } of [
-      { title: "Saved without notification", cancelBeforeResponse: true },
-      { title: "Saved before Cancel", cancelBeforeResponse: false },
+    for (const { title, handoff } of [
+      { title: "Saved before another Start", handoff: "new-input" },
+      { title: "Saved without notification", handoff: "before-response" },
+      { title: "Saved before render", handoff: "before-render" },
+      { title: "Saved before Cancel", handoff: "after-render" },
     ]) {
-      await openDraft(title);
+      const draftTitle = await openDraft(title);
       const unpublished = await start();
-      if (cancelBeforeResponse) {
+      if (handoff === "before-response") {
         await act(async () => button(dialog(), "Cancel").click());
       }
       const unpublishedSession = saveSession(unpublished);
-      await act(async () =>
+      let superseding: (typeof requests)[number] | undefined;
+      await act(async () => {
         unpublished.response.reject(
           new Error("Could not publish saved session"),
-        ),
-      );
-      if (!cancelBeforeResponse) {
+        );
+        if (handoff === "before-render") {
+          // IPC 応答の Promise 連鎖を完了させ、同じ act の描画反映前に閉じる。
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          assert.equal(dialog().querySelector(".launch-error"), null);
+          button(dialog(), "Cancel").click();
+        }
+      });
+      if (handoff === "after-render" || handoff === "new-input") {
         assert.match(
           dialog().querySelector('.launch-error [role="status"]')
             ?.textContent ?? "",
           /Creation Unconfirmed/,
         );
         assert.equal(errors(), null);
-        await act(async () => button(dialog(), "Cancel").click());
-        assert.equal(dom.window.document.activeElement, newSession());
+        if (handoff === "new-input") {
+          await act(async () => {
+            Object.getOwnPropertyDescriptor(
+              dom.window.HTMLInputElement.prototype,
+              "value",
+            )!.set!.call(draftTitle, "Different draft");
+            draftTitle.dispatchEvent(
+              new dom.window.Event("input", { bubbles: true }),
+            );
+          });
+          superseding = await start();
+          assert.equal(superseding.input.taskTitle, "Different draft");
+          assert.notEqual(
+            superseding.input.clientRequestId,
+            unpublished.input.clientRequestId,
+          );
+          assert.ok(errors()?.textContent?.includes(title));
+          await act(async () => button(dialog(), "Cancel").click());
+        } else {
+          await act(async () => button(dialog(), "Cancel").click());
+          assert.equal(dom.window.document.activeElement, newSession());
+        }
       }
-      const recent = container.querySelector("#home-panel-recentSessions")!;
+      const recent: HTMLElement = container.querySelector(
+        "#home-panel-recentSessions",
+      )!;
       assert.ok(!recent.textContent?.includes(title));
       const unpublishedIssue = errors();
-      assert.ok(unpublishedIssue);
+      assert.ok(unpublishedIssue, handoff);
       assert.ok(
         unpublishedIssue.textContent?.includes(
           `${title}: Creation Unconfirmed`,
@@ -597,7 +654,14 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
       await act(async () =>
         button(unpublishedIssue, `Dismiss Launch Issue for ${title}`).click(),
       );
-      if (!cancelBeforeResponse) {
+      if (superseding) {
+        const next = superseding;
+        await act(async () => {
+          succeed(next);
+        });
+        assert.equal(errors(), null);
+      }
+      if (handoff === "after-render") {
         await openDraft(title);
         const differentAttempt = await start();
         assert.notEqual(

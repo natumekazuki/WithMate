@@ -57,6 +57,8 @@ test("起点Roleと同一retryを保持し、入力編集で新しい作成試�
       launchStarting: false,
       /** 起動ダイアログ外への結果引き継ぎは観測しない。 */ onLaunchIssue:
         () => {},
+      /** 送信した入力の Role を検査し、Home の復旧行は扱わない。 */
+      onLaunchIssueResolved: () => {},
       mateState: null,
       mateProfile: null,
       enabledLaunchProviders: [],

@@ -831,10 +831,13 @@ export default function HomeApp() {
     monitorRunningEmptyMessage,
     monitorCompletedEmptyMessage,
   } = sessionProjection;
-  const { request: launchRequest, draft: submittedLaunchDraft } =
-    launchLifetimeRef.current;
+  const {
+    request: launchRequest,
+    draft: submittedLaunchDraft,
+    unconfirmedIssue,
+  } = launchLifetimeRef.current;
   const retryRequest =
-    launchFeedbackState.source === "creation-unconfirmed" &&
+    unconfirmedIssue &&
     matchesHomeLaunchRequest(launchDraft, submittedLaunchDraft, launchRequest)
       ? launchRequest
       : undefined;
@@ -930,12 +933,22 @@ export default function HomeApp() {
 
   const launchFeedback =
     launchFeedbackState.source === "launch" ? launchFeedbackState.message : "";
-  const launchCreationDetail = retryRequest
-    ? launchFeedbackState.message
-    : undefined;
-  /** タブや別の起動ダイアログを切り替えても、未解決の結果を残す。 */
+  const launchCreationDetail =
+    retryRequest && !launchStarting ? unconfirmedIssue?.detail : undefined;
+  /** 閉じたダイアログでの Retry が再度未確認でも、要求ごとの復旧行は一つにする。 */
   const onLaunchIssue = (issue: HomeLaunchIssue) =>
-    setLaunchIssues((current) => [issue, ...current]);
+    setLaunchIssues((current) =>
+      current.some((entry) => entry.requestId === issue.requestId)
+        ? current.map((entry) =>
+            entry.requestId === issue.requestId ? issue : entry,
+          )
+        : [issue, ...current],
+    );
+  /** 復旧済み、または利用者が閉じた要求だけを既存の一覧から外す。 */
+  const dismissLaunchIssue = (requestId: string) =>
+    setLaunchIssues((current) =>
+      current.filter((entry) => entry.requestId !== requestId),
+    );
   const randomLaunchWaiting = randomLaunchReadiness !== null;
   useEffect(() => {
     if (!randomLaunchWaiting) {
@@ -953,6 +966,7 @@ export default function HomeApp() {
     launchStarting,
     launchLifetimeRef,
     onLaunchIssue,
+    onLaunchIssueResolved: dismissLaunchIssue,
     mateState,
     mateProfile,
     enabledLaunchProviders,
@@ -973,13 +987,8 @@ export default function HomeApp() {
     },
     setLaunchCharacterCatalog,
     setLaunchFeedback,
-    /** 作成結果の未確認は、表示中の入力ではなく送信済みの要求に属する。 */
-    clearLaunchFeedbackOnEdit: () =>
-      setLaunchFeedbackState((current) =>
-        current.source === "creation-unconfirmed"
-          ? current
-          : { message: "", source: "launch" },
-      ),
+    /** 未確認結果は作成試行に残し、入力に依存する案内だけを消す。 */
+    clearLaunchFeedbackOnEdit: () => setLaunchFeedback(""),
     setLaunchStarting,
     setLaunchDraft,
     /** 起動先を選ぶために Desktop のディレクトリ選択を要求する。 */
@@ -1299,21 +1308,7 @@ export default function HomeApp() {
           if (modelCatalogLoadStatus === "error")
             baseSettingsContentProps.onRetryModelCatalog?.();
         },
-        /** Cancel は下書きと再試行 ID を破棄するが、保存の成否は確定しない。 */
-        onClose: () => {
-          if (
-            launchFeedbackState.source === "creation-unconfirmed" &&
-            launchRequest?.clientRequestId
-          ) {
-            onLaunchIssue({
-              kind: "unconfirmed",
-              requestId: launchRequest.clientRequestId,
-              title: launchRequest.taskTitle,
-              detail: launchFeedbackState.message,
-            });
-          }
-          homeLaunchHandlers.onCloseLaunchDialog();
-        },
+        onClose: homeLaunchHandlers.onCloseLaunchDialog,
         onChangeTitle: homeLaunchHandlers.onChangeTitle,
         onSelectRole: homeLaunchHandlers.onSelectLaunchRole,
         onChangeWorkspacePath: homeLaunchHandlers.onChangeWorkspacePath,
@@ -1324,8 +1319,7 @@ export default function HomeApp() {
         onSelectCharacter: homeLaunchHandlers.onSelectLaunchCharacter,
         onSelectRandomCharacter:
           homeLaunchHandlers.onSelectRandomLaunchCharacter,
-        /** ダイアログの確定操作を、下書きの検証と Session 作成を扱う起動処理へ渡す。 */
-        onStartSession: () => homeLaunchHandlers.onStartSession(retryRequest),
+        onStartSession: homeLaunchHandlers.onStartSession,
       }),
     });
 
@@ -1350,11 +1344,7 @@ export default function HomeApp() {
             // 保存後に作成応答が失われたときは、一覧更新もまだ届いていない場合がある。
             void refreshSessionSummaries("preserve", null);
           }}
-          onDismiss={(requestId) =>
-            setLaunchIssues((current) =>
-              current.filter((entry) => entry.requestId !== requestId),
-            )
-          }
+          onDismiss={dismissLaunchIssue}
         />
       }
       launchDialog={launchDialog}

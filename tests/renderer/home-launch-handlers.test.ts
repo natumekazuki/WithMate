@@ -82,6 +82,8 @@ function createLaunchHarness(
       launchLifetimeRef,
       /** 作成を実行しない開閉テストでは、閉じた試行の結果を処理しない。 */
       onLaunchIssue: () => {},
+      /** ダイアログ開閉だけを扱うため、復旧行は用意しない。 */
+      onLaunchIssueResolved: () => {},
       launchStarting: false,
       mateState: "active",
       mateProfile: null,
@@ -380,6 +382,8 @@ describe("home-launch-handlers", () => {
       launchLifetimeRef: { current: { starting: false } },
       /** 起動実行を調べるテストではないため、離脱済み試行の作成結果を扱わない。 */
       onLaunchIssue: () => {},
+      /** Home の表示は使わず、復旧行の削除は観測しない。 */
+      onLaunchIssueResolved: () => {},
       mateState: "active",
       mateProfile: null,
       enabledLaunchProviders: [createProvider()],
@@ -505,6 +509,8 @@ describe("home-launch-handlers", () => {
       launchLifetimeRef: { current: { starting: false } },
       /** カタログの失敗だけを扱うため、離脱後の作成結果を受け取っても処理しない。 */
       onLaunchIssue: () => {},
+      /** Home の表示は使わず、復旧行の削除は観測しない。 */
+      onLaunchIssueResolved: () => {},
       mateState: "active",
       mateProfile: null,
       enabledLaunchProviders: [createProvider()],

@@ -24,17 +24,19 @@ import {
 export type HomeLaunchSessionCreator = (
   input: CreateSessionRequest,
 ) => Promise<Session | SessionSummary | null>;
-/** 通常の起動通知、前提データの準備状態、作成結果の未確認を区別する。 */
-export type HomeLaunchFeedbackSource =
-  "launch" | "readiness" | "creation-unconfirmed";
+/** 通常の起動通知と前提データの準備状態を区別する。 */
+export type HomeLaunchFeedbackSource = "launch" | "readiness";
 /** 保存結果が未確認の試行と、保存済み Session の窓起動失敗を区別する。 */
 export type HomeLaunchIssue = {
   requestId: string;
   title: string;
   detail: string;
 } & ({ kind: "window-failed"; sessionId: string } | { kind: "unconfirmed" });
-/** 結果不明からの同じ試行の再実行に使う、ID を含む確定済みの作成入力。 */
-export type HomeLaunchCreationAttempt = { request?: CreateSessionRequest };
+/** 同一 ID の Retry を支える作成入力と、その要求に属する未確認結果。 */
+export type HomeLaunchCreationAttempt = {
+  request?: CreateSessionRequest;
+  unconfirmedIssue?: Extract<HomeLaunchIssue, { kind: "unconfirmed" }>;
+};
 
 /** 新たに抽選する場合だけ、利用履歴とウィンドウ一覧の取得を待つ。 */
 export function resolveRandomHomeLaunchReadiness({
@@ -88,7 +90,6 @@ export function resolveRandomHomeLaunchReadiness({
 /** 起動時の下書きと Character 選択材料、作成 API、および現在の試行に結果を返す操作。 */
 export type StartHomeLaunchInput = {
   creationAttempt?: HomeLaunchCreationAttempt;
-  unconfirmedRequest?: CreateSessionRequest;
   draft: HomeLaunchDraft;
   launchStarting: boolean;
   mateState: MateStorageState | null;
@@ -110,6 +111,7 @@ export type StartHomeLaunchInput = {
   setLaunchStarting: (launchStarting: boolean) => void;
   isCurrentAttempt: () => boolean;
   onLaunchIssue: (issue: HomeLaunchIssue) => void;
+  onLaunchIssueResolved: (requestId: string) => void;
   upsertSessionSummary: (summary: HomeSessionSummary) => void;
   random?: () => number;
 };
@@ -139,8 +141,9 @@ export async function startHomeLaunch(
   }
   const readiness = resolveRandomHomeLaunchReadiness({
     selectionMode: input.draft.characterSelectionMode,
-    retryRequest:
-      retryRequest === input.unconfirmedRequest ? retryRequest : undefined,
+    retryRequest: input.creationAttempt?.unconfirmedIssue
+      ? retryRequest
+      : undefined,
     selectedProviderId: input.selectedProviderId,
     characterUsageStatus: input.sessionCharacterUsageLoadStatus,
     openSessionsStatus: input.openSessionWindowIdsLoadStatus,
@@ -184,10 +187,10 @@ export async function startHomeLaunch(
     };
     /** IPC の例外は保存前とは限らないため、同じ要求を再利用できる状態を保つ。 */
     const reportUnconfirmedCreation = (detail: string) => {
-      if (input.isCurrentAttempt()) {
-        input.setLaunchFeedback(detail, "creation-unconfirmed");
-      } else {
-        input.onLaunchIssue({ ...resultTarget, kind: "unconfirmed", detail });
+      const issue = { ...resultTarget, kind: "unconfirmed" as const, detail };
+      if (input.creationAttempt) input.creationAttempt.unconfirmedIssue = issue;
+      if (!input.isCurrentAttempt()) {
+        input.onLaunchIssue(issue);
       }
     };
     let createdSession: Awaited<ReturnType<HomeLaunchSessionCreator>>;
@@ -202,8 +205,11 @@ export async function startHomeLaunch(
       return;
     }
 
+    const issue = input.creationAttempt?.unconfirmedIssue;
+    if (input.creationAttempt) delete input.creationAttempt.unconfirmedIssue;
     input.upsertSessionSummary(projectHomeSessionSummary(createdSession));
     if (!input.isCurrentAttempt()) {
+      if (issue) input.onLaunchIssueResolved(issue.requestId);
       return;
     }
     // 作成の確定で入力は完了する。Window を開けなくても作成の Retry には戻さない。
