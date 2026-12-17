@@ -973,7 +973,7 @@ test("履歴未準備時のStart無効化と回復後の開始、作成失敗fee
     assert.equal(home.requests[1]?.characterId, "used");
     assert.match(
       dialog.querySelector('.launch-error [role="status"]')?.textContent ?? "",
-      /Check Recent Sessions before trying again/,
+      /Creation Unconfirmed/,
     );
     const details = dialog.querySelector<HTMLButtonElement>(
       '[aria-label="Session Creation Details"]',

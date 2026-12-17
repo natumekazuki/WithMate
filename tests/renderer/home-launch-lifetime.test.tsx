@@ -41,7 +41,7 @@ function button(container: Element, label: string) {
 
 // @test-value v2
 // kind = "invariant"
-// claim = "通常・成功は表示せず、作成未確認と窓起動失敗を区別し、診断原文を詳細に分離して現在の操作を妨げずに復旧できる"
+// claim = "通常・成功は表示せず、作成未確認と窓起動失敗を区別し、保存通知がない場合も履歴を読み直して復旧できる"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #753" }
 // fault = "古い完了が新しいdialogを閉じる、feedbackやbusyを書き換える、二重作成を許す、作成済みSessionを失うか無断でWindowを開く"
 // observable = "HomeAppの入力・選択・フォーカス、ダイアログとHomeの失敗表示、復旧時の作成要求数・遷移先・起動ID"
@@ -81,6 +81,7 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
   }> = [];
   const saved: Session[] = [];
   const opened: string[] = [];
+  let recentReadFailure = false;
   let windowResponse: Promise<void> = Promise.resolve();
   const api: Partial<WithMateWindowApi> = {
     /** 新規作成と無関係な相談一覧には空の結果を返す。 */
@@ -133,12 +134,18 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
         },
       ],
     }),
-    /** 成功した作成を Recent Sessions 用の概要に投影する。 */
-    listSessionSummaryPage: async () => ({
-      entries: saved.map(projectHomeSessionSummary),
-      hasMore: false,
-      nextCursor: null,
-    }),
+    /** 通知の有無とは独立に、永続済みの Session を一覧用に取得する。 */
+    listSessionSummaryPage: async (query) => {
+      if (recentReadFailure && query?.scope === "recent") {
+        throw new Error("History temporarily unavailable");
+      }
+      return {
+        entries:
+          query?.scope === "recent" ? saved.map(projectHomeSessionSummary) : [],
+        hasMore: false,
+        nextCursor: null,
+      };
+    },
     /** Monitor には実行中の Main・Auxiliary を出さない。 */
     listSessionMonitorPage: async () => ({
       entries: [],
@@ -234,8 +241,8 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
     });
     return requests.at(-1)!;
   };
-  /** 要求の内容を保存済み Session にして一覧へ追加し、選んだ試行の Promise を成功させる。 */
-  const succeed = (request: (typeof requests)[number]) => {
+  /** 保存と作成応答は別々に観測でき、更新通知がないまま応答を失うこともある。 */
+  const saveSession = (request: (typeof requests)[number]) => {
     const session = buildNewSession({
       ...request.input,
       id: `saved-${saved.length}`,
@@ -245,6 +252,11 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
       approvalMode: "on-request",
     });
     saved.push(session);
+    return session;
+  };
+  /** 正常な作成では保存済みの Session を応答でも返す。 */
+  const succeed = (request: (typeof requests)[number]) => {
+    const session = saveSession(request);
     request.response.resolve(session);
     return session;
   };
@@ -357,7 +369,7 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
           assert.match(
             dialog().querySelector('.launch-error [role="status"]')
               ?.textContent ?? "",
-            /Check Recent Sessions before trying again/,
+            /Creation Unconfirmed/,
           );
           const details = dialog().querySelector<HTMLButtonElement>(
             '[aria-label="Session Creation Details"]',
@@ -448,7 +460,7 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
     assert.match(
       dialog().querySelector('.launch-error [role="status"]')?.textContent ??
         "",
-      /Check Recent Sessions before trying again/,
+      /Creation Unconfirmed/,
     );
     assert.equal(
       dialog().querySelector('[aria-label="Session Creation Details"]'),
@@ -501,6 +513,45 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
       ).click(),
     );
     assert.equal(errors(), null);
+
+    await openDraft("Saved without notification");
+    const unpublished = await start();
+    await act(async () => button(dialog(), "Cancel").click());
+    const unpublishedSession = saveSession(unpublished);
+    await act(async () =>
+      unpublished.response.reject(new Error("Could not publish saved session")),
+    );
+    const recent = container.querySelector("#home-panel-recentSessions")!;
+    assert.doesNotMatch(recent.textContent ?? "", /Saved without notification/);
+    const unpublishedIssue = errors();
+    assert.ok(unpublishedIssue);
+    const requestsBeforeRecovery = requests.length;
+    recentReadFailure = true;
+    await act(async () => button(unpublishedIssue, "Recent Sessions").click());
+    assert.match(
+      recent.querySelector('[role="alert"]')?.textContent ?? "",
+      /History temporarily unavailable/,
+    );
+    assert.match(recent.textContent ?? "", /Normal success/);
+    assert.doesNotMatch(recent.textContent ?? "", /Saved without notification/);
+    recentReadFailure = false;
+    await act(async () => button(recent, "Retry").click());
+    assert.equal(recent.querySelector('[role="alert"]'), null);
+    const recoveredFromHistory = Array.from(
+      recent.querySelectorAll<HTMLButtonElement>(".home-session-card-open"),
+    ).find((entry) =>
+      entry.textContent?.includes(unpublishedSession.taskTitle),
+    );
+    assert.ok(recoveredFromHistory);
+    await act(async () => recoveredFromHistory.click());
+    assert.equal(opened.at(-1), unpublishedSession.id);
+    assert.equal(requests.length, requestsBeforeRecovery);
+    await act(async () =>
+      button(
+        unpublishedIssue,
+        "Dismiss Launch Issue for Saved without notification",
+      ).click(),
+    );
 
     const delayedWindow = deferred<void>();
     windowResponse = delayedWindow.promise;

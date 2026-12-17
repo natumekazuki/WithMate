@@ -288,7 +288,7 @@ test("抽選済みの要求はProvider復帰後に再取得失敗をまたいで
     );
     assert.match(
       dialog.querySelector('.launch-error [role="status"]')?.textContent ?? "",
-      /Check Recent Sessions before trying again/,
+      /Creation Unconfirmed/,
     );
     assert.equal(dialog.textContent?.includes(detail), false);
     assert.equal(

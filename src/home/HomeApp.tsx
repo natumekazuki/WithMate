@@ -1323,7 +1323,11 @@ export default function HomeApp() {
         <HomeLaunchErrors
           issues={launchIssues}
           onOpenSession={openSessionWindow}
-          onShowRecentSessions={() => changeHomeView("recentSessions")}
+          onShowRecentSessions={() => {
+            changeHomeView("recentSessions");
+            // 保存後に作成応答が失われたときは、一覧更新もまだ届いていない場合がある。
+            void refreshSessionSummaries("preserve", null);
+          }}
           onDismiss={(requestId) =>
             setLaunchIssues((current) =>
               current.filter((entry) => entry.requestId !== requestId),

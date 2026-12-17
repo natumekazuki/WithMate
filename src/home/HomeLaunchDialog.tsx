@@ -152,7 +152,7 @@ export function HomeLaunchDialog({
                 key={launchCreationDetail}
                 message={launchCreationDetail}
                 label="Session Creation Details"
-                announcement="Check Recent Sessions before trying again."
+                announcement="Creation Unconfirmed"
                 unconfirmed
               />
             ) : launchFeedback ? (
