@@ -16420,7 +16420,7 @@ var sentInstructionBody = object({
 		main: string(),
 		sub: string()
 	}).nullable(),
-	coordination: coordinationDisplay.optional(),
+	coordination: coordinationDisplay.extend({ fileSessionId: id$1.optional() }).optional(),
 	receiptId: nullableId,
 	receiptState: nullableId,
 	turnId: nullableId,
