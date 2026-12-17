@@ -31,22 +31,6 @@ export function renderHomeMonitorWindowIcon() {
   );
 }
 
-/** 作成結果を確認する入口のトレイ。 */
-export function renderHomeLaunchResultsIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <path
-        d="M2.5 10 5 5h10l2.5 5v5.5h-15V10Zm0 0h5l1 2h3l1-2h5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.65"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 /** Monitor タブを表す波形アイコン。 */
 export function renderHomeMonitorTabIcon() {
   return (

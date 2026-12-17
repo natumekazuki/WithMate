@@ -30,7 +30,7 @@ import {
   startHomeLaunch,
   type HomeLaunchCreationAttempt,
   type HomeLaunchFeedbackSource,
-  type HomeLaunchResult,
+  type HomeLaunchFailure,
 } from "./home-launch-actions.js";
 import {
   isSessionFolderLaunchWorkspace,
@@ -49,7 +49,7 @@ type HomeLaunchHandlersContext = {
   launchDialogAttemptRef: { current: object | null };
   launchStarting: boolean;
   launchLifetimeRef: { current: HomeLaunchLifetime };
-  onDetachedResult: (result: HomeLaunchResult) => void;
+  onLaunchError: (failure: HomeLaunchFailure) => void;
   mateState: MateStorageState | null;
   mateProfile: MateProfile | null;
   enabledLaunchProviders: readonly ModelCatalogProvider[];
@@ -103,7 +103,7 @@ export function buildHomeLaunchHandlers({
   launchDialogAttemptRef,
   launchStarting,
   launchLifetimeRef,
-  onDetachedResult,
+  onLaunchError,
   mateState,
   mateProfile,
   enabledLaunchProviders,
@@ -240,7 +240,7 @@ export function buildHomeLaunchHandlers({
         upsertSessionSummary,
         /** 作成応答が、現在も表示している起動欄の試行に属しているか確かめる。 */
         isCurrentAttempt: () => launchLifetimeRef.current === lifetime,
-        onDetachedResult,
+        onLaunchError,
       });
     } finally {
       lifetime.starting = false;

@@ -5,8 +5,6 @@ import React, { act } from "react";
 import type { Root } from "react-dom/client";
 
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
-import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
-import type { OpenHomeSchedulesRequest } from "../../src-shared/session/session-schedule-window-contract.js";
 import {
   buildNewSession,
   projectHomeSessionSummary,
@@ -43,10 +41,10 @@ function button(container: Element, label: string) {
 
 // @test-value v2
 // kind = "invariant"
-// claim = "Cancel後の作成結果は別試行を変えずHomeから復旧でき、明示的に開いた結果欄は後続モーダルやフォーカス移動を妨げない"
+// claim = "通常時と成功時にはエラー領域がなく、ダイアログ外の失敗は現在の入力やタブ・フォーカスを変えずに復旧できる"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #753" }
 // fault = "古い完了が新しいdialogを閉じる、feedbackやbusyを書き換える、二重作成を許す、作成済みSessionを失うか無断でWindowを開く"
-// observable = "HomeAppのtitle・選択・focus・dialog表示、Start/Retryのdisabled/busyと失敗詳細、作成要求数、後続モーダルやフォーカス移動時の結果欄の閉鎖、入口クリックの開閉、Dismiss後のフォーカス"
+// observable = "HomeAppの入力・選択・フォーカス、ダイアログとHomeの失敗表示、復旧時の作成要求数・遷移先・起動ID"
 // observation_boundary = "component-behavior"
 // scope = "HomeApp Start→Cancel→再表示と遅延したSession作成の完了"
 // lifecycle = "permanent"
@@ -54,7 +52,7 @@ function button(container: Element, label: string) {
 // distinction = "同期的なaction testや型検査では検出できないReact再描画をまたぐ要求の所属とUI配線を、制御したPromiseだけで低コストに確認する"
 // @end-test-value
 /** Cancel 済みの作成結果は次のダイアログの入力・選択・フォーカス・進行状態を変えず、作成済み Session を Home から開けることを確認する。 */
-test("閉じたNewの結果と後続操作を分離する", async (context) => {
+test("閉じたNewの結果と後続操作を分離する", async () => {
   const dom = new JSDOM(
     '<!doctype html><html><body><div id="root"></div></body></html>',
     { url: "https://withmate.local/" },
@@ -79,33 +77,11 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
 
   const requests: Array<{
     input: CreateSessionRequest;
-    response: ReturnType<typeof deferred<Session>>;
+    response: ReturnType<typeof deferred<Session | null>>;
   }> = [];
   const saved: Session[] = [];
   const opened: string[] = [];
   let windowResponse: Promise<void> = Promise.resolve();
-  let notifySchedules!: (request: OpenHomeSchedulesRequest) => void;
-  const command: SessionCommandResult = {
-    target: {
-      kind: "main",
-      sessionId: "notification-main",
-      incarnationId: "notification-incarnation",
-    },
-    executionId: "bf1a476b-eff4-45e3-86c1-4367c5f12345",
-    command: "npm run verify",
-    cwd: "C:/demo",
-    state: "completed",
-    resume: "both",
-    source: null,
-    exitCode: 0,
-    error: null,
-    acceptedAt: "2026-12-16T15:00:00.000Z",
-    startedAt: "2026-12-16T15:00:01.000Z",
-    finishedAt: "2026-12-16T15:00:02.000Z",
-    resultPath: "C:/demo/result.json",
-    stdoutPath: "C:/demo/stdout.log",
-    stderrPath: "C:/demo/stderr.log",
-  };
   const api: Partial<WithMateWindowApi> = {
     /** 新規作成と無関係な相談一覧には空の結果を返す。 */
     executeCoordination: async () => ({
@@ -188,41 +164,16 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
     /** 新規作成の完了と無関係な live run の通知を送らない。 */
     subscribeLiveSessionRunStatus: () => () => {},
     /** 作成入力と保留結果を対にして残し、旧・新試行を別のタイミングで完了できるようにする。 */
-    createSession: (input) => {
-      const response = deferred<Session>();
+    createSession: ((input: CreateSessionRequest) => {
+      const response = deferred<Session | null>();
       requests.push({ input, response });
       return response.promise;
-    },
+    }) as WithMateWindowApi["createSession"],
     /** 開く対象を記録し、必要なケースではウィンドウ表示の完了を遅らせる。 */
     openSession: async (id) => {
       opened.push(id);
       await windowResponse;
     },
-    /** 通常のHomeと同じ購読入口から後続の実行詳細を開く。 */
-    subscribeOpenHomeSchedules: (listener) => {
-      notifySchedules = listener;
-      return () => {};
-    },
-    /** 予約一覧は空にし、新規フォームと通知された実行だけを観測する。 */
-    executeSessionSchedule: (async () => ({
-      ok: true,
-      data: { items: [], total: 0, nextOffset: null },
-    })) as WithMateWindowApi["executeSessionSchedule"],
-    /** 通知に含まれる対象と実行IDがそのまま渡った場合だけ実行詳細を返す。 */
-    executeScheduledCommand: async (request) => {
-      if (request.operation === "get") {
-        assert.deepEqual(request.target, command.target);
-        assert.equal(request.executionId, command.executionId);
-        return { ok: true, data: { result: command, waitingPosition: null } };
-      }
-      return { ok: true, data: { items: [], nextOffset: null } };
-    },
-    /** 通知先は表示名を持たないSessionとして扱う。 */
-    listSessionScheduleTargets: async () => [],
-    /** 通知先の追加メタデータは不要。 */
-    resolveSessionScheduleTargets: async () => [],
-    /** 実行詳細を検証している間の変更通知は発生させない。 */
-    subscribeSessionSchedulesChanged: () => () => {},
   };
   dom.window.withmate = api as WithMateWindowApi;
   const container = dom.window.document.getElementById("root")!;
@@ -304,6 +255,10 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
       `[role="tab"][aria-label="${name}"]`,
     )!;
 
+  /** 通常時は存在しない、ダイアログ外の復旧面を調べる。 */
+  const errors = () =>
+    container.querySelector('[aria-label="Session Launch Errors"]');
+
   try {
     const { createRoot } = await import("react-dom/client");
     const { default: HomeApp } = await import("../../src/home/HomeApp.js");
@@ -311,6 +266,9 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
       root = createRoot(container);
       root.render(<HomeApp />);
     });
+
+    assert.equal(errors(), null, "通常時はエラー領域を作らない");
+    const toolbar = newSession().parentElement;
 
     for (const outcome of ["success", "error"] as const) {
       for (const nextState of ["editing", "starting", "failed"] as const) {
@@ -341,6 +299,11 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
         }
         title.focus();
         const newDialog = dialog();
+        assert.equal(
+          errors(),
+          null,
+          "表示中ダイアログのエラーをHomeに重複表示しない",
+        );
         const beforeText = newDialog.textContent;
         const beforeRequests = requests.length;
         await act(async () => {
@@ -410,37 +373,34 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
           await act(async () => details.click());
         }
         await act(async () => button(dialog(), "Cancel").click());
-        const result = Array.from(
-          container.querySelectorAll(".home-launch-result"),
-        ).find((entry) => entry.textContent?.includes(`Old ${label}`));
-        assert.ok(result, label);
+        assert.equal(newSession().parentElement, toolbar);
         assert.equal(tab("Monitor").getAttribute("aria-selected"), "true");
-        assert.match(
-          result.textContent ?? "",
-          outcome === "success"
-            ? /Session Created/
-            : /Could Not Confirm Session Creation/,
-        );
-        if (outcome === "error") {
-          const details = result.querySelector<HTMLDetailsElement>("details")!;
-          assert.equal(details.open, false);
-          await act(async () => details.querySelector("summary")!.click());
-          assert.equal(details.open, true);
+        if (outcome === "success") {
+          assert.equal(
+            errors(),
+            null,
+            "ダイアログを閉じた後の成功は履歴にだけ反映する",
+          );
+        } else {
+          const failure = errors();
+          assert.ok(failure);
+          assert.match(failure.textContent ?? "", /Could Not Start Session/);
           assert.match(
-            details.querySelector("p")?.textContent ?? "",
+            failure.querySelector('[role="alert"]')?.textContent ?? "",
             /Old attempt failed/,
           );
-          await act(async () => button(result, "Recent Sessions").click());
+          await act(async () => button(failure, "Recent Sessions").click());
           assert.equal(
             tab("Recent Sessions").getAttribute("aria-selected"),
             "true",
           );
           assert.equal(requests.length, beforeRequests);
+          await act(async () =>
+            button(failure, `Dismiss error for Old ${label}`).click(),
+          );
+          assert.equal(errors(), null);
           await act(async () => tab("Monitor").click());
         }
-        assert.ok(result.querySelector('[role="status"]'));
-        await act(async () => button(result, "Dismiss").click());
-        assert.equal(result.isConnected, false);
       }
     }
 
@@ -456,13 +416,60 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
     await act(async () => row.click());
     assert.deepEqual(opened, [savedSession.id]);
 
+    const normal = await openDraft("Normal success").then(start);
+    await act(async () => {
+      succeed(normal);
+    });
+    assert.equal(container.querySelector('[role="dialog"]'), null);
+    assert.equal(opened.at(-1), saved.at(-1)?.id);
+    assert.equal(
+      errors(),
+      null,
+      "通常成功は窓を開くだけでエラー領域を作らない",
+    );
+
+    await openDraft("Creation not confirmed");
+    const unconfirmed = await start();
+    await act(async () => button(dialog(), "Cancel").click());
+    await act(async () => tab("Characters").click());
+    const focused = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Create character"]',
+    )!;
+    assert.ok(focused);
+    focused.focus();
+    await act(async () => unconfirmed.response.resolve(null));
+    const unknownFailure = errors();
+    assert.ok(unknownFailure);
+    assert.match(
+      unknownFailure.querySelector('[role="alert"]')?.textContent ?? "",
+      /Creation not confirmed: Could Not Confirm Session Creation/,
+    );
+    assert.equal(dom.window.document.activeElement, focused);
+    assert.equal(tab("Characters").getAttribute("aria-selected"), "true");
+    assert.equal(newSession().parentElement, toolbar);
+    for (const view of ["Monitor", "Recent Sessions", "Characters"]) {
+      await act(async () => tab(view).click());
+      assert.equal(
+        errors(),
+        unknownFailure,
+        "タブ切替でHome共通のエラーを作り直さない",
+      );
+    }
+    const beforeRecent = requests.length;
+    await act(async () => button(unknownFailure, "Recent Sessions").click());
+    assert.equal(tab("Recent Sessions").getAttribute("aria-selected"), "true");
+    assert.equal(requests.length, beforeRecent, "履歴確認は作成を再試行しない");
+    await act(async () =>
+      button(
+        unknownFailure,
+        "Dismiss error for Creation not confirmed",
+      ).click(),
+    );
+    assert.equal(errors(), null);
+
     const delayedWindow = deferred<void>();
     windowResponse = delayedWindow.promise;
     await openDraft("Saved before window failure");
-    const resultEntrance = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="New Session Results"]',
-    )!;
-    assert.equal(resultEntrance.disabled, true);
     const opening = await start();
     await act(async () => {
       succeed(opening);
@@ -474,268 +481,24 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
       delayedWindow.reject(new Error("Window unavailable")),
     );
     assert.equal(nextTitle.value, "New draft after success");
-    assert.ok(dom.window.document.activeElement === nextTitle);
+    assert.equal(dom.window.document.activeElement, nextTitle);
     assert.doesNotMatch(dialog().textContent ?? "", /Window unavailable/);
     await act(async () => button(dialog(), "Cancel").click());
-    const recovery = container.querySelector(
-      'section[aria-label="New Session Results"]',
-    )!;
-    assert.equal(resultEntrance.disabled, false);
-    assert.equal(recovery.getAttribute("popover"), "auto");
-    assert.equal(resultEntrance.getAttribute("popovertarget"), recovery.id);
-    assert.ok(resultEntrance.closest(".home-nav-rail-actions"));
-    assert.match(recovery.textContent ?? "", /Could Not Open Session/);
+    const recovery = errors();
+    assert.ok(recovery);
+    assert.match(
+      recovery.querySelector('[role="alert"]')?.textContent ?? "",
+      /Could Not Open Session.*Window unavailable/,
+    );
     await act(async () => tab("Characters").click());
-    assert.equal(recovery.isConnected, true);
+    assert.equal(errors(), recovery);
     const requestCount = requests.length;
     windowResponse = Promise.resolve();
     await act(async () => button(recovery, "Open Session").click());
     assert.equal(opened.at(-1), recovered.id);
     assert.equal(requests.length, requestCount);
     assert.equal(tab("Characters").getAttribute("aria-selected"), "true");
-    assert.equal(recovery.isConnected, false);
-    assert.equal(resultEntrance.disabled, true);
-    assert.ok(resultEntrance.isConnected);
-
-    for (const title of ["First result", "Second result", "Third result"]) {
-      await openDraft(title);
-      const pending = await start();
-      await act(async () => button(dialog(), "Cancel").click());
-      await act(async () =>
-        pending.response.reject(new Error("Not confirmed")),
-      );
-    }
-    await act(async () => tab("Schedules").click());
-    const panel = container.querySelector<HTMLElement>(
-      "section.home-launch-results",
-    )!;
-    const summary = panel.querySelector<HTMLElement>("summary")!;
-    const entry = button(container, "New Session Results");
-    const newSchedule = button(container, "New Schedule");
-    const closeResult = button(panel, "Close New Session Results");
-    let popoverOpen = false;
-    let focusWhenHidden: Element | null = null;
-    // JSDOMではpopover属性がある間は常にフォーカスできないため、開閉だけを代替する。
-    summary.tabIndex = 0;
-    panel.hidePopover = () => {
-      if (!popoverOpen) return;
-      panel.dispatchEvent(new dom.window.Event("beforetoggle"));
-      popoverOpen = false;
-      focusWhenHidden = dom.window.document.activeElement;
-      panel.setAttribute("popover", "auto");
-    };
-    // JSDOMはpopovertargetの既定の開閉を実行しないため、入口のクリック後の開閉だけを代替する。
-    entry.addEventListener("click", () => {
-      if (entry.getAttribute("popovertarget") !== panel.id) return;
-      if (popoverOpen) {
-        panel.hidePopover();
-      } else {
-        panel.dispatchEvent(new dom.window.Event("beforetoggle"));
-        popoverOpen = true;
-        panel.removeAttribute("popover");
-      }
-    });
-    /** 結果欄を明示的に開き、内部の詳細へフォーカスする。 */
-    const showResult = async () => {
-      await act(async () => {
-        entry.focus();
-        entry.click();
-        summary.focus();
-      });
-      assert.equal(popoverOpen, true);
-      assert.ok(
-        dom.window.document.activeElement === summary,
-        "結果欄の詳細にフォーカスする",
-      );
-    };
-    /** 新しいモーダル内にフォーカスが入るまで通常の初期フォーカスを待つ。 */
-    const scheduleModal = async () => {
-      const modal = container.querySelector<HTMLElement>(".schedule-dialog");
-      assert.ok(modal);
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      assert.ok(modal.contains(dom.window.document.activeElement));
-      return modal;
-    };
-    /** 予約ダイアログの既存のEscape経路を使う。 */
-    const closeSchedule = async (modal: HTMLElement) => {
-      await act(async () =>
-        modal.dispatchEvent(
-          new dom.window.KeyboardEvent("keydown", {
-            key: "Escape",
-            bubbles: true,
-          }),
-        ),
-      );
-    };
-    await showResult();
-    // Shift+Tabそのものではなく、既定動作で移る先のフォーカスを再現する。
-    await act(async () => entry.focus());
-    assert.equal(popoverOpen, false);
-    assert.equal(focusWhenHidden === entry, true);
-    assert.ok(dom.window.document.activeElement === entry);
-    assert.equal(panel.querySelectorAll(".home-launch-result").length, 3);
-
-    await showResult();
-    await act(async () => {
-      entry.dispatchEvent(
-        new dom.window.MouseEvent("mousedown", { bubbles: true }),
-      );
-      entry.focus();
-    });
-    assert.equal(popoverOpen, true);
-    // Escapeの閉鎖とEnterのボタン起動だけを代替し、その間にマウス解放やフォーカス移動を挟まない。
-    await act(async () => panel.hidePopover());
-    assert.equal(popoverOpen, false);
-    await act(async () => entry.click());
-    assert.equal(popoverOpen, true);
-    await act(async () => {
-      newSchedule.dispatchEvent(
-        new dom.window.MouseEvent("mouseup", { bubbles: true }),
-      );
-    });
-    assert.equal(
-      popoverOpen,
-      true,
-      "開き直した結果欄を古い押下の解放で閉じない",
-    );
-    assert.ok(dom.window.document.activeElement === entry);
-    assert.equal(panel.querySelectorAll(".home-launch-result").length, 3);
-    await act(async () => entry.click());
-    assert.equal(
-      popoverOpen,
-      false,
-      "開き直した後も通常のクリックで閉じられる",
-    );
-
-    await showResult();
-    await act(async () => {
-      entry.dispatchEvent(
-        new dom.window.MouseEvent("mousedown", { bubbles: true }),
-      );
-      entry.focus();
-    });
-    assert.equal(popoverOpen, true, "クリックに伴うフォーカスだけでは閉じない");
-    await act(async () => {
-      entry.dispatchEvent(
-        new dom.window.MouseEvent("mouseup", { bubbles: true }),
-      );
-      entry.click();
-    });
-    assert.equal(popoverOpen, false, "同じクリックで開き直さない");
-    assert.ok(dom.window.document.activeElement === entry);
-
-    await showResult();
-    await act(async () => {
-      entry.dispatchEvent(
-        new dom.window.MouseEvent("mousedown", { bubbles: true }),
-      );
-      entry.focus();
-    });
-    assert.equal(popoverOpen, true, "押下中はクリックの成立を待つ");
-    await act(async () => {
-      newSchedule.dispatchEvent(
-        new dom.window.MouseEvent("mouseup", { bubbles: true }),
-      );
-    });
-    assert.equal(popoverOpen, false, "入口以外で解放したら見送った閉鎖を行う");
-    assert.equal(focusWhenHidden === entry, true);
-    assert.ok(dom.window.document.activeElement === entry);
-    assert.equal(panel.querySelectorAll(".home-launch-result").length, 3);
-
-    await showResult();
-    await act(async () => {
-      entry.dispatchEvent(
-        new dom.window.MouseEvent("mousedown", { bubbles: true }),
-      );
-      dom.window.dispatchEvent(new dom.window.Event("blur"));
-      entry.focus();
-    });
-    assert.equal(popoverOpen, false, "ウィンドウを離れた押下を持ち越さない");
-
-    await showResult();
-    await act(async () => summary.click());
-    assert.equal(popoverOpen, true, "詳細を開く操作では結果欄を閉じない");
-    await act(async () => newSchedule.focus());
-    assert.equal(popoverOpen, false);
-    assert.equal(
-      focusWhenHidden === newSchedule,
-      true,
-      "移動先にフォーカスしてから閉じる",
-    );
-    assert.ok(
-      dom.window.document.activeElement === newSchedule,
-      "移動先のフォーカスを奪わない",
-    );
-    await act(async () => newSchedule.click());
-    const form = await scheduleModal();
-    assert.ok(form.querySelector('[aria-label="Schedule Prompt"]'));
-    await closeSchedule(form);
-    assert.ok(panel.isConnected);
-
-    await showResult();
-    await act(async () =>
-      notifySchedules({
-        target: command.target,
-        executionId: command.executionId,
-      }),
-    );
-    const commandModal = await scheduleModal();
-    assert.equal(popoverOpen, false);
-    assert.equal(
-      focusWhenHidden === summary,
-      true,
-      "通知時はモーダルの初期フォーカスより前に閉じる",
-    );
-    assert.equal(
-      commandModal.querySelector(".schedule-prompt-full")?.textContent,
-      command.command,
-    );
-    assert.equal(panel.querySelectorAll(".home-launch-result").length, 3);
-    await closeSchedule(commandModal);
-
-    await showResult();
-    // JSDOMでは実スクロールを検証せず、標準のフォーカス移動を妨げない呼び出しを確認する。
-    const focusClose = context.mock.method(closeResult, "focus");
-    const dismissFirst = button(panel, "Dismiss result for First result");
-    await act(async () => {
-      dismissFirst.focus();
-      dismissFirst.click();
-    });
-    assert.ok(
-      dom.window.document.activeElement === closeResult,
-      "残る閉じる操作にフォーカスする",
-    );
-    assert.deepEqual(
-      focusClose.mock.calls.map((call) => call.arguments),
-      [[]],
-    );
-    assert.equal(popoverOpen, true);
-    await act(async () =>
-      button(panel, "Dismiss result for Second result").click(),
-    );
-    assert.ok(
-      dom.window.document.activeElement === closeResult,
-      "Dismissにフォーカスがなければ移動しない",
-    );
-    assert.equal(focusClose.mock.callCount(), 1);
-    const dismissLast = button(panel, "Dismiss result for Third result");
-    const focusTab = context.mock.method(tab("Schedules"), "focus");
-    await act(async () => {
-      dismissLast.focus();
-      dismissLast.click();
-    });
-    assert.ok(
-      dom.window.document.activeElement === tab("Schedules"),
-      "最後の結果を消すと一覧のタブに戻る",
-    );
-    assert.deepEqual(
-      focusTab.mock.calls.map((call) => call.arguments),
-      [[{ preventScroll: true }]],
-    );
-    assert.equal(popoverOpen, false);
-    assert.equal(panel.isConnected, false);
+    assert.equal(errors(), null);
   } finally {
     await act(async () => root?.unmount());
     dom.window.close();

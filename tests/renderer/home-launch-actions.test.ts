@@ -5,7 +5,7 @@ import type { CharacterCatalogEntry } from "../../src-shared/character/character
 import {
   startHomeLaunch,
   type HomeLaunchCreationAttempt,
-  type HomeLaunchResult,
+  type HomeLaunchFailure,
 } from "../../src/home/home-launch-actions.js";
 import { buildHomeLaunchProjection } from "../../src/home/home-launch-projection.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
@@ -149,7 +149,7 @@ function createStartHomeLaunchHarness(
       /** 既定ケースの作成は、結果が届く時点でも現行ダイアログに属するものとする。 */
       isCurrentAttempt: () => true,
       /** 既定ケースは現行試行を扱うため、閉じた試行の通知は記録しない。 */
-      onDetachedResult: () => {},
+      onLaunchError: () => {},
       mateState: "active" as const,
       mateProfile: createMateProfile(),
       characterEntries: createCharacterEntries(),
@@ -208,14 +208,14 @@ describe("home-launch-actions", () => {
     let current = true;
     let resolve!: (value: null) => void;
     let createCount = 0;
-    const results: HomeLaunchResult[] = [];
+    const results: HomeLaunchFailure[] = [];
     const attempt: HomeLaunchCreationAttempt = {};
     const harness = createStartHomeLaunchHarness({
       creationAttempt: attempt,
       /** 開始時と結果取得時で所有状態を切り替えられるよう、その時点の値を返す。 */
       isCurrentAttempt: () => current,
       /** 閉じた試行の結果を、現在のダイアログ向けフィードバックと分けて保存する。 */
-      onDetachedResult: (result) => results.push(result),
+      onLaunchError: (result) => results.push(result),
       /** 作成呼出を数え、閉じた後に null を返せるよう完了を保留する。 */
       createSession: () => {
         createCount += 1;

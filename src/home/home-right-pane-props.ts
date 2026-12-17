@@ -29,7 +29,6 @@ type HomeRightPaneHandlers = {
   onEditCharacter: (characterId: string) => void;
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
   onScheduleViewInteraction?: () => void;
-  onShowScheduleDialog?: () => void;
   onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
@@ -70,7 +69,6 @@ export type HomeRightPanePropsInput = {
   mateLoadStatus?: HomeHeaderProps["mateLoadStatus"];
   mateLoadError?: string;
   onRetryMateStatus?: () => void;
-  launchResults?: ReactNode;
   localPrWindowOpen: HomeLocalPrOpenState;
 };
 
@@ -106,7 +104,6 @@ export function buildHomeRightPaneProps({
   mateLoadStatus,
   mateLoadError,
   onRetryMateStatus,
-  launchResults,
   localPrWindowOpen,
 }: HomeRightPanePropsInput): HomeRightPaneProps & HomeHeaderProps {
   return {
@@ -146,7 +143,6 @@ export function buildHomeRightPaneProps({
     onEditCharacter: handlers.onEditCharacter,
     onOpenSession: handlers.onOpenSession,
     onScheduleViewInteraction: handlers.onScheduleViewInteraction,
-    onShowScheduleDialog: handlers.onShowScheduleDialog,
     onChangeScheduleTargetFilter: handlers.onChangeScheduleTargetFilter,
     onShowSessionMonitorContextMenu: handlers.onShowSessionMonitorContextMenu,
     sessionWindowRestoreIds,
@@ -155,6 +151,5 @@ export function buildHomeRightPaneProps({
     mateLoadStatus,
     mateLoadError,
     onRetryMateStatus,
-    launchResults,
   };
 }

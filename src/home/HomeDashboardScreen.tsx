@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 
-/** 通常の Home に表示するヘッダー、選択中のタブと起動ダイアログ。 */
+/** 通常の Home に表示するヘッダー、選択中のタブと起動関連の表示。 */
 type HomeDashboardScreenProps = {
   homePageClassName: string;
   header: ReactNode;
   content: ReactNode;
+  launchErrors?: ReactNode;
   launchDialog: ReactNode;
 };
 
@@ -13,6 +14,7 @@ export function HomeDashboardScreen({
   homePageClassName,
   header,
   content,
+  launchErrors,
   launchDialog,
 }: HomeDashboardScreenProps) {
   return (
@@ -21,6 +23,7 @@ export function HomeDashboardScreen({
       <main className="home-layout home-dashboard-layout rise-2">
         {content}
       </main>
+      {launchErrors}
       {launchDialog}
     </div>
   );

@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   createDefaultAppSettings,
@@ -40,7 +33,7 @@ import {
   buildHomeLaunchHandlers,
   type HomeLaunchLifetime,
 } from "./home-launch-handlers.js";
-import { HomeLaunchResults } from "./HomeLaunchResults.js";
+import { HomeLaunchErrors } from "./HomeLaunchErrors.js";
 import {
   buildHomeProviderSettingRows,
   type HomeProviderSettingRow,
@@ -109,7 +102,7 @@ import type {
 import { useHomeSessionMonitor } from "./use-home-session-monitor.js";
 import {
   type HomeLaunchFeedbackSource,
-  type HomeLaunchResult,
+  type HomeLaunchFailure,
 } from "./home-launch-actions.js";
 
 import type { HomeRightPaneView } from "./HomeHeader.js";
@@ -230,14 +223,6 @@ export default function HomeApp() {
   const [launchDraft, setLaunchDraft] = useState<HomeLaunchDraft>(() =>
     createClosedLaunchDraft(),
   );
-  const launchResultsPanelRef = useRef<HTMLElement>(null);
-  /** 通常のモーダルが開く前に、トップレイヤーの結果欄を退避する。 */
-  const hideLaunchResults = useCallback(() => {
-    launchResultsPanelRef.current?.hidePopover?.();
-  }, []);
-  useLayoutEffect(() => {
-    if (launchDraft.open) hideLaunchResults();
-  }, [hideLaunchResults, launchDraft.open]);
   const launchDialogAttemptRef = useRef<object | null>(null);
   useEffect(
     () => () => {
@@ -263,7 +248,7 @@ export default function HomeApp() {
   };
   const [launchStarting, setLaunchStarting] = useState(false);
   const launchLifetimeRef = useRef<HomeLaunchLifetime>({ starting: false });
-  const [launchResults, setLaunchResults] = useState<HomeLaunchResult[]>([]);
+  const [launchFailures, setLaunchFailures] = useState<HomeLaunchFailure[]>([]);
   const [mateState, setMateState] = useState<MateStorageState | null>(null);
   const [mateLoadStatus, setMateLoadStatus] =
     useState<ProviderLaunchLoadStatus>("loading");
@@ -956,9 +941,9 @@ export default function HomeApp() {
     launchDialogAttemptRef,
     launchStarting,
     launchLifetimeRef,
-    /** ダイアログを離れた後に完了した起動の結果を、ダイアログ外で確認できるよう蓄積する。 */
-    onDetachedResult: (result) =>
-      setLaunchResults((current) => [...current, result]),
+    /** タブや別の起動ダイアログを切り替えても、未解決のエラーを残す。 */
+    onLaunchError: (failure) =>
+      setLaunchFailures((current) => [failure, ...current]),
     mateState,
     mateProfile,
     enabledLaunchProviders,
@@ -1271,7 +1256,6 @@ export default function HomeApp() {
           onOpenSession: openMonitorSession,
           /** 復元より後の予約一覧の条件やダイアログを自動切替で失わない。 */
           onScheduleViewInteraction: () => changeHomeView("schedules"),
-          onShowScheduleDialog: hideLaunchResults,
           /** ユーザーが一覧の絞り込みを変更したら、通知から開いた個別表示を解除する。 */
           onChangeScheduleTargetFilter: (target) => {
             setScheduleTargetFilter(target);
@@ -1289,19 +1273,6 @@ export default function HomeApp() {
         /** Character 一覧の取得を取り直す。Mate の再取得は発火しない。 */
         onRetryCharacters: () => setCharacterRetry((current) => current + 1),
         localPrWindowOpen,
-        launchResults: (
-          <HomeLaunchResults
-            panelRef={launchResultsPanelRef}
-            results={launchResults}
-            onOpenSession={openSessionWindow}
-            onShowRecentSessions={() => changeHomeView("recentSessions")}
-            onDismiss={(result) =>
-              setLaunchResults((current) =>
-                current.filter((entry) => entry !== result),
-              )
-            }
-          />
-        ),
       }),
       launchDialog: buildHomeLaunchDialogProps({
         draft: launchDraft,
@@ -1347,6 +1318,18 @@ export default function HomeApp() {
       monitorContent={monitorContent}
       header={header}
       content={selectedDashboardPanel}
+      launchErrors={
+        <HomeLaunchErrors
+          failures={launchFailures}
+          onOpenSession={openSessionWindow}
+          onShowRecentSessions={() => changeHomeView("recentSessions")}
+          onDismiss={(requestId) =>
+            setLaunchFailures((current) =>
+              current.filter((entry) => entry.requestId !== requestId),
+            )
+          }
+        />
+      }
       launchDialog={launchDialog}
     />
   );

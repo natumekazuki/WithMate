@@ -1236,12 +1236,7 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
       Array.from(railActions.querySelectorAll("button"), (button) =>
         button.getAttribute("aria-label"),
       ),
-      [
-        "New Session Results",
-        "Open session monitor window",
-        "Open Pull Requests",
-        "Settings",
-      ],
+      ["Open session monitor window", "Open Pull Requests", "Settings"],
     );
     const shortcut = railActions.querySelector<HTMLButtonElement>(
       ".home-local-pr-window-button",

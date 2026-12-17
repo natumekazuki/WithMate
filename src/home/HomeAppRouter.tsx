@@ -18,6 +18,7 @@ type HomeAppRouterProps = {
   monitorContent: ReactNode;
   header: ReactNode;
   content: ReactNode;
+  launchErrors?: ReactNode;
   launchDialog: ReactNode;
 };
 
@@ -33,6 +34,7 @@ export function HomeAppRouter({
   monitorContent,
   header,
   content,
+  launchErrors,
   launchDialog,
 }: HomeAppRouterProps) {
   if (!desktopRuntime) {
@@ -76,6 +78,7 @@ export function HomeAppRouter({
       homePageClassName={homePageClassName}
       header={header}
       content={content}
+      launchErrors={launchErrors}
       launchDialog={launchDialog}
     />
   );

@@ -77,7 +77,6 @@ export type HomeHeaderProps = {
   mateLoadStatus?: "loading" | "loaded" | "error";
   mateLoadError?: string;
   onRetryMateStatus?: () => void;
-  launchResults?: ReactNode;
 };
 
 /** 左の縦アイコンナビレールと上部の検索・作成・復元操作を構成する。 */
@@ -101,7 +100,6 @@ export function HomeHeader({
   mateLoadStatus = "loaded",
   mateLoadError = "",
   onRetryMateStatus,
-  launchResults,
 }: HomeHeaderProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const hasScheduleErrors = useScheduleErrorIndicator(getWithMateApi());
@@ -171,7 +169,6 @@ export function HomeHeader({
         </div>
 
         <div className="home-nav-rail-actions">
-          {launchResults}
           <button
             className="launch-toggle home-nav-icon-button home-monitor-window-button"
             type="button"
