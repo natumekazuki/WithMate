@@ -667,10 +667,32 @@ export function SessionChatScreen({
     splitter: 0,
   });
   useLayoutEffect(() => {
+    /** 会話面が非表示または幅0の間は未測定へ戻し、幅0のまま split と誤認させない。 */
+    const resetColumnSizes = () => {
+      setColumnSizes((current) =>
+        !current.measured && current.width === 0
+          ? current
+          : {
+              measured: false,
+              width: 0,
+              main: 0,
+              auxiliary: 0,
+              splitter: 0,
+            },
+      );
+    };
     const columns = columnsRef.current;
-    if (!columns || !isAuxiliaryVisible) return;
+    if (!columns || !isAuxiliaryVisible || mainContent !== undefined) {
+      resetColumnSizes();
+      return;
+    }
     /** 二つの会話列と区切りの必要幅を測り、単独表示へ切り替える判定に使う。 */
     const measure = () => {
+      const width = columns.getBoundingClientRect().width;
+      if (width <= 0) {
+        resetColumnSizes();
+        return;
+      }
       /** 会話列ごとの CSS 最小幅を読み、列や有効な値がなければ制約なしとする。 */
       const minimum = (selector: string) => {
         const element = columns.querySelector<HTMLElement>(selector);
@@ -684,7 +706,7 @@ export function SessionChatScreen({
       };
       const next = {
         measured: true,
-        width: columns.getBoundingClientRect().width,
+        width,
         main: minimum(".session-concurrent-chat-main"),
         auxiliary: minimum(".session-concurrent-chat-auxiliary"),
         splitter:
@@ -718,10 +740,11 @@ export function SessionChatScreen({
       columnSizes.main + columnSizes.auxiliary + columnSizes.splitter;
   const concurrentLayoutMode: "pending" | "split" | "single" =
     isAuxiliaryVisible &&
-    mainContent === undefined &&
     auxiliaryWidthRatio > 0 &&
     auxiliaryWidthRatio < 1 &&
-    !columnSizes.measured
+    (mainContent !== undefined ||
+      !columnSizes.measured ||
+      columnSizes.width <= 0)
       ? "pending"
       : singleChat
         ? "single"

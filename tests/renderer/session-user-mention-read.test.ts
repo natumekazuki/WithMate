@@ -1002,14 +1002,24 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
     url: "http://localhost/",
     pretendToBeVisual: true,
   });
-  /** テスト用の空 ResizeObserver。 */
+  const resizeCallbacks = new Set<(entries: unknown[]) => void>();
+  /** テスト用の ResizeObserver。幅確定通知を手動発火できる。 */
   class StubResizeObserver {
-    /** 監視開始を無視する。 */
-    observe() {}
+    private readonly callback: (entries: unknown[]) => void;
+    /** 通知コールバックを保持する。 */
+    constructor(callback: (entries: unknown[]) => void) {
+      this.callback = callback;
+    }
+    /** 監視開始時にコールバックを登録する。 */
+    observe() {
+      resizeCallbacks.add(this.callback);
+    }
     /** 監視解除を無視する。 */
     unobserve() {}
-    /** 全監視解除を無視する。 */
-    disconnect() {}
+    /** 全監視解除時にコールバックを外す。 */
+    disconnect() {
+      resizeCallbacks.delete(this.callback);
+    }
   }
   const saved = new Map(
     [
@@ -1072,13 +1082,14 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
     this: HTMLElement,
   ) {
     if (this.classList.contains("session-concurrent-chat-columns")) {
+      const effectiveWidth = this.closest("[hidden]") ? 0 : columnsWidth;
       return {
         top: 0,
-        bottom: 600,
+        bottom: effectiveWidth > 0 ? 600 : 0,
         left: 0,
-        right: columnsWidth,
-        width: columnsWidth,
-        height: 600,
+        right: effectiveWidth,
+        width: effectiveWidth,
+        height: effectiveWidth > 0 ? 600 : 0,
         x: 0,
         y: 0,
         /** JSON 表現はテストで使用しない。 */
@@ -1161,6 +1172,7 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
     auxIncarnationId: string;
     isActionDockExpanded?: boolean;
     draft?: string;
+    mainContent?: React.ReactNode;
     jump: {
       column: "main" | "auxiliary";
       sessionId: string;
@@ -1219,6 +1231,7 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
       }),
       isRightPaneVisible: false,
       rightPane: null,
+      mainContent: input.mainContent,
       headerSplitter: null,
       actionDockSplitter: null,
       splitter: null,
@@ -1444,6 +1457,140 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
     );
     await act(async () => {
       root3.unmount();
+    });
+
+    // 5. 狭幅の単一列・Main表示のまま対象Aux選択済みで中央プレビュー(mainContent)に会話が隠れていた状態から
+    // Auxメンションを開くとき、幅0でsplitと誤認してトークンを先消費せず、有効幅での単一列確定後に切替→一度だけジャンプする。
+    pageRequests.length = 0;
+    targetChanges.length = 0;
+    columnsWidth = 500;
+    const root4 = createRoot(container);
+    const previewContent = React.createElement(
+      "div",
+      { "data-testid": "template-preview" },
+      "Template Preview",
+    );
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "main",
+          auxIncarnationId: "aux-inc-new",
+          mainContent: previewContent,
+          jump: null,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // プレビュー解除直後はまだレイアウト幅が0のまま届き、続くResizeObserverで狭幅500が確定する遷移を再現する。
+    columnsWidth = 0;
+    const jump5 = {
+      column: "auxiliary" as const,
+      sessionId: "aux-1",
+      incarnationId: "aux-inc-new",
+      seq: 40,
+      token: 5,
+    };
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "main",
+          auxIncarnationId: "aux-inc-new",
+          mainContent: undefined,
+          jump: jump5,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 0);
+    assert.deepEqual(targetChanges, []);
+
+    columnsWidth = 500;
+    await act(async () => {
+      for (const cb of [...resizeCallbacks]) cb([]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.deepEqual(targetChanges, ["auxiliary"]);
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 0);
+
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "auxiliary",
+          auxIncarnationId: "aux-inc-new",
+          mainContent: undefined,
+          jump: jump5,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 1);
+
+    // 同じトークンで再レンダーしても二重にジャンプしない。
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "auxiliary",
+          auxIncarnationId: "aux-inc-new",
+          mainContent: undefined,
+          jump: jump5,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 1);
+
+    // 6. 中央プレビュー解除後に広幅(1200)で左右表示が確定した場合は、入力先("main")を変えず一度だけAuxへジャンプする。
+    pageRequests.length = 0;
+    targetChanges.length = 0;
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "main",
+          auxIncarnationId: "aux-inc-new",
+          mainContent: previewContent,
+          jump: null,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    columnsWidth = 0;
+    const jump6 = {
+      column: "auxiliary" as const,
+      sessionId: "aux-1",
+      incarnationId: "aux-inc-new",
+      seq: 55,
+      token: 6,
+    };
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "main",
+          auxIncarnationId: "aux-inc-new",
+          mainContent: undefined,
+          jump: jump6,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 0);
+
+    columnsWidth = 1200;
+    await act(async () => {
+      for (const cb of [...resizeCallbacks]) cb([]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.deepEqual(targetChanges, []);
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 1);
+    await act(async () => {
+      root4.unmount();
     });
   } finally {
     for (const [key, desc] of saved.entries()) {

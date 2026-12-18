@@ -293,6 +293,34 @@ test("未読メンションの複数保持・個別既読・世代別整理と�
     completedAt: "2026-12-15T01:05:30.000Z",
     assistantText: "Normal aux mention",
   });
+  const unnamedAuxOne: SessionTarget = {
+    kind: "auxiliary",
+    sessionId: "aux-unnamed-1",
+    incarnationId: "unnamed-inc-1",
+    mainSessionId: "main-2",
+    mainIncarnationId: "inc-2",
+  };
+  service.recordMention({
+    target: unnamedAuxOne,
+    turnId: 36,
+    assistantMessageSeq: 1,
+    completedAt: "2026-12-15T01:05:40.000Z",
+    assistantText: "First unnamed aux reply",
+  });
+  const unnamedAuxTwo: SessionTarget = {
+    kind: "auxiliary",
+    sessionId: "aux-unnamed-2",
+    incarnationId: "unnamed-inc-2",
+    mainSessionId: "main-2",
+    mainIncarnationId: "inc-2",
+  };
+  service.recordMention({
+    target: unnamedAuxTwo,
+    turnId: 37,
+    assistantMessageSeq: 1,
+    completedAt: "2026-12-15T01:05:50.000Z",
+    assistantText: "Second unnamed aux reply",
+  });
 
   // 管理 Subagent や削除済み対象はメタデータ解決時に除外され自動パージされる。
   const managedAux: SessionTarget = {
@@ -329,11 +357,22 @@ test("未読メンションの複数保持・個別既読・世代別整理と�
       id === "aux-normal"
         ? makeAuxiliary("aux-normal", "main-2", "normal-inc", {
             title: "Design Notes",
+            preview: "Preview ignored when explicit title exists",
             characterIconPath: "assets/aux.png",
           })
-        : id === "aux-managed"
-          ? makeAuxiliary("aux-managed", "main-2", "managed-inc")
-          : null,
+        : id === "aux-unnamed-1"
+          ? makeAuxiliary("aux-unnamed-1", "main-2", "unnamed-inc-1", {
+              title: "",
+              preview: "Build log inspection for CI timeout",
+            })
+          : id === "aux-unnamed-2"
+            ? makeAuxiliary("aux-unnamed-2", "main-2", "unnamed-inc-2", {
+                title: "   ",
+                preview: "Schema migration verification steps",
+              })
+            : id === "aux-managed"
+              ? makeAuxiliary("aux-managed", "main-2", "managed-inc")
+              : null,
     /** 管理 Subagent の呼出元を模擬して返す。 */
     getManagedSubagentCaller: async (id) =>
       id === "aux-managed" ? { kind: "main", sessionId: "main-2" } : null,
@@ -348,6 +387,22 @@ test("未読メンションの複数保持・個別既読・世代別整理と�
       item.parentCharacterIconPath ?? null,
     ]),
     [
+      [
+        "aux-unnamed-2",
+        37,
+        "Schema migration verification steps",
+        "Active Main",
+        "Kiriha",
+        "assets/kiriha.png",
+      ],
+      [
+        "aux-unnamed-1",
+        36,
+        "Build log inspection for CI timeout",
+        "Active Main",
+        "Kiriha",
+        "assets/kiriha.png",
+      ],
       [
         "aux-normal",
         35,
@@ -377,7 +432,7 @@ test("未読メンションの複数保持・個別既読・世代別整理と�
   );
   assert.deepEqual(
     service.listAll().map((item) => item.target.sessionId),
-    ["aux-normal", "main-2"],
+    ["aux-unnamed-2", "aux-unnamed-1", "aux-normal", "main-2"],
   );
   assert.ok(changes.length >= 6);
 });

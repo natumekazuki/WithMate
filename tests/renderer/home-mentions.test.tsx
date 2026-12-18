@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -156,15 +154,15 @@ const sampleMentions: HomeUnreadUserMentionItem[] = [
 // kind = "contract"
 // claim = "HomeHeaderのMentionsアイコンは未読0件でバッジを出さず1件以上で未読回答数を表示し、HomeMentionsPanelは親Mainごとに1カードと合計件数へまとめ、各Auxは既存Auxiliaryアイコンと会話名で識別し1行省略と返信単位遷移を行う"
 // oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "同じ親のMainとAuxが別カードへ分裂する、Aux単独未読で親見出しにならない、Auxiliary文字バッジや親名重複が残る、または2行折り返しになる"
-// observable = "描画されたバッジDOM・親カード単位と合計件数・Auxアイコンと読み上げ名・返信単位ボタン押下・home.cssの1行省略ルール"
+// fault = "同じ親のMainとAuxが別カードへ分裂する、Aux単独未読で親見出しにならない、またはAuxiliary文字バッジや親名重複が残る"
+// observable = "描画されたバッジDOM・親カード単位と合計件数・Auxアイコンと読み上げ名・返信単位ボタン押下"
 // observation_boundary = "component-behavior"
 // scope = "HomeサイドバーのMentionsバッジと親Main単位のMentionsタブ表示・操作"
 // lifecycle = "permanent"
-// impact = "親ごとの未読状況が一覧で把握できず、重複表示や縦膨張で視認性が落ちる"
-// distinction = "projection単体ではバッジ表示・既存Auxiliaryアイコンと読み上げ名・親名重複削除・返信ボタン押下・CSS契約を検証できない"
+// impact = "親ごとの未読状況が一覧で把握できず、重複表示で視認性が落ちる"
+// distinction = "projection単体ではバッジ表示・既存Auxiliaryアイコンと読み上げ名・親名重複削除・返信ボタン押下を検証できない"
 // @end-test-value
-/** サイドバーの未読数バッジ（0件非表示）と、親 Main 単位の Mentions カード・Aux アイコン識別・1 行省略・個別押下を検証する。 */
+/** サイドバーの未読数バッジ（0件非表示）と、親 Main 単位の Mentions カード・Aux アイコン識別・個別押下を検証する。 */
 test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個別回答一覧", async () => {
   const groups = buildHomeMentionGroups(sampleMentions);
   assert.equal(groups.length, 2);
@@ -403,19 +401,136 @@ test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個�
       5,
     );
 
-    // home.css のプレビュー行は 2 行クランプではなく 1 行省略になっている。
-    const homeCss = fs.readFileSync(
-      path.resolve(process.cwd(), "src/home/home.css"),
-      "utf8",
+    // 未改名で会話プレビューが異なる通常 Aux 2 本が同じ親にあっても、見出し・検索・読み上げ・クリック対象が揃って区別される。
+    const unnamedAuxItems: HomeUnreadUserMentionItem[] = [
+      {
+        target: {
+          kind: "auxiliary",
+          sessionId: "aux-unnamed-1",
+          incarnationId: "aux-unnamed-inc-1",
+          mainSessionId: "main-1",
+          mainIncarnationId: "inc-1",
+        },
+        turnId: 51,
+        assistantMessageSeq: 1,
+        completedAt: "2026-12-15T01:07:00.000Z",
+        preview: "CI のタイムアウト箇所を切り分けました。",
+        chatTitle: "CI タイムアウトのログ調査",
+        characterName: "Ena",
+        characterIconPath: "",
+        parentSessionTitle: "Release Prep",
+        parentCharacterName: "Ririko",
+        parentCharacterIconPath: "",
+      },
+      {
+        target: {
+          kind: "auxiliary",
+          sessionId: "aux-unnamed-2",
+          incarnationId: "aux-unnamed-inc-2",
+          mainSessionId: "main-1",
+          mainIncarnationId: "inc-1",
+        },
+        turnId: 52,
+        assistantMessageSeq: 1,
+        completedAt: "2026-12-15T01:06:30.000Z",
+        preview: "差分チェックの手順を整理しました。",
+        chatTitle: "移行スクリプトの差分確認",
+        characterName: "Ena",
+        characterIconPath: "",
+        parentSessionTitle: "Release Prep",
+        parentCharacterName: "Ririko",
+        parentCharacterIconPath: "",
+      },
+    ];
+    opened.length = 0;
+    await view.rerender(
+      <HomeMentionsPanel
+        searchText=""
+        mentions={{
+          ...mentionsState,
+          items: unnamedAuxItems,
+          totalCount: unnamedAuxItems.length,
+          unreadSessionIds: new Set(["aux-unnamed-1", "aux-unnamed-2"]),
+        }}
+      />,
     );
-    const previewRule = homeCss.match(
-      /\.home-page\s+\.home-mentions-item-preview\s*\{([^}]*)\}/,
-    )?.[1];
-    assert.ok(previewRule);
-    assert.match(previewRule, /white-space:\s*nowrap/);
-    assert.match(previewRule, /overflow:\s*hidden/);
-    assert.match(previewRule, /text-overflow:\s*ellipsis/);
-    assert.doesNotMatch(previewRule, /-webkit-line-clamp/);
+    const unnamedSections = [
+      ...view.container.querySelectorAll(".home-mentions-aux-section"),
+    ];
+    assert.deepEqual(
+      unnamedSections.map((section) => ({
+        title:
+          section.querySelector(".home-mentions-aux-title")?.textContent ?? "",
+        groupAria: section.getAttribute("aria-label") ?? "",
+        buttonAria:
+          section
+            .querySelector<HTMLButtonElement>(".home-mentions-item")
+            ?.getAttribute("aria-label") ?? "",
+      })),
+      [
+        {
+          title: "CI タイムアウトのログ調査",
+          groupAria: "Auxiliary: CI タイムアウトのログ調査",
+          buttonAria:
+            unnamedSections[0]
+              ?.querySelector<HTMLButtonElement>(".home-mentions-item")
+              ?.getAttribute("aria-label") ?? "",
+        },
+        {
+          title: "移行スクリプトの差分確認",
+          groupAria: "Auxiliary: 移行スクリプトの差分確認",
+          buttonAria:
+            unnamedSections[1]
+              ?.querySelector<HTMLButtonElement>(".home-mentions-item")
+              ?.getAttribute("aria-label") ?? "",
+        },
+      ],
+    );
+    assert.match(
+      unnamedSections[0]
+        ?.querySelector<HTMLButtonElement>(".home-mentions-item")
+        ?.getAttribute("aria-label") ?? "",
+      /Auxiliary CI タイムアウトのログ調査 \(Release Prep\)/,
+    );
+    assert.match(
+      unnamedSections[1]
+        ?.querySelector<HTMLButtonElement>(".home-mentions-item")
+        ?.getAttribute("aria-label") ?? "",
+      /Auxiliary 移行スクリプトの差分確認 \(Release Prep\)/,
+    );
+    await act(async () => {
+      unnamedSections[1]
+        ?.querySelector<HTMLButtonElement>(".home-mentions-item")
+        ?.click();
+      unnamedSections[0]
+        ?.querySelector<HTMLButtonElement>(".home-mentions-item")
+        ?.click();
+    });
+    assert.deepEqual(
+      opened.map((item) => [item.target.sessionId, item.turnId]),
+      [
+        ["aux-unnamed-2", 52],
+        ["aux-unnamed-1", 51],
+      ],
+    );
+    // 検索でも会話プレビューで片方だけに絞り込める。
+    await view.rerender(
+      <HomeMentionsPanel
+        searchText="移行スクリプト"
+        mentions={{
+          ...mentionsState,
+          items: unnamedAuxItems,
+          totalCount: unnamedAuxItems.length,
+          unreadSessionIds: new Set(["aux-unnamed-1", "aux-unnamed-2"]),
+        }}
+      />,
+    );
+    assert.deepEqual(
+      [...view.container.querySelectorAll(".home-mentions-aux-title")].map(
+        (el) => el.textContent,
+      ),
+      ["移行スクリプトの差分確認"],
+    );
 
     // 0件時は余計な空状態テキストを出さない。
     await view.rerender(

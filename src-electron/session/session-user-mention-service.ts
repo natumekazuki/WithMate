@@ -1,4 +1,7 @@
-import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import {
+  projectAuxiliarySessionSummary,
+  type AuxiliarySession,
+} from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { ConversationPage } from "../../src-shared/session/conversation-page.js";
 import {
   getSessionIncarnationId,
@@ -380,13 +383,15 @@ export async function resolveHomeUnreadUserMentions(
       auxiliary.characterIconPath ||
       auxiliary.characterRuntimeSnapshot?.iconFilePath ||
       parent.characterIconPath;
+    const fallbackPreview =
+      projectAuxiliarySessionSummary(auxiliary).preview?.trim() ?? "";
     resolved.push({
       target: entry.target,
       turnId: entry.turnId,
       assistantMessageSeq: entry.assistantMessageSeq,
       completedAt: entry.completedAt,
       preview: entry.preview,
-      chatTitle: auxiliary.title.trim() || "Auxiliary",
+      chatTitle: auxiliary.title.trim() || fallbackPreview || "Auxiliary",
       characterName,
       characterIconPath,
       parentSessionTitle: parent.taskTitle.trim() || parent.id,
