@@ -2422,12 +2422,6 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     const input: RunSessionTurnInput = {
       ...createCodexRunSessionTurnInput(directory),
       sessionInstructions: "Codex 固定指示 🧭",
-      messageIdentity: {
-        sessionId: "saved-session",
-        incarnationId: "saved-incarnation",
-        seq: 0,
-        finalAnswerTurnId: "12",
-      },
       mainConversationFrame: null,
       turnContextSummary: {
         queuedMessageCount: 1,
@@ -2473,11 +2467,7 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     );
     assert.match(
       start.input[0].text,
-      /Session ID: "saved-session"\nIncarnation ID: "saved-incarnation"\nMessage seq: 0\nThread: null/u,
-    );
-    assert.match(
-      start.input[0].text,
-      /Thread: null\n\n# WithMate Turn Context\n\nQueued messages: 1\nUnresolved Coordinations with answers: 2\n\n# User Input/u,
+      /# WithMate Turn Context\n\nQueued messages: 1\nUnresolved Coordinations with answers: 2\n\n# Conversation Thread\n\nthread: null\n\n# User Input/u,
     );
     assert.doesNotMatch(
       start.input[0].text,

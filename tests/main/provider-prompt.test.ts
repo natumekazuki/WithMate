@@ -13,6 +13,7 @@ import { CodexAdapter } from "../../src-electron/providers/codex/codex-adapter.j
 import { CopilotAdapter } from "../../src-electron/providers/copilot/copilot-adapter.js";
 import { ClaudeAdapter } from "../../src-electron/providers/claude/claude-adapter.js";
 import { OpenCodeAdapter } from "../../src-electron/providers/opencode/opencode-adapter.js";
+import { AntigravityAdapter } from "../../src-electron/providers/antigravity/antigravity-adapter.js";
 import {
   formatLocalPrReviewNotice,
   type LocalPrReviewNotice,
@@ -137,7 +138,7 @@ it("Session指示の再実行はGUI操作と元送信者を分ける", () => {
   for (const text of [exact, edited]) {
     assert.match(text, /Retry requested by: GUI user/);
     assert.match(text, /Original sender: Session/);
-    assert.match(text, /Original session: "sender"/);
+    assert.match(text, /Original Session: "sender"/);
   }
   assert.match(exact, /# Retried Session Input\n\n元の指示$/);
   assert.doesNotMatch(exact, /Starting input edited by/);
@@ -150,9 +151,9 @@ it("Session指示の再実行はGUI操作と元送信者を分ける", () => {
 
 // @test-value v2
 // kind = "regression"
-// claim = "予約発火の失敗TurnをGUIから手動再送するとき、未編集本文はRetried Scheduled Inputとして扱い、再送操作のGUIユーザーと元の予約登録主体・回を区別する"
+// claim = "予約発火の失敗TurnをGUIから手動再送するとき、未編集本文はRetried Scheduled Inputとして扱い、再送操作のGUIユーザーと元の予約登録主体を区別する"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "未編集の予約本文をRetried User Inputと誤記する、元の予約ID・回・登録主体を落とす、編集済み再送のGUI編集表記を壊す"
+// fault = "未編集の予約本文をRetried User Inputと誤記する、元の登録主体や編集済み再送のGUI編集表記を落とす"
 // observable = "composeProviderInputの来歴行と末尾見出し"
 // observation_boundary = "public-boundary"
 // scope = "予約由来失敗Turnの手動再送来歴"
@@ -197,15 +198,9 @@ it("予約発火の手動再送はGUI操作と予約本文・元登録主体を�
   for (const text of [exact, edited]) {
     assert.match(text, /Retry requested by: GUI user/);
     assert.match(text, /Original sender: WithMate Schedule/);
-    assert.match(text, /Original schedule: "sched-1"/);
     assert.match(
       text,
-      /Original occurrence \(UTC\): "2030-06-01T10:00:00\.000Z"/,
-    );
-    assert.match(text, /Original attempt: 1/);
-    assert.match(
-      text,
-      /Original registered by: Session "recipient" \/ Incarnation "recipient-inc" \/ Kind "main" \/ Turn "9"/,
+      /Original registered by: Session "recipient" \/ Incarnation "recipient-inc" \/ Kind "main"/,
     );
   }
   assert.match(exact, /# Retried Scheduled Input\n\n予約本文$/);
@@ -216,8 +211,26 @@ it("予約発火の手動再送はGUI操作と予約本文・元登録主体を�
   assert.doesNotMatch(edited, /# Retried Scheduled Input/);
 });
 
-/** 通知の本文をユーザー指示と見なさず、未編集再送でも保存された起点を伝える。 */
-it("Local PRのレビュー通知とCI完了はProviderに別の起点として渡す", () => {
+/** 通常・返信・通知・再開の同じ入力は、全Providerで同じテキストにする。 */
+it("5 Providerは同じ論理入力に同じWithMateの内容を生成する", () => {
+  const adapters = [
+    new CodexAdapter(),
+    new CopilotAdapter(),
+    new ClaudeAdapter(),
+    new OpenCodeAdapter(),
+    new AntigravityAdapter(),
+  ];
+  const base = input();
+  const peer = {
+    kind: "main",
+    sessionId: "peer",
+    incarnationId: "peer-v1",
+  } as const;
+  const target = {
+    targetSessionId: "recipient",
+    targetIncarnationId: "v1",
+    operation: "send",
+  } as const;
   const notice: LocalPrReviewNotice = {
     id: "163ff7b9-f5f4-468b-b0f6-273c957cb156",
     prId: "d8229e52-427d-4fe7-8760-52137002c682",
@@ -227,132 +240,106 @@ it("Local PRのレビュー通知とCI完了はProviderに別の起点として�
     targetCommit: "a".repeat(40),
     changes: ["approved"],
   };
-  const ciResult = {
-    prId: notice.prId,
-    version: notice.version,
-    runId: "b3c3b207-55a2-4ff5-a06e-e91711ad7cf0",
-    state: "succeeded",
-  };
-  const send = {
-    operation: "send" as const,
-    targetSessionId: "recipient",
-    targetIncarnationId: "recipient-inc",
-  };
-  for (const { origin, sender, heading, body } of [
+  const reviewOrigin = {
+    kind: "local-pr-review",
+    localPrReview: notice,
+    ...target,
+  } as const;
+  const reviewBody = formatLocalPrReviewNotice(notice);
+  const ciBody = 'WithMate CI: {"state":"succeeded"}';
+  const cases = [
+    base,
     {
-      origin: { kind: "local-pr-review", localPrReview: notice, ...send },
-      sender: "WithMate Local PR",
-      heading: "Local PR Review Notification",
-      body: formatLocalPrReviewNotice(notice),
-    },
-    {
-      origin: { kind: "local-pr-ci", ...send },
-      sender: "WithMate CI",
-      heading: "Local PR CI Result",
-      body: `WithMate CI: ${JSON.stringify(ciResult)}`,
-    },
-  ] as const) {
-    const initial = composeProviderInput(body, {
-      origin,
-      originalChanged: false,
-    });
-    assert.ok(initial.includes(`\nSender: ${sender}\n`), initial);
-    assert.ok(initial.endsWith(`\n# ${heading}\n\n${body}`), initial);
-    const retryProvenance = {
-      origin: { kind: "gui", ...send },
-      originalChanged: false,
-      retrySource: {
-        receiptId: "source-receipt",
-        turnId: "42",
-        changedSinceAcceptance: false,
-        origin,
+      ...base,
+      userMessage: "確認ありがとう",
+      mainConversationFrame: peer,
+      replyTo: { target: peer, seq: 1 },
+      inputProvenance: {
+        origin: {
+          kind: "session",
+          actorKind: peer.kind,
+          actorSessionId: peer.sessionId,
+          actorIncarnationId: peer.incarnationId,
+          ...target,
+        },
+        originalChanged: false,
       },
-    } as const;
-    const retry = composeProviderInput(body, retryProvenance);
-    assert.match(retry, /^# Input Provenance\n\nSender: GUI user \(/);
-    assert.match(retry, /\nRetry requested by: GUI user \(/);
-    assert.ok(retry.includes(`\nOriginal sender: ${sender}\n`), retry);
-    assert.ok(retry.endsWith(`\n# Retried ${heading}\n\n${body}`), retry);
-    if (origin.kind === "local-pr-review") {
-      assert.ok(
-        initial.includes(`\nLocal PR review: ${JSON.stringify(notice)}\n`),
+    },
+    {
+      ...base,
+      userMessage: reviewBody,
+      inputProvenance: { origin: reviewOrigin, originalChanged: false },
+    },
+    {
+      ...base,
+      userMessage: ciBody,
+      inputProvenance: {
+        origin: { kind: "local-pr-ci", ...target },
+        originalChanged: false,
+      },
+    },
+    {
+      ...base,
+      userMessage: reviewBody,
+      inputProvenance: {
+        origin: { kind: "gui", ...target },
+        originalChanged: false,
+        retrySource: {
+          receiptId: "original-receipt",
+          turnId: "42",
+          origin: reviewOrigin,
+          changedSinceAcceptance: false,
+        },
+      },
+    },
+    {
+      ...base,
+      session: { ...base.session, threadId: "saved-thread" },
+      turnContextSummary: {
+        queuedMessageCount: 1,
+        unresolvedCoordinationCount: 2,
+      },
+      sessionInstructions: "固定指示",
+    },
+    {
+      ...base,
+      session: { ...base.session, sessionKind: "character-authoring" },
+    },
+  ] satisfies RunSessionTurnInput[];
+  for (const fixture of cases) {
+    const expected = composeProviderPrompt(fixture);
+    for (const adapter of adapters)
+      assert.deepEqual(
+        adapter.composePrompt(fixture),
+        expected,
+        adapter.constructor.name,
       );
-      assert.ok(
-        retry.includes(
-          `\nOriginal Local PR review: ${JSON.stringify(notice)}\n`,
-        ),
-      );
-    }
-    const edited = composeProviderInput(`GUI編集\n${body}`, {
-      ...retryProvenance,
-      originalChanged: true,
-    });
-    assert.ok(edited.includes(`\nOriginal sender: ${sender}\n`), edited);
-    assert.match(edited, /\nStarting input edited by: GUI user \(/);
-    assert.ok(edited.endsWith(`\n# User Input\n\nGUI編集\n${body}`), edited);
   }
+  const normal = composeProviderPrompt(base);
+  assert.match(normal.systemBodyText, /# Kernel\n人格の正本文。/u);
+  assert.match(
+    normal.systemBodyText,
+    /成果物は明示指定または提出先の文体と形式/u,
+  );
+  assert.doesNotMatch(
+    normal.logicalPrompt.composedText,
+    /# WithMate Local PR|# Message Identity/u,
+  );
+  assert.equal(
+    normal.inputBodyText,
+    "# Session Context\n\nRole: executor\nCurrent Date: 2026-11-01T12:00:00.000+09:00\n\n# User Input\n\n依頼本文",
+  );
+  assert.equal(
+    composeProviderPrompt(cases[3]!).inputBodyText.split(
+      "# Local PR CI Result\n\n",
+    )[1],
+    ciBody,
+  );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "新規/継続入力は人格・元依頼を保ち、CodexだけRoleと日時をSession Contextにまとめる"
-// oracle = { type = "contract", ref = "docs/design/prompt-composition.md" }
-// fault = "Provider固有経路で日時をsystemへ固定するかRole・人格・元依頼を取り落とす"
-// observable = "4adapter.composePromptのsystemBodyText/inputBodyText/logicalPrompt"
-// observation_boundary = "consumer"
-// scope = "provider共通の新規/継続prompt"
-// lifecycle = "permanent"
-// @end-test-value
-/** Codex の定型指示を外しても、他 Provider と Character の出力は変えない。 */
-it("CodexだけRoleと日時を入力にまとめ、他Providerのprompt境界を保つ", () => {
-  for (const adapter of [
-    new CodexAdapter(),
-    new CopilotAdapter(),
-    new ClaudeAdapter(),
-    new OpenCodeAdapter(),
-  ])
-    for (const threadId of ["", "saved-thread"]) {
-      const base = input();
-      base.session.threadId = threadId;
-      const prompt = adapter.composePrompt(base);
-      assert.match(prompt.systemBodyText, /# Kernel\n人格の正本文。/);
-      assert.match(
-        prompt.systemBodyText,
-        /成果物は、明示指定がなければrepository・提出先の文体と形式を優先/,
-      );
-      if (adapter instanceof CodexAdapter) {
-        assert.doesNotMatch(
-          prompt.logicalPrompt.composedText,
-          /# WithMate Local PR|# Session Role/,
-        );
-        assert.equal(
-          prompt.inputBodyText,
-          "# Session Context\n\nRole: executor\nCurrent Date: 2026-11-01T12:00:00.000+09:00\n\n# User Input\n\n依頼本文",
-        );
-      } else {
-        assert.match(prompt.systemBodyText, /# Session Role\n\nexecutor$/);
-        assert.match(
-          prompt.systemBodyText,
-          /Submission alone does not notify the user\..*call pr_request_approval for the latest version\..*Only the WithMate GUI user can allow host CI or approve or revoke approval\..*Wait for GUI approval before merging through the Local PR\. Do not substitute direct Git merge\./u,
-        );
-        assert.equal(
-          prompt.inputBodyText,
-          "# Current Date\n\n2026-11-01T12:00:00.000+09:00\n\n# User Input\n\n依頼本文",
-        );
-      }
-      assert.equal(prompt.logicalPrompt.systemText, prompt.systemBodyText);
-      assert.equal(prompt.logicalPrompt.inputText, prompt.inputBodyText);
-      assert.equal(
-        prompt.logicalPrompt.composedText,
-        prompt.systemBodyText + "\n\n" + prompt.inputBodyText,
-      );
-    }
-});
-
-/** 待機入力の照会を始める合図を、件数があるときだけ実際のCodex入力に載せる。 */
-it("CodexのWithMate Turn Contextは待機入力があるときだけ件数を示す", () => {
+/** 待機入力の照会を始める合図を、件数があるときだけ共通入力に載せる。 */
+it("WithMate Turn Contextは待機入力があるときだけ件数を示す", () => {
   const base = input();
-  const adapter = new CodexAdapter();
   for (const [summary, counts] of [
     [{ queuedMessageCount: 0, unresolvedCoordinationCount: 0 }, ""],
     [
@@ -364,7 +351,7 @@ it("CodexのWithMate Turn Contextは待機入力があるときだけ件数を�
       "Unresolved Coordinations with answers: 2",
     ],
   ] as const) {
-    const prompt = adapter.composePrompt({
+    const prompt = composeProviderPrompt({
       ...base,
       turnContextSummary: summary,
     });
@@ -387,8 +374,7 @@ it("CodexのWithMate Turn Contextは待機入力があるときだけ件数を�
 });
 
 /** 受信済みの通知は観測時の事実を一度だけ渡し、GUIの再送・編集とは区別する。 */
-it("CodexのLocal PR通知は対象の組・記録イベントを保ち、編集時は本文を残す", () => {
-  const adapter = new CodexAdapter();
+it("Local PR通知は照会先と観測イベントを保ち、編集時は本文を残す", () => {
   const base = input();
   const notice: LocalPrReviewNotice = {
     id: "163ff7b9-f5f4-468b-b0f6-273c957cb156",
@@ -411,22 +397,22 @@ it("CodexのLocal PR通知は対象の組・記録イベントを保ち、編集
     ...send,
   } as const;
   const userMessage = formatLocalPrReviewNotice(notice);
-  const initial = adapter.composePrompt({
+  const initial = composeProviderPrompt({
     ...base,
     userMessage,
-    inputProvenance: { origin, originalChanged: false },
+    inputProvenance: {
+      origin,
+      originalChanged: false,
+      receiptId: "review-receipt",
+    },
   }).inputBodyText;
   assert.equal(
     initial.split("\n\n# Local PR Review Notification\n\n")[1],
     [
-      "Source: WithMate Local PR",
       "Event: GUI approval recorded · Target changed",
       `PR: ${notice.prId}`,
-      `Title: "${notice.title}"`,
       "Version: 2",
-      `Head commit: ${notice.headCommit}`,
-      "Target branch: refs/heads/main",
-      `Target commit: ${notice.targetCommit}`,
+      "Receipt: review-receipt",
     ].join("\n"),
   );
   assert.doesNotMatch(initial, /# Input Provenance|# User Input|pr_merge/u);
@@ -435,6 +421,7 @@ it("CodexのLocal PR通知は対象の組・記録イベントを保ち、編集
   const retry = {
     origin: { kind: "gui", ...send },
     originalChanged: false,
+    receiptId: "retry-receipt",
     retrySource: {
       receiptId: "source-receipt",
       turnId: "42",
@@ -442,21 +429,22 @@ it("CodexのLocal PR通知は対象の組・記録イベントを保ち、編集
       origin,
     },
   } as const;
-  const unchanged = adapter.composePrompt({
+  const unchanged = composeProviderPrompt({
     ...base,
     userMessage,
     inputProvenance: retry,
   }).inputBodyText;
   assert.match(
     unchanged,
-    /Sender: GUI user.*\n[\s\S]*Original sender: WithMate Local PR/u,
+    /Retry requested by: GUI user\nOriginal sender: WithMate Local PR/u,
   );
   assert.match(
     unchanged,
-    /# Retried Local PR Review Notification\n\nSource: WithMate Local PR/u,
+    /# Retried Local PR Review Notification\n\nEvent: GUI approval recorded/u,
   );
   assert.equal(unchanged.split(notice.prId).length, 2);
-  const edited = adapter.composePrompt({
+  assert.match(unchanged, /Receipt: retry-receipt/u);
+  const edited = composeProviderPrompt({
     ...base,
     userMessage: "この承認は保留して",
     inputProvenance: { ...retry, originalChanged: true },
@@ -473,7 +461,7 @@ it("CodexのLocal PR通知は対象の組・記録イベントを保ち、編集
     targetCommit: null,
     changes: ["approval-revoked"],
   };
-  const older = adapter.composePrompt({
+  const older = composeProviderPrompt({
     ...base,
     userMessage: formatLocalPrReviewNotice(revocation),
     inputProvenance: {
@@ -482,8 +470,7 @@ it("CodexのLocal PR通知は対象の組・記録イベントを保ち、編集
     },
   }).inputBodyText;
   assert.match(older, /Event: GUI approval revoked/u);
-  assert.match(older, /Target commit: null$/u);
-  assert.doesNotMatch(older, /Head commit:|approval recorded/u);
+  assert.doesNotMatch(older, /Head commit:|Target commit:|approval recorded/u);
 });
 
 // @test-value v2
@@ -516,8 +503,8 @@ it("Session種別・owner・toggleを適用し作業境界を保つ", () => {
     composeProviderPrompt({
       ...base,
       runtimeOwner: { kind: "auxiliary", id: "aux", incarnationId: "v1" },
-    }).systemBodyText,
-    /# Session Role\n\nauxiliary$/,
+    }).inputBodyText,
+    /# Session Context\n\nRole: auxiliary\n/,
   );
   const characterOff = composeProviderPrompt({
     ...base,
@@ -532,10 +519,9 @@ it("Session種別・owner・toggleを適用し作業境界を保つ", () => {
     appSettings: { ...base.appSettings, currentDateEnabled: false },
   });
   assert.equal(dateOff.systemBodyText, normal.systemBodyText);
-  assert.equal(dateOff.inputBodyText, "# User Input\n\n依頼本文");
-  assert.match(
-    normal.systemBodyText,
-    /# WithMate Local PR\n\n[\s\S]*full diff from the target merge base to the latest submitted head[\s\S]*pr_comment[\s\S]*pr_diff with mode:"full"[\s\S]*"previous" only as a supplement/u,
+  assert.equal(
+    dateOff.inputBodyText,
+    "# Session Context\n\nRole: executor\n\n# User Input\n\n依頼本文",
   );
   const authoring = composeProviderPrompt({
     ...base,
@@ -543,21 +529,12 @@ it("Session種別・owner・toggleを適用し作業境界を保つ", () => {
   });
   assert.match(authoring.systemBodyText, /# Kernel\n人格の正本文。/);
   assert.equal(authoring.inputBodyText, "# User Input\n\n依頼本文");
-  assert.ok(!authoring.systemBodyText.includes("# Session Role"));
-  assert.ok(!authoring.systemBodyText.includes("# WithMate Local PR"));
-  assert.deepEqual(
-    new CodexAdapter().composePrompt({
-      ...base,
-      session: { ...base.session, sessionKind: "character-authoring" },
-    }),
-    authoring,
-  );
+  assert.doesNotMatch(authoring.systemBodyText, /# Output Boundary/u);
   const neutral = composeProviderPrompt({
     ...base,
     session: { ...base.session, characterRuntimeSnapshot: null },
   });
   assert.match(neutral.systemBodyText, /# Workspace/);
-  assert.match(neutral.systemBodyText, /# Session Role\n\nexecutor$/);
   assert.equal(neutral.inputBodyText, normal.inputBodyText);
   assert.equal(composeProviderInput("  "), "");
   const nested = composeProviderPrompt({
@@ -594,8 +571,7 @@ it("実話者・操作・参照・比較状態をデータとして保持する"
     origin: { kind: "gui", operation: "send", ...target },
     originalChanged: false,
   });
-  assert.match(gui, /Sender: GUI user \(local-user\)/);
-  assert.match(gui, /Changed since acceptance: false/);
+  assert.equal(gui, "# User Input\n\n依頼");
   for (const kind of ["main", "auxiliary"] as const) {
     const text = composeProviderInput("依頼", {
       origin: {
@@ -606,6 +582,7 @@ it("実話者・操作・参照・比較状態をデータとして保持する"
         actorIncarnationId: "v2",
         actorTurnId: "42",
         actorMainSessionId: kind === "auxiliary" ? "owner" : undefined,
+        actorMainIncarnationId: kind === "auxiliary" ? "owner-v1" : undefined,
         actorSnapshot: {
           sessionTitle: "Peer",
           character: { id: "peer", name: "Peer", iconPath: "" },
@@ -614,11 +591,15 @@ it("実話者・操作・参照・比較状態をデータとして保持する"
       },
       originalChanged: true,
     });
-    assert.match(text, /Character: "Peer" \/ ID: "peer"/);
+    assert.match(text, /Character: "Peer"\n/);
     assert.ok(text.includes('Session: "peer\\nID"'));
     assert.ok(text.includes('Kind: "' + kind + '"'));
-    assert.match(text, /Incarnation: "v2"\nKind:.*\nSource Turn: "42"/);
-    if (kind === "auxiliary") assert.match(text, /Owner Main Session: "owner"/);
+    assert.match(text, /Incarnation: "v2"\nKind:/);
+    if (kind === "auxiliary")
+      assert.match(
+        text,
+        /Owner Main Session: "owner"\nOwner Main Incarnation: "owner-v1"/,
+      );
     assert.ok(text.endsWith("# Session Input\n\n依頼"));
   }
   const steer = composeProviderInput("追加指示", {
@@ -636,7 +617,7 @@ it("実話者・操作・参照・比較状態をデータとして保持する"
   assert.match(steer, /Operation: "steer"\nChanged since acceptance: null/);
   assert.equal(
     composeProviderInput("依頼", { origin: null, originalChanged: null }),
-    "# Input Provenance\n\nSender: unknown\nOperation: null\nChanged since acceptance: null\n\n# Queued Input\n\n依頼",
+    "# Input Provenance\n\nChanged since acceptance: null\n\n# Queued Input\n\n依頼",
   );
 });
 
@@ -733,33 +714,13 @@ it("返信の必要IDのみを来歴と原文の間に置く", () => {
       },
       originalChanged: false,
     },
-    messageIdentity: {
-      sessionId: "sample",
-      incarnationId: "current",
-      seq: 8,
-      finalAnswerTurnId: "12",
-    },
   };
   const plain = composeProviderPrompt(common);
   const reply = composeProviderPrompt({
     ...common,
     replyTo: { target, seq: 4, finalAnswerTurnId: "7" },
   });
-  const withoutIdentity = composeProviderPrompt({
-    ...common,
-    messageIdentity: undefined,
-  });
-  assert.equal(plain.systemBodyText, withoutIdentity.systemBodyText);
-  assert.equal(reply.systemBodyText, withoutIdentity.systemBodyText);
-  const identity =
-    '# Message Identity\n\nsessionId: "sample"\nincarnationId: "current"\nseq: 8\nfinalAnswerTurnId: "12"\n\n';
-  assert.equal(
-    plain.inputBodyText,
-    withoutIdentity.inputBodyText.replace(
-      "# Input Provenance",
-      identity + "# Input Provenance",
-    ),
-  );
+  assert.equal(reply.systemBodyText, plain.systemBodyText);
   assert.ok(
     plain.inputBodyText.endsWith("\n\n# User Input\n\n" + copiedHeading),
   );
@@ -767,21 +728,21 @@ it("返信の必要IDのみを来歴と原文の間に置く", () => {
     !plain.inputBodyText.split("# User Input")[0]!.includes("# Reply To"),
   );
   const replyTo =
-    '# Reply To\n\nsessionId: "original"\nincarnationId: "generation"\nseq: 4\nfinalAnswerTurnId: "7"\n\n';
+    '# Reply To\n\nkind: "main"\nsessionId: "original"\nincarnationId: "generation"\nseq: 4\nfinalAnswerTurnId: "7"\n\n';
   assert.equal(
     reply.inputBodyText,
     plain.inputBodyText.replace("# User Input", replyTo + "# User Input"),
   );
-  const codex = new CodexAdapter().composePrompt({
+  const framed = composeProviderPrompt({
     ...common,
     mainConversationFrame: target,
     replyTo: { target, seq: 4, finalAnswerTurnId: "7" },
   });
   assert.ok(
-    codex.inputBodyText.includes(`Thread: ${JSON.stringify(target)}\n`),
+    framed.inputBodyText.includes(`thread: ${JSON.stringify(target)}\n`),
   );
   assert.ok(
-    codex.inputBodyText.endsWith(replyTo + "# User Input\n\n" + copiedHeading),
+    framed.inputBodyText.endsWith(replyTo + "# User Input\n\n" + copiedHeading),
   );
   const receiptId = "11111111-1111-4111-8111-111111111111";
   const receipt = composeProviderInput("補足", undefined, false, {
@@ -789,7 +750,7 @@ it("返信の必要IDのみを来歴と原文の間に置く", () => {
   });
   assert.equal(
     receipt,
-    '# Reply To\n\nsessionId: "original"\nincarnationId: "generation"\nreceiptId: "' +
+    '# Reply To\n\nkind: "main"\nsessionId: "original"\nincarnationId: "generation"\nreceiptId: "' +
       receiptId +
       '"\n\n# User Input\n\n補足',
   );

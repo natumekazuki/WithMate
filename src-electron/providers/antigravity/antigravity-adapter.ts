@@ -263,9 +263,7 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
         _meta: {
           antigravity: {
             systemPrompt: {
-              append: mcpServers.length
-                ? `${prompt.systemBodyText}\n\nIn Antigravity's managed WithMate MCP, a dotted operation described in WithMate docs, such as session.pr_get or glossary.search, appears with an underscore (session_pr_get or glossary_search). Use the available native MCP declaration for that operation; the authority and input contract are unchanged.`
-                : prompt.systemBodyText,
+              append: prompt.systemBodyText,
             },
             eagerMcpServers: true,
           },

@@ -51,13 +51,7 @@ export type RunSessionTurnInput = {
   providerCatalog: ModelCatalogProvider;
   userMessage: string;
   replyTo?: import("../../src-shared/session/session-reply.js").SessionReply;
-  messageIdentity?: {
-    sessionId: string;
-    incarnationId: string;
-    seq?: number;
-    finalAnswerTurnId?: string;
-  };
-  /** この入力を Main に表示するためのスレッド。履歴の厳密な所有者は Message Identity で識別する。 */
+  /** 保存された Main の入力が属する会話枠。 */
   mainConversationFrame?:
     | import("../../src-shared/session/session-target.js").MainSessionTarget
     | null;
@@ -67,6 +61,7 @@ export type RunSessionTurnInput = {
       | import("../../src-shared/session/session-turn-queue.js").SessionSteerOrigin
       | null;
     originalChanged: boolean | null;
+    receiptId?: string;
     retrySource?: import("../../src-shared/session/session-turn-queue.js").SessionTurnQueueCapturedInput["retrySource"];
     coordinationOperation?: string;
     coordination?: import("../../src-shared/coordination/coordination-delivery.js").CoordinationNotification;

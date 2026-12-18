@@ -565,7 +565,6 @@ test("予約は登録元Turn終了・失効後も発火し、稼働中の重複C
     origin: input.origin ?? null,
     originalChanged: false,
   });
-  assert.match(prompt, /Sender: WithMate Schedule/);
   assert.match(prompt, /# Scheduled Input\n\nCheck the delegated work\./);
 
   // 10:10 分が実行中のまま 10:20 を通過し 10:25 に完了しても、10:20 は飛ばして次は 10:30。

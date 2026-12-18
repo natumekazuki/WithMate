@@ -975,7 +975,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
         consultationId = "";
       const sent: string[] = [];
       const started: string[] = [];
-      let startSystem = "";
+      let startInput = "";
       /** プロバイダープロンプトに含まれたスレッド情報を読み取る。 */
       const promptFrame = (text: string) =>
         JSON.parse(text.match(/^thread: (.+)$/m)?.[1] ?? "null");
@@ -992,7 +992,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
         runSessionTurn: async (input, progress) => {
           const prompt = composeProviderPrompt(input);
           started.push(prompt.inputBodyText);
-          startSystem = prompt.systemBodyText;
+          startInput = prompt.inputBodyText;
           await progress?.(
             {
               sessionId: input.session.id,
@@ -1237,12 +1237,12 @@ test("GUI Coordination replies retain original thread and accepted text through 
       });
       await entered.wait;
       if (collectable && retained) {
-        assert.match(startSystem, /WithMate Turn Context/);
-        assert.match(startSystem, /Queued messages: 2/);
-        assert.ok(!startSystem.includes(collectable.id));
-        assert.ok(!startSystem.includes(first.id));
+        assert.match(startInput, /WithMate Turn Context/);
+        assert.match(startInput, /Queued messages: 2/);
+        assert.ok(!startInput.includes(collectable.id));
+        assert.ok(!startInput.includes(first.id));
         assert.doesNotMatch(
-          startSystem,
+          startInput,
           /Collect without Steer|Keep for the next Turn/,
         );
         const turnId = live!.sessionTurnId!;
