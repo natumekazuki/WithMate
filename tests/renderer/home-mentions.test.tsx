@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -84,8 +86,9 @@ const sampleMentions: HomeUnreadUserMentionItem[] = [
     target: { kind: "main", sessionId: "main-1", incarnationId: "inc-1" },
     turnId: 11,
     assistantMessageSeq: 5,
-    completedAt: "2026-12-15T01:05:00.000Z",
-    preview: "Second main answer",
+    completedAt: "2026-12-15T01:06:00.000Z",
+    preview:
+      "リリースチェックリストの最終確認を反映しました。既定幅では短い1行に収めて末尾を省略記号で表示します。",
     chatTitle: "Release Prep",
     characterName: "Ririko",
     characterIconPath: "",
@@ -100,45 +103,119 @@ const sampleMentions: HomeUnreadUserMentionItem[] = [
     },
     turnId: 20,
     assistantMessageSeq: 2,
-    completedAt: "2026-12-15T01:03:00.000Z",
+    completedAt: "2026-12-15T01:04:00.000Z",
     preview: "Auxiliary checklist ready",
     chatTitle: "Design Notes",
     characterName: "Ena",
     characterIconPath: "",
     parentSessionTitle: "Release Prep",
+    parentCharacterName: "Ririko",
+    parentCharacterIconPath: "",
+  },
+  {
+    target: {
+      kind: "auxiliary",
+      sessionId: "aux-2",
+      incarnationId: "aux-inc-2",
+      mainSessionId: "main-1",
+      mainIncarnationId: "inc-1",
+    },
+    turnId: 21,
+    assistantMessageSeq: 1,
+    completedAt: "2026-12-15T01:02:00.000Z",
+    preview: "QA checks passed",
+    chatTitle: "QA Review",
+    characterName: "Ririko",
+    characterIconPath: "",
+    parentSessionTitle: "Release Prep",
+    parentCharacterName: "Ririko",
+    parentCharacterIconPath: "",
+  },
+  {
+    target: {
+      kind: "auxiliary",
+      sessionId: "aux-3",
+      incarnationId: "aux-inc-3",
+      mainSessionId: "main-2",
+      mainIncarnationId: "inc-2",
+    },
+    turnId: 30,
+    assistantMessageSeq: 1,
+    completedAt: "2026-12-15T01:05:00.000Z",
+    preview: "Schema migration verified",
+    chatTitle: "Schema Check",
+    characterName: "Ena",
+    characterIconPath: "",
+    parentSessionTitle: "API Migration Notes",
+    parentCharacterName: "Ririko",
+    parentCharacterIconPath: "",
   },
 ];
 
 // @test-value v2
 // kind = "contract"
-// claim = "HomeHeaderのMentionsアイコンは未読0件でバッジを出さず、1件以上で未読回答数を表示し、HomeMentionsPanelはチャット別に個々の未読回答を並べて押下で遷移を呼ぶ"
+// claim = "HomeHeaderのMentionsアイコンは未読0件でバッジを出さず1件以上で未読回答数を表示し、HomeMentionsPanelは親Mainごとに1カードと合計件数へまとめ、各Auxは既存Auxiliaryアイコンと会話名で識別し1行省略と返信単位遷移を行う"
 // oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "0件時に空バッジが残る、同一チャットの複数未読が潰れる、またはクリックだけで一覧から消してしまう"
-// observable = "描画されたバッジDOM・グループ構造・個別回答ボタンの操作とコールバック引数"
+// fault = "同じ親のMainとAuxが別カードへ分裂する、Aux単独未読で親見出しにならない、Auxiliary文字バッジや親名重複が残る、または2行折り返しになる"
+// observable = "描画されたバッジDOM・親カード単位と合計件数・Auxアイコンと読み上げ名・返信単位ボタン押下・home.cssの1行省略ルール"
 // observation_boundary = "component-behavior"
-// scope = "HomeサイドバーのMentionsバッジと専用Mentionsタブの表示・操作"
+// scope = "HomeサイドバーのMentionsバッジと親Main単位のMentionsタブ表示・操作"
 // lifecycle = "permanent"
-// impact = "未読件数や個別返信をHomeから見分けられず、返信へ移動できない"
-// distinction = "projection単体ではバッジの表示条件やボタン操作とDOM構造を検証できない"
+// impact = "親ごとの未読状況が一覧で把握できず、重複表示や縦膨張で視認性が落ちる"
+// distinction = "projection単体ではバッジ表示・既存Auxiliaryアイコンと読み上げ名・親名重複削除・返信ボタン押下・CSS契約を検証できない"
 // @end-test-value
-/** サイドバーの未読数バッジ（0件非表示）と、Mentions パネルのチャット別グループ・個別回答押下を検証する。 */
-test("Homeサイドバーの未読数バッジとMentionsタブのチャット別個別回答一覧", async () => {
+/** サイドバーの未読数バッジ（0件非表示）と、親 Main 単位の Mentions カード・Aux アイコン識別・1 行省略・個別押下を検証する。 */
+test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個別回答一覧", async () => {
   const groups = buildHomeMentionGroups(sampleMentions);
   assert.equal(groups.length, 2);
   assert.deepEqual(
-    groups.map((g) => [g.chatTitle, g.items.map((item) => item.turnId)]),
+    groups.map((g) => ({
+      parentTitle: g.parentTitle,
+      characterName: g.characterName,
+      totalCount: g.totalCount,
+      mainTurnIds: g.mainItems.map((item) => item.turnId),
+      aux: g.auxiliaryGroups.map((aux) => [
+        aux.chatTitle,
+        aux.items.map((item) => item.turnId),
+      ]),
+    })),
     [
-      ["Release Prep", [11, 10]],
-      ["Design Notes", [20]],
+      {
+        parentTitle: "Release Prep",
+        characterName: "Ririko",
+        totalCount: 4,
+        mainTurnIds: [11, 10],
+        aux: [
+          ["Design Notes", [20]],
+          ["QA Review", [21]],
+        ],
+      },
+      {
+        parentTitle: "API Migration Notes",
+        characterName: "Ririko",
+        totalCount: 1,
+        mainTurnIds: [],
+        aux: [["Schema Check", [30]]],
+      },
     ],
   );
-  assert.equal(buildHomeMentionGroups(sampleMentions, "checklist").length, 1);
+  const filteredByChecklist = buildHomeMentionGroups(
+    sampleMentions,
+    "checklist",
+  );
+  assert.equal(filteredByChecklist.length, 1);
+  assert.equal(filteredByChecklist[0]!.parentTitle, "Release Prep");
+  assert.equal(filteredByChecklist[0]!.totalCount, 1);
+  assert.equal(
+    filteredByChecklist[0]!.auxiliaryGroups[0]!.chatTitle,
+    "Design Notes",
+  );
 
   const opened: HomeUnreadUserMentionItem[] = [];
   const mentionsState: HomeUserMentionsState = {
     items: sampleMentions,
     totalCount: sampleMentions.length,
-    unreadSessionIds: new Set(["main-1", "aux-1"]),
+    unreadSessionIds: new Set(["main-1", "aux-1", "aux-2", "aux-3"]),
     status: "loaded",
     refreshing: false,
     readError: "",
@@ -183,7 +260,7 @@ test("Homeサイドバーの未読数バッジとMentionsタブのチャット�
       "Mentions",
     );
 
-    // 3件あるとバッジ表示。
+    // 5件あるとバッジ表示。
     await view.rerender(
       <div>
         <HomeHeader
@@ -193,7 +270,7 @@ test("Homeサイドバーの未読数バッジとMentionsタブのチャット�
           canCreateSession
           rightPaneView="mentions"
           onChangeRightPaneView={() => {}}
-          unreadMentionCount={3}
+          unreadMentionCount={5}
           monitorWindowIcon={<span>M</span>}
           onOpenSessionMonitorWindow={() => {}}
           localPrWindowOpen={{
@@ -209,41 +286,115 @@ test("Homeサイドバーの未読数バッジとMentionsタブのチャット�
     );
     assert.equal(
       view.container.querySelector(".home-nav-badge")?.textContent,
-      "3",
+      "5",
     );
     assert.match(
       view.container
         .querySelector('[role="tab"][aria-controls="home-panel-mentions"]')
         ?.getAttribute("aria-label") ?? "",
-      /Mentions \(3 unread\)/,
+      /Mentions \(5 unread\)/,
     );
 
-    // チャット別に2グループ、個別の未読回答ボタンが3つ並ぶ。
+    // 親 Main ごとに 2 カード、合計件数が表示され、Auxiliary 文字バッジと親名重複は出ない。
     const renderedGroups = view.container.querySelectorAll(
       ".home-mentions-group",
     );
     assert.equal(renderedGroups.length, 2);
+    assert.equal(
+      renderedGroups[0]!.querySelector(".home-mentions-group-title")
+        ?.textContent,
+      "Release Prep",
+    );
+    assert.equal(
+      renderedGroups[0]!.querySelector(".home-mentions-group-count")
+        ?.textContent,
+      "4",
+    );
+    assert.equal(
+      renderedGroups[1]!.querySelector(".home-mentions-group-title")
+        ?.textContent,
+      "API Migration Notes",
+    );
+    assert.equal(
+      renderedGroups[1]!.querySelector(".home-mentions-group-count")
+        ?.textContent,
+      "1",
+    );
+    assert.equal(
+      view.container.querySelector(".home-mentions-kind-badge"),
+      null,
+    );
+    assert.equal(
+      view.container.querySelector(".home-mentions-group-parent"),
+      null,
+    );
+
+    // 各 Aux は既存 Auxiliary アイコン（読み上げ名あり）と会話名で識別される。
+    const auxSections = view.container.querySelectorAll(
+      ".home-mentions-aux-section",
+    );
+    assert.equal(auxSections.length, 3);
+    assert.deepEqual(
+      Array.from(auxSections, (section) => ({
+        title: section.querySelector(".home-mentions-aux-title")?.textContent,
+        iconLabel: section
+          .querySelector(".home-mentions-aux-icon")
+          ?.getAttribute("aria-label"),
+        hasSvg: Boolean(section.querySelector(".home-mentions-aux-icon svg")),
+      })),
+      [
+        { title: "Design Notes", iconLabel: "Auxiliary", hasSvg: true },
+        { title: "QA Review", iconLabel: "Auxiliary", hasSvg: true },
+        { title: "Schema Check", iconLabel: "Auxiliary", hasSvg: true },
+      ],
+    );
+
+    // 個別の未読回答ボタンが 5 つ並び、クリックすると返信単位で遷移が呼ばれる（一覧からは消さない）。
     const renderedItems = view.container.querySelectorAll<HTMLButtonElement>(
       ".home-mentions-item",
     );
-    assert.equal(renderedItems.length, 3);
-    assert.match(renderedItems[0]!.textContent ?? "", /Second main answer/);
+    assert.equal(renderedItems.length, 5);
+    assert.match(renderedItems[0]!.textContent ?? "", /リリースチェックリスト/);
     assert.match(renderedItems[1]!.textContent ?? "", /First main answer/);
     assert.match(
       renderedItems[2]!.textContent ?? "",
       /Auxiliary checklist ready/,
     );
+    assert.match(renderedItems[3]!.textContent ?? "", /QA checks passed/);
+    assert.match(
+      renderedItems[4]!.textContent ?? "",
+      /Schema migration verified/,
+    );
 
-    // クリックすると該当回答の遷移が呼ばれるが、一覧からは勝手に消えない。
     await act(async () => {
       renderedItems[1]!.click();
+      renderedItems[2]!.click();
     });
-    assert.equal(opened.length, 1);
-    assert.equal(opened[0]!.turnId, 10);
+    assert.deepEqual(
+      opened.map((item) => [item.target.sessionId, item.turnId]),
+      [
+        ["main-1", 10],
+        ["aux-1", 20],
+      ],
+    );
     assert.equal(
       view.container.querySelectorAll(".home-mentions-item").length,
-      3,
+      5,
     );
+
+    // home.css のプレビュー行は 2 行クランプではなく 1 行省略になっている。
+    const homeCss = fs.readFileSync(
+      path.resolve(process.cwd(), "src/home/home.css"),
+      "utf8",
+    );
+    const previewRule = homeCss.match(
+      /\.home-page\s+\.home-mentions-item-preview\s*\{([^}]*)\}/,
+    )?.[1];
+    assert.ok(previewRule);
+    assert.match(previewRule, /white-space:\s*nowrap/);
+    assert.match(previewRule, /overflow:\s*hidden/);
+    assert.match(previewRule, /text-overflow:\s*ellipsis/);
+    assert.doesNotMatch(previewRule, /-webkit-line-clamp/);
 
     // 0件時は余計な空状態テキストを出さない。
     await view.rerender(
@@ -433,7 +584,7 @@ test("Monitorカードは普通の未読が消えても未読メンションが�
 // @end-test-value
 /** 専用 hook が Monitor に依存せず専用 IPC を購読し、遷移失敗時にエラー保持と再取得を行うことを検証する。 */
 test("useHomeUserMentionsは専用IPCで購読更新し遷移失敗時はエラー表示と再取得を行う", async () => {
-  let currentItems = [...sampleMentions];
+  let currentItems = sampleMentions.slice(0, 3);
   let listCalls = 0;
   const listeners = new Set<() => void>();
   const api: HomeUserMentionsApi = {

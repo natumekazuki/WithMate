@@ -279,6 +279,21 @@ test("未読メンションの複数保持・個別既読・世代別整理と�
     ],
   );
 
+  const normalAux: SessionTarget = {
+    kind: "auxiliary",
+    sessionId: "aux-normal",
+    incarnationId: "normal-inc",
+    mainSessionId: "main-2",
+    mainIncarnationId: "inc-2",
+  };
+  service.recordMention({
+    target: normalAux,
+    turnId: 35,
+    assistantMessageSeq: 1,
+    completedAt: "2026-12-15T01:05:30.000Z",
+    assistantText: "Normal aux mention",
+  });
+
   // 管理 Subagent や削除済み対象はメタデータ解決時に除外され自動パージされる。
   const managedAux: SessionTarget = {
     kind: "auxiliary",
@@ -303,13 +318,22 @@ test("未読メンションの複数保持・個別既読・世代別整理と�
             taskTitle: "Closed Main",
           })
         : id === "main-2"
-          ? makeMainSummary("main-2", "inc-2", { taskTitle: "Active Main" })
+          ? makeMainSummary("main-2", "inc-2", {
+              taskTitle: "Active Main",
+              character: "Kiriha",
+              characterIconPath: "assets/kiriha.png",
+            })
           : null,
     /** テスト用の Auxiliary メタデータを返す。 */
     getAuxiliarySessionMetadata: async (id) =>
-      id === "aux-managed"
-        ? makeAuxiliary("aux-managed", "main-2", "managed-inc")
-        : null,
+      id === "aux-normal"
+        ? makeAuxiliary("aux-normal", "main-2", "normal-inc", {
+            title: "Design Notes",
+            characterIconPath: "assets/aux.png",
+          })
+        : id === "aux-managed"
+          ? makeAuxiliary("aux-managed", "main-2", "managed-inc")
+          : null,
     /** 管理 Subagent の呼出元を模擬して返す。 */
     getManagedSubagentCaller: async (id) =>
       id === "aux-managed" ? { kind: "main", sessionId: "main-2" } : null,
@@ -319,10 +343,21 @@ test("未読メンションの複数保持・個別既読・世代別整理と�
       item.target.sessionId,
       item.turnId,
       item.chatTitle,
+      item.parentSessionTitle ?? null,
+      item.parentCharacterName ?? null,
+      item.parentCharacterIconPath ?? null,
     ]),
     [
-      ["main-1", 12, "Closed Main"],
-      ["main-2", 30, "Active Main"],
+      [
+        "aux-normal",
+        35,
+        "Design Notes",
+        "Active Main",
+        "Kiriha",
+        "assets/kiriha.png",
+      ],
+      ["main-1", 12, "Closed Main", null, null, null],
+      ["main-2", 30, "Active Main", null, null, null],
     ],
   );
   assert.equal(service.listForSession("aux-managed").length, 0);
@@ -342,7 +377,7 @@ test("未読メンションの複数保持・個別既読・世代別整理と�
   );
   assert.deepEqual(
     service.listAll().map((item) => item.target.sessionId),
-    ["main-2"],
+    ["aux-normal", "main-2"],
   );
   assert.ok(changes.length >= 6);
 });

@@ -67,6 +67,8 @@ export type HomeUnreadUserMentionItem = {
   characterName: string;
   characterIconPath: string;
   parentSessionTitle?: string;
+  parentCharacterName?: string;
+  parentCharacterIconPath?: string;
 };
 
 /** Home・独立 Monitor・Session ウィンドウが未読メンションの参照・既読・遷移に使う API 契約。 */

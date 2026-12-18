@@ -390,6 +390,8 @@ export async function resolveHomeUnreadUserMentions(
       characterName,
       characterIconPath,
       parentSessionTitle: parent.taskTitle.trim() || parent.id,
+      parentCharacterName: parent.character,
+      parentCharacterIconPath: parent.characterIconPath,
     });
   }
 
