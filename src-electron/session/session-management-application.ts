@@ -134,6 +134,12 @@ export type SessionManagementApplicationDeps = {
   ): Promise<SessionManagementScope>;
   /** 指定の実行主体に対応する現在の Turn と、利用できる受付・起点を読み出す。 */
   currentTurn(actor: RelatedSession): Promise<SessionCurrentTurn>;
+  /** 実行中の自己 Turn の宛先を置き換える。対象 Turn が終了済みなら false を返す。 */
+  setUserMention?(
+    actor: RelatedSession,
+    turnId: string,
+    enabled: boolean,
+  ): boolean;
   /** Agent のライブ要求操作を、実行中の要求を所有するサービスへ渡す。 */
   liveRequests?: Pick<SessionLiveRequestManagement, "list" | "answer">;
   /** 実行中の主体へ、固定指示を含まない Turn Context を取得する。 */
@@ -472,6 +478,22 @@ export class SessionManagementApplication {
         "SESSION_ACTOR_UNAVAILABLE",
         "The bound actor no longer exists.",
       );
+    if (operation === "set_user_mention") {
+      if (actor.managedCaller)
+        throw new SessionManagementError(
+          "SESSION_FORBIDDEN",
+          "User mentions require a Main or normal Auxiliary Session.",
+        );
+      const { enabled } =
+        parsed.data as SessionOperationRequest<"set_user_mention">;
+      const turnId = context.sessionTurnId;
+      if (!turnId || !this.deps.setUserMention?.(actor, turnId, enabled))
+        throw new SessionManagementError(
+          "SESSION_TURN_UNAVAILABLE",
+          "The bound actor has no current saved WithMate Turn.",
+        );
+      return { ok: true, turnId, enabled };
+    }
     if (isSessionCommandOperation(operation)) {
       if (actor.managedCaller)
         throw new SessionManagementError(

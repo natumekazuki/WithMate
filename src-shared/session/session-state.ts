@@ -88,6 +88,7 @@ export type Message = {
   /** 保存済みの相談回答。来歴の詳細を取得できなくても受信側のファイル文脈を使わない。 */
   isCoordinationAnswer?: true;
   replyTo?: SessionReply;
+  mentionsUser?: true;
   output?: ProviderOutput;
   turnInput?: TurnInputMetadata;
   runFailure?: string;
@@ -667,6 +668,9 @@ export function normalizeMessage(value: unknown): Message | null {
     ...(candidate.role === "assistant" &&
     typeof candidate.runFailure === "string"
       ? { runFailure: candidate.runFailure }
+      : {}),
+    ...(candidate.role === "assistant" && candidate.mentionsUser === true
+      ? { mentionsUser: true as const }
       : {}),
     accent:
       typeof candidate.accent === "boolean" ? candidate.accent : undefined,

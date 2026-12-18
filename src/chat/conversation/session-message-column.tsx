@@ -321,6 +321,7 @@ export type SessionMessageColumnProps = {
   elicitationActionRequestId: string | null;
   elicitationAction?: LiveElicitationResponse["action"] | null;
   liveRunAssistantText: string;
+  pendingMentionsUser?: boolean;
   hasLiveRunAssistantText: boolean;
   liveRunErrorMessage: string;
   pendingMessageText?: string;
@@ -775,6 +776,7 @@ export function SessionMessageColumn({
   elicitationActionRequestId,
   elicitationAction,
   liveRunAssistantText,
+  pendingMentionsUser,
   hasLiveRunAssistantText,
   liveRunErrorMessage,
   pendingMessageText = "",
@@ -2791,6 +2793,7 @@ export function SessionMessageColumn({
         )}
       </div>
     );
+  const userMentionLabel = <div className="message-character-name">@User</div>;
   /** 確定した応答行が到着するまで、応答の状態をアバター付きの行として表示する。 */
   const renderPendingResponse = (className = "") => (
     <article
@@ -2803,6 +2806,7 @@ export function SessionMessageColumn({
           className="message-avatar"
         />
       </div>
+      {pendingMentionsUser ? userMentionLabel : null}
       <div className="message-card assistant pending-message-card">
         {renderResponseStatus()}
       </div>
@@ -3015,6 +3019,13 @@ export function SessionMessageColumn({
                 const isAwaitingSavedResponse =
                   isAssistant &&
                   (queuedState === "completed" || queuedState === "canceled");
+                const mentionsUser =
+                  isAssistant &&
+                  (message.mentionsUser ||
+                    (pendingMentionsUser &&
+                      absoluteIndex === pendingResponseMessageIndex &&
+                      (absoluteIndex === sharedPendingIndex ||
+                        isAwaitingSavedResponse)));
                 const artifact = artifactExpanded
                   ? (loadedArtifactDetails.current.get(artifactKey) ??
                     message.artifact)
@@ -3218,6 +3229,7 @@ export function SessionMessageColumn({
                                 origin={author}
                               />
                             ) : null}
+                            {mentionsUser ? userMentionLabel : null}
                             <div
                               className={`message-card ${displayedRole}${senderTheme ? " has-sender-theme" : ""}${message.accent ? " accent" : ""}${artifact ? " has-artifact" : ""}${isMessageCollapsed ? " is-collapsed" : ""}${isMessageCollapsed && shouldRenderFullMessage ? " is-find-temporary-expanded" : ""}${replySelected ? " is-reply-selected" : ""}${messageJumpHighlight?.reply && messageJumpHighlight.reply.isCurrent() && !messageJumpHighlight.reply.sentKey && messageJumpHighlight.reply.seq === savedReplySourceIndexes?.[absoluteIndex] ? " is-reply-jump-target" : ""}`}
                               style={

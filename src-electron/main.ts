@@ -2062,6 +2062,16 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     },
     /** 指定 incarnation の Session に保存された指示を取得する。 */
     getInstructions: (target) => getSessionInstructions(target),
+    /** 認証済みの自己 Turn を所有する Runtime に宛先を反映する。 */
+    setUserMention: (actor, turnId, enabled) =>
+      (actor.kind === "main"
+        ? sessionRuntimeService
+        : auxiliarySessionRuntimeService
+      )?.setUserMention(
+        { sessionId: actor.id, incarnationId: actor.incarnationId },
+        turnId,
+        enabled,
+      ) ?? false,
     /** 現在実行している主体のコンテキストを、開始時と同じ取得先から読む。 */
     getTurnContext: (actor, turnId, assertCurrent) =>
       readSessionTurnContext(

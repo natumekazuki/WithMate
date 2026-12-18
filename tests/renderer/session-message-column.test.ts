@@ -830,6 +830,7 @@ function renderSessionMessageColumn(options: {
   liveApprovalRequest?: LiveApprovalRequest | null;
   liveElicitationRequest?: LiveElicitationRequest | null;
   liveRunAssistantText?: string;
+  pendingMentionsUser?: boolean;
   liveRunErrorMessage?: string;
   pendingMessageText?: string;
   pendingMessageTextVisible?: boolean;
@@ -867,6 +868,7 @@ function renderSessionMessageColumn(options: {
       liveElicitationRequest: options.liveElicitationRequest ?? null,
       elicitationActionRequestId: null,
       liveRunAssistantText: options.liveRunAssistantText ?? "",
+      pendingMentionsUser: options.pendingMentionsUser,
       hasLiveRunAssistantText: !!options.liveRunAssistantText,
       liveRunErrorMessage: options.liveRunErrorMessage ?? "",
       pendingMessageText: options.pendingMessageText,
@@ -893,6 +895,47 @@ function renderSessionMessageColumn(options: {
     }),
   );
 }
+
+/** 宛先を表示する行だけ、カード枠外に宛先のみを置き、話者は既存のアバターで示す。 */
+test("chat shows the pending and saved user address in the speaker slot", () => {
+  const messages: Message[] = [
+    { role: "assistant", text: "Saved response", mentionsUser: true },
+    { role: "assistant", text: "Unaddressed response" },
+    { role: "user", text: "Next question" },
+  ];
+  for (const pendingMentionsUser of [false, true]) {
+    const dom = new JSDOM(
+      renderSessionMessageColumn({
+        messages,
+        isRunning: true,
+        pendingMentionsUser,
+      }),
+    );
+    try {
+      const { document } = dom.window;
+      const [saved, unaddressed, pending] = Array.from(
+        document.querySelectorAll(".message-row.assistant"),
+      );
+      assert.equal(
+        saved.querySelector(":scope > .message-character-name")?.textContent,
+        "@User",
+      );
+      assert.equal(
+        saved.querySelector("[data-message-body]")?.textContent,
+        "Saved response",
+      );
+      assert.equal(unaddressed.querySelector(".message-character-name"), null);
+      assert.ok(saved.querySelector(".message-avatar"));
+      assert.ok(unaddressed.querySelector(".message-avatar"));
+      assert.equal(
+        pending.querySelector(":scope > .message-character-name")?.textContent,
+        pendingMentionsUser ? "@User" : undefined,
+      );
+    } finally {
+      dom.window.close();
+    }
+  }
+});
 
 // @test-value v2
 // kind = "contract"
