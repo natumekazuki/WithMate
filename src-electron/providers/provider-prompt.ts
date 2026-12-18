@@ -5,7 +5,6 @@ import {
 } from "./provider-runtime.js";
 import { normalizeAllowedAdditionalDirectories } from "../files/additional-directories.js";
 import { buildCharacterRuntimePromptSection } from "../../src-shared/character/character-runtime-snapshot.js";
-import { LOCAL_USER_ID } from "../../src-shared/character/character-participant.js";
 import { conversationInputSpeaker } from "../../src-shared/session/conversation-page.js";
 import {
   projectSessionInputSender,
@@ -13,8 +12,10 @@ import {
   type SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionScheduleActor } from "../../src-shared/session/session-schedule.js";
-import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
-import { WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION } from "../../src-shared/text/assistant-file-references.js";
+import {
+  formatLocalPrReviewNotice,
+  type LocalPrReviewNotice,
+} from "../../src-shared/local-pr/local-pr-review-notice.js";
 
 /** 起点の種別から Prompt に記載する送信元ラベルを決める。 */
 function formatPromptOriginSender(
@@ -24,7 +25,7 @@ function formatPromptOriginSender(
   const speaker = conversationInputSpeaker(origin);
   if (speaker.kind === "app") return speaker.name;
   if (speaker.kind === "agent") return "Session";
-  if (speaker.kind === "user") return "GUI user (" + LOCAL_USER_ID + ")";
+  if (speaker.kind === "user") return "GUI user";
   return fallbackLabel;
 }
 
@@ -37,7 +38,7 @@ function buildCharacterOutputBoundarySection(enabled: boolean): string {
   return [
     "# Output Boundary",
     "",
-    "会話・他Sessionへのmessage・非公開メモには自身のCharacter表現を使う。コード・文書・提出用草案などの成果物は、明示指定がなければrepository・提出先の文体と形式を優先し、Character表現を混ぜない。",
+    "会話・Session間の連絡・非公開メモはCharacterの文体で、成果物は明示指定または提出先の文体と形式で書く。",
   ].join("\n");
 }
 
@@ -101,19 +102,49 @@ const providerInputHeadings = {
 >;
 
 /** 未編集の再送だけが、今回のGUI操作ではなく元の本文の起点を引き継ぐ。 */
+function originalRetryOrigin(
+  provenance: NonNullable<RunSessionTurnInput["inputProvenance"]>,
+) {
+  const { retrySource, originalChanged } = provenance;
+  return retrySource &&
+    !retrySource.userEdited &&
+    !retrySource.changedSinceAcceptance &&
+    originalChanged === false
+    ? retrySource.origin
+    : undefined;
+}
+
+/** 本文の起点を見出しへ反映する。 */
 function providerInputHeading(
   provenance: RunSessionTurnInput["inputProvenance"],
 ): string {
   if (!provenance) return providerInputHeadings.gui.initial;
-  const { origin, retrySource, originalChanged } = provenance;
-  if (
-    retrySource &&
-    !retrySource.userEdited &&
-    !retrySource.changedSinceAcceptance &&
-    originalChanged === false
-  )
-    return providerInputHeadings[retrySource.origin.kind].retry;
+  const retryOrigin = originalRetryOrigin(provenance);
+  if (retryOrigin) return providerInputHeadings[retryOrigin.kind].retry;
+  const { origin } = provenance;
   return origin ? providerInputHeadings[origin.kind].initial : "Queued Input";
+}
+
+const reviewEvents = {
+  approved: "GUI approval recorded",
+  "approval-revoked": "GUI approval revoked",
+  "merge-conflict": "Merge conflict observed",
+  "target-changed": "Target changed",
+  "parent-merged": "Parent PR merged",
+} satisfies Record<LocalPrReviewNotice["changes"][number], string>;
+
+/** 現在の承認判定ではなく、通知が記録した変化と対象を示す。 */
+function localPrReviewFacts(
+  notice: LocalPrReviewNotice,
+  receiptId?: string,
+): string {
+  // Steer の通知は現在の Turn を開始した受付とは異なる。観測時の情報は通知自身の受付から読む。
+  return [
+    `Event: ${notice.changes.map((change) => reviewEvents[change]).join(" · ")}`,
+    `PR: ${notice.prId}`,
+    `Version: ${notice.version}`,
+    ...(receiptId ? [`Receipt: ${receiptId}`] : []),
+  ].join("\n");
 }
 
 /** 空白だけの入力は省き、入力の識別情報・出所・返信先を本文と分けてプロバイダーに渡す。 */
@@ -121,169 +152,162 @@ export function composeProviderInput(
   userMessage: string,
   provenance?: RunSessionTurnInput["inputProvenance"],
   preserveWhitespace = false,
-  metadata?: Pick<
-    RunSessionTurnInput,
-    "replyTo" | "messageIdentity" | "mainConversationFrame"
-  >,
+  metadata?: Pick<RunSessionTurnInput, "replyTo" | "mainConversationFrame">,
 ): string {
   if (!userMessage.trim()) return "";
   const sections: string[] = [];
+  const currentOrigin = provenance?.origin;
+  const originalOrigin = provenance?.retrySource?.origin;
+  const currentReview =
+    currentOrigin?.kind === "local-pr-review"
+      ? currentOrigin.localPrReview
+      : undefined;
+  const originalReview =
+    originalOrigin?.kind === "local-pr-review"
+      ? originalOrigin.localPrReview
+      : undefined;
+  const bodyOrigin = provenance?.retrySource
+    ? originalRetryOrigin(provenance)
+    : provenance?.originalChanged === false
+      ? currentOrigin
+      : undefined;
+  const bodyReview =
+    bodyOrigin?.kind === "local-pr-review"
+      ? bodyOrigin.localPrReview
+      : undefined;
+  // 旧形式や編集された本文は、保存済みの通知情報で置き換えない。
+  const canonicalReview =
+    bodyReview && userMessage.trim() === formatLocalPrReviewNotice(bodyReview)
+      ? bodyReview
+      : undefined;
   /** 未指定の項目を省き、残りを一行ずつ JSON 値として表す。 */
   const fields = (values: Record<string, string | number | undefined>) =>
     Object.entries(values)
       .filter(([, value]) => value !== undefined)
       .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
       .join("\n");
-  if (metadata?.messageIdentity)
-    sections.push("# Message Identity\n\n" + fields(metadata.messageIdentity));
   if (metadata?.mainConversationFrame !== undefined) {
     sections.push(
       "# Conversation Thread\n\nthread: " +
         JSON.stringify(metadata.mainConversationFrame),
     );
   }
-  if (provenance) {
+  if (provenance && !(canonicalReview && !provenance.retrySource)) {
     const origin = provenance.origin;
-    const sender = projectSessionInputSender(origin);
-    /** 出所の欠けた値を null として明示し、文字列も JSON の引用を保つ。 */
-    const value = (item: string | boolean | null | undefined) =>
-      JSON.stringify(item ?? null);
-    const lines = [
-      "# Input Provenance",
-      "",
-      "Sender: " + formatPromptOriginSender(origin, "unknown"),
-    ];
+    const lines: string[] = [];
     /** 予約登録主体を、GUI ユーザーと Session 個体の区別が残る表記へ整形する。 */
     const formatScheduleRegistrar = (registrar: SessionScheduleActor) =>
       registrar.kind === "user"
-        ? "GUI user (" + LOCAL_USER_ID + ")"
+        ? "GUI user"
         : "Session " +
-          value(registrar.sessionId) +
+          JSON.stringify(registrar.sessionId) +
           " / Incarnation " +
-          value(registrar.incarnationId) +
+          JSON.stringify(registrar.incarnationId) +
           " / Kind " +
-          value(registrar.kind) +
+          JSON.stringify(registrar.kind) +
           (registrar.kind === "auxiliary"
             ? " / Owner Main Session " +
-              value(registrar.mainSessionId) +
+              JSON.stringify(registrar.mainSessionId) +
               " / Owner Main Incarnation " +
-              value(registrar.mainIncarnationId)
-            : "") +
-          " / Turn " +
-          value(registrar.turnId);
+              JSON.stringify(registrar.mainIncarnationId)
+            : "");
+    /** 返信や別Sessionへの照会に使う、送信元の個体を残す。 */
+    const sessionSender = (
+      actor: SessionTurnQueueOrigin | SessionSteerOrigin,
+      prefix = "",
+    ) =>
+      fields({
+        [prefix + "Character"]:
+          projectSessionInputSender(actor).character?.name,
+        [prefix + "Session"]: actor.actorSessionId,
+        [prefix + "Incarnation"]: actor.actorIncarnationId,
+        [prefix + "Kind"]: actor.actorKind,
+        ...(actor.operation === "steer"
+          ? { "Source Turn": actor.actorTurnId }
+          : {}),
+        [prefix + "Owner Main Session"]:
+          "actorMainSessionId" in actor ? actor.actorMainSessionId : undefined,
+        [prefix + "Owner Main Incarnation"]:
+          "actorMainIncarnationId" in actor
+            ? actor.actorMainIncarnationId
+            : undefined,
+      });
     if (origin?.kind === "schedule" && origin.schedule) {
       lines.push(
-        "Schedule: " + value(origin.schedule.id),
-        "Occurrence (UTC): " + value(origin.schedule.occurrenceAt),
-        "Attempt: " + origin.schedule.attempt,
         "Registered by: " + formatScheduleRegistrar(origin.schedule.registrar),
       );
-      if (origin.schedule.previousReceiptId)
-        lines.push(
-          "Retry of receipt: " + value(origin.schedule.previousReceiptId),
-        );
     }
-    if (origin?.kind === "local-pr-review" && origin.localPrReview)
-      lines.push("Local PR review: " + JSON.stringify(origin.localPrReview));
-    if (origin?.kind === "session") {
-      if (sender.character)
-        lines.push(
-          "Character: " +
-            value(sender.character.name) +
-            " / ID: " +
-            value(sender.character.id),
-        );
+    if (currentReview && currentReview !== canonicalReview)
       lines.push(
-        "Session: " + value(origin.actorSessionId),
-        "Incarnation: " + value(origin.actorIncarnationId),
-        "Kind: " + value(origin.actorKind),
-        "Source Turn: " + value(origin.actorTurnId),
+        "Local PR review:",
+        localPrReviewFacts(currentReview, provenance.receiptId),
       );
-      if ("actorMainSessionId" in origin && origin.actorMainSessionId)
-        lines.push("Owner Main Session: " + value(origin.actorMainSessionId));
+    if (origin?.kind === "session") {
+      lines.push("Sender: Session", sessionSender(origin));
+      if (origin.operation === "steer") lines.push('Operation: "steer"');
     }
-    lines.push(
-      "Operation: " + value(origin?.operation),
-      "Changed since acceptance: " + value(provenance.originalChanged),
-    );
+    if (provenance.originalChanged !== false)
+      lines.push(`Changed since acceptance: ${provenance.originalChanged}`);
     if (provenance.retrySource) {
       const source = provenance.retrySource;
-      const sourceSender = projectSessionInputSender(source.origin);
       lines.push(
-        "Retry requested by: GUI user (" + LOCAL_USER_ID + ")",
+        "Retry requested by: GUI user",
         "Original sender: " +
-          formatPromptOriginSender(
-            source.origin,
-            "GUI user (" + LOCAL_USER_ID + ")",
-          ),
+          formatPromptOriginSender(source.origin, "unknown"),
       );
       if (source.origin.kind === "session") {
-        if (sourceSender.character)
-          lines.push(
-            "Original character: " +
-              value(sourceSender.character.name) +
-              " / ID: " +
-              value(sourceSender.character.id),
-          );
-        lines.push(
-          "Original session: " + value(source.origin.actorSessionId),
-          "Original incarnation: " + value(source.origin.actorIncarnationId),
-          "Original source Turn: " + value(source.origin.actorTurnId),
-        );
+        lines.push(sessionSender(source.origin, "Original "));
       } else if (source.origin.kind === "schedule" && source.origin.schedule) {
         lines.push(
-          "Original schedule: " + value(source.origin.schedule.id),
-          "Original occurrence (UTC): " +
-            value(source.origin.schedule.occurrenceAt),
-          "Original attempt: " + source.origin.schedule.attempt,
           "Original registered by: " +
             formatScheduleRegistrar(source.origin.schedule.registrar),
         );
       }
-      if (
-        source.origin.kind === "local-pr-review" &&
-        source.origin.localPrReview
-      )
+      if (originalReview && originalReview !== canonicalReview)
         lines.push(
-          "Original Local PR review: " +
-            JSON.stringify(source.origin.localPrReview),
+          "Original Local PR review:",
+          localPrReviewFacts(originalReview, provenance.receiptId),
         );
-      lines.push(
-        "Original receipt: " + value(source.receiptId),
-        "Failed Turn: " + value(source.turnId),
-        "Original input changed before dispatch: " +
-          value(source.changedSinceAcceptance),
-      );
       if (
         provenance.originalChanged === true ||
         source.userEdited ||
         source.changedSinceAcceptance
       )
-        lines.push(
-          "Starting input edited by: GUI user (" + LOCAL_USER_ID + ")",
-        );
+        lines.push("Starting input edited by: GUI user");
     }
-    if (provenance.coordinationOperation)
+    if (provenance.coordination) {
+      const { id, operation, actorKind, answerId, answerRevision } =
+        provenance.coordination;
+      if (origin?.kind !== "session")
+        lines.push(`Sender: ${actorKind === "user" ? "GUI user" : "Session"}`);
       lines.push(
-        "Coordination operation: " + value(provenance.coordinationOperation),
+        fields({
+          "Coordination ID": id,
+          "Coordination operation": operation,
+          ...(operation === "answer"
+            ? { "Answer ID": answerId, "Answer revision": answerRevision }
+            : {}),
+        }),
       );
-    if (provenance.coordination)
-      lines.push(
-        "Coordination:",
-        JSON.stringify(provenance.coordination, null, 2),
+    }
+    if (lines.length)
+      sections.push(
+        ["# Input Provenance", "", ...lines.filter(Boolean)].join("\n"),
       );
-    sections.push(lines.join("\n"));
   }
   if (metadata?.replyTo) {
     const { target, ...reference } = metadata.replyTo;
-    const { kind, ...identity } = target;
-    sections.push("# Reply To\n\n" + fields({ ...identity, ...reference }));
+    sections.push("# Reply To\n\n" + fields({ ...target, ...reference }));
   }
   sections.push(
     "# " +
       providerInputHeading(provenance) +
       "\n\n" +
-      (preserveWhitespace ? userMessage : userMessage.trim()),
+      (canonicalReview
+        ? localPrReviewFacts(canonicalReview, provenance?.receiptId)
+        : preserveWhitespace
+          ? userMessage
+          : userMessage.trim()),
   );
   return sections.join("\n\n");
 }
@@ -316,43 +340,31 @@ export function composeProviderPrompt(
   );
   const { queuedMessageCount = 0, unresolvedCoordinationCount = 0 } =
     input.turnContextSummary ?? {};
-  const systemPromptBody = [
-    characterPromptBody,
-    outputBoundaryBody,
-    !isCharacterAuthoringSession ? WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION : "",
-    folderContextBody,
-    !isCharacterAuthoringSession
+  const role =
+    input.runtimeOwner?.kind === "auxiliary"
+      ? (input.auxiliaryRole ?? "auxiliary")
+      : (input.session.sessionRole ?? "standalone");
+  const currentDate = input.appSettings.currentDateEnabled
+    ? input.currentDateTime
+    : undefined;
+  const turnContext = [
+    ...(queuedMessageCount ? [`Queued messages: ${queuedMessageCount}`] : []),
+    ...(unresolvedCoordinationCount
       ? [
-          "# WithMate Local PR",
-          "",
-          LOCAL_PR_AGENT_WORKFLOW,
-          "Use session.pr_* tools or withmate-session pr-* commands. Missing tools or approval do not authorize a direct merge.",
-        ].join("\n")
-      : "",
-    !isCharacterAuthoringSession
-      ? "# Session Role\n\n" +
-        (input.runtimeOwner?.kind === "auxiliary"
-          ? (input.auxiliaryRole ?? "auxiliary")
-          : (input.session.sessionRole ?? "standalone"))
-      : "",
+          `Unresolved Coordinations with answers: ${unresolvedCoordinationCount}`,
+        ]
+      : []),
+  ];
+  const turnContextSection = turnContext.length
+    ? ["# WithMate Turn Context", "", ...turnContext].join("\n")
+    : "";
+  const systemPromptBody = [
+    outputBoundaryBody,
+    characterPromptBody,
+    folderContextBody,
     // 指示を無効にするのは空文字列だけ。空でない本文の空白はそのまま保持する。
     input.sessionInstructions
       ? "# Session Instructions\n\n" + input.sessionInstructions
-      : "",
-    queuedMessageCount || unresolvedCoordinationCount
-      ? [
-          "# WithMate Turn Context",
-          "",
-          ...(queuedMessageCount
-            ? [`Queued messages: ${queuedMessageCount}`]
-            : []),
-          ...(unresolvedCoordinationCount
-            ? [
-                `Unresolved Coordinations with answers: ${unresolvedCoordinationCount}`,
-              ]
-            : []),
-          "Inspect only if needed: session.get_turn_context or withmate-session get-turn-context.",
-        ].join("\n")
       : "",
   ]
     .filter((section) => section.trim().length > 0)
@@ -362,13 +374,17 @@ export function composeProviderPrompt(
   );
   const inputSections: string[] = [];
   const userMessageText = input.userMessage.trim();
-  if (
-    !isCharacterAuthoringSession &&
-    input.appSettings.currentDateEnabled &&
-    input.currentDateTime
-  ) {
-    inputSections.push("# Current Date\n\n" + input.currentDateTime);
+  if (!isCharacterAuthoringSession) {
+    inputSections.push(
+      [
+        "# Session Context",
+        "",
+        `Role: ${role}`,
+        ...(currentDate ? [`Current Date: ${currentDate}`] : []),
+      ].join("\n"),
+    );
   }
+  if (turnContextSection) inputSections.push(turnContextSection);
 
   if (userMessageText) {
     inputSections.push(

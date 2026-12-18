@@ -756,14 +756,21 @@ function queuedInputProvenance(
   receipt: SessionTurnQueueReceipt,
   input: SessionTurnQueueCapturedInput,
 ): NonNullable<RunSessionTurnInput["inputProvenance"]> {
+  const delivery = input.coordination;
   return {
+    receiptId: receipt.id,
     origin: input.origin ?? null,
     originalChanged: queuedInputChangedSinceAcceptance(receipt.accepted, input),
     ...(input.retrySource ? { retrySource: input.retrySource } : {}),
-    ...(input.coordination
+    ...(delivery
       ? {
-          coordinationOperation: input.coordination.operation,
-          coordination: readCoordinationNotification(input) ?? undefined,
+          coordination: {
+            id: delivery.id,
+            operation: delivery.operation,
+            actorKind: delivery.actor.kind,
+            answerId: delivery.answerId,
+            answerRevision: delivery.answerRevision,
+          },
         }
       : {}),
   };
@@ -1678,14 +1685,6 @@ export class SessionRuntimeService {
             : parent
               ? { origin: parent.origin, originalChanged: false }
               : undefined;
-          const messageIdentity =
-            replyTo && inputSeq !== undefined && !isAuxiliary
-              ? {
-                  sessionId,
-                  incarnationId: getSessionIncarnationId(session),
-                  seq: inputSeq,
-                }
-              : undefined;
           // Coordination は実行中の同じ Turn に配信する。キューの受付時にはその Turn のスレッドを記録するが、
           // 新しい保存済みメッセージの識別情報はまだない。
           const mainConversationFrame =
@@ -1699,7 +1698,6 @@ export class SessionRuntimeService {
               provenance || replyTo
                 ? composeProviderInput(inputText, provenance, !!queued, {
                     replyTo,
-                    messageIdentity,
                     mainConversationFrame,
                   })
                 : inputText,
@@ -2651,19 +2649,12 @@ export class SessionRuntimeService {
           turnSession)),
         allowedAdditionalDirectories: [...capturedAdditionalDirectories],
       };
-      const mainIdentity =
+      let mainConversationFrame: MainSessionTarget | null | undefined;
+      if (
         !isAuxiliary &&
         session.sessionKind === "default" &&
         runningTurn.userMessageSeq != null
-          ? {
-              sessionId,
-              incarnationId: getSessionIncarnationId(turnSession),
-              seq: runningTurn.userMessageSeq,
-              finalAnswerTurnId: String(runningTurn.id),
-            }
-          : undefined;
-      let mainConversationFrame: MainSessionTarget | null | undefined;
-      if (mainIdentity) {
+      ) {
         mainConversationFrame = queued?.input.request.mainConversationFrame;
         if (mainConversationFrame === undefined) {
           // 従来の GUI 受付レコードにも保存済みの返信があり得る。エージェントからの通常入力では、
@@ -2676,9 +2667,9 @@ export class SessionRuntimeService {
                   {
                     kind: "main",
                     sessionId,
-                    incarnationId: mainIdentity.incarnationId,
+                    incarnationId: getSessionIncarnationId(turnSession),
                   },
-                  mainIdentity.seq,
+                  runningTurn.userMessageSeq,
                 )
               : null;
         }
@@ -2710,9 +2701,7 @@ export class SessionRuntimeService {
           providerCatalog: provider,
           userMessage: nextMessage,
           ...(replyTo ? { replyTo } : {}),
-          ...(mainIdentity
-            ? { messageIdentity: mainIdentity, mainConversationFrame }
-            : {}),
+          mainConversationFrame,
           ...(queued
             ? {
                 inputProvenance: queuedInputProvenance(

@@ -1043,7 +1043,7 @@ it("直接Steerは未送信と不明結果を保存しACK喪失でも自動再�
         assert.deepEqual(stored.messages.at(-1)?.replyTo, reference);
         assert.match(
           input.userMessage,
-          /# Reply To\n\nsessionId: [^\n]+\nincarnationId: [^\n]+\nseq: 0\n\n# User Input\n\nadditional$/,
+          /# Reply To\n\nkind: "main"\nsessionId: [^\n]+\nincarnationId: [^\n]+\nseq: 0\n\n# User Input\n\nadditional$/,
         );
         assert.doesNotMatch(input.userMessage, /# Conversation Thread/);
         if (mode === "unknown") throw new Error("Provider outcome unknown");
@@ -1542,7 +1542,7 @@ it("keeps the saved managed Subagent role across Turns without a provider bindin
         async (input) => {
           assert.equal(input.agentRuntimeBinding, null);
           assert.equal(input.runtimeOwner?.kind, "auxiliary");
-          prompts.push(composeProviderPrompt(input).systemBodyText);
+          prompts.push(composeProviderPrompt(input).inputBodyText);
           return createPartialResult({ assistantText: "Done" });
         },
         {
@@ -1561,10 +1561,7 @@ it("keeps the saved managed Subagent role across Turns without a provider bindin
       }
       assert.equal(prompts.length, 2);
       for (const prompt of prompts)
-        assert.equal(
-          prompt.split("# Session Role\n\n")[1]?.split("\n\n")[0],
-          role,
-        );
+        assert.equal(prompt.match(/^Role: (.+)$/mu)?.[1], role);
     }
   } finally {
     auxiliaries.close();
@@ -3009,10 +3006,10 @@ it("実行中の次設定とdirs変更は現在Turnの失敗後も次queueへ適
 
 // @test-value v2
 // kind = "contract"
-// claim = "queued実行は保存済みTurn・入力seqとprovider native IDを区別し、MainのProviderに正本の入力seqと最終回答目印を渡す。明示返信の参照は開始保存とProviderへ同じ値を渡す"
+// claim = "queued実行は保存済みTurn・入力seqとprovider native IDを区別する。明示返信の参照は開始保存とProviderへ同じ値を渡す"
 // oracle = { type = "contract", ref = "src-electron/providers/provider-prompt.ts#composeProviderPrompt; docs/design/desktop-ui.md: Main／Auxiliaryの通常応答はrequest／turnの表示identityを保つ" }
-// fault = "保存Turn/receiptの対応をlive stateで失う、Providerに渡す開始入力seqや最終回答目印を取り違える、または保存・実行の一方で返信参照を失う"
-// observable = "開始通知のTurn ID、Provider境界のmessageIdentity（Mainのみ）、Main/Auxiliaryのlive state、開始保存とProviderのreplyTo"
+// fault = "保存Turn/receiptの対応をlive stateで失うか、保存・実行の一方で返信参照を失う"
+// observable = "開始通知のTurn ID、Main/Auxiliaryのlive state、開始保存とProviderのreplyTo"
 // observation_boundary = "public-boundary"
 // scope = "SessionRuntimeServiceのqueued開始とprovider進捗合流"
 // lifecycle = "permanent"
@@ -3040,17 +3037,6 @@ it("queued runtimeは保存turn IDとnative turn IDをlive stateで区別する"
     const runtime = createProgressRuntime(
       session,
       async (input, progress) => {
-        assert.deepEqual(
-          input.messageIdentity,
-          auxiliary
-            ? undefined
-            : {
-                sessionId: session.id,
-                incarnationId: "owner",
-                seq: 0,
-                finalAnswerTurnId: "41",
-              },
-        );
         assert.deepEqual(input.replyTo, reference);
         for (const assistantText of ["partial", "partial updated"]) {
           await emitTestProgress(progress, {
@@ -5516,10 +5502,9 @@ describe("SessionRuntimeService", () => {
     assert.deepEqual(sent[0]?.attachments, receipt.captured.attachments);
     assert.match(sent[0]!.userMessage, /# Session Input\n\nqueued @captured/);
     assert.match(sent[0]!.userMessage, /Session: "actual-parent"/);
-    assert.match(sent[0]!.userMessage, /Changed since acceptance: false/);
     assert.match(
       sent[0]!.userMessage,
-      /# Reply To\n\nsessionId: "fixed-reply"\nincarnationId: "fixed-generation"\nseq: 2\nfinalAnswerTurnId: "6"\n\n# Session Input/,
+      /# Reply To\n\nkind: "main"\nsessionId: "fixed-reply"\nincarnationId: "fixed-generation"\nseq: 2\nfinalAnswerTurnId: "6"\n\n# Session Input/,
     );
     assert.ok(!sent[0]!.userMessage.includes("# Message Identity"));
     assert.doesNotMatch(
