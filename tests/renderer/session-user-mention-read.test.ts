@@ -1170,6 +1170,7 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
   function buildWindow(input: {
     target: "main" | "auxiliary";
     auxIncarnationId: string;
+    widthRatio?: number;
     isActionDockExpanded?: boolean;
     draft?: string;
     mainContent?: React.ReactNode;
@@ -1240,14 +1241,16 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
         target: input.target,
         /** 入力先切替の呼出を記録する。 */
         onTargetChange: (next) => targetChanges.push(next),
-        widthRatio: 0.5,
+        widthRatio: input.widthRatio ?? 0.5,
         onWidthRatioChange: noop,
         main: mainColumnProps,
         mainSession: {
           id: "main-1",
           incarnationId: "main-inc-1",
-          messages: [{ role: "assistant", text: "Main tail", historyIndex: 0 }],
-          messageCount: 1,
+          messages: [
+            { role: "assistant", text: "Main tail", historyIndex: 119 },
+          ],
+          messageCount: 120,
         },
         auxiliary: auxColumnProps,
         auxiliarySession: {
@@ -1589,6 +1592,146 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
     });
     assert.deepEqual(targetChanges, []);
     assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 1);
+
+    // 7. Auxを完全に畳んだ(widthRatio=0)・Main表示・中央プレビュー中から、プレビュー解除と同描画で比率0.5へ戻してAuxジャンプする場合、
+    // 比率0時の旧splitを残したまま幅確定前にトークンを消費せず、有効幅での単一列確定→Aux切替→一度だけジャンプする。
+    pageRequests.length = 0;
+    targetChanges.length = 0;
+    columnsWidth = 500;
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "main",
+          widthRatio: 0,
+          auxIncarnationId: "aux-inc-new",
+          mainContent: previewContent,
+          jump: null,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    columnsWidth = 0;
+    const jump7 = {
+      column: "auxiliary" as const,
+      sessionId: "aux-1",
+      incarnationId: "aux-inc-new",
+      seq: 65,
+      token: 7,
+    };
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "main",
+          widthRatio: 0.5,
+          auxIncarnationId: "aux-inc-new",
+          mainContent: undefined,
+          jump: jump7,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 0);
+    assert.deepEqual(targetChanges, []);
+
+    columnsWidth = 500;
+    await act(async () => {
+      for (const cb of [...resizeCallbacks]) cb([]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.deepEqual(targetChanges, ["auxiliary"]);
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 0);
+
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "auxiliary",
+          widthRatio: 0.5,
+          auxIncarnationId: "aux-inc-new",
+          mainContent: undefined,
+          jump: jump7,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 1);
+
+    // 8. 逆の Main を完全に畳んだ(widthRatio=1)・Aux表示・中央プレビュー中から、同描画で比率0.5へ戻してMainジャンプする場合も同じ規則が通る。
+    pageRequests.length = 0;
+    targetChanges.length = 0;
+    columnsWidth = 500;
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "auxiliary",
+          widthRatio: 1,
+          auxIncarnationId: "aux-inc-new",
+          mainContent: previewContent,
+          jump: null,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    columnsWidth = 0;
+    const jump8 = {
+      column: "main" as const,
+      sessionId: "main-1",
+      incarnationId: "main-inc-1",
+      seq: 70,
+      token: 8,
+    };
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "auxiliary",
+          widthRatio: 0.5,
+          auxIncarnationId: "aux-inc-new",
+          mainContent: undefined,
+          jump: jump8,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      pageRequests.filter((r) => r.sessionId === "main-1").length,
+      0,
+    );
+    assert.deepEqual(targetChanges, []);
+
+    columnsWidth = 500;
+    await act(async () => {
+      for (const cb of [...resizeCallbacks]) cb([]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.deepEqual(targetChanges, ["main"]);
+    assert.equal(
+      pageRequests.filter((r) => r.sessionId === "main-1").length,
+      0,
+    );
+
+    await act(async () => {
+      root4.render(
+        buildWindow({
+          target: "main",
+          widthRatio: 0.5,
+          auxIncarnationId: "aux-inc-new",
+          mainContent: undefined,
+          jump: jump8,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      pageRequests.filter((r) => r.sessionId === "main-1").length,
+      1,
+    );
     await act(async () => {
       root4.unmount();
     });

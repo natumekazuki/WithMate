@@ -740,11 +740,10 @@ export function SessionChatScreen({
       columnSizes.main + columnSizes.auxiliary + columnSizes.splitter;
   const concurrentLayoutMode: "pending" | "split" | "single" =
     isAuxiliaryVisible &&
-    auxiliaryWidthRatio > 0 &&
-    auxiliaryWidthRatio < 1 &&
     (mainContent !== undefined ||
-      !columnSizes.measured ||
-      columnSizes.width <= 0)
+      (auxiliaryWidthRatio > 0 &&
+        auxiliaryWidthRatio < 1 &&
+        (!columnSizes.measured || columnSizes.width <= 0)))
       ? "pending"
       : singleChat
         ? "single"
