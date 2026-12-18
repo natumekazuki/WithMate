@@ -756,15 +756,21 @@ function queuedInputProvenance(
   receipt: SessionTurnQueueReceipt,
   input: SessionTurnQueueCapturedInput,
 ): NonNullable<RunSessionTurnInput["inputProvenance"]> {
+  const delivery = input.coordination;
   return {
     receiptId: receipt.id,
     origin: input.origin ?? null,
     originalChanged: queuedInputChangedSinceAcceptance(receipt.accepted, input),
     ...(input.retrySource ? { retrySource: input.retrySource } : {}),
-    ...(input.coordination
+    ...(delivery
       ? {
-          coordinationOperation: input.coordination.operation,
-          coordination: readCoordinationNotification(input) ?? undefined,
+          coordination: {
+            id: delivery.id,
+            operation: delivery.operation,
+            actorKind: delivery.actor.kind,
+            answerId: delivery.answerId,
+            answerRevision: delivery.answerRevision,
+          },
         }
       : {}),
   };

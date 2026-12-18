@@ -1395,7 +1395,22 @@ test("GUI Coordination replies retain original thread and accepted text through 
       await service.waitForPending();
       assert.equal(sent.length, 1);
       assert.equal(sent[0]!.split("# User Input\n\n")[1], body);
-      assert.match(sent[0]!, /Coordination operation: "answer"/);
+      assert.ok(
+        sent[0]!.includes(
+          [
+            "# Input Provenance",
+            "",
+            "Sender: GUI user",
+            `Coordination ID: "${consultationId}"`,
+            'Coordination operation: "answer"',
+            `Answer ID: "${request.operationId}"`,
+            "Answer revision: 1",
+            "",
+            "# User Input",
+          ].join("\n"),
+        ),
+      );
+      assert.equal(sent[0]!.split(body).length, 2);
       assert.deepEqual(promptFrame(sent[0]!), peer);
       const delivered = f.queue.getReceiptById(owner, response.receipt.id)!;
       assert.equal(delivered.turnId, live!.sessionTurnId);

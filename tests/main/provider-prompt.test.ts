@@ -316,14 +316,14 @@ it("5 Providerは同じ論理入力に同じWithMateの内容を生成する", (
       );
   }
   const normal = composeProviderPrompt(base);
-  assert.match(normal.systemBodyText, /# Kernel\n人格の正本文。/u);
   assert.match(
     normal.systemBodyText,
-    /成果物は明示指定または提出先の文体と形式/u,
+    /^# Output Boundary\n\n[^\n]+成果物は明示指定または提出先の文体と形式で書く。\n\n# Character Definition Snapshot\n[\s\S]*# Kernel\n人格の正本文。/u,
   );
+  assert.equal(normal.systemBodyText.split("# Output Boundary").length, 2);
   assert.doesNotMatch(
     normal.logicalPrompt.composedText,
-    /# WithMate Local PR|# Message Identity/u,
+    /# WithMate Local PR|# Message Identity|:withmate-preview/u,
   );
   assert.equal(
     normal.inputBodyText,
@@ -623,62 +623,58 @@ it("実話者・操作・参照・比較状態をデータとして保持する"
 
 // @test-value v2
 // kind = "contract"
-// claim = "Coordination通知は輸送元と回答者を分け通知objectと原依頼を損失なく渡す"
+// claim = "Coordination通知は送信元、照会キー、通知時の回答版と本文一通を渡す"
 // oracle = { type = "contract", ref = "src-shared/coordination/coordination-delivery.ts" }
-// fault = "回答者userを輸送元Agentへ置換するか通知本文・回答世代・状態を省く"
-// observable = "composerのCoordination objectと原依頼"
+// fault = "GUIとSessionの出所、回答の版を取り違えるか、保存済み状態や本文を重複して注入する"
+// observable = "composerのCoordination参照・出所と原依頼"
 // observation_boundary = "public-boundary"
 // scope = "Coordination入力投影"
 // lifecycle = "permanent"
 // @end-test-value
-/** Sessionが運んだ回答通知でも回答主体はユーザーのまま保持し、通知全体を原回答本文と別に出力する。 */
-it("Coordination通知とユーザー回答者を原値で渡す", () => {
-  const notice = {
-    coordinationId: "c",
-    kind: "decision" as const,
-    consultation: "相談",
-    actor: {
-      kind: "main" as const,
-      sessionId: "peer",
-      incarnationId: "v2",
-      turnId: "42",
-    },
-    operation: "answer",
-    answer: {
-      id: "a",
-      revision: 2,
-      actor: { kind: "user" as const },
-      body: "回答",
-      selectedChoices: ["選択"],
-      createdAt: "2026-11-01T00:00:00Z",
-    },
-    state: "resolved" as const,
-    withdrawalReason: null,
-  };
-  const text = composeProviderInput("元の回答本文", {
-    origin: {
-      kind: "session",
-      operation: "send",
-      actorKind: "main",
-      actorSessionId: "peer",
-      actorIncarnationId: "v2",
-      actorTurnId: "42",
-      targetSessionId: "self",
-      targetIncarnationId: "v1",
-    },
-    originalChanged: false,
-    coordinationOperation: "answer",
-    coordination: notice,
-  });
-  assert.match(text, /Sender: Session/);
-  assert.match(text, /Coordination operation: "answer"/);
-  assert.deepEqual(
-    JSON.parse(
-      text.split("Coordination:\n")[1]!.split("\n\n# Session Input")[0]!,
-    ),
-    notice,
-  );
-  assert.ok(text.endsWith("# Session Input\n\n元の回答本文"));
+/** 相談本文と回答本文を重ねず、通知固有の参照と既存の送信元を保持する。 */
+it("Coordinationは通知時点の参照と本文一通だけを渡す", () => {
+  const target = {
+    operation: "send",
+    targetSessionId: "self",
+    targetIncarnationId: "v1",
+  } as const;
+  const session = {
+    ...target,
+    kind: "session",
+    actorKind: "main",
+    actorSessionId: "peer",
+    actorIncarnationId: "v2",
+    actorTurnId: "42",
+  } as const;
+  const gui = { ...target, kind: "gui" } as const;
+  for (const [origin, actorKind, operation, title, body, sender] of [
+    [session, "main", "deliver", "Session Input", "相談の本文", "Session"],
+    [session, "main", "answer", "Session Input", "回答の本文", "Session"],
+    [gui, "user", "answer", "User Input", "回答の本文", "GUI user"],
+  ] as const) {
+    const text = composeProviderInput(body, {
+      origin,
+      originalChanged: false,
+      coordination: {
+        id: "c",
+        operation,
+        actorKind,
+        ...(operation === "answer" ? { answerId: "a", answerRevision: 2 } : {}),
+      },
+    });
+    assert.equal(text.match(/^Sender: (.+)$/mu)?.[1], sender);
+    assert.equal(text.split("Sender:").length, 2);
+    if (origin.kind === "session")
+      assert.match(text, /Session: "peer"\nIncarnation: "v2"/u);
+    const facts =
+      `Coordination ID: "c"\nCoordination operation: "${operation}"` +
+      (operation === "answer" ? '\nAnswer ID: "a"\nAnswer revision: 2' : "");
+    assert.equal(
+      text.slice(text.indexOf("Coordination ID:")),
+      `${facts}\n\n# ${title}\n\n${body}`,
+    );
+    assert.equal(text.split(body).length, 2);
+  }
 });
 
 // @test-value v2

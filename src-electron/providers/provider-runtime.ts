@@ -21,7 +21,10 @@ import type { ModelCatalogProvider } from "../../src-shared/settings/model-catal
 import type { ProviderAgentRuntimeBindingProjection } from "./agent-runtime-binding.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import type { ProviderOutput } from "../../src-shared/session/provider-output.js";
-import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
+import type {
+  SessionTurnQueueCapturedInput,
+  SessionTurnQueueOrigin,
+} from "../../src-shared/session/session-turn-queue.js";
 import type { AuxiliarySessionRole } from "../../src-shared/session/session-role.js";
 import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-observation.js";
 
@@ -62,9 +65,13 @@ export type RunSessionTurnInput = {
       | null;
     originalChanged: boolean | null;
     receiptId?: string;
-    retrySource?: import("../../src-shared/session/session-turn-queue.js").SessionTurnQueueCapturedInput["retrySource"];
-    coordinationOperation?: string;
-    coordination?: import("../../src-shared/coordination/coordination-delivery.js").CoordinationNotification;
+    retrySource?: SessionTurnQueueCapturedInput["retrySource"];
+    coordination?: Pick<
+      NonNullable<SessionTurnQueueCapturedInput["coordination"]>,
+      "id" | "operation" | "answerId" | "answerRevision"
+    > & {
+      actorKind: import("../../src-shared/coordination/coordination-contract.js").CoordinationActor["kind"];
+    };
   };
   appSettings: AppSettings;
   attachments: ComposerAttachment[];

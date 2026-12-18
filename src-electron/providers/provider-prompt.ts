@@ -16,7 +16,6 @@ import {
   formatLocalPrReviewNotice,
   type LocalPrReviewNotice,
 } from "../../src-shared/local-pr/local-pr-review-notice.js";
-import { WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION } from "../../src-shared/text/assistant-file-references.js";
 
 /** 起点の種別から Prompt に記載する送信元ラベルを決める。 */
 function formatPromptOriginSender(
@@ -276,16 +275,21 @@ export function composeProviderInput(
       )
         lines.push("Starting input edited by: GUI user");
     }
-    if (provenance.coordinationOperation)
+    if (provenance.coordination) {
+      const { id, operation, actorKind, answerId, answerRevision } =
+        provenance.coordination;
+      if (origin?.kind !== "session")
+        lines.push(`Sender: ${actorKind === "user" ? "GUI user" : "Session"}`);
       lines.push(
-        "Coordination operation: " +
-          JSON.stringify(provenance.coordinationOperation),
+        fields({
+          "Coordination ID": id,
+          "Coordination operation": operation,
+          ...(operation === "answer"
+            ? { "Answer ID": answerId, "Answer revision": answerRevision }
+            : {}),
+        }),
       );
-    if (provenance.coordination)
-      lines.push(
-        "Coordination:",
-        JSON.stringify(provenance.coordination, null, 2),
-      );
+    }
     if (lines.length)
       sections.push(
         ["# Input Provenance", "", ...lines.filter(Boolean)].join("\n"),
@@ -355,9 +359,8 @@ export function composeProviderPrompt(
     ? ["# WithMate Turn Context", "", ...turnContext].join("\n")
     : "";
   const systemPromptBody = [
-    characterPromptBody,
     outputBoundaryBody,
-    !isCharacterAuthoringSession ? WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION : "",
+    characterPromptBody,
     folderContextBody,
     // 指示を無効にするのは空文字列だけ。空でない本文の空白はそのまま保持する。
     input.sessionInstructions
