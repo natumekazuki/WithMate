@@ -209,11 +209,14 @@ export type SessionRuntimeServiceDeps = {
     session: Session,
     expected: Session,
   ): Awaitable<Session>;
-  /** Turn の終端結果を保存し、確認済みの最終応答が渡された場合は保存処理へ伝える。 */
+  /** Turn の終端結果を保存し、確認済みの最終応答や管理 Subagent 判定を保存処理へ伝える。 */
   appendTerminalSession(
     session: Session,
     terminalCommit: SessionTurnTerminalCommit,
-    options?: { confirmedFinalAssistantText?: string | null },
+    options?: {
+      confirmedFinalAssistantText?: string | null;
+      isManagedSubagent?: boolean;
+    },
   ): Awaitable<Session>;
   /** 入力元を表示するためのインメモリスコープを開く。返す同期の解放処理は、ストレージに書き込まず、この Turn のスコープだけを解放する。 */
   beginSourceDisplayTurn?(session: Session, turnId: string): () => void;
@@ -2946,6 +2949,7 @@ export class SessionRuntimeService {
         terminal,
         {
           confirmedFinalAssistantText: result.lastNonEmptyAssistantMessageText,
+          isManagedSubagent: Boolean(managedCaller),
         },
       );
       if (queued) queued.outcome = { state: "completed" };

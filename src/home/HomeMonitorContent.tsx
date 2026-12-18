@@ -29,6 +29,7 @@ export type HomeMonitorContentProps = {
   providerQuota?: ReactNode;
   runningEntries: HomeMonitorEntry[];
   nonRunningEntries: HomeMonitorEntry[];
+  unreadMentionSessionIds?: ReadonlySet<string>;
   auxiliaryDataState?: HomeMonitorAuxiliaryDataState;
   auxiliaryRefreshing?: boolean;
   sessionWindowsDataState?: "loading" | "loaded" | "error";
@@ -119,6 +120,7 @@ export function HomeMonitorContent({
   providerQuota,
   runningEntries,
   nonRunningEntries,
+  unreadMentionSessionIds,
   auxiliaryDataState = "ready",
   auxiliaryRefreshing = false,
   sessionWindowsDataState = "loaded",
@@ -447,6 +449,8 @@ export function HomeMonitorContent({
             })
           }
           coordinationPrimary={Boolean(coordinationPrimary)}
+          hasUnreadMention={unreadMentionSessionIds?.has(entry.session.id)}
+          unreadMentionAuxiliaryIds={unreadMentionSessionIds}
           onToggleAuxiliary={() => toggleEntry(entryKey)}
           onOpenMain={openParent}
           onOpenAuxiliary={(auxiliarySessionId) =>

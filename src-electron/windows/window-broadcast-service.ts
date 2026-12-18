@@ -9,6 +9,10 @@ import type { SessionSummaryInvalidation } from "../../src-shared/session/sessio
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import type { PromptTemplate } from "../../src-shared/prompt-template.js";
 import {
+  SESSION_USER_MENTIONS_CHANGED_EVENT,
+  type UserMentionsChangedEvent,
+} from "../../src-shared/session/session-user-mention.js";
+import {
   WITHMATE_APP_SETTINGS_CHANGED_EVENT,
   WITHMATE_LIVE_SESSION_RUN_EVENT,
   WITHMATE_LIVE_SESSION_RUN_STATUS_EVENT,
@@ -168,6 +172,11 @@ export class WindowBroadcastService<TWindow extends WindowLike> {
   /** Turn が更新された Session の ID を通知し、画面が保存内容を取得し直せるようにする。 */
   public broadcastSessionTurnUpdated(sessionId: string): void {
     this.broadcast(WITHMATE_SESSION_TURN_UPDATED_EVENT, sessionId);
+  }
+
+  /** 未読メンション一覧の増減を各ウィンドウへ配信する。 */
+  public broadcastUserMentionsChanged(event: UserMentionsChangedEvent): void {
+    this.broadcast(SESSION_USER_MENTIONS_CHANGED_EVENT, event);
   }
 
   /** 所有ウィンドウだけにキューの変更を通知する。Auxiliary では宛先の親 ID と対象の ID を分ける。 */

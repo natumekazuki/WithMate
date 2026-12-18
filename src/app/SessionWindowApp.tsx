@@ -43,6 +43,15 @@ import {
   getSessionIncarnationId,
   type Session,
 } from "../../src-shared/session/session-state.js";
+import type { OpenUserMentionRequest } from "../../src-shared/session/session-user-mention.js";
+import {
+  acceptUserMentionWindowNavigation,
+  type UserMentionJumpRequest,
+} from "../chat/conversation/user-mention-navigation.js";
+import {
+  hasActiveWindowModal,
+  useHasActiveWindowModal,
+} from "../ui/window-modal-state.js";
 import { createMessageBookmarkHandler } from "../chat/conversation/session-message-bookmark-operation.js";
 import {
   getProviderCatalog,
@@ -528,6 +537,13 @@ export default function AgentSessionWindowApp() {
     string | null
   >(null);
   const scheduleRunJumpSeqRef = useRef(0);
+  const [pendingUserMentionNavigation, setPendingUserMentionNavigation] =
+    useState<OpenUserMentionRequest | null>(null);
+  const [userMentionJump, setUserMentionJump] =
+    useState<UserMentionJumpRequest | null>(null);
+  const userMentionJumpSeqRef = useRef(0);
+  const hasActiveWindowModalOpen = useHasActiveWindowModal();
+  const isConversationHiddenRef = useRef(false);
   const auxiliaryWidthRatioRef = useRef(auxiliaryWorkspace.widthRatio);
   auxiliaryWidthRatioRef.current = auxiliaryWorkspace.widthRatio;
   const activeAuxiliarySession =
@@ -722,11 +738,77 @@ export default function AgentSessionWindowApp() {
     auxiliaryWorkspace.setWidthRatio,
   ]);
   useEffect(() => {
-    /** 表示対象の Session が変わるか閉じられたら、待機中の予約 Turn 照会を失効させる。 */
+    /** 表示対象の Session が変わるか閉じられたら、待機中の予約 Turn 照会とメンション遷移を失効させる。 */
     return () => {
       scheduleRunJumpSeqRef.current += 1;
+      userMentionJumpSeqRef.current += 1;
+      setPendingUserMentionNavigation(null);
     };
   }, [selectedId]);
+  useEffect(() => {
+    if (!withmateApi?.subscribeOpenUserMention || !selectedId) {
+      return;
+    }
+    return withmateApi.subscribeOpenUserMention((request) => {
+      const ownerId =
+        request.target.kind === "main"
+          ? request.target.sessionId
+          : request.target.mainSessionId;
+      if (ownerId !== selectedId) {
+        return;
+      }
+      setPendingUserMentionNavigation(request);
+    });
+  }, [selectedId, withmateApi]);
+  useEffect(() => {
+    if (!pendingUserMentionNavigation || !mainCaller) {
+      return;
+    }
+    const request = pendingUserMentionNavigation;
+    const expectedMainId =
+      request.target.kind === "main"
+        ? request.target.sessionId
+        : request.target.mainSessionId;
+    if (expectedMainId !== mainCaller.sessionId) {
+      return;
+    }
+    const resolution = acceptUserMentionWindowNavigation({
+      request,
+      mainCaller,
+      isBlockedByModal:
+        hasActiveWindowModalOpen || hasActiveWindowModal(document),
+      auxiliarySummaries: auxiliaryWorkspace.summaries,
+      auxiliarySummariesLoading: auxiliaryWorkspace.loading,
+      isConversationHidden: isConversationHiddenRef.current,
+      /** 中央プレビューの未保存確認を実行する。 */
+      requestCentralSurfaceClose: () => requestCentralSurfaceCloseRef.current(),
+      /** 表示中または読み込み途中の管理 Subagent 表示を解除する。 */
+      clearManagedSubagentView: () => {
+        setManagedNavigation(null);
+        setManagedView(null);
+      },
+      selectAuxiliarySession: auxiliaryWorkspace.selectSession,
+      auxiliaryWidthRatio: auxiliaryWidthRatioRef.current,
+      setAuxiliaryWidthRatio: auxiliaryWorkspace.setWidthRatio,
+      /** このウィンドウで一意のジャンプ番号を採番する。 */
+      allocateToken: () => ++userMentionJumpSeqRef.current,
+    });
+    if (resolution.status === "defer") {
+      return;
+    }
+    setPendingUserMentionNavigation(null);
+    if (resolution.status === "accept") {
+      setUserMentionJump(resolution.jump);
+    }
+  }, [
+    auxiliaryWorkspace.loading,
+    auxiliaryWorkspace.selectSession,
+    auxiliaryWorkspace.setWidthRatio,
+    auxiliaryWorkspace.summaries,
+    hasActiveWindowModalOpen,
+    mainCaller,
+    pendingUserMentionNavigation,
+  ]);
   useEffect(() => {
     if (!withmateApi?.subscribeOpenScheduleRunConversation || !selectedId) {
       return;
@@ -1178,6 +1260,7 @@ export default function AgentSessionWindowApp() {
   );
   const isConversationHidden =
     isFilePreviewActive || isPromptTemplateWorkspaceOpen;
+  isConversationHiddenRef.current = isConversationHidden;
   const closeCentralPreview = useCallback(() => {
     closeFilePreviews();
     setIsPromptTemplateWorkspaceOpen(false);
@@ -4215,6 +4298,7 @@ export default function AgentSessionWindowApp() {
               concurrentChats={concurrentChats}
               conversationAttention={conversationAttention}
               scheduleRunJump={scheduleRunJump}
+              userMentionJump={userMentionJump}
               providerQuota={
                 isAuxiliaryTargetUnavailable ? null : (
                   <ProviderQuota

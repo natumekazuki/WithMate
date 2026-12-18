@@ -8,6 +8,7 @@ import { LoadError } from "../ui/load-error.js";
 import {
   renderHomeCharactersTabIcon,
   renderHomeCrewTabIcon,
+  renderHomeMentionsTabIcon,
   renderHomeMonitorTabIcon,
   renderHomePlusIcon,
   renderHomePreviewsTabIcon,
@@ -22,6 +23,7 @@ import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 /** タブの表示順を兼ねる、右ペイン種別ごとの名称。 */
 export const homeRightPaneLabels = {
   monitor: "Monitor",
+  mentions: "Mentions",
   crew: "Crew",
   schedules: "Schedules",
   characters: "Characters",
@@ -39,6 +41,8 @@ function renderHomeRightPaneIcon(view: HomeRightPaneView): ReactNode {
   switch (view) {
     case "monitor":
       return renderHomeMonitorTabIcon();
+    case "mentions":
+      return renderHomeMentionsTabIcon();
     case "crew":
       return renderHomeCrewTabIcon();
     case "schedules":
@@ -62,6 +66,7 @@ export type HomeHeaderProps = {
   canCreateSession: boolean;
   rightPaneView: HomeRightPaneView;
   onChangeRightPaneView: (view: HomeRightPaneView) => void;
+  unreadMentionCount?: number;
   monitorWindowIcon: ReactNode;
   onOpenSessionMonitorWindow: () => void;
   localPrWindowOpen: HomeLocalPrOpenState;
@@ -85,6 +90,7 @@ export function HomeHeader({
   canCreateSession,
   rightPaneView,
   onChangeRightPaneView,
+  unreadMentionCount = 0,
   monitorWindowIcon,
   onOpenSessionMonitorWindow,
   localPrWindowOpen,
@@ -118,14 +124,28 @@ export function HomeHeader({
             const label = showError
               ? "Schedules: Unconfirmed Errors"
               : homeRightPaneLabels[view];
+            const mentionBadgeCount =
+              view === "mentions" && unreadMentionCount > 0
+                ? unreadMentionCount
+                : 0;
+            const badgeText =
+              mentionBadgeCount > 99
+                ? "99+"
+                : mentionBadgeCount > 0
+                  ? mentionBadgeCount.toLocaleString("en-US")
+                  : "";
+            const accessibleLabel =
+              mentionBadgeCount > 0
+                ? `${label} (${mentionBadgeCount.toLocaleString("en-US")} unread)`
+                : label;
             return (
               <button
                 key={view}
                 className={`home-pane-toggle-button${rightPaneView === view ? " active" : ""}`}
                 type="button"
                 role="tab"
-                aria-label={label}
-                title={label}
+                aria-label={accessibleLabel}
+                title={accessibleLabel}
                 aria-controls={
                   rightPaneView === view ? `home-panel-${view}` : undefined
                 }
@@ -158,7 +178,12 @@ export function HomeHeader({
                     <span className="home-schedule-error-indicator">!</span>
                   ) : null}
                 </span>
-                <span className="sr-only">{label}</span>
+                {badgeText ? (
+                  <span className="home-nav-badge" aria-hidden="true">
+                    {badgeText}
+                  </span>
+                ) : null}
+                <span className="sr-only">{accessibleLabel}</span>
               </button>
             );
           })}
