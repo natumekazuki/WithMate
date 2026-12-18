@@ -99,6 +99,7 @@ import type {
   ManagedSubagentWindowSelection,
 } from "../../src-shared/window/withmate-window-types.js";
 import { useHomeSessionMonitor } from "./use-home-session-monitor.js";
+import { useHomeUserMentions } from "./use-home-user-mentions.js";
 import {
   resolveRandomHomeLaunchReadiness,
   type HomeLaunchFeedbackSource,
@@ -127,6 +128,7 @@ export default function HomeApp() {
     !isSettingsWindowMode,
     openSessionWindowIds,
   );
+  const userMentions = useHomeUserMentions(!isSettingsWindowMode);
   const {
     inputText: searchInputText,
     searchText: sessionSearchText,
@@ -1138,6 +1140,7 @@ export default function HomeApp() {
         providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
         runningEntries: runningMonitorEntries,
         nonRunningEntries: nonRunningMonitorEntries,
+        unreadMentionSessionIds: userMentions.unreadSessionIds,
         auxiliaryDataState:
           monitorSnapshot.status === "loaded"
             ? "ready"
@@ -1254,6 +1257,7 @@ export default function HomeApp() {
         /** Character 一覧の取得を取り直す。Mate の再取得は発火しない。 */
         onRetryCharacters: () => setCharacterRetry((current) => current + 1),
         localPrWindowOpen,
+        userMentions,
       }),
       launchDialog: buildHomeLaunchDialogProps({
         draft: launchDraft,
