@@ -3,6 +3,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act, type UIEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { SentDelivery as SentCardFixture } from "../../src/chat/conversation/use-sent-deliveries.js";
 import { sentInstructionReaderFixture } from "./sent-instruction-reader-fixture.js";
 
@@ -52,6 +53,24 @@ import type {
   HtmlPreviewEvent,
   HtmlPreviewMountRequest,
 } from "../../src-shared/window/html-preview.js";
+
+/** 話者名スロットにユーザー宛先が出た実際の応答行を特定する。 */
+function mentionedResponseRowKeys(column: SessionMessageColumnProps) {
+  return Array.from(
+    JSDOM.fragment(
+      renderToStaticMarkup(<SessionMessageColumn {...column} />),
+    ).querySelectorAll(".message-row.assistant"),
+  ).flatMap((row) =>
+    row.querySelector(":scope > .message-character-name")?.textContent ===
+    "@User"
+      ? [
+          row
+            .closest("[data-conversation-row-key]")
+            ?.getAttribute("data-conversation-row-key"),
+        ]
+      : [],
+  );
+}
 
 /** 相手別の会話枠で、予約・ライブ実行・保存ページの到着順を個別に制御する。 */
 function peerColumnFixture() {
@@ -398,7 +417,7 @@ test("peer reservations keep Session queue order and outgoing cards keep their r
       `[data-queue-receipt-id="receipt-${id}"] button[aria-label^="Cancel queued turn"]`,
     );
   f.state.receipts = [ra, rb, rc];
-  f.state.live = f.live(ra, "BEFORE\n\nAFTER");
+  f.state.live = { ...f.live(ra, "BEFORE\n\nAFTER"), mentionsUser: true };
   f.state.sent = [
     {
       receiptId: "outgoing",
@@ -451,6 +470,11 @@ test("peer reservations keep Session queue order and outgoing cards keep their r
       await act(async () => t.mock.timers.tick(100));
       assert.equal(cards().length, 1);
       assert.ok(answer()?.contains(cards()[0]));
+      assert.equal(
+        answer()?.querySelector(":scope > .message-character-name")
+          ?.textContent,
+        "@User",
+      );
       assert.match(
         answer()?.textContent ?? "",
         /BEFORE[\s\S]*HANDOFF TO C[\s\S]*AFTER/,
@@ -516,6 +540,7 @@ test("peer reservations keep Session queue order and outgoing cards keep their r
     );
     assert.match(answer()?.textContent ?? "", /B has started/);
     assert.doesNotMatch(answer()?.textContent ?? "", /BEFORE|AFTER/);
+    assert.equal(answer()?.querySelector(".message-character-name"), null);
     assert.equal(cards().length, 0);
   } finally {
     await f.close();
@@ -2071,21 +2096,12 @@ test("conversation column retains empty responses when the next turn starts befo
           const firstCard = first.querySelector(".message-card");
           const failure =
             terminalState === "failed" ? "fixture terminal failure" : undefined;
-          terminals.set("request-1", {
-            ...receipt(1),
-            state: terminalState,
-            turnId: "turn-1",
-            userMessageSeq: 0,
-            reason: failure ?? null,
-          });
-          active = [
-            {
-              ...receipt(2),
-              state: nextState,
-              turnId: nextState === "running" ? "turn-2" : null,
-              userMessageSeq: nextState === "running" ? nextUserSeq : null,
-            },
-          ];
+          const checkEmptyMention =
+            !reversed &&
+            nextState === "running" &&
+            liveFirst &&
+            !withInput &&
+            !failure;
           const nextLive: LiveSessionRunState = {
             sessionId: kind,
             threadId: "thread",
@@ -2100,6 +2116,68 @@ test("conversation column retains empty responses when the next turn starts befo
             approvalRequest: null,
             elicitationRequest: null,
           };
+          if (checkEmptyMention) {
+            active = [
+              {
+                ...receipt(1),
+                state: "running",
+                turnId: "turn-1",
+                userMessageSeq: 0,
+              },
+              receipt(2),
+            ];
+            live = {
+              ...nextLive,
+              sessionTurnId: "turn-1",
+              turnId: "native-turn-1",
+              assistantText: "",
+              mentionsUser: true,
+            };
+            await act(async () => {
+              changed?.(kind);
+              root.render(<View key={viewKey} />);
+            });
+            assert.equal(responses()[0], first);
+            assert.equal(
+              first.querySelector(".message-character-name")?.textContent,
+              "@User",
+            );
+            live = null;
+            await render();
+            assert.equal(
+              first.querySelector(".message-character-name")?.textContent,
+              "@User",
+            );
+          }
+          terminals.set("request-1", {
+            ...receipt(1),
+            state: terminalState,
+            turnId: "turn-1",
+            userMessageSeq: 0,
+            reason: failure ?? null,
+          });
+          if (
+            checkEmptyMention &&
+            kind === "auxiliary" &&
+            terminalState === "completed"
+          ) {
+            active = [receipt(2)];
+            await act(async () => changed?.(kind));
+            assert.equal(responses()[0], first);
+            assert.match(first.textContent ?? "", /Loading response/);
+            assert.equal(
+              first.querySelector(".message-character-name")?.textContent,
+              "@User",
+            );
+          }
+          active = [
+            {
+              ...receipt(2),
+              state: nextState,
+              turnId: nextState === "running" ? "turn-2" : null,
+              userMessageSeq: nextState === "running" ? nextUserSeq : null,
+            },
+          ];
           if (nextState === "starting" && liveFirst) {
             nextLive.approvalRequest = {
               requestId: "approval-2",
@@ -2162,6 +2240,13 @@ test("conversation column retains empty responses when the next turn starts befo
             failure ? /fixture terminal failure/ : /Loading response/,
           );
           const second = responses()[1];
+          if (checkEmptyMention) {
+            assert.equal(
+              first.querySelector(".message-character-name")?.textContent,
+              terminalState === "completed" ? "@User" : undefined,
+            );
+            assert.equal(second.querySelector(".message-character-name"), null);
+          }
           const secondAvatar = second.querySelector(".message-avatar");
           const secondCard = second.querySelector(".message-card");
           if (nextState === "running") {
@@ -2194,6 +2279,8 @@ test("conversation column retains empty responses when the next turn starts befo
           );
           assert.ok(first.textContent?.includes(savedFirstBody));
           assert.ok(!second.textContent?.includes(savedFirstBody));
+          if (checkEmptyMention)
+            assert.equal(first.querySelector(".message-character-name"), null);
           assert.deepEqual(
             store.getSnapshot().map((item) => item.requestId),
             ["request-2"],
@@ -4370,6 +4457,7 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
       const startingThird = {
         ...receipt(3),
         state: "starting" as const,
+        turnId: terminalFirst ? null : "turn-3",
         userMessageSeq: null,
       };
       active = [startingThird];
@@ -4386,6 +4474,41 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
         store.accept(startingThird);
         changed?.(kind);
       });
+      if (terminalFirst) {
+        live = { ...run(3), assistantText: "", mentionsUser: true };
+        await render();
+        assert.equal(
+          column().pendingRunIndicatorAnnouncement,
+          "Waiting for response",
+        );
+        assert.deepEqual(mentionedResponseRowKeys(column()), []);
+
+        active = [receipt(3)];
+        await act(async () => changed?.(kind));
+        assert.ok(column().responsePresentationKey);
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          column().responsePresentationKey,
+        ]);
+        live = { ...run(3), mentionsUser: true };
+        await render();
+        assert.equal(column().messages.at(-1)?.text, "response-3");
+        const thirdResponseKey = column().messageKeys?.at(-1);
+        assert.ok(thirdResponseKey);
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          thirdResponseKey,
+        ]);
+
+        live = run(3);
+        await render();
+        assert.deepEqual(mentionedResponseRowKeys(column()), []);
+        live = { ...run(3), mentionsUser: true };
+        await render();
+        live = null;
+        await render();
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          thirdResponseKey,
+        ]);
+      }
       terminals.set("request-3", { ...receipt(3), state: "completed" });
       active = [];
       saved = [
@@ -4393,14 +4516,19 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
         { role: "user", text: "prompt-3" },
         { role: "assistant", text: "final-3" },
       ];
-      await render(); // この配信では確定履歴が先に届き、キュー通知は伴わない。
+      await render();
       assert.deepEqual(
         column().messages.map((message) => message.text),
         ["prompt-1", "final-1", "prompt-2", "final-2", "prompt-3", "final-3"],
       );
+      if (terminalFirst) {
+        assert.deepEqual(mentionedResponseRowKeys(column()), []);
+        // running の受付を観測した場合は、確定履歴の後に終端通知が届く。
+        await act(async () => changed?.(kind));
+      }
       assert.equal(store.getSnapshot().length, 0);
       active = [receipt(4)];
-      live = run(4);
+      live = terminalFirst ? { ...run(4), mentionsUser: true } : run(4);
       await act(async () => {
         changed?.(kind);
         root.render(<View key={kind} />);
@@ -4408,11 +4536,36 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
       const fourthResponseKey = column().messageKeys?.at(-1);
       terminals.set("request-4", { ...receipt(4), state: "completed" });
       active = [receipt(5)];
-      live = run(5);
+      live = terminalFirst ? { ...run(5), assistantText: "" } : run(5);
       await act(async () => {
         changed?.(kind);
         root.render(<View key={kind} />);
       });
+      if (terminalFirst) {
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          fourthResponseKey,
+        ]);
+        live = { ...run(5), assistantText: "", mentionsUser: true };
+        await render();
+        assert.ok(column().responsePresentationKey);
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          fourthResponseKey,
+          column().responsePresentationKey,
+        ]);
+        live = { ...run(5), mentionsUser: true };
+        await render();
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          fourthResponseKey,
+          column().messageKeys?.at(-1),
+        ]);
+        live = { ...run(5), assistantText: "" };
+        await render();
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          fourthResponseKey,
+        ]);
+        live = run(5);
+        await render();
+      }
       assert.deepEqual(
         column()
           .messages.slice(-4)
@@ -4424,7 +4577,11 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
       saved = [
         ...saved,
         { role: "user", text: "prompt-4" },
-        { role: "assistant", text: "final-4" },
+        {
+          role: "assistant",
+          text: "final-4",
+          ...(terminalFirst ? { mentionsUser: true } : {}),
+        },
       ];
       await render();
       assert.deepEqual(
@@ -4434,6 +4591,70 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
         ["prompt-4", "final-4", "prompt-5", "response-5"],
       );
       assert.equal(column().messageKeys?.at(-3), fourthResponseKey);
+      if (terminalFirst)
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          fourthResponseKey,
+        ]);
+      const nonSuccess = terminalFirst
+        ? kind === "session"
+          ? "failed"
+          : "interrupted"
+        : firstReceiptState === "running"
+          ? "canceled"
+          : null;
+      if (nonSuccess) {
+        const savedMentionedRows = mentionedResponseRowKeys(column());
+        if (nonSuccess === "canceled") {
+          assert.equal(store.getSnapshot().length, 0);
+          saved = [...saved, { role: "user", text: "prompt-5" }];
+        }
+        live = { ...run(5), mentionsUser: true };
+        await render();
+        const fifthResponseKey = column().messageKeys?.at(-1);
+        if (nonSuccess === "canceled") {
+          const otherTurn = {
+            ...receipt(6),
+            state: "starting" as const,
+            userMessageSeq: null,
+          };
+          const supplemental = {
+            ...receipt(7),
+            state: "starting" as const,
+            turnId: "turn-5",
+            inputTurnId: "native-turn-5",
+            userMessageSeq: null,
+          };
+          active = [receipt(5), otherTurn, supplemental];
+          await act(async () => changed?.(kind));
+          for (const unrelated of [otherTurn, supplemental])
+            terminals.set(unrelated.requestId, {
+              ...unrelated,
+              state: "canceled",
+            });
+          active = [receipt(5)];
+          await act(async () => changed?.(kind));
+        }
+        live = null;
+        await render();
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          ...savedMentionedRows,
+          fifthResponseKey,
+        ]);
+        if (nonSuccess !== "canceled") {
+          live = { ...run(6), mentionsUser: true };
+          await render();
+        }
+        terminals.set("request-5", { ...receipt(5), state: nonSuccess });
+        active = live ? [receipt(6)] : [];
+        await act(async () => changed?.(kind));
+        assert.ok(
+          column().messages.some((message) => message.text === "response-5"),
+        );
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          ...savedMentionedRows,
+          ...(live ? [column().messageKeys?.at(-1)] : []),
+        ]);
+      }
       enabled = false;
       saved = [];
       live = null;
@@ -6544,16 +6765,37 @@ test("conversation column は保存本文が遅れても次Turnの応答を所�
         },
       },
     ];
+    const thirdRun: LiveSessionRunState = {
+      ...run("", "third"),
+      sessionTurnId: "3",
+      queueReceipt: { id: "third", incarnationId: "inc", userMessageSeq: 4 },
+      mentionsUser: true,
+    };
     await act(async () => {
       changed?.("aux");
       root?.render(
         React.createElement(Probe, {
-          live: run("third response", "third"),
+          live: thirdRun,
           saved: thirdUser,
         }),
       );
     });
+    assert.ok(column().responsePresentationKey);
+    assert.deepEqual(mentionedResponseRowKeys(column()), [
+      column().responsePresentationKey,
+    ]);
+    await act(async () =>
+      root?.render(
+        React.createElement(Probe, {
+          live: { ...thirdRun, assistantText: "third response" },
+          saved: thirdUser,
+        }),
+      ),
+    );
     assert.equal(column().pendingResponseMessageKey, column().messageKeys?.[5]);
+    assert.deepEqual(mentionedResponseRowKeys(column()), [
+      column().messageKeys?.[5],
+    ]);
     const inputReceipt: SessionTurnQueueReceipt = {
       ...receipts[0],
       id: "steer",
@@ -6578,6 +6820,7 @@ test("conversation column は保存本文が遅れても次Turnの応答を所�
       ...inputReceipt,
       state: "completed",
       inputTurnId: "third",
+      turnId: "3",
       userMessageSeq: 5,
     });
     receipts = receipts.filter((receipt) => receipt.id !== inputReceipt.id);
@@ -6585,7 +6828,7 @@ test("conversation column は保存本文が遅れても次Turnの応答を所�
       changed?.("aux");
       root?.render(
         React.createElement(Probe, {
-          live: run("steered response", "third"),
+          live: { ...thirdRun, assistantText: "steered response" },
           saved: thirdUser,
         }),
       );
@@ -6604,14 +6847,27 @@ test("conversation column は保存本文が遅れても次Turnの応答を所�
     );
     const acceptedSteerResponseKey = column().messageKeys?.[6];
     assert.equal(column().pendingResponseMessageKey, acceptedSteerResponseKey);
+    assert.deepEqual(mentionedResponseRowKeys(column()), [
+      acceptedSteerResponseKey,
+    ]);
     const steeredUser = [
       ...thirdUser,
-      { role: "user" as const, text: "steer" },
+      {
+        role: "user" as const,
+        text: "steer",
+        turnInput: {
+          turnId: "3",
+          nativeTurnId: "third",
+          state: "confirmed" as const,
+          queueId: inputReceipt.id,
+          attachments: [],
+        },
+      },
     ];
     await act(async () =>
       root?.render(
         React.createElement(Probe, {
-          live: run("steered response", "third"),
+          live: { ...thirdRun, assistantText: "steered response" },
           saved: steeredUser,
         }),
       ),
@@ -6631,6 +6887,7 @@ test("conversation column は保存本文が遅れても次Turnの応答を所�
     const steeredResponseKey = column().messageKeys?.[6];
     assert.equal(steeredResponseKey, acceptedSteerResponseKey);
     assert.equal(column().pendingResponseMessageKey, steeredResponseKey);
+    assert.deepEqual(mentionedResponseRowKeys(column()), [steeredResponseKey]);
     const steeredSaved = [
       ...steeredUser,
       { role: "assistant" as const, text: "final steered response" },
@@ -6638,7 +6895,11 @@ test("conversation column は保存本文が遅れても次Turnの応答を所�
     await act(async () =>
       root?.render(
         React.createElement(Probe, {
-          live: run("steered response", "third", "idle"),
+          live: {
+            ...thirdRun,
+            assistantText: "steered response",
+            runState: "idle",
+          },
           saved: steeredSaved,
         }),
       ),
