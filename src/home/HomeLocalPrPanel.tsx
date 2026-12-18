@@ -18,7 +18,7 @@ import {
   useHomeLocalPrRows,
   type HomeLocalPrOpenState,
 } from "./use-home-local-pr.js";
-import { localPrReviewLabel } from "../local-pr/local-pr-review.js";
+import { localPrOpenRowStatusLabel } from "../local-pr/local-pr-review.js";
 
 const states = ["open", "merged", "closed"] as const;
 const stateLabels = {
@@ -165,10 +165,8 @@ function HomeLocalPrRow({
         {item.title}
       </HomeLocalPrOpen>
       <span className="home-local-pr-meta" id={detailsId}>
-        {item.review
-          ? localPrReviewLabel(item.review)
-          : stateLabels[item.state]}{" "}
-        · Submission {item.latestVersion.toLocaleString("en-US")} ·{" "}
+        {localPrOpenRowStatusLabel(item) ?? stateLabels[item.state]} ·
+        Submission {item.latestVersion.toLocaleString("en-US")} ·{" "}
         {item.targetBranch.replace(/^refs\/heads\//u, "")}
       </span>
     </li>

@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   SESSION_SCHEDULE_RETRY_DELAYS_MS,
   type SessionScheduleInput,
-  type SessionScheduleAction,
+  type StoredSessionScheduleAction,
 } from "../../src-shared/session/session-schedule.js";
 import {
   isWithinSessionScheduleWindow,
@@ -50,6 +50,24 @@ export const CREATE_SESSION_SCHEDULE_SCHEMA_SQL = `
     ON session_schedule_runs_v9(retry_at) WHERE retry_at IS NOT NULL;
 `;
 
+/** 旧版の自動再試行は通常 Turn のみ。claim の turn_id ではなく、開始時に保存する入力の連番を根拠にする。 */
+export function migrateStartedScheduleRetryAcknowledgements(
+  db: DatabaseSync,
+): void {
+  db.exec(`UPDATE session_schedule_runs_v9 AS failed
+    SET error_acknowledged = 1
+    WHERE failed.execution_id IS NULL
+      AND (failed.reason IS NOT NULL OR failed.confirmed_state = 'failed')
+      AND EXISTS (
+        SELECT 1 FROM session_schedule_runs_v9 retry
+        JOIN session_turn_queue_v6 q ON q.id = retry.receipt_id
+        WHERE retry.schedule_id = failed.schedule_id
+          AND retry.occurrence_at = failed.occurrence_at
+          AND retry.attempt > failed.attempt
+          AND q.user_message_seq IS NOT NULL
+      )`);
+}
+
 /** 定義JSONの中で、無効な入力・設定を理由に WithMate が止めたことを示す説明を設定する。 */
 export function pauseSessionScheduleForInvalidInput(
   db: DatabaseSync,
@@ -77,7 +95,7 @@ function executionOptionsKey(
 
 /** 拒否された試行の入力が、現在の定義が次回送る入力と同じか判定する。異なれば拒否理由は現行定義に当てはまらない。 */
 export function isCurrentSessionScheduleInput(
-  current: SessionScheduleAction,
+  current: StoredSessionScheduleAction,
   userMessage: string | null,
   executionOptions: SessionScheduleInput["executionOptions"] | null | undefined,
 ): boolean {
@@ -112,7 +130,7 @@ export function recordSessionScheduleSettlement(
     return;
   const run = db
     .prepare(
-      `SELECT r.schedule_id, r.occurrence_at, r.attempt, s.state, s.next_at, s.definition_json,
+      `SELECT r.schedule_id, r.occurrence_at, r.attempt, r.manual_request_id, s.state, s.next_at, s.definition_json,
         json_extract(COALESCE(q.dispatched_json, q.captured_json), '$.request.userMessage') AS user_message,
         json_extract(q.accepted_json, '$.origin.requestedExecutionOptions') AS requested
       FROM session_schedule_runs_v9 r
@@ -125,6 +143,7 @@ export function recordSessionScheduleSettlement(
         schedule_id: string;
         occurrence_at: string;
         attempt: number;
+        manual_request_id: string | null;
         state: string;
         next_at: string | null;
         definition_json: string;
@@ -137,13 +156,14 @@ export function recordSessionScheduleSettlement(
     trigger: SessionScheduleTrigger;
     startsAt?: string | null;
     endsAt?: string | null;
-    input: SessionScheduleAction;
+    input: StoredSessionScheduleAction;
   };
   const window = {
     startsAt: definition.startsAt ?? null,
     endsAt: definition.endsAt ?? null,
   };
   const delay =
+    run.manual_request_id === null &&
     receipt.state === "failed" &&
     receipt.turnId !== null &&
     "userMessage" in definition.input &&
@@ -160,6 +180,7 @@ export function recordSessionScheduleSettlement(
       : new Date(Date.parse(now) + delay).toISOString(),
     receipt.id,
   );
+  if (run.manual_request_id !== null) return;
   if (receipt.state === "failed" && receipt.turnId === null) {
     if (
       isCurrentSessionScheduleInput(
@@ -208,7 +229,7 @@ export function skipOverlappedCommandOccurrences(
     .prepare(
       `SELECT s.id, s.definition_json FROM session_schedule_runs_v9 r
     JOIN session_schedules_v9 s ON s.id = r.schedule_id
-    WHERE r.execution_id = ? AND s.state = 'active' AND s.next_at <= ?`,
+    WHERE r.execution_id = ? AND r.manual_request_id IS NULL AND s.state = 'active' AND s.next_at <= ?`,
     )
     .get(executionId, now) as
     { id: string; definition_json: string } | undefined;

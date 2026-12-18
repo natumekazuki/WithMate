@@ -8,7 +8,7 @@ import {
   assistantFileReferencesFromMarkdown,
   assistantFileReferencesSyntax,
 } from "../../src-shared/text/assistant-file-references.js";
-import { remarkProviderResponse } from "../../src-shared/text/provider-response-markdown.js";
+import { remarkMarkdownFileReferences } from "../../src-shared/text/provider-response-markdown.js";
 
 /** ファイル参照の構文とmdast拡張を組み込んだMarkdownパーサーで入力を解析する。 */
 function parse(source: string): Root {
@@ -92,15 +92,15 @@ test("file references preserve links and exact offsets with visualize preview me
     assert.deepEqual(
       unified()
         .use(remarkParse)
-        .use(remarkProviderResponse, "codex")
+        .use(remarkMarkdownFileReferences, "codex")
         .parse(body),
       tree,
     );
   }
 });
 
-/** Codex以外の応答でも明示したローカルHTML／PDFだけを同じ埋め込み表示に渡し、普通のMarkdownへ適用しない。 */
-test("assistant file previews use a provider-neutral opt-in without enabling remote or user previews", () => {
+/** 提供元のない本文でも同じプレビュー記法を扱い、外部参照や旧Codex記法とは区別する。 */
+test("all Markdown surfaces opt into local previews; only Codex understands legacy markers", () => {
   const path = "C:/workspace/report draft.html";
   const marker = `:withmate-preview{path="${path}" title="Report"}`;
   const remote = ':withmate-preview{path="https://example.com/report.html"}';
@@ -114,27 +114,26 @@ test("assistant file previews use a provider-neutral opt-in without enabling rem
     "unknown",
     undefined,
   ]) {
-    // 未登録の提供元と User 本文には変換を足さない。
     const processor = unified()
       .use(remarkParse)
-      .use(remarkProviderResponse, provider);
+      .use(remarkMarkdownFileReferences, provider);
     const parsed = links(
       processor.parse(`${marker}\n\n${remote}\n\n${plain}\n\n\`${marker}\``),
     );
-    if (!provider || provider === "unknown") {
-      assert.deepEqual(parsed, []);
-    } else {
-      assert.equal(parsed.length, 1);
-      assert.match(parsed[0].url, /report%20draft\.html$/);
-      assert.equal(
-        parsed[0].data?.hProperties?.["data-codex-visualize-path"],
-        path,
-      );
-      assert.equal(
-        parsed[0].data?.hProperties?.["data-codex-visualize-title"],
-        "Report",
-      );
-    }
+    assert.equal(parsed.length, 1);
+    assert.match(parsed[0].url, /report%20draft\.html$/);
+    assert.equal(
+      parsed[0].data?.hProperties?.["data-codex-visualize-path"],
+      path,
+    );
+    assert.equal(
+      parsed[0].data?.hProperties?.["data-codex-visualize-title"],
+      "Report",
+    );
+    assert.equal(
+      links(processor.parse(visualize(path))).length,
+      provider === "codex" ? 1 : 0,
+    );
   }
 });
 
@@ -301,7 +300,7 @@ test("ordinary brackets and unresolved labels allow completed file references", 
       assert.deepEqual(
         unified()
           .use(remarkParse)
-          .use(remarkProviderResponse, "codex")
+          .use(remarkMarkdownFileReferences, "codex")
           .parse(wrapped),
         tree,
       );
@@ -366,7 +365,7 @@ test("invalid nonlocal live and incomplete references never become file links", 
     assert.deepEqual(
       unified()
         .use(remarkParse)
-        .use(remarkProviderResponse, "codex")
+        .use(remarkMarkdownFileReferences, "codex")
         .parse(completed),
       parse(completed),
     );

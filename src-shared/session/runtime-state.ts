@@ -239,6 +239,7 @@ export type CancelSessionRunRequest = {
 export type LiveSessionRunState = {
   mentionsUser?: true;
   sessionId: string;
+  sessionIncarnationId?: string;
   threadId: string;
   runState?: string;
   /** 保存済みの WithMate Session の Turn ID。Provider の Turn ID とは別。 */

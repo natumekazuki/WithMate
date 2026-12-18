@@ -32,6 +32,7 @@ import { withMessageRunFailure } from "../../src-shared/session/message-run-fail
 import type { ConversationPageRequest } from "../../src-shared/session/conversation-page.js";
 import { claimCollectedQueueInput } from "./session-turn-queue-storage-v6.js";
 import { recordSessionScheduleSettlement } from "./session-schedule-schema-v9.js";
+import { acknowledgeBeforeScheduleRunStart } from "./session-run-error-state.js";
 import type {
   SessionHistoryReadInput,
   SessionHistoryResult,
@@ -56,12 +57,14 @@ import {
 } from "../../src-shared/session/session-metadata.js";
 import {
   beginSessionLifecycleOperation,
+  readySessionClause,
   readSessionLifecycleOperation,
   type SessionLifecycleAdvance,
   type SessionLifecycleOperation,
 } from "./session-lifecycle-operation.js";
 import { listCrewCoordinationBlockers } from "../coordination/coordination-schema-v7.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
+import { assertCommandCheckInStillRunning } from "./session-command-schema.js";
 import type {
   CrewDeletionBlocker,
   CrewDeletionStatus,
@@ -153,7 +156,10 @@ import type {
   SessionTerminalAppendInput,
   SessionRunMetadataCheckpointInput,
 } from "./session-runtime-storage-contract.js";
-import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
+import {
+  QueuedInputPreDispatchError,
+  QueuedTurnPreStartCanceledError,
+} from "./session-runtime-storage-contract.js";
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 
 /** Main Session の識別・関係・実行設定を保持し、会話本文を含まない保存行。 */
@@ -302,12 +308,6 @@ type DecodedSessionV6RuntimeState = {
 };
 
 const AUXILIARY_SESSIONS_TABLE_NAME = "auxiliary_sessions";
-
-/** 作成操作が完了していない Session を通常の取得対象から除外する SQL 条件を組み立てる。 */
-export function readySessionClause(idExpression: string): string {
-  return `NOT EXISTS (SELECT 1 FROM session_lifecycle_operations_v6 operation, json_each(operation.targets_json) target
-    WHERE operation.kind = 'create' AND operation.phase <> 'complete' AND json_extract(target.value, '$.id') = ${idExpression})`;
-}
 
 /** 保存時のローカル分精度と ISO 日時を、端末時刻と明示オフセットの意味を保って比較する。 */
 export function registerSessionActivityTime(db: DatabaseSync): void {
@@ -2603,11 +2603,17 @@ export class SessionStorageV6 {
         const { queueId, turn } = input.queuedTurn;
         const queueRow = this.db
           .prepare(
-            `SELECT dispatched_json AS captured_json, request_id FROM session_turn_queue_v6
-          WHERE id = ? AND session_id = ? AND auxiliary_session_id IS NULL AND input_turn_id IS NULL AND incarnation_id = ? AND state = 'starting' AND dispatched_json IS NOT NULL`,
+            `SELECT state, reason, dispatched_json AS captured_json, request_id FROM session_turn_queue_v6
+          WHERE id = ? AND session_id = ? AND auxiliary_session_id IS NULL AND input_turn_id IS NULL AND incarnation_id = ? AND dispatched_json IS NOT NULL`,
           )
           .get(queueId, sessionId, currentRow.incarnation_id) as
-          { captured_json: string; request_id: string } | undefined;
+          | {
+              state: string;
+              reason: string | null;
+              captured_json: string;
+              request_id: string;
+            }
+          | undefined;
         if (!queueRow)
           throw new Error(
             "The queued turn is not starting for the current Session owner.",
@@ -2615,6 +2621,18 @@ export class SessionStorageV6 {
         const captured = JSON.parse(
           queueRow.captured_json,
         ) as SessionTurnQueueCapturedInput;
+        if (
+          queueRow.state === "canceled" &&
+          captured.origin?.kind === "command-check-in"
+        ) {
+          throw new QueuedTurnPreStartCanceledError(
+            queueRow.reason ?? "The command is no longer running.",
+          );
+        }
+        if (queueRow.state !== "starting")
+          throw new Error(
+            "The queued turn is not starting for the current Session owner.",
+          );
         const options = captured.request.executionOptions;
         if (
           captured.request.clientRequestId !== queueRow.request_id ||
@@ -2640,6 +2658,11 @@ export class SessionStorageV6 {
           sessionId,
           incarnationId: currentRow.incarnation_id,
         });
+        assertCommandCheckInStillRunning(
+          this.db,
+          captured,
+          input.queuedTurn.commandCheckInRevocationState,
+        );
       }
 
       const runtimePolicyJson = JSON.stringify({
@@ -2730,6 +2753,11 @@ export class SessionStorageV6 {
           );
         if (Number(queueUpdate.changes) !== 1)
           throw new Error("The queued turn start could not be committed.");
+        acknowledgeBeforeScheduleRunStart(
+          this.db,
+          "receipt_id",
+          input.queuedTurn.queueId,
+        );
       }
       const storedRow: SessionV6Row = {
         ...currentRow,

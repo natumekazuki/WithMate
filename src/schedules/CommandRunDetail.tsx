@@ -6,7 +6,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
+import {
+  isSessionCommandFailure,
+  type SessionCommandResult,
+} from "../../src-shared/session/session-command.js";
 import type {
   SessionCommandWindowItem,
   SessionScheduleTargetDisplay,
@@ -86,6 +89,7 @@ export function useCommandRunDetailView({
   dialogRef,
   fallbackFocusRef,
   onBusyChange,
+  onRetryAccepted,
 }: {
   api: SessionScheduleWindowApi;
   request: CommandRunDetailRequest | null;
@@ -94,6 +98,7 @@ export function useCommandRunDetailView({
   dialogRef: RefObject<HTMLElement | null>;
   fallbackFocusRef: RefObject<HTMLButtonElement | null>;
   onBusyChange?: (busy: boolean) => void;
+  onRetryAccepted: (executionId: string) => void;
 }): CommandRunDetailView | null {
   const target = request?.target ?? null;
   const executionId = request?.executionId ?? null;
@@ -136,7 +141,7 @@ export function useCommandRunDetailView({
   const actionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const wasInteractingRef = useRef(false);
   const prevRequestKeyRef = useRef(requestKey);
-  const prevStateRef = useRef<SessionCommandResult["state"] | null>(null);
+  const prevResultRef = useRef<SessionCommandResult | null>(null);
   const prevHadLoadErrorRef = useRef(false);
   const prevStaleTargetRef = useRef(false);
 
@@ -161,9 +166,15 @@ export function useCommandRunDetailView({
     isStaleTarget && currentResult && !canStopOrCancelCommandRun(currentResult),
   );
 
+  useLayoutEffect(() => {
+    actionGenerationRef.current += 1;
+    return () => {
+      actionGenerationRef.current += 1;
+    };
+  }, [requestKey]);
+
   // 表示対象の実行が切り替わったら、既知スナップショットから状態を初期化し旧操作の世代を無効化する。
   useEffect(() => {
-    actionGenerationRef.current += 1;
     copyInFlightRef.current = false;
     setItemState(
       request?.initialResult
@@ -186,7 +197,7 @@ export function useCommandRunDetailView({
     setResolvedDisplay(null);
     actionTriggerRef.current = null;
     wasInteractingRef.current = false;
-    prevStateRef.current = request?.initialResult?.state ?? null;
+    prevResultRef.current = request?.initialResult ?? null;
     prevHadLoadErrorRef.current = false;
     prevStaleTargetRef.current = false;
     if (copyTimerRef.current !== null) {
@@ -197,7 +208,6 @@ export function useCommandRunDetailView({
 
   useEffect(
     () => () => {
-      actionGenerationRef.current += 1;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -296,7 +306,7 @@ export function useCommandRunDetailView({
   }, [api, targetKey, executionId, reloadTick, isStaleTerminal]);
 
   useEffect(() => {
-    onBusyChange?.(Boolean(request) && busy !== null);
+    onBusyChange?.(Boolean(request) && busy !== null && busy !== "retry");
     return () => {
       onBusyChange?.(false);
     };
@@ -312,10 +322,13 @@ export function useCommandRunDetailView({
     const requestChanged = prevRequestKeyRef.current !== requestKey;
     prevRequestKeyRef.current = requestKey;
 
-    const currentState = currentResult?.state ?? null;
-    const stateChanged =
-      prevStateRef.current !== null && prevStateRef.current !== currentState;
-    prevStateRef.current = currentState;
+    const previous = prevResultRef.current;
+    const controlStateChanged =
+      previous !== null &&
+      (previous.state !== currentResult?.state ||
+        previous.unconfirmedError !== currentResult?.unconfirmedError ||
+        previous.deleted !== currentResult?.deleted);
+    prevResultRef.current = currentResult;
 
     const hasLoadError = Boolean(loadError);
     const loadErrorCleared = prevHadLoadErrorRef.current && !hasLoadError;
@@ -369,7 +382,7 @@ export function useCommandRunDetailView({
       !isUsableDialogFocus(dialog, active);
     if (
       focusedDisabledInDialog ||
-      ((stateChanged || loadErrorCleared || staleChanged) &&
+      ((controlStateChanged || loadErrorCleared || staleChanged) &&
         !isUsableDialogFocus(dialog, active))
     ) {
       (fallbackFocusRef.current ?? dialog).focus();
@@ -380,7 +393,7 @@ export function useCommandRunDetailView({
     busy,
     copying,
     loadError,
-    currentResult?.state,
+    currentResult,
     isStaleTarget,
     dialogRef,
     fallbackFocusRef,
@@ -466,6 +479,13 @@ export function useCommandRunDetailView({
   /** 選択中の 1 実行に対して結果フォルダ表示・取消・停止を実行する。 */
   const handleAction = async (operation: CommandRunActionOperation) => {
     if (!result || busy !== null) return;
+    if (
+      operation === "delete" &&
+      !window.confirm(
+        `Remove "${result.command}" from Command Runs? Its saved result and logs will remain available.`,
+      )
+    )
+      return;
     const ownAction = actionGenerationRef.current;
     captureActionTrigger();
     setBusy(operation);
@@ -480,6 +500,8 @@ export function useCommandRunDetailView({
           effect: outcome.effect,
           message: outcome.message,
         });
+      } else if (outcome.retryExecutionId) {
+        onRetryAccepted(outcome.retryExecutionId);
       }
     } finally {
       if (actionGenerationRef.current === ownAction) {
@@ -493,6 +515,11 @@ export function useCommandRunDetailView({
 
   const controlOperation = result ? commandRunControlOperation(result) : null;
   const showControl = result ? canStopOrCancelCommandRun(result) : false;
+  const canRetry =
+    result &&
+    !result.deleted &&
+    !isStaleTarget &&
+    isSessionCommandFailure(result);
 
   return {
     title: "Command Run",
@@ -557,6 +584,12 @@ export function useCommandRunDetailView({
                   {result.cwd}
                 </dd>
               </div>
+              {result.checkInMinutes !== undefined ? (
+                <div className="schedule-prop-row">
+                  <dt>Check-In</dt>
+                  <dd>Every {result.checkInMinutes} min</dd>
+                </div>
+              ) : null}
               <div className="schedule-prop-row">
                 <dt>Resume Session</dt>
                 <dd>{COMMAND_RESUME_LABELS[result.resume]}</dd>
@@ -599,7 +632,17 @@ export function useCommandRunDetailView({
     footer: result ? (
       <div className="schedule-dialog-footer">
         <div className="schedule-dialog-footer-left">
-          {showControl && controlOperation ? (
+          {!showControl && !result.deleted ? (
+            <ScheduleActionButton
+              label="Delete Command Run"
+              icon="trash"
+              danger
+              disabled={busy !== null || isStaleTarget || !result.finishedAt}
+              busy={busy === "delete"}
+              onClick={() => void handleAction("delete")}
+            />
+          ) : null}
+          {showControl && controlOperation && !isStaleTarget ? (
             <ScheduleActionButton
               key={`${result.executionId}:${controlOperation}`}
               label={commandRunControlLabel(result)}
@@ -626,10 +669,28 @@ export function useCommandRunDetailView({
           ) : null}
         </div>
         <div className="schedule-dialog-footer-right">
+          {result.unconfirmedError ? (
+            <ScheduleActionButton
+              label="Mark as Acknowledged"
+              icon="submit"
+              disabled={busy !== null || isStaleTarget}
+              busy={busy === "acknowledge"}
+              onClick={() => void handleAction("acknowledge")}
+            />
+          ) : null}
+          {canRetry ? (
+            <ScheduleActionButton
+              label="Retry Command"
+              icon="resend"
+              disabled={busy !== null}
+              busy={busy === "retry"}
+              onClick={() => void handleAction("retry")}
+            />
+          ) : null}
           <ScheduleActionButton
             label="Reveal Result in Folder"
             icon="folders"
-            disabled={busy !== null || isStaleTarget}
+            disabled={busy !== null || (isStaleTarget && !isStaleTerminal)}
             busy={busy === "reveal"}
             onClick={() => void handleAction("reveal")}
           />

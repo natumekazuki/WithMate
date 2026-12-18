@@ -22,6 +22,7 @@ import {
 import {
   assertRuntimeTurnAdmission,
   currentWorkerRuntimeTurnAdmission,
+  isRevocationState,
   runWithRuntimeTurnAdmission,
   type WorkerRuntimeTurnAdmission,
 } from "../platform/agent-runtime/runtime-turn-admission.js";
@@ -96,6 +97,9 @@ const STORE_METHODS = {
     "saveLocalPrObservation",
     "readLocalPrSubmitter",
     "readLocalPrRepositoryId",
+    "readRepositoryConditions",
+    "saveRepositoryConditions",
+    "readVersionConditions",
     "readLocalPrDiffVersions",
     "readLocalPr",
     "createLocalPr",
@@ -118,6 +122,10 @@ const STORE_METHODS = {
     "get",
     "list",
     "listRuns",
+    "acknowledge",
+    "delete",
+    "manualRun",
+    "findManualRun",
     "nextWakeAt",
     "captureMissed",
     "listDue",
@@ -129,6 +137,11 @@ const STORE_METHODS = {
   command: [
     "accept",
     "get",
+    "listOwned",
+    "getHomeHistory",
+    "review",
+    "retry",
+    "recordActualStart",
     "readAcceptanceAnchors",
     "list",
     "stopRequested",
@@ -141,6 +154,8 @@ const STORE_METHODS = {
     "finish",
     "pendingNotifications",
     "deliverNotification",
+    "deliverCheckIn",
+    "cancelPendingCheckIns",
     "acknowledgeNotification",
     "hasActive",
   ],
@@ -238,6 +253,7 @@ const STORE_METHODS = {
     "startManagedSubagent",
     "getManagedSubagentStart",
     "listManagedSubagents",
+    "listCrewManagedSubagents",
     "listMonitorManagedSubagents",
     "getManagedSubagentCaller",
     "getAuxiliarySessionView",
@@ -336,6 +352,7 @@ const MUTATIONS = new Set([
   "moveRepository",
   "recordObservation",
   "createLocalPr",
+  "saveRepositoryConditions",
   "saveLocalPr",
   "saveLocalPrObservation",
   "setCiPermission",
@@ -439,6 +456,11 @@ const MUTATIONS = new Set([
 /** Worker に公開するストア名に対応する、Worker 側の実体の集合。 */
 type StorageInstances = Record<keyof typeof STORE_METHODS, object>;
 
+const AUXILIARY_TURN_ADMISSION_METHODS = new Set([
+  "startManagedSubagent",
+  "listCrewManagedSubagents",
+]);
+
 const SCHEDULE_READS = new Set([
   "get",
   "list",
@@ -450,14 +472,6 @@ const SCHEDULE_READS = new Set([
 
 let instances: StorageInstances | null = null;
 let conversationQueries: ConversationQueryCoordinator | null = null;
-
-/** Worker の受付フラグは一つの共有整数で、権限の所有者が値を格納する。 */
-function isRevocationState(value: unknown): value is SharedArrayBuffer {
-  return (
-    value instanceof SharedArrayBuffer &&
-    value.byteLength === Int32Array.BYTES_PER_ELEMENT
-  );
-}
 
 /** V6 スキーマを準備・検証し、Worker が所有するストアと許可するコマンドを構成する。 */
 function createStoreHandlers(data: StorageWorkerEntryData) {
@@ -623,7 +637,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
           input.store === "localPr" ||
           input.store === "repository" ||
           (input.store === "auxiliary" &&
-            input.method === "startManagedSubagent") ||
+            AUXILIARY_TURN_ADMISSION_METHODS.has(input.method)) ||
           input.method === "readTurnContext" ||
           input.method === "readCollectedTurnInput" ||
           input.method === "appendSessionSteer" ||
@@ -752,7 +766,7 @@ export function createV6StorageWorkerBundle(options: {
                 store === "localPr" ||
                 store === "repository" ||
                 (store === "auxiliary" &&
-                  property === "startManagedSubagent") ||
+                  AUXILIARY_TURN_ADMISSION_METHODS.has(property)) ||
                 property === "readTurnContext" ||
                 property === "readCollectedTurnInput" ||
                 ((property === "appendSessionSteer" ||

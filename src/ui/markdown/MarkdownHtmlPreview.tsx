@@ -5,6 +5,7 @@ import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import { HtmlPreview } from "../html-preview/HtmlPreview.js";
 import { LoadingIndicator } from "../loading-indicator.js";
 import { MarkdownRenderContext } from "./markdown-context.js";
+import { markdownFileFailure } from "./markdown-file-feedback.js";
 import {
   MarkdownFilePreviewFrame,
   type MarkdownFilePreviewProps,
@@ -48,7 +49,7 @@ export function MarkdownHtmlPreview({
   const unavailable = unsupported
     ? "Only HTML files (.html or .htm) can be previewed."
     : !linkFileContext
-      ? "HTML preview requires a session."
+      ? "No file source is available for this preview."
       : null;
 
   useEffect(() => {
@@ -67,10 +68,10 @@ export function MarkdownHtmlPreview({
         if (!canceled)
           setState({
             key,
-            error:
-              error instanceof Error && error.message
-                ? error.message
-                : "The HTML file could not be read.",
+            error: markdownFileFailure(
+              error,
+              "The HTML file could not be read.",
+            ),
           });
       },
     );

@@ -260,7 +260,16 @@ test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個�
       "Mentions",
     );
 
-    // 5件あるとバッジ表示。
+    // 5件あるとバッジ表示し、予約の未確認エラー印とも両立する。
+    (
+      globalThis.window as unknown as { withmate?: Record<string, unknown> }
+    ).withmate = {
+      /** 未確認の予約エラーが 1 件ある応答を返す。 */
+      executeSessionSchedule: async () => ({
+        ok: true,
+        data: { total: 1, items: [] },
+      }),
+    };
     await view.rerender(
       <div>
         <HomeHeader
@@ -284,6 +293,10 @@ test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個�
         <HomeMentionsPanel searchText="" mentions={mentionsState} />
       </div>,
     );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     assert.equal(
       view.container.querySelector(".home-nav-badge")?.textContent,
       "5",
@@ -293,6 +306,14 @@ test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個�
         .querySelector('[role="tab"][aria-controls="home-panel-mentions"]')
         ?.getAttribute("aria-label") ?? "",
       /Mentions \(5 unread\)/,
+    );
+    assert.equal(
+      view.container
+        .querySelector(
+          '[role="tab"][aria-label="Schedules: Unconfirmed Errors"]',
+        )
+        ?.querySelector(".home-schedule-error-indicator")?.textContent,
+      "!",
     );
 
     // 親 Main ごとに 2 カード、合計件数が表示され、Auxiliary 文字バッジと親名重複は出ない。

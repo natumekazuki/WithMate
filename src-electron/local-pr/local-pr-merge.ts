@@ -448,7 +448,16 @@ export async function readLocalPrMergeAvailability(
   version: LocalPrVersion,
 ): Promise<LocalPrMergeAvailability> {
   try {
-    await checkMerge(repository, branch, version, observeCheckoutChanges);
+    const root = await checkMerge(
+      repository,
+      branch,
+      version,
+      observeCheckoutChanges,
+    );
+    // 観測に時間がかかっても、移動した統合先を古いコミットで ready と返さない。
+    if (root) await requireCheckout(root, branch, version.targetCommit);
+    else
+      await requireTargetCommit(repository.root, branch, version.targetCommit);
     return { state: "ready" };
   } catch (error) {
     if (error instanceof MergeBlocked)

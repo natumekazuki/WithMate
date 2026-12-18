@@ -1,11 +1,14 @@
 import { projectCharacterPublicProfile } from "../../src-shared/character/character-participant.js";
 import {
   sessionOperationRequestSchemas,
+  type SavedCrewSubagent,
   type SessionOperation,
   type SessionOperationRequest,
   type SessionOperationResult,
   type SessionTarget,
 } from "../../src-shared/session/session-management-contract.js";
+import { projectLiveSessionRunStatus } from "../../src-shared/session/live-session-run-status.js";
+import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
 import {
   assertDirectChildSessionControl,
   assertDirectSessionSend,
@@ -39,11 +42,7 @@ import {
 } from "../../src-shared/settings/provider-runtime-options.js";
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import { getCodexSpeedOptions } from "../../src-shared/settings/codex-speed.js";
-import type {
-  SessionSteerResult,
-  SessionTurnQueueOwner,
-  SessionTurnQueueReceipt,
-} from "../../src-shared/session/session-turn-queue.js";
+import type { SessionSteerResult } from "../../src-shared/session/session-turn-queue.js";
 import {
   isSessionOperatingPolicyOperation,
   type SessionOperatingPolicyOperation,
@@ -114,6 +113,13 @@ export type SessionManagementApplicationDeps = {
     operation: "start_subagent" | "list_subagents",
     input?: SessionOperationRequest<"start_subagent">,
   ): Promise<SessionOperationResult>;
+  /** Crew 内の保存済み管理子に、同じ世代の Monitor 状態を重ねる。 */
+  crewSubagents?: {
+    /** 保存済みの実行主体が現存する Crew に属さなければ null を返す。 */
+    list(actor: SessionTarget): Promise<SavedCrewSubagent[] | null>;
+    /** Monitor と同じライブ状態を取得する。 */
+    getLiveRun(sessionId: string): LiveSessionRunState | null;
+  };
   /** 実行主体の作業場所を基準に、選定方針・利用枠・Worktree の照会や設定を扱う。 */
   operatingPolicy(
     actor: RelatedSession,
@@ -134,12 +140,6 @@ export type SessionManagementApplicationDeps = {
     turnId: string,
     enabled: boolean,
   ): boolean;
-  /** 確定した送信を、起点 Turn を持つ Runtime に通知する。 */
-  recordAgentSend?(
-    kind: RelatedSession["kind"],
-    owner: SessionTurnQueueOwner,
-    turnId: string,
-  ): void;
   /** Agent のライブ要求操作を、実行中の要求を所有するサービスへ渡す。 */
   liveRequests?: Pick<SessionLiveRequestManagement, "list" | "answer">;
   /** 実行中の主体へ、固定指示を含まない Turn Context を取得する。 */
@@ -195,7 +195,7 @@ export type SessionManagementApplicationDeps = {
     actor: RelatedSession,
     turnId: string,
     assertCurrent: () => void,
-  ): Promise<SessionTurnQueueReceipt>;
+  ): Promise<unknown>;
   /** 指定宛先と送信キーに対応する受付を読み、申告された送信元ではなく保存済みの来歴を返す。 */
   getReceipt(
     target: RelatedSession,
@@ -338,7 +338,7 @@ export class SessionManagementApplication {
             "SESSION_TURN_UNAVAILABLE",
             "The initiating WithMate Turn changed.",
           );
-        return this.enqueue(
+        return this.deps.enqueue(
           target,
           { ...input, message },
           actor,
@@ -347,38 +347,6 @@ export class SessionManagementApplication {
         );
       },
     };
-  }
-
-  /** 再送時も、現在の呼出元 Turn ではなく受付に保存された起点を使う。 */
-  private recordAcceptedAgentSend(receipt: SessionTurnQueueReceipt): void {
-    const origin = receipt.accepted?.origin;
-    if (
-      origin?.kind !== "session" ||
-      origin.operation !== "send" ||
-      !origin.actorKind ||
-      !origin.actorSessionId ||
-      !origin.actorIncarnationId ||
-      !origin.actorTurnId ||
-      origin.actorSessionId === origin.targetSessionId
-    )
-      return;
-    this.deps.recordAgentSend?.(
-      origin.actorKind,
-      {
-        sessionId: origin.actorSessionId,
-        incarnationId: origin.actorIncarnationId,
-      },
-      origin.actorTurnId,
-    );
-  }
-
-  /** 後続の配送や実行を待たず、確定受付が返った時点で送信を報告する。 */
-  private async enqueue(
-    ...args: Parameters<SessionManagementApplicationDeps["enqueue"]>
-  ) {
-    const receipt = await this.deps.enqueue(...args);
-    this.recordAcceptedAgentSend(receipt);
-    return receipt;
   }
 
   /** 通常送信を直接の親子と現行の実行に限定し、子宛ての実行設定を要求する。 */
@@ -452,6 +420,47 @@ export class SessionManagementApplication {
       context.assertCurrent();
       return result;
     }
+    if (operation === "list_crew_subagents") {
+      const reader = this.deps.crewSubagents;
+      if (!reader)
+        throw new SessionManagementError(
+          "SESSION_REJECTED",
+          "Managed Subagent status is unavailable.",
+        );
+      context.assertCurrent();
+      const children = await reader.list(context.actor);
+      context.assertCurrent();
+      if (!children)
+        throw new SessionManagementError(
+          "SESSION_ACTOR_UNAVAILABLE",
+          "The bound actor no longer exists in a saved Crew.",
+        );
+      return {
+        ok: true,
+        children: children.map((child) => {
+          const live = reader.getLiveRun(child.target.sessionId);
+          const status = projectLiveSessionRunStatus(
+            live?.sessionIncarnationId === child.target.incarnationId
+              ? live
+              : null,
+          );
+          const runState = status?.runState;
+          return {
+            ...child,
+            runState:
+              runState === "running" ||
+              runState === "idle" ||
+              runState === "error"
+                ? runState
+                : child.runState,
+            waitingForInput: status?.approvalPending ?? false,
+            ...(status?.cancellationState
+              ? { cancellationState: status.cancellationState }
+              : {}),
+          };
+        }),
+      };
+    }
     const selection =
       operation === "list"
         ? { query: parsed.data as SessionOperationRequest<"list"> }
@@ -513,11 +522,12 @@ export class SessionManagementApplication {
           throw new SessionManagementError(error.code, error.message);
         if (
           error instanceof StorageWorkerUnknownOutcomeError &&
-          operation !== "command_get"
+          operation !== "command_get" &&
+          operation !== "command_list"
         )
           throw new SessionManagementError(
             "SESSION_COMMAND_UNCONFIRMED",
-            "The command operation was not confirmed. Use command_get with the original executionId (the requestId for command_run). Do not resend with a new ID.",
+            "The command operation was not confirmed. Use command_get with the original executionId (the requestId for command_run or command_retry). Do not resend with a new ID.",
             "unknown",
           );
         if (
@@ -629,7 +639,7 @@ export class SessionManagementApplication {
           } catch {
             throw new SessionManagementError(
               "SESSION_FORBIDDEN",
-              "Live requests can be answered only by the saved direct parent. Listing is also available for your own Session.",
+              "Only the saved direct parent or the saved caller of a managed Subagent can answer live requests. Listing is also available for your own Session.",
             );
           }
         }
@@ -844,15 +854,15 @@ export class SessionManagementApplication {
             "SESSION_TURN_UNAVAILABLE",
             "The actor has no current saved WithMate Turn.",
           );
-        const result = await this.deps.coordinate(
-          actor,
-          turnId,
-          request,
-          context.assertCurrent,
-        );
-        if ("receipt" in result && result.receipt)
-          this.recordAcceptedAgentSend(result.receipt);
-        return { ok: true, ...result };
+        return {
+          ok: true,
+          ...(await this.deps.coordinate(
+            actor,
+            turnId,
+            request,
+            context.assertCurrent,
+          )),
+        };
       }
       case "list_issued_coordinations":
       case "list_sent_deliveries":
@@ -999,7 +1009,7 @@ export class SessionManagementApplication {
         );
         return {
           ok: true,
-          receipt: await this.enqueue(
+          receipt: await this.deps.enqueue(
             destination,
             input,
             actor,
@@ -1033,12 +1043,6 @@ export class SessionManagementApplication {
           current.turnId,
           context.assertCurrent,
         );
-        if (result.outcome === "applied")
-          this.deps.recordAgentSend?.(
-            actor.kind,
-            { sessionId: actor.id, incarnationId: actor.incarnationId },
-            current.turnId,
-          );
         return result.outcome === "unknown"
           ? {
               ok: false,

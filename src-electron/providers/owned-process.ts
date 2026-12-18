@@ -80,6 +80,7 @@ type OwnedProcessTree = OwnedProviderProcess &
     hasProcesses: () => boolean;
     actualExit?: () => number | null;
     failedToStart?: () => boolean;
+    onShellExit?: (listener: () => void) => void;
   }>;
 
 /** 所有権の取得が途中で失敗した場合も保持する後片付け手段。まだ子が起動していなければ child はない。 */
@@ -162,6 +163,7 @@ function spawnPosixCommandSupervisor(
     /** 親の終了も含め、グループの消滅をもって停止確定とする。 */
     hasProcesses: () => posixProcessGroupExists(child.pid),
     actualExit: status.actualExit,
+    onShellExit: status.onShellExit,
     /** 登録に失敗した場合は launch を送っていない。 */
     failedToStart: () => registrationFailed || status.failedToStart(),
   };
@@ -257,25 +259,43 @@ function spawnWindowsProviderProcess(
 }
 
 /** 監督自身の終了値と、シェルの終了値・起動失敗を区別する。 */
-function observeShellStatus(child: ChildProcessWithoutNullStreams) {
+export function observeShellStatus(child: ChildProcessWithoutNullStreams) {
   let exitCode: number | null = null;
   let startFailed = false;
+  let exitListeners: (() => void)[] | null = [];
+  /** 実シェルの終了または起動失敗 IPC を受けた瞬間に一度だけ購読者へ知らせる。 */
+  const notifyShellExit = () => {
+    const listeners = exitListeners;
+    if (!listeners) return;
+    exitListeners = null;
+    for (const listener of listeners) listener();
+  };
   child.on("message", (message: unknown) => {
     if (!message || typeof message !== "object" || !("kind" in message)) return;
-    if (message.kind === "shell_spawn_failed") startFailed = true;
-    if (
-      message.kind === "shell_exit" &&
-      "code" in message &&
-      typeof message.code === "number" &&
-      Number.isInteger(message.code)
-    )
-      exitCode = message.code;
+    if (message.kind === "shell_spawn_failed") {
+      startFailed = true;
+      notifyShellExit();
+    }
+    if (message.kind === "shell_exit" && "code" in message) {
+      if (typeof message.code === "number" && Number.isInteger(message.code)) {
+        exitCode = message.code;
+        notifyShellExit();
+      } else if (message.code === null) {
+        // シグナル終了などで終了コードが null の場合も実シェル終了として定期確認だけ止め、exitCode は null のまま維持する。
+        notifyShellExit();
+      }
+    }
   });
   return {
     /** 監督ではなく実シェルの終了コードを返す。 */
     actualExit: () => exitCode,
     /** 実シェルの起動が失敗した場合だけ真を返す。 */
     failedToStart: () => startFailed,
+    /** 監督の終了を待たず、実シェルの終了または起動失敗 IPC を観測した直後に呼ぶ。 */
+    onShellExit: (listener: () => void) => {
+      if (!exitListeners) listener();
+      else exitListeners.push(listener);
+    },
   };
 }
 

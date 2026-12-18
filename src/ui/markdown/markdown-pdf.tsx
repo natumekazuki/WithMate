@@ -14,6 +14,7 @@ import {
 } from "../../file-explorer/file-preview-utils.js";
 import { LoadingIndicator } from "../loading-indicator.js";
 import { MarkdownRenderContext } from "./markdown-context.js";
+import { markdownFileFailure } from "./markdown-file-feedback.js";
 import {
   MarkdownFilePreviewFrame,
   type MarkdownFilePreviewProps,
@@ -59,10 +60,11 @@ export function MarkdownPdfPreview({
     () => JSON.parse(requestKey),
     [requestKey],
   );
+  const unavailable = !request;
   const actionGeneration = useRef(0);
 
   useEffect(() => {
-    if (!shellRef.current) return;
+    if (unavailable || !shellRef.current) return;
     if (typeof IntersectionObserver === "undefined") {
       setVisible(true);
       return;
@@ -74,10 +76,10 @@ export function MarkdownPdfPreview({
     });
     observer.observe(shellRef.current);
     return () => observer.disconnect();
-  }, []);
+  }, [unavailable]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !request) return;
     let active = true;
     const accumulator = new PreviewByteAccumulator();
     const api = getWithMateApi();
@@ -86,8 +88,7 @@ export function MarkdownPdfPreview({
     actionGeneration.current++;
     void (async () => {
       try {
-        if (!request || !api)
-          throw new Error("PDF preview is unavailable in this context.");
+        if (!api) throw new Error("PDF preview is unavailable.");
         const descriptor = await api.inspectSessionPdf(request);
         if (!active) return;
         if (
@@ -132,10 +133,7 @@ export function MarkdownPdfPreview({
         if (active)
           setState({
             status: "error",
-            message:
-              error instanceof Error
-                ? error.message
-                : "PDF could not be loaded.",
+            message: markdownFileFailure(error, "PDF could not be loaded."),
           });
       } finally {
         accumulator.release();
@@ -208,22 +206,32 @@ export function MarkdownPdfPreview({
       format="PDF"
       sourceAttributes={sourceAttributes}
       headerActions={
-        <span
-          ref={setActionsContainer}
-          className="message-file-preview-auxiliary session-pdf-selection-actions"
-          role="group"
-          aria-label="Selected PDF Text"
-        />
+        unavailable ? undefined : (
+          <span
+            ref={setActionsContainer}
+            className="message-file-preview-auxiliary session-pdf-selection-actions"
+            role="group"
+            aria-label="Selected PDF Text"
+          />
+        )
       }
       shellRef={shellRef}
       loading={loading}
       reloading={loading && reload > 0 && permittedRevision === null}
-      onReload={() => {
-        setPermittedRevision(null);
-        setReload((value) => value + 1);
-      }}
+      onReload={
+        unavailable
+          ? undefined
+          : () => {
+              setPermittedRevision(null);
+              setReload((value) => value + 1);
+            }
+      }
     >
-      {state.status === "ready" ? (
+      {unavailable ? (
+        <span className="message-file-preview-placeholder" role="alert">
+          No file source is available for this preview.
+        </span>
+      ) : state.status === "ready" ? (
         <PdfFilePreview
           key={`${reload}:${state.descriptor.revision}`}
           bytes={state.bytes}

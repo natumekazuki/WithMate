@@ -1,4 +1,5 @@
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { LocalPrWindowMode } from "../../src-shared/local-pr/local-pr-ipc.js";
 import type { ManagedSubagentWindowSelection } from "../../src-shared/window/withmate-window-types.js";
 
@@ -28,6 +29,8 @@ export type WindowEntryLoaderDeps = {
 
 /** 各ウィンドウで開く renderer 文書と、その初期表示を指定するクエリを組み立てる。 */
 export class WindowEntryLoader {
+  private readonly documents = new WeakMap<WindowLike, string>();
+
   /** 読み込み先の設定を保持する。この時点では文書を開かない。 */
   constructor(private readonly deps: WindowEntryLoaderDeps) {}
 
@@ -87,6 +90,14 @@ export class WindowEntryLoader {
     await this.load(window, "character-editor.html", search);
   }
 
+  /** ファイルの所在やオリジンだけでなく、このウィンドウへ実際に読み込む文書と照合する。 */
+  isAppDocument(window: WindowLike, url: string): boolean {
+    const actual = URL.parse(url);
+    if (!actual) return false;
+    actual.hash = "";
+    return this.documents.get(window) === actual.href;
+  }
+
   /** 開発時はサーバーの URL、配布時はローカルファイルを使う。Windows の絶対パスは Windows の規則で解決する。 */
   private async load(
     window: WindowLike,
@@ -94,20 +105,30 @@ export class WindowEntryLoader {
     search: string,
   ): Promise<void> {
     const { devServerUrl } = this.deps;
-    if (devServerUrl) {
-      const entryPath =
-        entryFileName === "index.html" ? "" : `/${entryFileName}`;
-      await window.loadURL(`${devServerUrl}${entryPath}${search}`);
-      return;
-    }
-
     const rendererDistPath = this.deps.rendererDistPath.trim();
-    const filePath =
+    const windows =
       /^[a-zA-Z]:[\\/]/.test(rendererDistPath) ||
-      /^\\\\[^\\]+\\[^\\]+/.test(rendererDistPath)
-        ? path.win32.resolve(rendererDistPath, entryFileName)
-        : path.resolve(rendererDistPath, entryFileName);
-    await window.loadFile(filePath, search ? { search } : undefined);
+      /^\\\\[^\\]+\\[^\\]+/.test(rendererDistPath);
+    const filePath = (windows ? path.win32 : path).resolve(
+      rendererDistPath,
+      entryFileName,
+    );
+    const entryPath = entryFileName === "index.html" ? "" : `/${entryFileName}`;
+    const url = devServerUrl
+      ? new URL(`${devServerUrl}${entryPath}${search}`)
+      : pathToFileURL(filePath, { windows });
+    if (!devServerUrl) url.search = search;
+    const document = url.href;
+    this.documents.set(window, document);
+    try {
+      if (devServerUrl)
+        await window.loadURL(`${devServerUrl}${entryPath}${search}`);
+      else await window.loadFile(filePath, search ? { search } : undefined);
+    } catch (error) {
+      if (this.documents.get(window) === document)
+        this.documents.delete(window);
+      throw error;
+    }
   }
 }
 

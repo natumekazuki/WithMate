@@ -1,4 +1,6 @@
 import { useRef, type ReactNode } from "react";
+import { getWithMateApi } from "../app/renderer-withmate-api.js";
+import { useScheduleErrorIndicator } from "../schedules/use-schedule-error-indicator.js";
 
 import { ButtonContent } from "../ui/button-content.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
@@ -102,6 +104,7 @@ export function HomeHeader({
   onRetryMateStatus,
 }: HomeHeaderProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const hasScheduleErrors = useScheduleErrorIndicator(getWithMateApi());
   const {
     opening: localPrOpening,
     error: localPrError,
@@ -117,7 +120,10 @@ export function HomeHeader({
           aria-orientation="vertical"
         >
           {homeRightPaneViews.map((view, index) => {
-            const label = homeRightPaneLabels[view];
+            const showError = view === "schedules" && hasScheduleErrors;
+            const label = showError
+              ? "Schedules: Unconfirmed Errors"
+              : homeRightPaneLabels[view];
             const mentionBadgeCount =
               view === "mentions" && unreadMentionCount > 0
                 ? unreadMentionCount
@@ -168,6 +174,9 @@ export function HomeHeader({
               >
                 <span className="home-nav-icon" aria-hidden="true">
                   {renderHomeRightPaneIcon(view)}
+                  {showError ? (
+                    <span className="home-schedule-error-indicator">!</span>
+                  ) : null}
                 </span>
                 {badgeText ? (
                   <span className="home-nav-badge" aria-hidden="true">

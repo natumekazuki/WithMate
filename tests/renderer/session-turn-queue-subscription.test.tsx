@@ -131,9 +131,9 @@ async function mount(api: SessionTurnQueueApi) {
           </div>
         ))}
         {tail.map(row)}
-        {current.error ? (
+        {current.readError ? (
           <div role="alert">
-            {current.error}
+            {current.readError}
             <button onClick={current.reload}>Retry Queue</button>
           </div>
         ) : null}
@@ -230,7 +230,7 @@ test("active subscription bridges only disappeared runs and retains failures", a
   });
   try {
     assert.equal(view.current.receipts.length, 0);
-    assert.match(view.current.error, /active unavailable/);
+    assert.match(view.current.readError, /active unavailable/);
     fail = false;
     holdRefresh = true;
     await act(async () => view.current.reload());
@@ -255,7 +255,7 @@ test("active subscription bridges only disappeared runs and retains failures", a
     fail = true;
     await act(async () => resumeRefresh?.());
     assert.equal(view.current.receipts[0]?.state, "running");
-    assert.match(view.current.error, /active unavailable/);
+    assert.match(view.current.readError, /active unavailable/);
     fail = false;
     active = [];
     await act(async () => view.current.reload());
@@ -329,7 +329,7 @@ test("queued receipts bridge skipped starts and failed receipt reads until canon
       lookupFails = false;
       await view.click("Retry Queue");
       assert.equal(view.current.receipts[0]?.state, terminalState);
-      assert.equal(view.current.error, "");
+      assert.equal(view.current.readError, "");
       assert.equal(
         [...view.document.querySelectorAll("p")].filter(
           (item) => item.textContent === "original prompt",
@@ -424,6 +424,90 @@ test("queued chat input captures the turn once and bridges a fast canonical acce
   }
 });
 
+/** 古い部分失敗の完了が、次に確認された保存・取消を上書きしないことを確かめる。 */
+test("an older interrupted read cannot replace a newer saved or canceled input", async () => {
+  for (const outcome of ["completed", "canceled"] as const) {
+    const queued = receipt({
+      state: "queued",
+      turnId: null,
+      userMessageSeq: null,
+    });
+    const other = receipt({
+      ...queued,
+      id: "other",
+      requestId: "other-request",
+      sequence: 2,
+    });
+    const interrupted = {
+      ...queued,
+      state: "interrupted" as const,
+      inputTurnId: "current-turn",
+      turnId: "turn",
+    };
+    const settled = {
+      ...interrupted,
+      state: outcome,
+      userMessageSeq: outcome === "completed" ? 42 : null,
+    };
+    let active = [queued, other];
+    const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
+    const oldRead = Promise.withResolvers<SessionTurnQueueReceipt>();
+    const lookups: string[] = [];
+    let operations = 0;
+    const view = await mount({
+      /** 新しい読取では正本の一覧から中断が消え、別受付だけが残る。 */
+      listSessionTurnQueue: async () => active,
+      /** 古い読取の別受付だけを保留し、新しい読取による照合を先に完了させる。 */
+      getSessionTurnQueueReceipt: async (_owner, requestId) => {
+        lookups.push(requestId);
+        return requestId === other.requestId ? oldRead.promise : settled;
+      },
+      /** 正本の更新と応答の順番をテストで切り替える。 */
+      sendQueuedSessionInput: async () => {
+        operations++;
+        return reply.promise;
+      },
+    });
+    try {
+      await act(async () => view.current.sendInput(queued, "current-turn"));
+      active = [interrupted];
+      await act(async () => view.current.reload());
+      assert.deepEqual(lookups, [other.requestId]);
+      assert.equal(
+        view.current.receipts.find(({ id }) => id === queued.id)?.state,
+        "interrupted",
+      );
+      active = [other];
+      if (outcome === "completed") {
+        await act(async () => reply.resolve(settled));
+        await view.canonical([42]);
+        assert.equal(
+          view.document.querySelector("p")?.textContent,
+          "saved prompt",
+        );
+      } else {
+        // 取消後は一覧から外れる。既に中断を照合した受付を再照会しない。
+        await act(async () => view.current.reload());
+        assert.deepEqual(lookups, [other.requestId]);
+        await act(async () =>
+          reply.reject(new Error("input reply unavailable")),
+        );
+      }
+      await act(async () =>
+        oldRead.reject(new Error("superseded receipt read")),
+      );
+      assert.equal(view.current.readError, "");
+      assert.deepEqual(
+        view.current.receipts.map(({ id }) => id),
+        [other.id],
+      );
+      assert.equal(operations, 1);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "予約bubbleの取消は対象要求を一度だけ指定し、取消確定まで本文を保持し、保存user seqのない取消は本文bridgeを残さない"
@@ -483,6 +567,144 @@ test("queued bubble preserves input until its single cancellation settles", asyn
     assert.equal(view.current.receipts.length, 0);
     assert.equal(view.document.querySelectorAll("p").length, 0);
     assert.equal(canceled.length, 1);
+  } finally {
+    await view.unmount();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "取消応答が失われても、既存の再照合で同じ受付の canceled を確認した時だけ取消診断を解消する"
+// oracle = { type = "contract", ref = "src/chat/conversation/use-session-turn-queue.ts" }
+// fault = "消えた行や別世代の照会で取消を確定する、正本確認後も診断を残す、または取消を自動再送する"
+// observable = "照会対象と回数、取消診断、取得エラー、取消回数"
+// observation_boundary = "consumer"
+// scope = "取消応答喪失後のキュー再照合"
+// lifecycle = "permanent"
+// impact = "完了済みの取消を再操作できない状態で残さず、実行が先に始まった場合も取消成功と誤認しない"
+// distinction = "取消応答成功のテストと違い、一覧から消えても受付の状態が確定する前を通る"
+// @end-test-value
+/** 取消応答なしでは、実際の待機行の操作後に正本を読み直して診断を確定する。 */
+test("an unacknowledged cancellation clears only after matching canceled receipt reconciliation", async () => {
+  const queued = receipt({
+    state: "queued",
+    turnId: null,
+    userMessageSeq: null,
+  });
+  const canceled = { ...queued, state: "canceled" as const };
+  for (const canonical of [
+    canceled,
+    null,
+    receipt(),
+    { ...canceled, incarnationId: "old" },
+  ]) {
+    const lookups: Array<[string, string]> = [];
+    let cancellations = 0;
+    const view = await mount({
+      /** 取消応答喪失後は一覧から対象が消えている。 */
+      listSessionTurnQueue: async () => (cancellations ? [] : [queued]),
+      /** 一回目は照会できず、二回目に保存済みの状態を返す。 */
+      getSessionTurnQueueReceipt: async (sessionId, requestId) => {
+        lookups.push([sessionId, requestId]);
+        if (lookups.length === 1) throw new Error("receipt unavailable");
+        return canonical;
+      },
+      /** 処理結果を frontend に返すことなく応答だけ失う。 */
+      cancelQueuedSessionTurn: async () => {
+        cancellations++;
+        throw new Error("cancel reply lost");
+      },
+    });
+    try {
+      await view.click("Cancel");
+      assert.equal(view.current.readError, "receipt unavailable");
+      assert.equal(
+        view.current.actionFailures[0]?.diagnostic,
+        "cancel reply lost",
+      );
+      await view.click("Retry Queue");
+      if (canonical === canceled) {
+        assert.deepEqual(view.current.actionFailures, []);
+        assert.deepEqual(view.current.receipts, []);
+      } else {
+        assert.equal(
+          view.current.actionFailures[0]?.diagnostic,
+          "cancel reply lost",
+        );
+        if (canonical?.state === "running")
+          assert.equal(view.current.receipts[0]?.state, "running");
+        else
+          assert.match(
+            view.current.readError,
+            /receipt could not be confirmed/,
+          );
+      }
+      assert.deepEqual(lookups, [
+        ["session", "request"],
+        ["session", "request"],
+      ]);
+      assert.equal(cancellations, 1);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
+/** 二つとも一覧から消えたとき、先に確認できた取消を後続の照会失敗で取り消さない。 */
+test("a listed cancellation clears despite a later receipt read failure", async () => {
+  const first = receipt({
+    state: "queued",
+    turnId: null,
+    userMessageSeq: null,
+  });
+  const second = { ...first, id: "second", requestId: "second", sequence: 2 };
+  const lookups: string[] = [];
+  let disappear = false;
+  let secondReadable = false;
+  const view = await mount({
+    /** 両方が一覧から消えたときだけ、直前の一覧から個別照会に進む。 */
+    listSessionTurnQueue: async () => (disappear ? [] : [first, second]),
+    /** 1件目の取消を確認した同じ読み取りで、2件目の照会を失敗させる。 */
+    getSessionTurnQueueReceipt: async (_sessionId, requestId) => {
+      lookups.push(requestId);
+      if (requestId === first.requestId) return { ...first, state: "canceled" };
+      if (secondReadable) return second;
+      throw new Error("second receipt unavailable");
+    },
+    /** 操作の応答だけでは取消を確定できない状態を作る。 */
+    cancelQueuedSessionTurn: async () => {
+      throw new Error("cancel reply lost");
+    },
+  });
+  try {
+    for (const item of [first, second])
+      await act(async () => view.current.cancel(item));
+    assert.deepEqual(
+      view.current.actionFailures.map(({ receipt }) => receipt.id),
+      [first.id, second.id],
+    );
+    disappear = true;
+    await act(async () => view.current.reload());
+    assert.deepEqual(lookups, [first.requestId, second.requestId]);
+    assert.deepEqual(view.current.receipts, [second]);
+    assert.equal(
+      view.document.querySelector(`[data-queue-receipt-id="${first.id}"]`),
+      null,
+    );
+    assert.equal(view.current.readError, "second receipt unavailable");
+    assert.deepEqual(
+      view.current.actionFailures.map(({ receipt }) => receipt.id),
+      [second.id],
+    );
+    secondReadable = true;
+    await view.click("Retry Queue");
+    assert.deepEqual(lookups, [
+      first.requestId,
+      second.requestId,
+      second.requestId,
+    ]);
+    assert.deepEqual(view.current.receipts, [second]);
+    assert.equal(view.current.readError, "");
   } finally {
     await view.unmount();
   }

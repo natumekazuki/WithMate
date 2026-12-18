@@ -4,6 +4,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { FailedTurnRetry } from "../../src/chat/conversation/failed-turn-retry.js";
+import { TurnNotificationLink } from "../../src/chat/conversation/turn-notification-link.js";
 import { FailedTurnRetryContext } from "../../src/chat/runtime/failed-turn-retry-context.js";
 import {
   TurnExecutionDetails,
@@ -359,6 +360,94 @@ test("failed message resends its saved Turn once and reports edited input", asyn
     await act(async () => root.render(<></>));
     await act(async () => root.render(render()));
     assert.equal(dom.window.document.querySelector("button"), null);
+
+    // 時限通知の command-check-in は失敗しても再送ボタンを出さず、履歴の状態リンクと完了通知の再送は維持する。
+    const checkInOrigin = {
+      kind: "command-check-in" as const,
+      operation: "send" as const,
+      targetSessionId: target.sessionId,
+      targetIncarnationId: target.incarnationId,
+      commandCheckIn: {
+        executionId: "13d5a026-53b0-4d79-94bc-a63b7733ab10",
+        sequence: 1,
+        checkInMinutes: 15,
+        elapsedMinutes: 15,
+        source: null,
+      },
+    };
+    const checkInReceipt: SessionTurnQueueReceipt = {
+      ...receipt,
+      id: "check-in-failed",
+      captured: { ...receipt.captured, origin: checkInOrigin },
+      accepted: { ...receipt.accepted!, origin: checkInOrigin },
+      dispatched: { ...receipt.dispatched!, origin: checkInOrigin },
+    };
+    const commandOrigin = {
+      kind: "command" as const,
+      operation: "send" as const,
+      targetSessionId: target.sessionId,
+      targetIncarnationId: target.incarnationId,
+      command: {
+        executionId: "13d5a026-53b0-4d79-94bc-a63b7733ab10",
+        exitCode: 0,
+        resultPath: "/tmp/result.json",
+        source: null,
+      },
+    };
+    const commandReceipt: SessionTurnQueueReceipt = {
+      ...receipt,
+      id: "command-failed",
+      captured: { ...receipt.captured, origin: commandOrigin },
+      accepted: { ...receipt.accepted!, origin: commandOrigin },
+      dispatched: { ...receipt.dispatched!, origin: commandOrigin },
+    };
+    await act(async () =>
+      root.render(
+        <FailedTurnRetryContext.Provider
+          value={{
+            /** 再送操作が呼ばれないことを検証する。 */
+            submit: async () => {
+              throw new Error("Unexpected resend");
+            },
+            /** 編集再送のボタン表示判定を有効にする。 */
+            edit: () => undefined,
+            /** ブロック状態ではないものとして描画する。 */
+            blocked: () => false,
+          }}
+        >
+          <div data-kind="check-in">
+            <FailedTurnRetry receipt={checkInReceipt} target={target} />
+            <TurnNotificationLink
+              origin={checkInOrigin}
+              text={checkInReceipt.captured.request.userMessage}
+              context={readContext}
+            />
+          </div>
+          <div data-kind="command">
+            <FailedTurnRetry receipt={commandReceipt} target={target} />
+          </div>
+        </FailedTurnRetryContext.Provider>,
+      ),
+    );
+    const checkInContainer = dom.window.document.querySelector(
+      '[data-kind="check-in"]',
+    )!;
+    assert.equal(
+      checkInContainer.querySelector(
+        'button[aria-label="Main: Resend Failed Turn"]',
+      ),
+      null,
+    );
+    assert.equal(
+      checkInContainer.querySelector('button[aria-label="Edit and Resend"]'),
+      null,
+    );
+    assert.match(checkInContainer.textContent ?? "", /Open Command Status/);
+    assert.ok(
+      dom.window.document.querySelector(
+        '[data-kind="command"] button[aria-label="Main: Resend Failed Turn"]',
+      ),
+    );
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

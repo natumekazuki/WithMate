@@ -619,7 +619,16 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     /** シナリオに応じてメンションON/OFF・空白本文・失敗を実行する。 */
     runSessionTurn: async () => {
       const turnId = mainLive?.sessionTurnId ?? "";
-      if (mainScenario !== "mention-off") {
+      if (mainScenario === "mention-off") {
+        assert.equal(
+          mainRuntime.setUserMention(
+            { sessionId: "main-rt", incarnationId: "inc-main-rt" },
+            turnId,
+            false,
+          ),
+          true,
+        );
+      } else {
         assert.equal(
           mainRuntime.setUserMention(
             { sessionId: "main-rt", incarnationId: "inc-main-rt" },
@@ -746,7 +755,8 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     userMessage: "Third",
   });
 
-  assert.equal(mainNotificationAttempts, 4);
+  // 先行 v4 の確定仕様どおり、成功時はメンション ON かつ非空白本文の Turn 1 と失敗 Turn 4 のみ通知される。
+  assert.equal(mainNotificationAttempts, 2);
   assert.deepEqual(
     mentionService
       .listForSession("main-rt", "inc-main-rt")
@@ -990,7 +1000,8 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     userMessage: "Run managed subagent",
   });
 
-  assert.equal(auxNotifications, 3);
+  // 先行 v4 の確定仕様どおり、空白本文の aux-blank は通知されず、aux-normal と aux-managed の 2 件が通知対象になる。
+  assert.equal(auxNotifications, 2);
   const storedAll = mentionService.listAll();
   const normalAuxMention = storedAll.find(
     (entry) => entry.target.sessionId === "aux-normal",

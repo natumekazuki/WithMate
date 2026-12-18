@@ -896,10 +896,11 @@ function renderSessionMessageColumn(options: {
   );
 }
 
-/** 保存済み応答と本文のない待機行は、カード枠外の話者名として宛先を表示する。 */
+/** 宛先を表示する行だけ、カード枠外に宛先のみを置き、話者は既存のアバターで示す。 */
 test("chat shows the pending and saved user address in the speaker slot", () => {
   const messages: Message[] = [
     { role: "assistant", text: "Saved response", mentionsUser: true },
+    { role: "assistant", text: "Unaddressed response" },
     { role: "user", text: "Next question" },
   ];
   for (const pendingMentionsUser of [false, true]) {
@@ -912,20 +913,23 @@ test("chat shows the pending and saved user address in the speaker slot", () => 
     );
     try {
       const { document } = dom.window;
-      const [saved, pending] = Array.from(
+      const [saved, unaddressed, pending] = Array.from(
         document.querySelectorAll(".message-row.assistant"),
       );
       assert.equal(
         saved.querySelector(":scope > .message-character-name")?.textContent,
-        "Test Character@User",
+        "@User",
       );
       assert.equal(
         saved.querySelector("[data-message-body]")?.textContent,
         "Saved response",
       );
+      assert.equal(unaddressed.querySelector(".message-character-name"), null);
+      assert.ok(saved.querySelector(".message-avatar"));
+      assert.ok(unaddressed.querySelector(".message-avatar"));
       assert.equal(
         pending.querySelector(":scope > .message-character-name")?.textContent,
-        pendingMentionsUser ? "Test Character@User" : undefined,
+        pendingMentionsUser ? "@User" : undefined,
       );
     } finally {
       dom.window.close();

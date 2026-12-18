@@ -1621,6 +1621,10 @@ test("Local PR review notices require exact saved recipients and preserve accept
     const taskExecutorRecipients =
       await queue.listLocalPrReviewRecipients(taskExecutorTarget);
     assert.deepEqual(taskExecutorRecipients, [taskExecutorTarget, taskTarget]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskExecutorTarget, true),
+      [taskExecutorTarget],
+    );
     assert.deepEqual(await queue.listLocalPrReviewRecipients(taskTarget), [
       taskTarget,
     ]);
@@ -1638,6 +1642,10 @@ test("Local PR review notices require exact saved recipients and preserve accept
     const taskAuxRecipients =
       await queue.listLocalPrReviewRecipients(taskAuxTarget);
     assert.deepEqual(taskAuxRecipients, [taskAuxTarget, taskTarget]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskAuxTarget, true),
+      [taskAuxTarget],
+    );
     assert.deepEqual(
       await queue.listLocalPrReviewRecipients(taskExecutorAuxTarget),
       [taskExecutorAuxTarget, taskTarget],
@@ -1915,7 +1923,12 @@ test("system notices support Steer and collection without becoming editable", as
         executionId,
         target: owner,
         source: { target: owner, turnId: storedTurnId },
-        input: { command: "exit 0", cwd: f.directory, resume: "success" },
+        input: {
+          command: "exit 0",
+          cwd: f.directory,
+          resume: "success",
+          checkInMinutes: 15,
+        },
         recipient,
       });
       assert.equal((await commands.claim())?.executionId, executionId);

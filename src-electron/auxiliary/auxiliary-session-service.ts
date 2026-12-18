@@ -1784,11 +1784,18 @@ export class AuxiliarySessionService {
     expectedMessageCount: number,
     queueId: string,
     turn: SessionTurnInput,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Promise<{ session: Session; turn: SessionTurnRecord }> {
     const result = await this.persistTurnStart(
       runtimeSession,
       expectedMessageCount,
-      { queueId, turn },
+      {
+        queueId,
+        turn,
+        ...(commandCheckInRevocationState
+          ? { commandCheckInRevocationState }
+          : {}),
+      },
     );
     if (!result.turn)
       throw new Error("The queued Auxiliary turn identity was not persisted.");
@@ -1799,7 +1806,11 @@ export class AuxiliarySessionService {
   private async persistTurnStart(
     runtimeSession: Session,
     expectedMessageCount: number,
-    queuedTurn?: { queueId: string; turn: SessionTurnInput },
+    queuedTurn?: {
+      queueId: string;
+      turn: SessionTurnInput;
+      commandCheckInRevocationState?: SharedArrayBuffer;
+    },
   ): Promise<{ session: Session; turn?: SessionTurnRecord }> {
     const storage = this.deps.getStorage();
     const identity = this.deps.captureStorageIdentity?.();
@@ -1915,7 +1926,7 @@ export class AuxiliarySessionService {
     turnId: number,
     nativeTurnId: string,
     attachments: ComposerAttachment[],
-    _origin?: import("../../src-shared/session/session-turn-queue.js").SessionSteerOrigin,
+    origin?: import("../../src-shared/session/session-turn-queue.js").SessionSteerOrigin,
     questionRequestId?: string,
     replyTo?: import("../../src-shared/session/session-reply.js").SessionReply,
   ): Promise<Session> {
@@ -1940,6 +1951,7 @@ export class AuxiliarySessionService {
         nativeTurnId,
         attachments,
         state: "pending" as const,
+        ...(origin ? { origin } : {}),
         ...(questionRequestId ? { questionRequestId } : {}),
       },
     };

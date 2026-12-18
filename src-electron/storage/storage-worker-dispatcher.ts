@@ -4,7 +4,10 @@ import type {
   StorageWorkerRequestContext,
 } from "./storage-worker-protocol.js";
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
-import { QueuedInputPreDispatchError } from "../session/session-runtime-storage-contract.js";
+import {
+  QueuedInputPreDispatchError,
+  QueuedTurnPreStartCanceledError,
+} from "../session/session-runtime-storage-contract.js";
 import { SessionCommandRejectedError } from "../session/session-command-errors.js";
 import {
   CoordinationDeletedError,
@@ -87,6 +90,8 @@ export function serializeStorageWorkerError(
     code = "RUNTIME_TURN_INACTIVE";
   } else if (normalized instanceof QueuedInputPreDispatchError) {
     code = "QUEUED_INPUT_REJECTED";
+  } else if (normalized instanceof QueuedTurnPreStartCanceledError) {
+    code = "QUEUED_TURN_PRE_START_CANCELED";
   } else if (
     normalized instanceof CoordinationRejectedError ||
     normalized instanceof CoordinationDeletedError ||
@@ -102,7 +107,8 @@ export function serializeStorageWorkerError(
   // 変更後の任意の例外は、引き続き書き込み結果が不明とみなす。
   if (
     normalized instanceof StorageWorkerCommandNotAllowedError ||
-    normalized instanceof RuntimeTurnInactiveError
+    normalized instanceof RuntimeTurnInactiveError ||
+    normalized instanceof QueuedTurnPreStartCanceledError
   )
     outcome = "not-executed";
   else if (code !== "STORAGE_WORKER_COMMAND_FAILED") outcome = "rejected";

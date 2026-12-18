@@ -46,7 +46,10 @@ export function projectQueuedTurnContext(
     replyTo: request.replyTo ?? null,
     mainConversationFrame: request.mainConversationFrame ?? null,
     availability:
-      retrySource || origin?.subagentResults || origin?.kind === "schedule"
+      retrySource ||
+      origin?.subagentResults ||
+      origin?.kind === "schedule" ||
+      origin?.kind === "command-check-in"
         ? "new-turn-required"
         : sourcePending
           ? "source-turn-pending"

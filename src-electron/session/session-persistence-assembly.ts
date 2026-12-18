@@ -73,6 +73,7 @@ export type SessionPersistenceAssemblyDeps = {
     discardSessionWindow: NonNullable<
       SessionPersistenceServiceDeps["discardSessionWindow"]
     >;
+    forgetDeletedSessions?: SessionPersistenceServiceDeps["forgetDeletedSessions"];
     broadcastSessions: SessionPersistenceServiceDeps["broadcastSessions"];
   };
 };
@@ -518,6 +519,15 @@ export function createSessionPersistenceAssembly(
       assertOwner("session window discard");
       deps.effects.discardSessionWindow(sessionId);
     },
+    ...(deps.effects.forgetDeletedSessions
+      ? {
+          /** 削除済み Session の監視保持と復元候補を、現行ストアの副作用として整理する。 */
+          forgetDeletedSessions: (sessionIds) => {
+            assertOwner("deleted session monitor cleanup");
+            deps.effects.forgetDeletedSessions!(sessionIds);
+          },
+        }
+      : {}),
     upsertStoredTerminalSession: storageCommands.upsertStoredTerminalSession,
     /** 変更対象と詳細の変化を表示側へ通知する。別ストアの更新は配信しない。 */
     broadcastSessions: (sessionIds, detailChanged) => {

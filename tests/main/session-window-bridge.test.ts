@@ -2486,10 +2486,10 @@ describe("SessionWindowBridge", () => {
             },
           },
           /** 次回起動に引き継ぐ JSON のみを検証し、復元操作は起動しない。 */
-          getSession: () => null,
+          getSessionSummary: () => null,
           /** 復元処理は起動しないので比較する既存ウィンドウを持たない。 */
           getSessionWindowRestoreStates: () => new Map(),
-          openSessionWindow: loadWindow,
+          restoreMonitorSession: loadWindow,
         });
         const bridge = new SessionWindowBridge({
           /** アプリの再終了が窓へ届いたことをスタブの閉窓で観測する。 */

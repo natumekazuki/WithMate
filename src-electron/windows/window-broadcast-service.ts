@@ -89,6 +89,18 @@ export class WindowBroadcastService<TWindow extends WindowLike> {
     );
   }
 
+  /** Home Crew の版を進め、会話ウィンドウを含めず Home と独立 Monitor にだけ再取得範囲を通知する。 */
+  public broadcastMonitorSessionInvalidation(
+    payload: SessionSummaryInvalidation,
+  ): void {
+    this.homeCrewRevision++;
+    this.broadcastTo(
+      this.options.getLiveSessionRunStatusWindows(),
+      WITHMATE_SESSIONS_INVALIDATED_EVENT,
+      payload,
+    );
+  }
+
   /** 更新されたモデル一覧をアプリのウィンドウへ配信する。 */
   public broadcastModelCatalog(snapshot: ModelCatalogSnapshot): void {
     this.broadcast(WITHMATE_MODEL_CATALOG_CHANGED_EVENT, snapshot);

@@ -141,8 +141,8 @@ test("Home Local PR counts every common page and retries a changed page boundary
   }
 });
 
-/** 保存確定した二種だけを通知し、repo ではなく ID を共通画面へ渡す。 */
-test("Home Local PR notifications display creates and submissions and open only the current PR id", async () => {
+/** 保存側が新しい組と判定した依頼だけ通知し、対象を共通画面で開く。 */
+test("Local PR notifications display explicitly marked requests even for the same version", async () => {
   const opened: LocalPrWindowTarget[] = [];
   const shown: { title: string; click: () => void }[] = [];
   let generation = {};
@@ -193,11 +193,33 @@ test("Home Local PR notifications display creates and submissions and open only 
     kind: "submitted",
     pr: { ...pr, latestVersion: 2 },
   });
+  await service.notify(repo, {
+    kind: "approval-requested",
+    pr,
+    notifyUser: true,
+  });
+  await service.notify(repo, {
+    kind: "approval-requested",
+    pr,
+    notifyUser: false,
+  });
+  await service.notify(repo, {
+    kind: "approval-requested",
+    pr,
+    notifyUser: true,
+  });
   enabled = false;
-  await service.notify(repo, { kind: "created", pr: summary("open") });
+  await service.notify(repo, {
+    kind: "approval-requested",
+    pr: summary("open"),
+    notifyUser: true,
+  });
   assert.deepEqual(
     shown.map(({ title }) => title),
-    ["New Local Pull Request", "Local Pull Request Updated"],
+    [
+      "Local Pull Request Approval Requested",
+      "Local Pull Request Approval Requested",
+    ],
   );
   shown[1]!.click();
   shown[1]!.click();

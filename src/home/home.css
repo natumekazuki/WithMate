@@ -35,6 +35,19 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  position: relative;
+}
+
+.home-schedule-error-indicator {
+  position: absolute;
+  inset: -5px -6px auto auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--surface-strong);
+  font: 800 10px/12px system-ui;
+  text-align: center;
 }
 
 .home-nav-icon svg {

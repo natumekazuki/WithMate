@@ -4,17 +4,30 @@
   [Parameter(Mandatory = $true)][string]$DataRoot,
   [string]$Mode,
   [switch]$ValidateOnly,
+  [switch]$UnavailableAppData,
   [switch]$SeedDuringBuild,
   [Nullable[int]]$RemoteDebuggingPort = $null
 )
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$env:APPDATA = $DataRoot
+$env:APPDATA = Join-Path (Split-Path -Parent $DataRoot) "redirected"
+$env:LOCALAPPDATA = $env:APPDATA
+$env:WITHMATE_USER_DATA_PATH = Join-Path $env:APPDATA "WithMate-visual-check"
 $global:visualCheckTestEvents = [System.Collections.Generic.List[string]]::new()
 $global:visualCheckTestLaunch = $null
 
-# 実際の起動スクリプトとファイルシステム操作を実行し、ビルドと OS のプロセス制御だけを切り離す。
+# 実際の起動スクリプトとファイル操作を通し、OS の保存先取得・プロセス制御とビルドを切り離す。
+Add-Type -TypeDefinition @'
+namespace WithMate.VisualCheck {
+  public static class WindowsShell {
+    public static string RoamingAppDataPath { get; set; }
+    public static string GetRoamingAppDataPath() { return RoamingAppDataPath; }
+  }
+}
+'@
+[WithMate.VisualCheck.WindowsShell]::RoamingAppDataPath = if ($UnavailableAppData) { "" } else { $DataRoot }
+
 function git.exe {
   "worktree $RepositoryPath"
   $global:LASTEXITCODE = 0
@@ -78,4 +91,5 @@ try {
 } catch {
   $report = @{ result = $null; error = $_.Exception.Message; events = @($global:visualCheckTestEvents); launch = $global:visualCheckTestLaunch }
 }
+$report["callerUserDataPath"] = $env:WITHMATE_USER_DATA_PATH
 "RESULT_JSON:$($report | ConvertTo-Json -Depth 8 -Compress)"

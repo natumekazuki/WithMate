@@ -24,7 +24,7 @@ import {
 } from "../../src/chat/conversation/user-mention-navigation.js";
 import { SessionInstructionsControl } from "../../src/chat/composer/session-instructions-control.js";
 import { MessageRichText } from "../../src/ui/markdown/MessageRichText.js";
-import { MarkdownCodeBlock } from "../../src/ui/markdown/markdown-code.js";
+import { MarkdownPre } from "../../src/ui/markdown/markdown-code.js";
 import { MarkdownFilePreviewFrame } from "../../src/ui/markdown/MarkdownFilePreviewFrame.js";
 import { MermaidViewport } from "../../src/ui/markdown/mermaid-viewport.js";
 import {
@@ -1414,14 +1414,14 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
       true,
     );
 
-    // 4. ドックが開いたまま中央会話欄が見えている場合は、ドックを畳まずそのままジャンプする。
+    // 4. ドックが開いたまま中央会話欄が見えている場合は、ドックを畳まず未読込の別返信へそのままジャンプする。
     pageRequests.length = 0;
     actionDockHeight = 240;
     const jump4 = {
       column: "auxiliary" as const,
       sessionId: "aux-1",
       incarnationId: "aux-inc-new",
-      seq: 10,
+      seq: 25,
       token: 4,
     };
     await act(async () => {
@@ -2499,8 +2499,8 @@ test("PreviewのMermaid操作欄やエラーだけ可視では既読にせず図
                       "Syntax error in mermaid diagram.",
                     ),
                     React.createElement(
-                      MarkdownCodeBlock,
-                      null,
+                      "pre",
+                      { className: "message-code-block" },
                       React.createElement(
                         "code",
                         { className: "message-inline-code language-mermaid" },
@@ -2537,7 +2537,7 @@ test("PreviewのMermaid操作欄やエラーだけ可視では既読にせず図
                     ),
                   ),
                   React.createElement(
-                    MarkdownCodeBlock,
+                    MarkdownPre,
                     null,
                     React.createElement("code", null, "const ready = true;"),
                   ),
@@ -2743,8 +2743,8 @@ test("Mermaid枠のみ・PDF読込中フレームのみ・HTMLエラーのみで
                     "Failed to render Mermaid diagram.",
                   ),
                   React.createElement(
-                    MarkdownCodeBlock,
-                    null,
+                    "pre",
+                    { className: "message-code-block" },
                     React.createElement(
                       "code",
                       { className: "message-inline-code language-mermaid" },

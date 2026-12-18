@@ -62,7 +62,7 @@ function mentionedResponseRowKeys(column: SessionMessageColumnProps) {
     ).querySelectorAll(".message-row.assistant"),
   ).flatMap((row) =>
     row.querySelector(":scope > .message-character-name")?.textContent ===
-    "Mate@User"
+    "@User"
       ? [
           row
             .closest("[data-conversation-row-key]")
@@ -473,7 +473,7 @@ test("peer reservations keep Session queue order and outgoing cards keep their r
       assert.equal(
         answer()?.querySelector(":scope > .message-character-name")
           ?.textContent,
-        "Mate@User",
+        "@User",
       );
       assert.match(
         answer()?.textContent ?? "",
@@ -2140,13 +2140,13 @@ test("conversation column retains empty responses when the next turn starts befo
             assert.equal(responses()[0], first);
             assert.equal(
               first.querySelector(".message-character-name")?.textContent,
-              "Mate@User",
+              "@User",
             );
             live = null;
             await render();
             assert.equal(
               first.querySelector(".message-character-name")?.textContent,
-              "Mate@User",
+              "@User",
             );
           }
           terminals.set("request-1", {
@@ -2167,7 +2167,7 @@ test("conversation column retains empty responses when the next turn starts befo
             assert.match(first.textContent ?? "", /Loading response/);
             assert.equal(
               first.querySelector(".message-character-name")?.textContent,
-              "Mate@User",
+              "@User",
             );
           }
           active = [
@@ -2243,7 +2243,7 @@ test("conversation column retains empty responses when the next turn starts befo
           if (checkEmptyMention) {
             assert.equal(
               first.querySelector(".message-character-name")?.textContent,
-              terminalState === "completed" ? "Mate@User" : undefined,
+              terminalState === "completed" ? "@User" : undefined,
             );
             assert.equal(second.querySelector(".message-character-name"), null);
           }
@@ -4599,14 +4599,41 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
         ? kind === "session"
           ? "failed"
           : "interrupted"
-        : kind === "session" && firstReceiptState === "running"
+        : firstReceiptState === "running"
           ? "canceled"
           : null;
       if (nonSuccess) {
         const savedMentionedRows = mentionedResponseRowKeys(column());
+        if (nonSuccess === "canceled") {
+          assert.equal(store.getSnapshot().length, 0);
+          saved = [...saved, { role: "user", text: "prompt-5" }];
+        }
         live = { ...run(5), mentionsUser: true };
         await render();
         const fifthResponseKey = column().messageKeys?.at(-1);
+        if (nonSuccess === "canceled") {
+          const otherTurn = {
+            ...receipt(6),
+            state: "starting" as const,
+            userMessageSeq: null,
+          };
+          const supplemental = {
+            ...receipt(7),
+            state: "starting" as const,
+            turnId: "turn-5",
+            inputTurnId: "native-turn-5",
+            userMessageSeq: null,
+          };
+          active = [receipt(5), otherTurn, supplemental];
+          await act(async () => changed?.(kind));
+          for (const unrelated of [otherTurn, supplemental])
+            terminals.set(unrelated.requestId, {
+              ...unrelated,
+              state: "canceled",
+            });
+          active = [receipt(5)];
+          await act(async () => changed?.(kind));
+        }
         live = null;
         await render();
         assert.deepEqual(mentionedResponseRowKeys(column()), [
@@ -5063,7 +5090,17 @@ test("sent deliveries render full content with the source conversation file cont
         request: { sessionId: string; target: string };
       }> = [];
       const links: string[] = [];
-      const text = `[Source File](src/foo.ts)\n\n![Local Diagram](docs/diagram.svg)\n\n${"Saved content. ".repeat(30)}\n\nvisualize{"path":"C:/workspace/docs/report.html"}\n\nvisualize{"path":"C:/workspace/docs/report.pdf"}`;
+      const internalLinks: string[] = [];
+      const prLink =
+        "withmate://open/local-pr/48592f3c-73dc-4276-902b-ad52f877a2c0";
+      Object.defineProperty(dom.window, "withmateOpenLink", {
+        /** 配送カードのクリックが外部パス処理でなく PR を表示することを記録する。 */
+        value: async (target: string) => {
+          internalLinks.push(target);
+          return { status: "opened" };
+        },
+      });
+      const text = `[Source File](src/foo.ts)\n\n[Related PR](${prLink})\n\n![Local Diagram](docs/diagram.svg)\n\n${"Saved content. ".repeat(30)}\n\n:withmate-preview{path="C:/workspace/docs/report.html"}\n\nvisualize{"path":"C:/workspace/docs/report.pdf"}`;
       const origin = {
         kind: "session",
         actorKind: sessionId === "sender-main" ? "main" : "auxiliary",
@@ -5229,7 +5266,11 @@ test("sent deliveries render full content with the source conversation file cont
         await act(async () =>
           row.querySelector<HTMLAnchorElement>('a[href="src/foo.ts"]')!.click(),
         );
+        await act(async () =>
+          row.querySelector<HTMLAnchorElement>(`a[href="${prLink}"]`)!.click(),
+        );
         assert.deepEqual(links, ["src/foo.ts"]);
+        assert.deepEqual(internalLinks, [prLink]);
         assert.deepEqual(
           requests
             .map(({ kind, request }) => [
@@ -5357,7 +5398,7 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
             id: "answer",
             revision: 1,
             actor,
-            body: "Use the **agreed approach**.",
+            body: "Use the **agreed approach**.\n\n[Files](./answer.md)",
             selectedChoices: [],
             createdAt: "now",
           },
@@ -5416,6 +5457,25 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
           updatedAt: "now",
           captured,
         };
+        const fileOpens: unknown[] = [];
+        const alerts: string[] = [];
+        const fileApi = {
+          /** 送信元の Workspace には入れないが、受信側には同名ファイルがある状況を再現する。 */
+          async openSessionFilePreviewWindow(request: { sessionId: string }) {
+            fileOpens.push(request);
+            if (request.sessionId === actor.sessionId)
+              throw new Error(
+                "Error invoking remote method 'fixture:open': Error: File Preview navigation must use the current Preview resource as its base.",
+              );
+            return { status: "opened" };
+          },
+        };
+        /** 認可エラーから利用者向けの案内だけが出ることを確認する。 */
+        dom.window.alert = (message) => alerts.push(String(message));
+        Object.defineProperty(dom.window, "withmate", {
+          configurable: true,
+          value: fileApi,
+        });
         for (const legacy of [false, true]) {
           const input = structuredClone(captured);
           if (legacy) {
@@ -5444,8 +5504,13 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
           if (operation === "answer") {
             assert.equal(content.closest("details:not([open])"), null);
             assert.equal(
-              content.querySelector(".rich-text")?.textContent,
+              content.querySelector(".rich-text p")?.textContent,
               "Use the agreed approach.",
+            );
+            await act(async () =>
+              content
+                .querySelector<HTMLAnchorElement>('a[href="./answer.md"]')!
+                .click(),
             );
           }
         }
@@ -5453,6 +5518,7 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
         Object.defineProperty(dom.window, "withmate", {
           configurable: true,
           value: {
+            ...fileApi,
             /** 保存発言の番号ごとに出自を判定し、相談行だけに保存された主体と本文を返す。 */ readSessionExecution:
               async (
                 _owner: string,
@@ -5478,6 +5544,7 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
                           id: "consultation",
                           text,
                           consultation: notification.consultation,
+                          fileSessionId: actor.sessionId,
                         },
                       }
                     : {}),
@@ -5515,11 +5582,33 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
             null,
           );
         assert.equal(
-          rows[0]?.querySelector('[aria-label="Received Content"] .rich-text')
+          rows[0]?.querySelector('[aria-label="Received Content"] .rich-text p')
             ?.textContent,
           operation === "answer" ? "Use the agreed approach." : undefined,
         );
-        assert.equal(rows[1]?.textContent, raw.replaceAll("**", ""));
+        if (operation === "answer") {
+          await act(async () =>
+            rows[0]!
+              .querySelector<HTMLAnchorElement>('a[href="./answer.md"]')!
+              .click(),
+          );
+          assert.deepEqual(
+            fileOpens,
+            Array.from({ length: 3 }, () => ({
+              kind: "link",
+              sessionId: actor.sessionId,
+              target: "./answer.md",
+            })),
+          );
+          assert.deepEqual(
+            alerts,
+            Array(3).fill("The linked file is not authorized for this window."),
+          );
+        }
+        assert.equal(
+          rows[1]?.textContent,
+          raw.replaceAll("**", "").replace("[Files](./answer.md)", "Files"),
+        );
         assert.match(
           dom.window.document.querySelector(".message-row.session-origin")
             ?.textContent ?? "",
@@ -5529,6 +5618,186 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
       }
   } finally {
     await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+/** 来歴確定までは配送回答の外部リンクを開けるが、ファイル参照は受信側で解決しない。 */
+test("saved Coordination answers never use recipient files while provenance is pending or failed", async () => {
+  const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.keys(globals).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    offsetHeight: { /** 本文行の計測高を固定する。 */ get: () => 720 },
+    offsetWidth: { /** Markdownの表示幅を固定する。 */ get: () => 800 },
+    clientHeight: { /** 3つの本文を可視領域に含める。 */ get: () => 720 },
+  });
+  const intersection = installIntersectionObserver();
+  const pending = Promise.withResolvers<unknown>();
+  const failed = Promise.withResolvers<unknown>();
+  const pathRequests: unknown[] = [];
+  const imageRequests: unknown[] = [];
+  const normalLinks: string[] = [];
+  const externalLinks: string[] = [];
+  const alerts: string[] = [];
+  const externalUrl = "https://example.test/answer";
+  const savedAnswer = `[Answer file](./same.md)\n\n[External](${externalUrl})\n\n![Same name](./same.png)`;
+  Object.assign(dom.window, {
+    /** 外部リンクがファイル文脈なしで共通の起動経路に渡ったことを記録する。 */
+    withmateOpenMarkdownPath: async (target: string) => {
+      externalLinks.push(target);
+      return { status: "opened", targetType: "external-url", target };
+    },
+  });
+  Object.defineProperty(dom.window, "withmate", {
+    value: {
+      /** 2件の回答来歴を保留し、通常発言との違いを観測する。 */
+      async readSessionExecution(
+        _owner: string,
+        operation: string,
+        request: { messageSeq?: number },
+      ) {
+        if (operation === "list_sent_instruction_cards")
+          return {
+            ok: true,
+            items: [],
+            cursors: { receipts: null, steers: null },
+          };
+        if (operation === "list_issued_coordinations")
+          return { ok: true, items: [], nextCursor: null };
+        if (request.messageSeq === 10) return pending.promise;
+        if (request.messageSeq === 11) return failed.promise;
+        return { ok: true, origin: null };
+      },
+      /** 解決元の不在とは異なる、予期しない読込例外を返す。 */
+      async inspectSessionImage(request: unknown) {
+        imageRequests.push(request);
+        throw new Error("Unexpected image diagnostics");
+      },
+      /** ファイルを開く要求先だけを記録し、実ファイルは開かない。 */
+      async openSessionFilePreviewWindow(request: unknown) {
+        pathRequests.push(request);
+        return { status: "opened" };
+      },
+    },
+  });
+  /** 出所がない間はコピー済みの文脈で開かず、案内に留める。 */
+  dom.window.alert = (message) => alerts.push(String(message));
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  /** 表示された本文のリンクを通常のクリックで開く。 */
+  const clickLink = async (index: number, target = "./same.md") =>
+    act(async () =>
+      dom.window.document
+        .querySelectorAll("[data-message-body]")
+        [index]!.querySelector<HTMLAnchorElement>(`a[href='${target}']`)!
+        .click(),
+    );
+  /** 各回答で局所的に表示されている画像の案内を取得する。 */
+  const imageFeedback = (index: number) =>
+    dom.window.document
+      .querySelectorAll("[data-message-body]")
+      [index]!.querySelector(".message-image-error")?.textContent;
+  try {
+    await act(async () =>
+      root.render(
+        <SessionMessageColumn
+          {...createBaseProps("receiver")}
+          inputReadContext={{
+            ownerSessionId: "receiver",
+            target: {
+              kind: "main",
+              sessionId: "receiver",
+              incarnationId: "inc",
+            },
+          }}
+          messages={[
+            {
+              role: "user",
+              text: savedAnswer,
+              historyIndex: 10,
+              isCoordinationAnswer: true,
+            },
+            {
+              role: "user",
+              text: savedAnswer,
+              historyIndex: 11,
+              isCoordinationAnswer: true,
+            },
+            { role: "user", text: "[Normal](./same.md)", historyIndex: 12 },
+          ]}
+          messageKeys={["pending", "failed", "normal"]}
+          onOpenPath={(target) => normalLinks.push(target)}
+        />,
+      ),
+    );
+    await clickLink(0);
+    await clickLink(0, externalUrl);
+    assert.deepEqual(externalLinks, [externalUrl]);
+    assert.equal(
+      imageFeedback(0),
+      "Local images require an authorized file preview.",
+    );
+    await act(async () =>
+      failed.resolve({ ok: false, message: "Read failed" }),
+    );
+    await clickLink(1);
+    await clickLink(1, externalUrl);
+    assert.deepEqual(externalLinks, [externalUrl, externalUrl]);
+    assert.equal(
+      imageFeedback(1),
+      "Local images require an authorized file preview.",
+    );
+    await clickLink(2);
+    assert.deepEqual(imageRequests, []);
+    assert.deepEqual(pathRequests, []);
+    assert.deepEqual(normalLinks, ["./same.md"]);
+    assert.deepEqual(
+      alerts,
+      Array(2).fill(
+        "The file source for this Coordination answer is unavailable.",
+      ),
+    );
+    await act(async () =>
+      pending.resolve({
+        ok: true,
+        origin: null,
+        coordination: {
+          id: "answer",
+          text: savedAnswer,
+          consultation: "Original question",
+          fileSessionId: "respondent",
+        },
+      }),
+    );
+    await clickLink(0);
+    await clickLink(0, externalUrl);
+    assert.deepEqual(externalLinks, [externalUrl, externalUrl, externalUrl]);
+    assert.equal(imageFeedback(0), "Image could not be loaded.");
+    assert.deepEqual(imageRequests, [
+      { sessionId: "respondent", target: "./same.png" },
+    ]);
+    assert.deepEqual(pathRequests, [
+      { kind: "link", sessionId: "respondent", target: "./same.md" },
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    intersection.restore();
     dom.window.close();
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

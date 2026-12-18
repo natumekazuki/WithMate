@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
-  coordinationDeliveryText,
-  readCoordinationNotification,
+  coordinationDeliveryDisplay,
+  coordinationDeliveryFileSessionId,
 } from "../../src-shared/coordination/coordination-delivery.js";
 import type {
   ExecutionReadInput,
@@ -12,7 +12,10 @@ import {
   executionOperationRequestSchemas,
   executionWindowRequestSchemas,
 } from "../../src-shared/session/session-execution-read.js";
-import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import {
+  sessionTargetMainId,
+  type SessionTarget,
+} from "../../src-shared/session/session-target.js";
 import type {
   SessionHistoryResult,
   SessionHistoryOperation,
@@ -539,10 +542,11 @@ function readTurnInputDisplay(
     ...(coordinationInput?.coordination
       ? {
           coordination: {
-            id: coordinationInput.coordination.id,
-            text: coordinationDeliveryText(coordinationInput),
-            consultation:
-              readCoordinationNotification(coordinationInput)?.consultation,
+            ...coordinationDeliveryDisplay(coordinationInput),
+            fileSessionId: coordinationDeliveryFileSessionId(
+              coordinationInput,
+              sessionTargetMainId(target),
+            ),
           },
         }
       : {}),
@@ -1024,12 +1028,7 @@ export class SessionExecutionReadStorage {
               : {}),
             ...(input.coordination
               ? {
-                  coordination: {
-                    id: input.coordination.id,
-                    text: coordinationDeliveryText(input),
-                    consultation:
-                      readCoordinationNotification(input)?.consultation,
-                  },
+                  coordination: coordinationDeliveryDisplay(input),
                 }
               : {}),
           };
@@ -1415,11 +1414,7 @@ export class SessionExecutionReadStorage {
         senderTheme: senderTheme(this.db, inputOrigin),
         ...(input?.coordination
           ? {
-              coordination: {
-                id: input.coordination.id,
-                text: coordinationDeliveryText(input),
-                consultation: readCoordinationNotification(input)?.consultation,
-              },
+              coordination: coordinationDeliveryDisplay(input),
             }
           : {}),
         output: assistant

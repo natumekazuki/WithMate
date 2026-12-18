@@ -377,8 +377,7 @@ async function fixture(provider = "codex", childProvider = provider) {
     /** 外部の利用枠測定に依存せず選択方針を検証する。 */
     getQuota: () => null,
   });
-  const agentSends: Array<CoordinationIdentity & { turnId: string }> = [];
-  /** MCP と CLI を同じキュー・相談ストアと送信結果の記録先に接続する。 */
+  /** MCP と CLI を同じキュー・相談ストアに接続する。 */
   const application = new SessionManagementApplication({
     /** 呼出元のワークスペースを基準に選択方針の読み書きを実行する。 */
     operatingPolicy: (actor, operation, request, current) =>
@@ -394,10 +393,6 @@ async function fixture(provider = "codex", childProvider = provider) {
       receipt: null,
       origin: null,
     }),
-    /** 実際の受付経路が完了通知の判定へ渡す起点を記録する。 */
-    recordAgentSend: (kind, owner, turnId) => {
-      agentSends.push({ kind, ...owner, turnId });
-    },
     /** 隔離したディレクトリを親の Crew Folder として公開する。 */
     crewFolder: async () => ({ rootSessionId: parent.id, path: directory }),
     /** プロバイダーとワークスペースの指定がなければ、全候補と呼出元のパスを返す。 */
@@ -592,7 +587,6 @@ async function fixture(provider = "codex", childProvider = provider) {
     settings,
     endpoint,
     coordination,
-    agentSends,
     /** 再接続後の操作には最新の Worker を参照させる。 */
     get bundle() {
       return bundle;
@@ -997,7 +991,6 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
     assert.equal(start.ok, true);
     let consultationId: string | undefined;
     const childTurn = await f.dispatchNext(f.child, async (child) => {
-      const deliveryCount = f.agentSends.length;
       const result = sessionOperationSuccessSchemas.coordination_create.parse(
         await child("mcp", "coordination_create", {
           operationId: randomUUID(),
@@ -1008,7 +1001,6 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
         }),
       );
       assert.equal(result.receipt, undefined);
-      assert.equal(f.agentSends.length, deliveryCount);
       assert.deepEqual(result.record.respondent, target(f.parent));
       consultationId = result.record.id;
     });
@@ -1575,10 +1567,6 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
       runState: "running",
     });
     let child = await f.endpoint(f.child);
-    const originalSource = {
-      ...target(f.child),
-      turnId: f.sourceTurns.get(f.child.id)!,
-    };
     const parent = await f.endpoint(f.parent);
     const accepted: {
       body: Record<string, unknown>;
@@ -1591,7 +1579,6 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
         message: "report",
         deliveryTiming,
       };
-      const sendsBefore = f.agentSends.length;
       const replies = await Promise.all([
         child("cli", "enqueue", body),
         child("mcp", "enqueue", body),
@@ -1602,8 +1589,6 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
       if (deliveryTiming === "after_source_turn") {
         assert.equal(receipt.state, "queued");
         assert.equal(receipt.sourceTurnPhase, "running");
-        assert.ok(f.agentSends.length > sendsBefore);
-        assert.deepEqual(f.agentSends.at(-1), originalSource);
       }
       accepted.push({
         body,
@@ -1700,11 +1685,9 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
     });
     f.sourceTurns.set(f.child.id, String(later.id));
     child = await f.endpoint(f.child);
-    const sendsBeforeReplay = f.agentSends.length;
     const replay = await child("mcp", "enqueue", accepted[1].body);
     assert.equal(replay.ok, true);
     assert.equal((replay.receipt as SessionTurnQueueReceipt).id, delayed!.id);
-    assert.deepEqual(f.agentSends.slice(sendsBeforeReplay), [originalSource]);
     const changed = await f.bundle.stores.session.getSession(f.parent.id);
     assert.equal(changed!.model, "fast");
     assert.equal(changed!.approvalMode, "untrusted");
@@ -1715,10 +1698,6 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
       message: "new report",
     });
     assert.equal(next.ok, true, JSON.stringify(next));
-    assert.deepEqual(f.agentSends.at(-1), {
-      ...originalSource,
-      turnId: String(later.id),
-    });
     assert.equal(
       (next.receipt as SessionTurnQueueReceipt).accepted!.request
         .executionOptions.approvalMode,

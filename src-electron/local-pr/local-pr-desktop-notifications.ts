@@ -25,19 +25,19 @@ type NotificationDeps = {
   logWarning(error: unknown): void;
 };
 
-/** 確定した初版と新版だけを、それぞれ一度ネイティブ通知に渡す。 */
+/** 提出と統合先のコミットの組ごとに、明示依頼をネイティブ通知に渡す。 */
 export class LocalPrDesktopNotifications {
   private readonly handles = new Set<SessionTurnNotificationHandle>();
 
   /** 設定の取得、通知表示と閲覧 UI をテスト可能な境界として受け取る。 */
   constructor(private readonly deps: NotificationDeps) {}
 
-  /** 再取得、下書き、未確定の保存結果からは通知を作らない。 */
+  /** 保存側で新しい組と確定した明示依頼だけを表示する。 */
   async notify(
     repositoryPath: string,
     event: LocalPrChangeEvent,
   ): Promise<void> {
-    if (event.kind !== "created" && event.kind !== "submitted") return;
+    if (event.kind !== "approval-requested" || !event.notifyUser) return;
     try {
       const generation = this.deps.getGeneration();
       // 設定の応答後にも、通知元のストレージ世代が現在のものか確かめる。
@@ -54,10 +54,7 @@ export class LocalPrDesktopNotifications {
       const notification = this.deps.create({
         id: randomUUID(),
         groupId: "withmate-local-pr",
-        title:
-          event.kind === "created"
-            ? "New Local Pull Request"
-            : "Local Pull Request Updated",
+        title: "Local Pull Request Approval Requested",
         body: `${label}: ${event.pr.title} · Submission ${latestVersion}`,
       });
       // トーストが消えた後も、Windows の通知センターから同じ PR を開ける。

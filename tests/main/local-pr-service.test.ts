@@ -16,6 +16,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   localPrGuiData,
+  type LocalPrActor,
   type LocalPrInput,
   type LocalPrOperation,
   type LocalPrResult,
@@ -58,6 +59,7 @@ import { RepositoryOperationQueue } from "../../src-electron/repository/reposito
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
 import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { excludeLocalPrReviewActor } from "../../src-electron/local-pr/local-pr-review.js";
 
 const actor = {
   kind: "main",
@@ -140,6 +142,10 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   await writeFile(config, "uncommitted invalid yaml\n");
   git(f.root, "sparse-checkout", "set", "--no-cone", "/base.txt");
   const target = { prId: pr.id, version: 2 };
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).approvalRequest,
+    "preparing",
+  );
   const permission = await reviewedPermission(f, target, true);
   rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
   rejected(await f.execute("pr_ci_set_permission", permission), "GUI_REQUIRED");
@@ -1048,6 +1054,8 @@ async function fixture(
     notifyReview?: (
       target: SessionTarget,
       notice: LocalPrReviewNotice,
+      actor?: LocalPrActor,
+      contactOnly?: boolean,
     ) => Promise<void>;
   } = {},
 ) {
@@ -1134,6 +1142,9 @@ async function fixture(
     options.repositoryOperations ?? new RepositoryOperationQueue();
   const service = new LocalPrService({
     repositoryOperations,
+    /** PR と同じ一時 DB で保存済みの Crew 関係を照合する。 */
+    readSessionScope: (target, selection) =>
+      worker!.stores.session.readSessionManagementScope(target, selection),
     ciDirectory: path.join(folder, "ci"),
     mergeWorktreeDirectory: path.join(folder, "merge-worktrees"),
     /** 再起動後もその時点の Worker を現在の実行所有者として返す。 */
@@ -1176,6 +1187,9 @@ async function fixture(
         readLocalPrSubmitter: store.readLocalPrSubmitter,
         readLocalPrRepositoryId: store.readLocalPrRepositoryId,
         readLocalPrDiffVersions: store.readLocalPrDiffVersions,
+        readRepositoryConditions: store.readRepositoryConditions,
+        saveRepositoryConditions: store.saveRepositoryConditions,
+        readVersionConditions: store.readVersionConditions,
         /** コメントを含む読み取りが実 Worker に渡った回数を観測できるようにする。 */
         readLocalPr: async (...args) => {
           options.onReadLocalPr?.();
@@ -1249,17 +1263,26 @@ async function fixture(
     operation: T,
     input: LocalPrInput<T>,
     origin: "agent" | "gui" = "agent",
-  ) => service.execute(repository, actor, origin, operation, input);
+    caller: LocalPrActor = actor,
+  ) => service.execute(repository, caller, origin, operation, input);
   /** 固定した topic の先端をもとに、main 向けの新しいローカル PR を起票する。 */
-  const create = async (title = "Review fixture") =>
+  const create = async (
+    title = "Review fixture",
+    submitter: LocalPrActor = actor,
+  ) =>
     value<"pr_create">(
-      await execute("pr_create", {
-        title,
-        description: "Original evidence",
-        headCommit: head,
-        targetBranch: "refs/heads/main",
-        sourceBranch: "refs/heads/topic",
-      }),
+      await execute(
+        "pr_create",
+        {
+          title,
+          description: "Original evidence",
+          headCommit: head,
+          targetBranch: "refs/heads/main",
+          sourceBranch: "refs/heads/topic",
+        },
+        "agent",
+        submitter,
+      ),
     );
   return {
     ciNotifications,
@@ -1706,6 +1729,17 @@ test("Local PR displays authors and publishes drafts and replies without Session
     draftId: draft.id,
     requestId: draft.id,
   };
+  const { draftId: _draftId, ...draftCollision } = request;
+  rejected(
+    await f.service.execute(
+      null,
+      recipient,
+      "agent",
+      "pr_comment",
+      draftCollision,
+    ),
+    "COMMENT_REQUEST_CONFLICT",
+  );
   const posted = value<"post_comment">(
     await f.execute("post_comment", request, "gui"),
   );
@@ -1722,13 +1756,21 @@ test("Local PR displays authors and publishes drafts and replies without Session
       body: "Please cover the failed refresh.",
     }),
   );
+  const replyRequest = {
+    prId: pr.id,
+    version: 1,
+    body: "Updated",
+    replyTo: review.id,
+    requestId: randomUUID(),
+  };
   const reply = value<"pr_comment">(
-    await f.service.execute(null, implementer, "agent", "pr_comment", {
-      prId: pr.id,
-      version: 1,
-      body: "Updated",
-      replyTo: review.id,
-    }),
+    await f.service.execute(
+      null,
+      implementer,
+      "agent",
+      "pr_comment",
+      replyRequest,
+    ),
   );
   assert.equal(reply.replyTo, review.id);
   await f.stores.session.setSessionTitle(
@@ -1737,6 +1779,35 @@ test("Local PR displays authors and publishes drafts and replies without Session
     "Refactor Refresh",
   );
   await f.restart();
+  assert.deepEqual(
+    value<"pr_comment">(
+      await f.service.execute(
+        null,
+        implementer,
+        "agent",
+        "pr_comment",
+        replyRequest,
+      ),
+    ),
+    reply,
+  );
+  rejected(
+    await f.service.execute(
+      null,
+      recipient,
+      "agent",
+      "pr_comment",
+      replyRequest,
+    ),
+    "COMMENT_REQUEST_CONFLICT",
+  );
+  rejected(
+    await f.service.execute(null, implementer, "agent", "pr_comment", {
+      ...replyRequest,
+      replyTo: posted.id,
+    }),
+    "COMMENT_REQUEST_CONFLICT",
+  );
   const opened: string[] = [];
   /** 投稿時の識別子に対応する現在の Session を一時ストアから読む。 */
   const readParticipant = (target: SessionTarget) =>
@@ -2063,6 +2134,7 @@ test("Local PR follows a clean forward target without resubmitting or reusing ap
   const read = { prId: pr.id };
   for (const origin of ["agent", "gui"] as const) {
     const result = value<"pr_get">(await f.execute("pr_get", read, origin));
+    assert.equal(result.approvalRequest, "preparing");
     assert.deepEqual(result.review, {
       state: "target-advanced",
       approvalTarget: advanced,
@@ -2105,6 +2177,483 @@ test("Local PR follows a clean forward target without resubmitting or reusing ap
     git(f.root, "show", "-s", "--format=%P", "HEAD"),
     `${advanced.targetCommit} ${f.head}`,
   );
+});
+
+/** 依頼は DB の最新版にだけ保存し、実効承認や Git の照合とは独立して扱う。 */
+test("Local PR requests approval once per head and target pair across restart, revoke and resubmission", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const next = { prId: pr.id, version: 1 };
+  /** ネイティブ通知に渡される保存確定イベントだけを見る。 */
+  const requests = () =>
+    f.changeEvents.flatMap((event) =>
+      event.kind === "approval-requested" && event.notifyUser
+        ? [event.pr.latestVersion]
+        : [],
+    );
+  /** 再起動後も公開の照会経路を通し、保存値と実効承認を確認する。 */
+  const read = async () =>
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
+
+  await f.restart();
+  assert.equal((await read()).approvalRequest, "preparing");
+  const pair = pr.review!.approvalTarget!;
+  assert.equal(
+    value<"approve">(await f.execute("approve", pair, "gui")).review?.approved,
+    true,
+  );
+  assert.equal(
+    value<"revoke">(await f.execute("revoke", pair, "gui")).approvalRequest,
+    "preparing",
+  );
+  assert.deepEqual(requests(), []);
+
+  const executions = await Promise.all([
+    f.execute("pr_request_approval", next),
+    f.execute("pr_request_approval", next, "gui"),
+  ]);
+  for (const result of executions)
+    assert.deepEqual(value<"pr_request_approval">(result), next);
+  assert.deepEqual(requests(), [1]);
+  assert.equal(
+    value<"pr_list">(await f.execute("pr_list", {})).entries[0]
+      ?.approvalRequest,
+    "awaiting-approval",
+  );
+  rejected(await f.execute("pr_merge", next), "APPROVAL_REQUIRED");
+  await f.restart();
+  assert.equal((await read()).approvalRequest, "awaiting-approval");
+  value(await f.execute("pr_request_approval", next));
+  value(await f.execute("approve", pair, "gui"));
+  assert.equal(
+    value<"revoke">(await f.execute("revoke", pair, "gui")).approvalRequest,
+    "awaiting-approval",
+  );
+  value(await f.execute("approve", pair, "gui"));
+  git(f.root, "commit", "--allow-empty", "-qm", "Advance target");
+  const advanced = await read();
+  assert.equal(advanced.review?.approved, false);
+  assert.equal(advanced.approvalRequest, "awaiting-approval");
+  const currentTarget = advanced.currentTargetCommit!;
+  value(
+    await f.execute(
+      "review_prs",
+      {
+        entries: [{ prId: pr.id, repositoryId: pr.repositoryId }],
+      },
+      "gui",
+    ),
+  );
+  assert.deepEqual(requests(), [1]);
+  rejected(
+    await f.execute("pr_request_approval", {
+      ...next,
+      expectedTargetCommit: pair.targetCommit,
+    }),
+    "TARGET_CHANGED",
+  );
+  assert.deepEqual(requests(), [1]);
+  value(
+    await f.execute("pr_request_approval", {
+      ...next,
+      expectedTargetCommit: currentTarget,
+    }),
+  );
+  assert.deepEqual(requests(), [1, 1]);
+  await f.restart();
+  git(f.root, "update-ref", pr.targetBranch, pair.targetCommit, currentTarget);
+  value(await f.execute("pr_request_approval", next));
+  assert.deepEqual(requests(), [1, 1]);
+  git(f.root, "update-ref", pr.targetBranch, currentTarget, pair.targetCommit);
+
+  const submitted = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: f.head,
+    }),
+  );
+  assert.equal(submitted.approval, null);
+  assert.equal(submitted.approvalRequest, "preparing");
+  rejected(await f.execute("pr_request_approval", next), "VERSION_CHANGED");
+  assert.deepEqual(requests(), [1, 1]);
+
+  // 依頼は Git の比較可否を変更せず、source ref が欠落していても保存できる。
+  git(f.source, "switch", "--detach", f.head);
+  git(f.root, "branch", "-D", "topic");
+  const v2 = { ...next, version: 2 };
+  value(await f.execute("pr_request_approval", v2));
+  const missing = await read();
+  assert.equal(missing.review?.state, "source-missing");
+  assert.equal(missing.approvalRequest, "awaiting-approval");
+  assert.deepEqual(requests(), [1, 1]);
+  const closed = value<"pr_close">(await f.execute("pr_close", v2));
+  assert.equal(closed.approvalRequest, null);
+  rejected(await f.execute("pr_request_approval", v2), "PR_NOT_OPEN");
+});
+
+/** 実ストアで発行された世代を使い、通知のテストに Crew の起点または子を用意する。 */
+async function saveReviewSession(
+  f: Awaited<ReturnType<typeof fixture>>,
+  id: string,
+  parent?: Extract<SessionTarget, { kind: "main" }>,
+) {
+  const session = await f.stores.session.insertSession(
+    buildNewSession({
+      id,
+      taskTitle: "Review",
+      workspaceLabel: "Fixture",
+      workspacePath: f.source,
+      branch: "topic",
+      characterId: "fixture",
+      character: "Fixture",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+      approvalMode: "never",
+      sessionRole: parent ? "executor" : "overall-coordinator",
+      ...(parent && {
+        rootSessionId: parent.sessionId,
+        parentSessionId: parent.sessionId,
+        createdBySessionId: parent.sessionId,
+      }),
+    }),
+  );
+  return {
+    kind: "main",
+    sessionId: session.id,
+    incarnationId: getSessionIncarnationId(session),
+  } as const;
+}
+
+/** 実ストアへの窓口変更が、将来の配送だけに作用することを確かめる。 */
+test("Local PR sends future actionable review notices to the saved contact without replay or authority changes", async (t) => {
+  const deliveries: {
+    target: SessionTarget;
+    notice: LocalPrReviewNotice;
+    contactOnly?: boolean;
+  }[] = [];
+  const f = await fixture(t, {
+    /** キュー投入の手前で、配送先と通知理由を記録する。 */
+    notifyReview: async (target, notice, _actor, contactOnly) => {
+      deliveries.push({ target, notice, contactOnly });
+    },
+  });
+  const responsible = await saveReviewSession(f, "review-owner");
+  const contact = await saveReviewSession(f, "alternate", responsible);
+  const outsider = await saveReviewSession(f, "unrelated-crew");
+  const pr = await f.create(undefined, responsible);
+  const read = { prId: pr.id };
+  const pair = tuple(pr.id, pr.versions[0]);
+  assert.equal(pr.reviewContact, undefined);
+  rejected(
+    await f.execute(
+      "pr_set_review_contact",
+      { ...read, contact: outsider },
+      "agent",
+      outsider,
+    ),
+    "PR_FORBIDDEN",
+  );
+  rejected(
+    await f.execute(
+      "pr_set_review_contact",
+      { ...read, contact: outsider },
+      "agent",
+      responsible,
+    ),
+    "SESSION_NOT_FOUND",
+  );
+  value(await f.execute("approve", pair, "gui"));
+  assert.deepEqual(
+    deliveries.map(({ target, contactOnly }) => [target, contactOnly]),
+    [[responsible, false]],
+  );
+
+  value(
+    await f.execute(
+      "pr_set_review_contact",
+      { ...read, contact },
+      "agent",
+      responsible,
+    ),
+  );
+  await f.restart();
+  for (const replacement of [outsider, null])
+    rejected(
+      await f.execute(
+        "pr_set_review_contact",
+        { ...read, contact: replacement },
+        "agent",
+        outsider,
+      ),
+      "PR_FORBIDDEN",
+    );
+  const updated = value<"pr_get">(await f.execute("pr_get", read));
+  assert.deepEqual(updated.reviewContact, contact);
+  assert.deepEqual(updated.createdBy, pr.createdBy);
+  assert.deepEqual(updated.versions, pr.versions);
+  assert.equal(updated.review?.approved, true);
+  assert.equal(deliveries.length, 1);
+  value(await f.execute("revoke", pair, "gui"));
+  assert.deepEqual(deliveries.at(-1)?.target, contact);
+  assert.equal(deliveries.at(-1)?.contactOnly, true);
+  assert.deepEqual(deliveries.at(-1)?.notice.changes, ["approval-revoked"]);
+
+  await writeFile(path.join(f.root, "deleted.txt"), "conflicting target\n");
+  git(f.root, "commit", "-qam", "Advance target with conflict");
+  const refresh = { entries: [{ ...read, repositoryId: pr.repositoryId }] };
+  value(await f.execute("pr_get", read));
+  assert.equal(deliveries.length, 2);
+  value(await f.execute("review_prs", refresh, "gui"));
+  const conflict = deliveries.at(-1)!;
+  assert.equal(deliveries.length, 3);
+  assert.deepEqual(conflict.target, contact);
+  assert.equal(conflict.contactOnly, true);
+  assert.equal(conflict.notice.prId, pr.id);
+  assert.equal(conflict.notice.version, 1);
+  assert.equal(conflict.notice.headCommit, f.head);
+  assert.equal(conflict.notice.targetCommit, git(f.root, "rev-parse", "HEAD"));
+  assert.deepEqual(conflict.notice.changes, [
+    "target-changed",
+    "merge-conflict",
+  ]);
+  value(
+    await f.execute(
+      "pr_set_review_contact",
+      { ...read, contact: null },
+      "agent",
+      contact,
+    ),
+  );
+  value(await f.execute("review_prs", refresh, "gui"));
+  assert.equal(deliveries.length, 3);
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", read)).reviewContact,
+    undefined,
+  );
+});
+
+/** 再 Open は提出や承認と独立し、前回の依頼履歴は再起動しても同じ版の通知判定に使う。 */
+test("Local PR reopens the same closed version without restoring its approval or request", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 観測の保存と Session 宛のレビュー通知を区別する。 */
+    notifyReview: async (_target, notice) => {
+      notices.push(notice);
+    },
+  });
+  const pr = await f.create();
+  const request = { prId: pr.id, version: 1 };
+  const diff = { ...request, mode: "full", path: "new name.txt" } as const;
+  const initialDiff = value(await f.execute("pr_diff", diff));
+  const comment = value<"pr_comment">(
+    await f.execute("pr_comment", { ...request, body: "Review" }),
+  );
+  const reply = value<"pr_comment">(
+    await f.execute("pr_comment", {
+      ...request,
+      body: "Reply",
+      replyTo: comment.id,
+    }),
+  );
+  const neverRequested = await f.create("Not requested before closing");
+  const never = { prId: neverRequested.id, version: 1 };
+  rejected(await f.execute("pr_reopen", request), "PR_NOT_CLOSED");
+  value(await f.execute("pr_request_approval", request));
+  value(await f.execute("approve", pr.review!.approvalTarget!, "gui"));
+  value(await f.execute("pr_close", request));
+  value(await f.execute("pr_close", never));
+  await f.restart();
+  git(f.root, "commit", "--allow-empty", "-qm", "Advance while closed");
+
+  rejected(
+    await f.execute("pr_reopen", { ...request, version: 2 }),
+    "VERSION_CHANGED",
+  );
+  const beforeReopen = notices.length;
+  const reopened = value<"pr_reopen">(
+    await f.execute("pr_reopen", request, "gui"),
+  );
+  assert.equal(reopened.id, pr.id);
+  assert.equal(reopened.state, "open");
+  assert.equal(reopened.approval, null);
+  assert.deepEqual(reopened.versions, pr.versions);
+  assert.deepEqual(
+    reopened.comments.map(({ id }) => id),
+    [comment.id, reply.id],
+  );
+  assert.equal(reopened.comments[1]?.replyTo, comment.id);
+  assert.deepEqual(value(await f.execute("pr_diff", diff)), initialDiff);
+  const overview = new LocalPrOverviewService(() => ({
+    generation: f,
+    store: f.stores.localPr,
+  }));
+  const home = (
+    await overview.listRows({
+      repositoryId: pr.repositoryId,
+      state: "open",
+      inspect: false,
+    })
+  ).find(({ id }) => id === pr.id);
+  const list = value<"pr_list">(await f.execute("pr_list", {}, "gui"));
+  for (const row of [
+    home,
+    list.entries.find(({ id }) => id === pr.id),
+    reopened,
+  ]) {
+    assert.equal(row?.approvalRequest, "preparing");
+    assert.equal(row?.review?.state, "target-advanced");
+    assert.equal(row?.review?.approved, false);
+  }
+  assert.equal(notices.length, beforeReopen);
+  rejected(await f.execute("pr_merge", request), "APPROVAL_REQUIRED");
+
+  await f.restart();
+  const restored = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
+  assert.equal(restored.approvalRequest, "preparing");
+  assert.deepEqual(
+    restored.comments.map(({ id }) => id),
+    [comment.id, reply.id],
+  );
+  value(await f.execute("pr_request_approval", request));
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).approvalRequest,
+    "awaiting-approval",
+  );
+  const v2 = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: f.head,
+    }),
+  );
+  assert.equal(v2.approvalRequest, "preparing");
+  value(await f.execute("pr_request_approval", { prId: pr.id, version: 2 }));
+  value(await f.execute("approve", v2.review!.approvalTarget!, "gui"));
+  value(await f.execute("pr_merge", { prId: pr.id, version: 2 }));
+  rejected(
+    await f.execute("pr_reopen", { prId: pr.id, version: 2 }),
+    "PR_NOT_CLOSED",
+  );
+
+  // 先端への包含や比較不能を、Closed から戻す操作の条件にしない。
+  f.setReviewReadUnavailable(true);
+  const openedNever = value<"pr_reopen">(await f.execute("pr_reopen", never));
+  assert.equal(openedNever.approvalRequest, "preparing");
+  assert.equal(openedNever.review?.state, "unavailable");
+  value(await f.execute("pr_request_approval", never));
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: never.prId }))
+      .approvalRequest,
+    "awaiting-approval",
+  );
+  assert.deepEqual(
+    f.changeEvents.flatMap((event) =>
+      event.kind === "approval-requested" && event.notifyUser
+        ? [[event.pr.id, event.pr.latestVersion]]
+        : [],
+    ),
+    [
+      [pr.id, 1],
+      [pr.id, 1],
+    ],
+  );
+});
+
+/** 初回の依頼でも同版の再依頼でも、詳細を再表示する前に両一覧へ最新の観測を反映する。 */
+test("requesting and re-requesting Local PR approval reconcile GUI approval in both lists", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 承認依頼の保存と、既存の Session 宛通知を区別する。 */
+    notifyReview: async (_recipient, notice) => {
+      notices.push(notice);
+    },
+  });
+  const approved = await f.create("Still approved");
+  const stale = await f.create("First request after target advance");
+  const repeated = await f.create("Repeat request after target advance");
+  const repeatedRequest = { prId: repeated.id, version: 1 };
+  value(await f.execute("pr_request_approval", repeatedRequest, "agent"));
+  for (const pr of [approved, stale, repeated])
+    value(await f.execute("approve", pr.review!.approvalTarget!, "gui"));
+  f.changeEvents.length = 0;
+  notices.length = 0;
+
+  const activeRequest = { prId: approved.id, version: 1 };
+  value(await f.execute("pr_request_approval", activeRequest, "gui"));
+  const active = value<"pr_get">(
+    await f.execute("pr_get", { prId: approved.id }),
+  );
+  assert.equal(active.review?.approved, true);
+  assert.equal(active.approvalRequest, "awaiting-approval");
+  const previous = value<"pr_list">(
+    await f.execute("pr_list", {}, "gui"),
+  ).entries.find(({ id }) => id === repeated.id);
+  assert.equal(previous?.review?.approved, true);
+
+  git(
+    f.root,
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "Advance target outside WithMate",
+  );
+  const request = { prId: stale.id, version: 1 };
+  value(await f.execute("pr_request_approval", request, "agent"));
+  const beforeRetry = f.changeEvents.length;
+  value(await f.execute("pr_request_approval", repeatedRequest, "agent"));
+  assert.deepEqual(
+    f.changeEvents
+      .slice(beforeRetry)
+      .flatMap((event) =>
+        event.kind === "reviewed"
+          ? event.entries.map(({ prId, review }) => [prId, review.state])
+          : [],
+      ),
+    [[repeated.id, "target-advanced"]],
+  );
+  const overview = new LocalPrOverviewService(() => ({
+    generation: f,
+    store: f.stores.localPr,
+  }));
+  const rows = await overview.listRows({
+    repositoryId: stale.repositoryId,
+    state: "open",
+    inspect: false,
+  });
+  const list = value<"pr_list">(await f.execute("pr_list", {}, "gui"));
+  for (const pr of [stale, repeated]) {
+    const entry = list.entries.find(({ id }) => id === pr.id);
+    const detail = value<"pr_get">(
+      await f.execute("pr_get", { prId: pr.id }, "gui"),
+    );
+    for (const row of [rows.find(({ id }) => id === pr.id), entry, detail]) {
+      assert.ok(row);
+      assert.equal(row.approvalRequest, "awaiting-approval");
+      assert.equal(row.review?.state, "target-advanced");
+      assert.equal(row.review?.approved, false);
+    }
+    if (pr.id === repeated.id) {
+      assert.equal(entry?.updatedAt, previous?.updatedAt);
+      assert.equal(detail.updatedAt, previous?.updatedAt);
+    }
+    assert.equal(detail.approval?.headCommit, f.head);
+  }
+
+  await f.restart();
+  const eventCount = f.changeEvents.length;
+  value(await f.execute("pr_request_approval", repeatedRequest, "agent"));
+  value(await f.execute("pr_request_approval", request, "gui"));
+  assert.equal(f.changeEvents.length, eventCount);
+  assert.deepEqual(
+    f.changeEvents.flatMap((event) =>
+      event.kind === "approval-requested" && event.notifyUser
+        ? [event.pr.id]
+        : [],
+    ),
+    [stale.id, repeated.id],
+  );
+  assert.deepEqual(notices, []);
 });
 
 /** シリアル処理中や実マージの直前に Git が動いても、別の組を確定しない。 */
@@ -2222,7 +2771,7 @@ test("Local PR rejects a predicted conflict before changing the checkout or repo
 });
 
 /** 既に開いている子には、子自身を再取得する操作なしで親候補の変化を届ける。 */
-test("Local PR refreshes children when a parent closes or a replacement opens, without rebinding old versions", async (t) => {
+test("Local PR refreshes children when a parent closes, reopens, or is replaced without rebinding old versions", async (t) => {
   const f = await fixture(t);
   const parent = await f.create("Parent");
   git(f.source, "switch", "-qc", "child");
@@ -2249,6 +2798,10 @@ test("Local PR refreshes children when a parent closes or a replacement opens, w
     value(await f.execute("pr_close", { prId, version: 1 }));
   await close(parent.id);
   assert.equal(childReviews().at(-1)?.state, "reviewable");
+  value(await f.execute("pr_reopen", { prId: parent.id, version: 1 }));
+  assert.equal(childReviews().at(-1)?.state, "parent-pending");
+  assert.equal(childReviews().at(-1)?.parent?.prId, parent.id);
+  await close(parent.id);
   const replacement = await f.create("Replacement parent");
   assert.equal(childReviews().at(-1)?.state, "parent-ambiguous");
   assert.equal(childReviews().at(-1)?.parent?.prId, replacement.id);
@@ -2272,6 +2825,56 @@ test("Local PR refreshes children when a parent closes or a replacement opens, w
     submitted.versions.map(({ parentPrId }) => parentPrId),
     [parent.id, replacement.id],
   );
+
+  const unrelated = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Unrelated",
+      headCommit: f.head,
+      targetBranch: "refs/heads/main",
+    }),
+  );
+  await close(replacement.id);
+  const approved = value<"approve">(
+    await f.execute("approve", tuple(child.id, submitted.versions[1]), "gui"),
+  );
+  assert.equal(approved.review?.approved, true);
+  const eventOffset = f.changeEvents.length;
+  // Git の登録先を実際に参照できなくし、照合だけをモックで止めた場合と区別する。
+  const offline = f.root + "-offline";
+  await rename(f.root, offline);
+  try {
+    const reopened = value<"pr_reopen">(
+      await f.execute("pr_reopen", { prId: replacement.id, version: 1 }),
+    );
+    assert.equal(reopened.state, "open");
+    assert.equal(reopened.approvalRequest, "preparing");
+    assert.equal(reopened.review?.state, "unavailable");
+    const refreshed = f.changeEvents
+      .slice(eventOffset)
+      .flatMap((event) => (event.kind === "reviewed" ? event.entries : []));
+    assert.deepEqual(
+      refreshed.map(({ prId, review }) => [
+        prId,
+        review.state,
+        review.approved,
+      ]),
+      [[child.id, "unavailable", false]],
+    );
+    const list = value<"pr_list">(await f.execute("pr_list", {}, "gui"));
+    const childRow = list.entries.find(({ id }) => id === child.id);
+    assert.equal(childRow?.review?.state, "unavailable");
+    assert.equal(childRow?.review?.approved, false);
+    assert.deepEqual(
+      list.entries.find(({ id }) => id === unrelated.id)?.review,
+      unrelated.review,
+    );
+    assert.deepEqual(
+      value<"pr_get">(await f.execute("pr_get", { prId: child.id })).approval,
+      approved.approval,
+    );
+  } finally {
+    await rename(offline, f.root);
+  }
 });
 
 /** 最新先端としての選択と、同じ画面から行う固定 head の明示提出を区別する。 */
@@ -2421,7 +3024,10 @@ test("Local PR retargets a stacked child in place after the exact parent is merg
     headCommit: input.headCommit,
     targetBranch: parent.targetBranch,
   };
-  rejected(await f.execute("pr_submit", retarget), "STACK_TARGET_REQUIRED");
+  rejected(
+    await f.execute("pr_merge", { ...read, version: 1 }),
+    "STACK_TARGET_REQUIRED",
+  );
   const comment = value<"pr_comment">(
     await f.execute("pr_comment", {
       ...read,
@@ -2944,23 +3550,42 @@ test("Local PR distinguishes resubmitting a comparison from later moves and expl
 test("Local PR suppresses target-changed-only notices across GUI refresh, merge follow-up, and retargeting while keeping actionable reasons", async (t) => {
   const notices: LocalPrReviewNotice[] = [];
   const f = await fixture(t, {
-    /** 配送経路へ渡されたレビュー通知だけを順に取り出す。 */
-    notifyReview: async (_, notice) => {
+    /** 既定の通知を記録し、明示窓口では実配送と同じ操作元除外を通す。 */
+    notifyReview: async (recipient, notice, operationActor, contactOnly) => {
+      if (
+        contactOnly &&
+        !excludeLocalPrReviewActor([recipient], operationActor).length
+      )
+        return;
       notices.push(notice);
     },
   });
-  const parent = await f.create("Parent");
+  const coordinator = await saveReviewSession(f, "review-parent");
+  const parent = await f.create("Parent", coordinator);
   git(f.source, "switch", "-qc", "clean-child");
   await writeFile(path.join(f.source, "clean-child.txt"), "clean child\n");
   git(f.source, "add", "clean-child.txt");
   git(f.source, "commit", "-qm", "clean child");
   const cleanChild = value<"pr_create">(
-    await f.execute("pr_create", {
-      title: "Clean Child",
-      targetBranch: "refs/heads/topic",
-      sourceBranch: "refs/heads/clean-child",
-      headCommit: git(f.source, "rev-parse", "HEAD"),
-    }),
+    await f.execute(
+      "pr_create",
+      {
+        title: "Clean Child",
+        targetBranch: "refs/heads/topic",
+        sourceBranch: "refs/heads/clean-child",
+        headCommit: git(f.source, "rev-parse", "HEAD"),
+      },
+      "agent",
+      coordinator,
+    ),
+  );
+  value(
+    await f.execute(
+      "pr_set_review_contact",
+      { prId: cleanChild.id, contact: coordinator },
+      "agent",
+      coordinator,
+    ),
   );
   git(
     f.source,
@@ -3077,7 +3702,12 @@ test("Local PR suppresses target-changed-only notices across GUI refresh, merge 
   value(await f.execute("approve", parentApproval, "gui"));
   f.changeEvents.length = 0;
   const merged = value<"pr_merge">(
-    await f.execute("pr_merge", mergeTarget(parentApproval)),
+    await f.execute(
+      "pr_merge",
+      mergeTarget(parentApproval),
+      "agent",
+      coordinator,
+    ),
   );
   assert.equal(merged.state, "merged");
   const reviewedIds = f.changeEvents.flatMap((event) =>
@@ -3771,5 +4401,463 @@ test("Local PR reports an uncertain overall effect when Git succeeds but review 
   rejected(
     await f.execute("pr_merge", mergeTarget(approved)),
     "ALREADY_UP_TO_DATE",
+  );
+});
+
+/** Open な PR なら任意の実在ローカルブランチへ宛先変更でき、履歴保持・承認取り直し・親再判定・拒否条件・新宛先への統合を満たす。 */
+test("Local PR retargets any open PR to an existing local branch with history, approval reset, parent re-evaluation, guards, and merge", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 宛先変更の通知イベントだけを記録する。 */
+    notifyReview: async (_, notice) => {
+      notices.push(notice);
+    },
+  });
+  git(f.root, "branch", "release", f.base);
+  const releaseBase = git(f.root, "rev-parse", "refs/heads/release");
+  const pr = await f.create("General retarget");
+  const comment = value<"pr_comment">(
+    await f.execute("pr_comment", {
+      prId: pr.id,
+      version: 1,
+      body: "Comment before retarget",
+    }),
+  );
+  const draft = value<"save_draft">(
+    await f.execute(
+      "save_draft",
+      { prId: pr.id, version: 1, body: "Draft before retarget" },
+      "gui",
+    ),
+  );
+  const v1Diff = value<"pr_diff">(
+    await f.execute("pr_diff", { prId: pr.id, version: 1, mode: "full" }),
+  );
+  const v1Approval = tuple(pr.id, pr.versions[0]);
+  value(await f.execute("approve", v1Approval, "gui"));
+  git(f.source, "commit", "--allow-empty", "-qm", "Unreviewed source advance");
+  const advancedSource = git(f.source, "rev-parse", "HEAD");
+  notices.length = 0;
+
+  // 旧宛先と同じコミットを指す別ブランチへ、同一 head で宛先変更できる。
+  const retargeted = value<"pr_submit">(
+    await f.execute(
+      "pr_submit",
+      {
+        prId: pr.id,
+        expectedVersion: 1,
+        headCommit: pr.versions[0].headCommit,
+        targetBranch: "refs/heads/release",
+        expectedTargetCommit: releaseBase,
+      },
+      "gui",
+    ),
+  );
+  assert.equal(retargeted.targetBranch, "refs/heads/release");
+  assert.equal(retargeted.latestVersion, 2);
+  assert.equal(retargeted.versions[0].targetBranch, "refs/heads/main");
+  assert.equal(retargeted.versions[1].targetBranch, "refs/heads/release");
+  assert.equal(retargeted.versions[1].headCommit, pr.versions[0].headCommit);
+  assert.equal(retargeted.review?.sourceCommit, advancedSource);
+  assert.equal(retargeted.approval, null);
+  assert.equal(retargeted.review?.approved, false);
+  assert.equal(retargeted.review?.state, "reviewable");
+  assert.deepEqual(
+    retargeted.comments.map(({ id }) => id),
+    [comment.id, draft.id],
+  );
+  assert.deepEqual(
+    value<"pr_diff">(
+      await f.execute("pr_diff", { prId: pr.id, version: 1, mode: "full" }),
+    ),
+    v1Diff,
+  );
+  rejected(
+    await f.execute("pr_merge", { prId: pr.id, version: 2 }),
+    "APPROVAL_REQUIRED",
+  );
+
+  // 拒否条件: 存在しないブランチ・不正な ref・シンボリック ref・古い版・先端移動・共通祖先なし。
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/does-not-exist",
+    }),
+    "BRANCH_NOT_FOUND",
+  );
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/bad..ref",
+    }),
+    "INVALID_BRANCH",
+  );
+  git(f.root, "symbolic-ref", "refs/heads/sym-release", "refs/heads/release");
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/sym-release",
+    }),
+    "INVALID_BRANCH",
+  );
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/main",
+    }),
+    "VERSION_CHANGED",
+  );
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/main",
+      expectedTargetCommit: "0".repeat(40),
+    }),
+    "TARGET_CHANGED",
+  );
+  const orphanTree = git(f.root, "rev-parse", "HEAD^{tree}");
+  const orphanCommit = git(
+    f.root,
+    "commit-tree",
+    orphanTree,
+    "-m",
+    "Orphan root",
+  );
+  git(f.root, "branch", "orphan-branch", orphanCommit);
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/orphan-branch",
+    }),
+    "NO_MERGE_BASE",
+  );
+
+  // 新宛先と競合する場合は承認・統合を保護し、非競合宛先へ戻して承認取り直し後に統合できる。
+  git(f.source, "switch", "-qc", "conflict-target", f.base);
+  await writeFile(path.join(f.source, "deleted.txt"), "conflicting target\n");
+  git(f.source, "add", "deleted.txt");
+  git(f.source, "commit", "-qm", "Conflict on target");
+  const conflictTargetHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-q", "topic");
+  const conflicted = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/conflict-target",
+      expectedTargetCommit: conflictTargetHead,
+    }),
+  );
+  assert.equal(conflicted.review?.state, "merge-conflict");
+  assert.equal(conflicted.review?.approvalTarget, null);
+  assert.deepEqual(notices.at(-1)?.changes, [
+    "target-changed",
+    "merge-conflict",
+  ]);
+  rejected(
+    await f.execute("approve", tuple(pr.id, conflicted.versions[2]), "gui"),
+    "MERGE_CONFLICT",
+  );
+  rejected(
+    await f.execute("pr_merge", { prId: pr.id, version: 3 }),
+    "MERGE_CONFLICT",
+  );
+
+  // 現 target が消失した状態でも、別の実在ローカルブランチへ宛先変更して承認・統合できる。
+  git(f.root, "branch", "-D", "conflict-target");
+  const missingTarget = value<"pr_get">(
+    await f.execute("pr_get", { prId: pr.id }),
+  );
+  assert.equal(missingTarget.review?.state, "target-missing");
+  const recovered = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 3,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/release",
+      expectedTargetCommit: releaseBase,
+    }),
+  );
+  assert.equal(recovered.review?.state, "reviewable");
+  const v4Approval = recovered.review!.approvalTarget!;
+  value(await f.execute("approve", v4Approval, "gui"));
+  const merged = value<"pr_merge">(
+    await f.execute("pr_merge", mergeTarget(v4Approval)),
+  );
+  assert.equal(merged.state, "merged");
+  assert.equal(
+    git(f.root, "rev-parse", "refs/heads/release"),
+    merged.mergedCommit,
+  );
+  assert.equal(git(f.root, "rev-parse", "refs/heads/main"), f.base);
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 4,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/main",
+    }),
+    "PR_NOT_OPEN",
+  );
+});
+
+/** 親マージ前の宛先変更でも旧親を引き継がず、新親なし・別親・曖昧・循環時の子側観測を再判定する。 */
+test("Local PR re-evaluates stack parents and child observations across arbitrary retargets", async (t) => {
+  const f = await fixture(t);
+  git(f.root, "branch", "release", f.base);
+  git(f.source, "switch", "-qc", "parent-a", f.base);
+  await writeFile(path.join(f.source, "pa.txt"), "parent a\n");
+  git(f.source, "add", "pa.txt");
+  git(f.source, "commit", "-qm", "parent a");
+  const parentAHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "parent-b", f.base);
+  await writeFile(path.join(f.source, "pb.txt"), "parent b\n");
+  git(f.source, "add", "pb.txt");
+  git(f.source, "commit", "-qm", "parent b");
+  const parentBHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "parent-dup", f.base);
+  await writeFile(path.join(f.source, "pd.txt"), "parent dup\n");
+  git(f.source, "add", "pd.txt");
+  git(f.source, "commit", "-qm", "parent dup");
+  const parentDupHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "child-x", "parent-a");
+  await writeFile(path.join(f.source, "cx.txt"), "child x\n");
+  git(f.source, "add", "cx.txt");
+  git(f.source, "commit", "-qm", "child x");
+  const childXHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "grandchild-y", "child-x");
+  await writeFile(path.join(f.source, "gy.txt"), "grandchild y\n");
+  git(f.source, "add", "gy.txt");
+  git(f.source, "commit", "-qm", "grandchild y");
+  const grandChildYHead = git(f.source, "rev-parse", "HEAD");
+
+  const parentA = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Parent A",
+      sourceBranch: "refs/heads/parent-a",
+      targetBranch: "refs/heads/main",
+      headCommit: parentAHead,
+    }),
+  );
+  const parentB = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Parent B",
+      sourceBranch: "refs/heads/parent-b",
+      targetBranch: "refs/heads/main",
+      headCommit: parentBHead,
+    }),
+  );
+  for (const title of ["Dup 1", "Dup 2"]) {
+    value<"pr_create">(
+      await f.execute("pr_create", {
+        title,
+        sourceBranch: "refs/heads/parent-dup",
+        targetBranch: "refs/heads/main",
+        headCommit: parentDupHead,
+      }),
+    );
+  }
+  const childX = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Child X",
+      sourceBranch: "refs/heads/child-x",
+      targetBranch: "refs/heads/parent-a",
+      headCommit: childXHead,
+    }),
+  );
+  const grandChildY = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Grandchild Y",
+      sourceBranch: "refs/heads/grandchild-y",
+      targetBranch: "refs/heads/child-x",
+      headCommit: grandChildYHead,
+    }),
+  );
+  assert.equal(childX.review?.state, "parent-pending");
+  assert.equal(childX.review?.parent?.prId, parentA.id);
+  assert.equal(grandChildY.review?.state, "parent-pending");
+  assert.equal(grandChildY.review?.parent?.prId, childX.id);
+
+  // 1. 親マージ前に新親なしのブランチへ retarget: 旧親 parentA を引き継がない。
+  const noParent = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 1,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/release",
+    }),
+  );
+  assert.equal(noParent.review?.state, "reviewable");
+  assert.equal(noParent.review?.parent, undefined);
+  assert.equal(noParent.versions[1].parentPrId, undefined);
+  // 子側 grandchildY の観測キャッシュも新しい親 targetBranch (release) へ更新される。
+  const listedAfterNoParent = value<"pr_list">(
+    await f.execute("pr_list", {}, "gui"),
+  ).entries;
+  assert.equal(
+    listedAfterNoParent.find(({ id }) => id === grandChildY.id)?.review?.parent
+      ?.targetBranch,
+    "refs/heads/release",
+  );
+
+  // 2. 別親 parentB へ retarget: 新親が parentB になる。
+  const otherParent = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 2,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/parent-b",
+    }),
+  );
+  assert.equal(otherParent.review?.state, "parent-pending");
+  assert.equal(otherParent.review?.parent?.prId, parentB.id);
+  assert.equal(otherParent.versions[2].parentPrId, parentB.id);
+
+  // 3. 複数親候補がある曖昧ブランチへ retarget: parent-ambiguous で承認・統合保護。
+  const ambiguous = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 3,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/parent-dup",
+    }),
+  );
+  assert.equal(ambiguous.review?.state, "parent-ambiguous");
+  assert.equal(ambiguous.review?.approvalTarget, null);
+  assert.equal(ambiguous.versions[3].parentPrId, undefined);
+  rejected(
+    await f.execute("approve", tuple(childX.id, ambiguous.versions[3]), "gui"),
+    "STACK_TARGET_REQUIRED",
+  );
+  rejected(
+    await f.execute("pr_merge", { prId: childX.id, version: 4 }),
+    "STACK_TARGET_REQUIRED",
+  );
+
+  // 4. 循環スタックを作る retarget: 自身と子孫 (grandchildY) の両方が parent-ambiguous になる。
+  const cycled = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 4,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/grandchild-y",
+    }),
+  );
+  assert.equal(cycled.review?.state, "parent-ambiguous");
+  assert.equal(cycled.review?.approvalTarget, null);
+  const listedCycled = value<"pr_list">(
+    await f.execute("pr_list", {}, "gui"),
+  ).entries;
+  assert.equal(
+    listedCycled.find(({ id }) => id === grandChildY.id)?.review?.state,
+    "parent-ambiguous",
+  );
+  rejected(
+    await f.execute("pr_merge", { prId: grandChildY.id, version: 1 }),
+    "STACK_TARGET_REQUIRED",
+  );
+
+  // 循環を解消すると子孫も parent-pending に復帰する。
+  const uncycled = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 5,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/release",
+    }),
+  );
+  assert.equal(uncycled.review?.state, "reviewable");
+  const listedUncycled = value<"pr_list">(
+    await f.execute("pr_list", {}, "gui"),
+  ).entries;
+  assert.equal(
+    listedUncycled.find(({ id }) => id === grandChildY.id)?.review?.state,
+    "parent-pending",
+  );
+
+  // 比較元 sourceBranch が消失した場合は BRANCH_NOT_FOUND で拒否される。
+  git(f.source, "switch", "-q", "release");
+  git(f.root, "branch", "-D", "child-x");
+  rejected(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 6,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/main",
+    }),
+    "BRANCH_NOT_FOUND",
+  );
+
+  // マージ済み PR を経由して循環が発生した場合も、その下の Open 子孫の観測キャッシュを parent-ambiguous へ更新する。
+  git(f.source, "switch", "-qc", "merged-parent", f.base);
+  await writeFile(path.join(f.source, "mp.txt"), "merged parent\n");
+  git(f.source, "add", "mp.txt");
+  git(f.source, "commit", "-qm", "merged parent");
+  const mergedParentHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "merged-child", "merged-parent");
+  await writeFile(path.join(f.source, "mc.txt"), "merged child\n");
+  git(f.source, "add", "mc.txt");
+  git(f.source, "commit", "-qm", "merged child");
+  const mergedChildHead = git(f.source, "rev-parse", "HEAD");
+  const mergedParent = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Merged Parent",
+      sourceBranch: "refs/heads/merged-parent",
+      targetBranch: "refs/heads/main",
+      headCommit: mergedParentHead,
+    }),
+  );
+  const mergedChild = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Child of Merged Parent",
+      sourceBranch: "refs/heads/merged-child",
+      targetBranch: "refs/heads/merged-parent",
+      headCommit: mergedChildHead,
+    }),
+  );
+  const mainBeforeMerge = git(f.root, "rev-parse", "refs/heads/main");
+  const mpApproval = mergedParent.review!.approvalTarget!;
+  value(await f.execute("approve", mpApproval, "gui"));
+  value(await f.execute("pr_merge", mergeTarget(mpApproval)));
+  assert.equal(
+    value<"pr_list">(await f.execute("pr_list", {}, "gui")).entries.find(
+      ({ id }) => id === mergedChild.id,
+    )?.review?.state,
+    "parent-merged",
+  );
+  const mainPr = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Main PR",
+      sourceBranch: "refs/heads/main",
+      targetBranch: "refs/heads/release",
+      headCommit: mainBeforeMerge,
+    }),
+  );
+  const mainCycled = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: mainPr.id,
+      expectedVersion: 1,
+      headCommit: mainBeforeMerge,
+      targetBranch: "refs/heads/merged-parent",
+    }),
+  );
+  assert.equal(mainCycled.review?.state, "parent-ambiguous");
+  assert.equal(
+    value<"pr_list">(await f.execute("pr_list", {}, "gui")).entries.find(
+      ({ id }) => id === mergedChild.id,
+    )?.review?.state,
+    "parent-ambiguous",
   );
 });

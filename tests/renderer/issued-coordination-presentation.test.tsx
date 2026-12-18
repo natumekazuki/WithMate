@@ -143,6 +143,7 @@ test("saved application notifications open the exact command run and PR", async 
     targetSessionId: target.sessionId,
     targetIncarnationId: target.incarnationId,
   };
+  const checkInExecutionId = randomUUID();
   const origins: SessionTurnQueueOrigin[] = [
     {
       ...origin,
@@ -151,6 +152,17 @@ test("saved application notifications open the exact command run and PR", async 
         executionId,
         exitCode: 7,
         resultPath: "/private/result.json",
+        source: null,
+      },
+    },
+    {
+      ...origin,
+      kind: "command-check-in",
+      commandCheckIn: {
+        executionId: checkInExecutionId,
+        sequence: 1,
+        checkInMinutes: 15,
+        elapsedMinutes: 15,
         source: null,
       },
     },
@@ -199,9 +211,17 @@ test("saved application notifications open the exact command run and PR", async 
   });
   try {
     const column = props();
-    const messages = ["Command failed", "Review", ciText, ciText].map(
-      (text, historyIndex) => ({ role: "user" as const, text, historyIndex }),
-    );
+    const messages = [
+      "Command failed",
+      "Command still running",
+      "Review",
+      ciText,
+      ciText,
+    ].map((text, historyIndex) => ({
+      role: "user" as const,
+      text,
+      historyIndex,
+    }));
     await act(async () =>
       h.root.render(
         <SessionMessageColumn
@@ -209,7 +229,13 @@ test("saved application notifications open the exact command run and PR", async 
           sessionId={target.sessionId}
           inputReadContext={{ ownerSessionId: target.mainSessionId, target }}
           messages={messages}
-          messageKeys={["command", "review", "ci", "copied-ci"]}
+          messageKeys={[
+            "command",
+            "command-check-in",
+            "review",
+            "ci",
+            "copied-ci",
+          ]}
         />,
       ),
     );
@@ -222,11 +248,17 @@ test("saved application notifications open the exact command run and PR", async 
       links.map(
         (link) => link.querySelector(".related-session-title")?.textContent,
       ),
-      ["Open Command Result", "Open Pull Request", "Open Pull Request"],
+      [
+        "Open Command Result",
+        "Open Command Status",
+        "Open Pull Request",
+        "Open Pull Request",
+      ],
     );
     await act(async () => links.forEach((link) => link.click()));
     assert.deepEqual(opened, [
       { target, executionId },
+      { target, executionId: checkInExecutionId },
       { owner: target.mainSessionId, prId: reviewPrId },
       { owner: target.mainSessionId, prId: ciPrId },
     ]);
@@ -859,7 +891,12 @@ test("issued notices coalesce matching changes across pagination and recover wit
     assert.equal(state.error, "Read failed");
     assert.deepEqual(state.items, previous);
     fail = false;
+    hold = true;
     await act(async () => state.retry());
+    assert.equal(state.busy, true);
+    assert.equal(state.error, "Read failed");
+    assert.deepEqual(state.items, previous);
+    await act(async () => completeRead());
     assert.equal(state.error, "");
     assert.deepEqual(state.items, records.slice(0, 40));
     await act(async () =>

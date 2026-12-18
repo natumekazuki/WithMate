@@ -10,6 +10,7 @@ import { sessionTargetSchema, type SessionTarget } from "./session-target.js";
 import {
   sessionCommandExecutionIdSchema,
   sessionCommandRequestSchemas,
+  type SessionCommandResponse,
   type SessionCommandResult,
 } from "./session-command.js";
 
@@ -35,17 +36,26 @@ export const sessionScheduleWindowCommandSchema = z.discriminatedUnion(
     z.strictObject({ operation: z.literal("cancel"), ...commandControl }),
     z.strictObject({ operation: z.literal("stop"), ...commandControl }),
     z.strictObject({ operation: z.literal("reveal"), ...commandControl }),
+    z.strictObject({ operation: z.literal("acknowledge"), ...commandControl }),
+    z.strictObject({ operation: z.literal("delete"), ...commandControl }),
+    sessionCommandRequestSchemas.command_retry.extend({
+      operation: z.literal("retry"),
+      target: sessionTargetSchema,
+    }),
     z.strictObject({
       operation: z.literal("list"),
       target: sessionTargetSchema.optional(),
       search: z.string().optional(),
       offset: z.number().int().nonnegative().optional(),
+      unconfirmedOnly: z.boolean().optional(),
+      deletedOnly: z.boolean().optional(),
     }),
   ],
 );
 /** Home の実行一覧と詳細で共用する、待機順位付きのコマンド実行情報。 */
 export type SessionCommandWindowItem = {
   result: SessionCommandResult;
+  /** 絞り込みやページ分割の前に、同じ実行元の待機分だけで数える。 */
   waitingPosition: number | null;
 };
 /** Home の実行一覧ページ。待機順位は実行管理側で算出した値を保持する。 */
@@ -53,11 +63,18 @@ export type SessionCommandWindowPage = {
   items: SessionCommandWindowItem[];
   nextOffset: number | null;
 };
+/** 再実行の受付は元と異なる実行 ID を返す。 */
+export type SessionCommandWindowAcceptance =
+  SessionCommandResponse<"command_retry">;
 /** 受付の未変更と応答不明を Home 側でも区別する。 */
 export type SessionCommandWindowResponse =
   | {
       ok: true;
-      data: SessionCommandWindowPage | SessionCommandWindowItem | void;
+      data:
+        | SessionCommandWindowPage
+        | SessionCommandWindowItem
+        | SessionCommandWindowAcceptance
+        | void;
     }
   | { ok: false; effect: "none" | "unknown"; message: string };
 /** preload から使う GUI コマンド操作。 */

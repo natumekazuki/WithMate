@@ -4923,6 +4923,21 @@ button.session-message-mention:focus-visible {
   min-height: 28px;
 }
 
+.queue-operation-warning-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  height: 28px;
+  margin-inline-end: auto;
+}
+
+.queue-operation-warning-slot .error-details-trigger {
+  flex-basis: 28px;
+  width: 28px;
+  height: 28px;
+}
+
 .session-turn-queue-move {
   display: inline-flex;
   gap: 4px;
