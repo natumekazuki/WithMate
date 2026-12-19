@@ -3,7 +3,6 @@ import type { CoordinationIdentity } from "../../../src-shared/coordination/coor
 import { projectMessageRenderedSearchText } from "../../../src-shared/session/message-search.js";
 import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import { useCoordinationStatus } from "../../coordination/use-coordination-query.js";
-import { coordinationShareMenu } from "../../coordination/coordination-share-menu.js";
 import { ErrorDetailsButton } from "../../ui/error-details.js";
 import { LoadingIndicator } from "../../ui/loading-indicator.js";
 
@@ -41,12 +40,10 @@ export function CoordinationNotice({
   id,
   consultation,
   target,
-  shareIssued = false,
 }: {
   id: string;
   consultation: string;
   target: CoordinationIdentity;
-  shareIssued?: boolean;
 }) {
   const [failure, setFailure] = useState<{
     identity: string;
@@ -113,7 +110,6 @@ export function CoordinationNotice({
             : `Open Consultation: ${preview}`
         }
         disabled={!api?.openCoordination}
-        {...(record && shareIssued ? coordinationShareMenu(id, target) : {})}
         onClick={() => {
           setFailure(null);
           void getWithMateApi()

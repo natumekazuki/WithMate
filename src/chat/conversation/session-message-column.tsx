@@ -905,7 +905,6 @@ export function SessionMessageColumn({
           id={record.id}
           consultation={record.consultation}
           target={inputReadContext.target}
-          shareIssued
         />
       </div>
     ) : null;

@@ -1001,6 +1001,7 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
         }),
       );
       assert.equal(result.receipt, undefined);
+      assert.equal("markdownLink" in result.record, false);
       assert.deepEqual(result.record.respondent, target(f.parent));
       consultationId = result.record.id;
     });
