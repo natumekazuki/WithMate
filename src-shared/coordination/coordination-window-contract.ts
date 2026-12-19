@@ -24,6 +24,15 @@ export const openCoordinationRequestSchema = coordinationIdentitySchema
 export type OpenCoordinationRequest = z.infer<
   typeof openCoordinationRequestSchema
 >;
+/** Markdown 経由の到達では、表示先のペイン選択を既定に保存しない。 */
+export const coordinationNavigationSchema =
+  openCoordinationRequestSchema.extend({
+    fromLink: z.literal(true).optional(),
+  });
+/** Main から renderer にだけ渡す相談の遷移通知。 */
+export type CoordinationNavigation = z.infer<
+  typeof coordinationNavigationSchema
+>;
 /** 本文を含めず、変更された相談と再取得すべきCrew・開始Sessionを通知する。 */
 export type CoordinationInvalidation = Pick<
   CoordinationSummary,
@@ -79,6 +88,6 @@ export type CoordinationWindowApi = {
   openCoordination(request: OpenCoordinationRequest): Promise<void>;
   /** 画面を開く要求を受け取り、解除関数を返す。 */
   subscribeOpenCoordination(
-    listener: (request: OpenCoordinationRequest) => void,
+    listener: (request: CoordinationNavigation) => void,
   ): () => void;
 };

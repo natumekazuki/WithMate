@@ -6,10 +6,12 @@ import {
   type CoordinationRequest,
 } from "../../src-shared/coordination/coordination-contract.js";
 import {
+  coordinationNavigationSchema,
   coordinationStatusRequestSchema,
   openCoordinationRequestSchema,
   type CoordinationStatus,
   type OpenCoordinationRequest,
+  type CoordinationNavigation,
   type CoordinationDisplayIdentity,
 } from "../../src-shared/coordination/coordination-window-contract.js";
 import type { CoordinationApplicationService } from "../coordination/coordination-application-service.js";
@@ -42,12 +44,9 @@ export function registerCoordinationHandlers(
     readStatus(id: string): Promise<CoordinationStatus>;
   },
 ) {
-  const navigation = new Map<number, OpenCoordinationRequest>();
+  const navigation = new Map<number, CoordinationNavigation>();
   /** 起動直後の renderer でも同じ個別詳細を受け取れるよう、既存の保留・確認経路に渡す。 */
-  const navigate = (
-    window: BrowserWindow,
-    request: OpenCoordinationRequest,
-  ) => {
+  const navigate = (window: BrowserWindow, request: CoordinationNavigation) => {
     if (window.isDestroyed())
       throw new Error("The target Session window is no longer available.");
     const id = window.webContents.id;
@@ -120,7 +119,7 @@ export function registerCoordinationHandlers(
   });
   ipc.handle("withmate:coordination:ack-navigation", (event, raw) => {
     const id = authorize(event).webContents.id;
-    const request = openCoordinationRequestSchema.parse(raw);
+    const request = coordinationNavigationSchema.parse(raw);
     if (JSON.stringify(navigation.get(id)) === JSON.stringify(request))
       navigation.delete(id);
   });
