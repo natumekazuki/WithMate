@@ -466,7 +466,7 @@ test("未読メンションIPCの認可・フォーカス条件・pending/ack遷
   };
 
   const home = makeWindow(1, true);
-  const monitor = makeWindow(2, false);
+  const settings = makeWindow(2, false);
   const sessionWin = makeWindow(3, false);
   const otherWin = makeWindow(4, true);
 
@@ -485,13 +485,11 @@ test("未読メンションIPCの認可・フォーカス条件・pending/ack遷
   });
 
   registerSessionUserMentionHandlers(ipc, {
-    /** Home と独立 Monitor のウィンドウ配列を返す。 */
-    homeWindows: () => [home.window, monitor.window],
     /** 主 Home ウィンドウを返す。 */
     homeWindow: () => home.window,
     /** 送信元 webContents からウィンドウを解決する。 */
     resolveEventWindow: (event) => {
-      for (const candidate of [home, monitor, sessionWin, otherWin]) {
+      for (const candidate of [home, settings, sessionWin, otherWin]) {
         if (candidate.window.webContents === event.sender)
           return candidate.window;
       }
@@ -523,10 +521,10 @@ test("未読メンションIPCの認可・フォーカス条件・pending/ack遷
     openUserMention: async () => sessionWin.window,
   });
 
-  // Home / 独立 Monitor は一覧取得できるが、Session Window や subframe は拒否される。
+  // 一覧を読めるのは Home のメインフレームだけ。
   const listHandler = handlers.get(SESSION_USER_MENTIONS_LIST_CHANNEL)!;
   assert.equal(((await listHandler(home.event())) as unknown[]).length, 1);
-  assert.equal(((await listHandler(monitor.event())) as unknown[]).length, 1);
+  await assert.rejects(() => Promise.resolve(listHandler(settings.event())));
   await assert.rejects(() => Promise.resolve(listHandler(sessionWin.event())));
   await assert.rejects(() => Promise.resolve(listHandler(home.event(true))));
 
@@ -538,7 +536,7 @@ test("未読メンションIPCの認可・フォーカス条件・pending/ack遷
   };
   const openHandler = handlers.get(SESSION_USER_MENTIONS_OPEN_CHANNEL)!;
   await assert.rejects(() =>
-    Promise.resolve(openHandler(monitor.event(), openRequest)),
+    Promise.resolve(openHandler(settings.event(), openRequest)),
   );
   await openHandler(home.event(), openRequest);
   assert.deepEqual(sessionWin.sent, [

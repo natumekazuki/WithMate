@@ -12,8 +12,6 @@ export const WITHMATE_RESTORE_SESSION_WINDOWS_CHANNEL =
 /** 別ウィンドウからでも Home の Session 一覧へ戻れるようにする。 */
 export const WITHMATE_OPEN_HOME_WINDOW_CHANNEL = "withmate:open-home-window";
 /** Session の稼働や状態を俯瞰する Monitor ウィンドウを表示する。 */
-export const WITHMATE_OPEN_SESSION_MONITOR_WINDOW_CHANNEL =
-  "withmate:open-session-monitor-window";
 /** アプリ全体の設定を編集する専用ウィンドウを表示する。 */
 export const WITHMATE_OPEN_SETTINGS_WINDOW_CHANNEL =
   "withmate:open-settings-window";

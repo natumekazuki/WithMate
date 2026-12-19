@@ -28,11 +28,6 @@ test("MainWindowFacade は aux/session window service を束ねる", async () =>
           calls.push("home");
           return { id: "home" };
         },
-        /** 監視窓の起動を Home と区別して記録する。 */
-        async openSessionMonitorWindow() {
-          calls.push("monitor");
-          return { id: "monitor" };
-        },
         /** 設定窓を開く要求を記録する。 */
         async openSettingsWindow() {
           calls.push("settings");
@@ -79,7 +74,6 @@ test("MainWindowFacade は aux/session window service を束ねる", async () =>
   });
 
   await facade.openHomeWindow();
-  await facade.openSessionMonitorWindow();
   await facade.openSettingsWindow();
   assert.equal(facade.isSettingsWindow({ id: "settings" } as never), true);
   await facade.openCharacterEditorWindow("char-1");
@@ -90,7 +84,6 @@ test("MainWindowFacade は aux/session window service を束ねる", async () =>
 
   assert.deepEqual(calls, [
     "home",
-    "monitor",
     "settings",
     "is-settings:settings",
     "character:char-1",

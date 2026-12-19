@@ -541,38 +541,32 @@ test("live配送は再openとowner lookup失敗でも宛先境界を維持する
 
 // @test-value v2
 // kind = "contract"
-// claim = "監視一覧の復元・除外通知は Home と独立 Monitor にだけ配信し、開いている会話 Window や Settings へ送らない"
+// claim = "監視一覧の復元・除外通知は Home にだけ配信し、開いている会話 Window や Settings へ送らない"
 // oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "Restore 通知が会話 Window にも届き、管理サブエージェント購読などが不要な本文再取得を起こす"
-// observable = "Home・独立 Monitor・会話 Window・Settings の各受信 event と homeCrewRevision"
+// observable = "Home・会話 Window・Settings の各受信 event と homeCrewRevision"
 // observation_boundary = "public-boundary"
 // scope = "monitor-session-invalidation-routing"
 // lifecycle = "permanent"
 // impact = "復元操作で開いている会話の本文再読込が走り、Restore の負荷軽減契約に反する"
 // distinction = "型検査では配信先配列の取り違えを検出できず、broadcastSessionInvalidation の既存テストでは会話 Window 除外を保証しない"
 // @end-test-value
-/** 監視一覧専用の無効化通知が Home と独立 Monitor だけに届き、会話窓や設定窓へ漏れないことを確かめる。 */
-test("broadcastMonitorSessionInvalidation は Home と独立 Monitor にだけ配信する", () => {
+/** 監視一覧専用の無効化通知が Home にだけ届き、会話窓や設定窓へ漏れないことを確かめる。 */
+test("broadcastMonitorSessionInvalidation は Home にだけ配信する", () => {
   const home = createWindow();
-  const monitor = createWindow();
   const settings = createWindow();
   const chat = createWindow();
   const service = new WindowBroadcastService({
     /** 誤って全窓へ送られた場合を検出できるよう全種別を返す。 */
-    getAllWindows: () => [
-      home.window,
-      monitor.window,
-      settings.window,
-      chat.window,
-    ],
+    getAllWindows: () => [home.window, settings.window, chat.window],
     /** 設定窓を含む Home 系一覧を返し、誤用を検出する。 */
-    getHomeWindows: () => [home.window, monitor.window, settings.window],
+    getHomeWindows: () => [home.window, settings.window],
     /** 主 Home を返す。 */
     getPrimaryHomeWindow: () => home.window,
     /** 開いている会話窓を返し、通知が飛ばないことを検証する。 */
     getSessionWindows: () => [chat.window],
-    /** 監視一覧の受信者である Home と独立 Monitor だけを返す。 */
-    getLiveSessionRunStatusWindows: () => [home.window, monitor.window],
+    /** 監視一覧の受信者である Home だけを返す。 */
+    getLiveSessionRunStatusWindows: () => [home.window],
     /** 実行詳細の所有窓はこの試験では使わない。 */
     getLiveSessionRunWindow: () => null,
   });
@@ -587,9 +581,6 @@ test("broadcastMonitorSessionInvalidation は Home と独立 Monitor にだけ�
 
   assert.equal(service.getHomeCrewRevision(), beforeRevision + 1);
   assert.deepEqual(home.sent, [
-    { channel: "withmate:sessions-invalidated", payload },
-  ]);
-  assert.deepEqual(monitor.sent, [
     { channel: "withmate:sessions-invalidated", payload },
   ]);
   assert.deepEqual(settings.sent, []);

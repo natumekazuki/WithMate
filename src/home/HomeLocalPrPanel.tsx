@@ -11,7 +11,7 @@ import { ButtonContent } from "../ui/button-content.js";
 import { BackNavigationButton } from "../ui/back-navigation-button.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
-import { renderHomeMonitorWindowIcon } from "./home-icons.js";
+import { renderHomeLocalPrWindowIcon } from "./home-icons.js";
 import {
   useHomeLocalPr,
   useHomeLocalPrOpen,
@@ -73,7 +73,7 @@ export function HomeLocalPrPanel({
             onClick={() => void windowOpen.open()}
           >
             <ButtonContent busy={windowOpen.opening}>
-              {renderHomeMonitorWindowIcon()}
+              {renderHomeLocalPrWindowIcon()}
             </ButtonContent>
           </button>
           {selectedId && (

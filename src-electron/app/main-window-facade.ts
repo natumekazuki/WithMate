@@ -27,11 +27,6 @@ export class MainWindowFacade {
     return this.deps.getAuxWindowService().openHomeWindow();
   }
 
-  /** アプリの Session 監視用ウィンドウを表示する。個別の Session は開かない。 */
-  async openSessionMonitorWindow(): Promise<BrowserWindow> {
-    return this.deps.getAuxWindowService().openSessionMonitorWindow();
-  }
-
   /** アプリ設定を編集する専用ウィンドウを表示する。 */
   async openSettingsWindow(): Promise<BrowserWindow> {
     return this.deps.getAuxWindowService().openSettingsWindow();
@@ -40,11 +35,6 @@ export class MainWindowFacade {
   /** 指定したウィンドウが、サービスが管理する設定画面か照合する。 */
   isSettingsWindow(window: BrowserWindow): boolean {
     return this.deps.getAuxWindowService().isSettingsWindow(window);
-  }
-
-  /** 指定したウィンドウが、アプリの Session 監視画面か照合する。 */
-  isSessionMonitorWindow(window: BrowserWindow): boolean {
-    return this.deps.getAuxWindowService().isSessionMonitorWindow(window);
   }
 
   /** Character ID があれば該当エディターを、未指定なら新規作成画面を開く。 */

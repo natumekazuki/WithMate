@@ -43,8 +43,6 @@ function createWindowStub() {
           listener();
         }
       },
-      /** 最前面化を実際のウィンドウへ適用しない。 */
-      setAlwaysOnTop: () => {},
       /** 表示可能になる際の通知先をイベント名で登録する。 */
       once: (event: "ready-to-show", listener: () => void) => {
         const listeners = events.get(event) ?? [];
@@ -88,7 +86,7 @@ function createDiffPreview(): DiffPreviewPayload {
 
 // @test-value v2
 // kind = "contract"
-// claim = "singleton Windowを再利用し、live状態通知の宛先は生存するHome／Monitorに限定する"
+// claim = "singleton Windowを再利用し、live状態通知の宛先は生存するHomeに限定する"
 // oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
 // fault = "singleton各windowの再利用・分類判定・close後のregistry解除またはlive状態宛先を誤る"
 // observable = "home/settingsのwindow identity、load mode列、生成数、close後の判定、live状態宛先集合"
@@ -96,7 +94,7 @@ function createDiffPreview(): DiffPreviewPayload {
 // scope = "tests/main/aux-window-service.test.ts"
 // lifecycle = "permanent"
 // @end-test-value
-/** Home の再オープンで同じ実体を使い、実行状態の通知先を開いている Home と Monitor に絞る。 */
+/** Home の再オープンで同じ実体を使い、実行状態の通知先は開いている Home に限る。 */
 test("AuxWindowService は singleton window を再利用する", async () => {
   const created: unknown[] = [];
   const homeLoads: string[] = [];
@@ -134,12 +132,11 @@ test("AuxWindowService は singleton window を再利用する", async () => {
   assert.equal(service.isSettingsWindow(settings), true);
   assert.deepEqual(homeLoads, ["home", "settings"]);
   assert.equal(created.length, 2);
-  const monitor = await service.openSessionMonitorWindow();
-  assert.deepEqual(service.listLiveSessionRunStatusWindows(), [first, monitor]);
-  monitor.close();
   assert.deepEqual(service.listLiveSessionRunStatusWindows(), [first]);
   settings.close();
   assert.equal(service.isSettingsWindow(settings), false);
+  first.close();
+  assert.deepEqual(service.listLiveSessionRunStatusWindows(), []);
 });
 
 // @test-value v2

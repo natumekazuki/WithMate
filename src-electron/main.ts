@@ -3242,10 +3242,9 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** Coordination の送信元 WebContents が属する Window を取得する。 */
                 resolveWindow: (sender) =>
                   BrowserWindow.fromWebContents(sender),
-                /** Coordination の照会元を Home、Session モニター、登録済み Session Window に限定する。 */
+                /** Coordination の照会元を Home と登録済み Session Window に限定する。 */
                 isTrustedWindow: (window) =>
                   window === requireAuxWindowService().getHomeWindow() ||
-                  requireMainWindowFacade().isSessionMonitorWindow(window) ||
                   listOpenSessionWindowIds().some(
                     (id) =>
                       requireSessionWindowBridge().getWindow(id) === window,
@@ -3646,9 +3645,6 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 );
               });
               registerSessionUserMentionHandlers(ipc, {
-                /** Home と独立 Monitor のウィンドウ一覧を返す。 */
-                homeWindows: () =>
-                  requireAuxWindowService().listLiveSessionRunStatusWindows(),
                 /** 主 Home ウィンドウを返す。 */
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),
                 /** IPC 送信元のウィンドウを解決する。 */
@@ -4054,11 +4050,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 restoreSessionWindows: () =>
                   requireSessionWindowRestoreService().restoreSnapshot(),
                 openHomeWindow: createHomeWindow,
-                openSessionMonitorWindow,
                 openSettingsWindow,
-                /** 対象が登録済み Session モニター Window か判定する。 */
-                isSessionMonitorWindow: (window) =>
-                  requireMainWindowFacade().isSessionMonitorWindow(window),
                 /** 対象が現在の設定 Window か判定する。 */
                 isSettingsWindow: (window) =>
                   requireMainWindowFacade().isSettingsWindow(window),
@@ -8181,7 +8173,7 @@ function broadcastSessions(
   requireMainBroadcastFacade().broadcastSessions(sessionIds, detailChanged);
 }
 
-/** 監視一覧への追加・除外だけを、会話ウィンドウを含めず Home と独立 Monitor へ通知する。 */
+/** 監視一覧への追加・除外だけを、会話ウィンドウを含めず Home へ通知する。 */
 function broadcastMonitorSessions(sessionIds?: Iterable<string>): void {
   requireMainBroadcastFacade().broadcastMonitorSessions(sessionIds);
 }
@@ -9141,11 +9133,6 @@ async function createHomeWindow(): Promise<BrowserWindow> {
     return requireAuxWindowService().adoptHomeWindow(bootWindow);
   }
   return requireMainWindowFacade().openHomeWindow();
-}
-
-/** Session の実行状態を監視する専用 Window を開く。 */
-async function openSessionMonitorWindow(): Promise<BrowserWindow> {
-  return requireMainWindowFacade().openSessionMonitorWindow();
 }
 
 /** アプリ設定用の Window を開く。 */

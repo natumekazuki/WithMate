@@ -4324,26 +4324,6 @@ button.session-message-mention:focus-visible {
   box-shadow: none;
 }
 
-.home-page.home-page-monitor-window .home-monitor-card {
-  border-radius: 10px;
-}
-
-.home-page.home-page-monitor-window .home-monitor-parent-title {
-  font-size: 0.86rem;
-}
-
-.home-page.home-page-monitor-window .home-monitor-summary-row {
-  padding-left: 40px;
-}
-
-.home-page.home-page-monitor-window .home-monitor-auxiliary-list {
-  padding-left: 40px;
-}
-
-.home-page.home-page-monitor-window .home-monitor-auxiliary-preview {
-  font-size: 0.72rem;
-}
-
 .chat-additional-directory-remove:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.18);
 }

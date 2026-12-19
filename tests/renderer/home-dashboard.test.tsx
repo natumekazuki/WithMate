@@ -57,8 +57,6 @@ test("Homeの左ナビは矢印でMentionsとRecent Sessionsへ移り検索入�
         canCreateSession
         rightPaneView={view}
         onChangeRightPaneView={setView}
-        monitorWindowIcon={null}
-        onOpenSessionMonitorWindow={() => {}}
         localPrWindowOpen={{
           opening: false,
           error: false,

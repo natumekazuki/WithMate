@@ -79,7 +79,7 @@ export class MainBroadcastFacade<TWindow extends BroadcastWindowLike> {
       );
   }
 
-  /** 監視一覧の変更だけを、会話ウィンドウへ送らず Home と独立 Monitor へ通知する。 */
+  /** 監視一覧の変更だけを、会話ウィンドウへ送らず Home へ通知する。 */
   broadcastMonitorSessions(sessionIds?: Iterable<string>): void {
     this.deps
       .getWindowBroadcastService()

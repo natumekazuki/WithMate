@@ -2267,8 +2267,6 @@ describe("HomeRecentSessionsPanel", () => {
         canCreateSession={false}
         rightPaneView="monitor"
         onChangeRightPaneView={noOp}
-        monitorWindowIcon={null}
-        onOpenSessionMonitorWindow={noOp}
         localPrWindowOpen={idleLocalPrWindowOpen}
         onOpenSettingsWindow={noOp}
         onRestoreSessionWindows={noOp}
@@ -2598,7 +2596,7 @@ describe("HomeMonitorContent", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Home Monitorの親行はavatar、titleとaccessible nameを持つMain状態iconを同じまとまりに表示し、Auxiliaryの状態別件数を配下一覧の展開操作へまとめる"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window" }
+  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
   // fault = "Main状態iconのaccessible nameを表示しない、Main状態を親名と分離する、Auxiliaryの集約と展開操作を分離する、Main/Aux状態を混同する、状態別件数を1件だけ省略する、またはavatar/titleが欠落する"
   // observable = "Main session group内の状態iconとaccessible name、親を開くbutton、Auxiliary展開button内の状態別件数とicon、aria-expanded、avatarとtitle"
   // observation_boundary = "component-behavior"
@@ -2886,7 +2884,7 @@ describe("HomeMonitorContent", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "閉じたHome MonitorカードはAuxiliaryの実行中と待機の件数を1件から表示し、両方を同時に読み取れる"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window" }
+  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
   // fault = "count=1のAuxiliary状態から件数表示とaccessible nameを省略し、3件と1件の組合せで非実行中の存在を判別できない"
   // observable = "閉じた親cardのAuxiliary status iconに描画された可視件数、aria-label、Auxiliary一覧の不在"
   // observation_boundary = "component-behavior"
@@ -3263,7 +3261,7 @@ describe("HomeMonitorContent", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Monitorでは親行だけが右クリックとContextMenu/Shift+F10を対象Sessionと座標へ変換する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window" }
+  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
   // fault = "Auxiliaryの右クリックで親メニューが開くか、親行から別Sessionまたは原点へメニューを要求する"
   // observable = "callbackへ渡されたkind、sessionId、point、aria-haspopup、およびcontext menu eventのdefaultPrevented"
   // observation_boundary = "component-behavior"
@@ -3512,9 +3510,7 @@ describe("HomeRightPane", () => {
           onOpenLaunchDialog={noOp}
           canCreateSession
           rightPaneView={rightPaneView}
-          monitorWindowIcon={<span>Monitor</span>}
           onChangeRightPaneView={noOp}
-          onOpenSessionMonitorWindow={noOp}
           localPrWindowOpen={idleLocalPrWindowOpen}
           onOpenSettingsWindow={noOp}
           onRestoreSessionWindows={noOp}
