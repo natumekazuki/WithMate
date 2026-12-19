@@ -17,25 +17,48 @@ import {
   buildCreateSessionRequestFromLaunchDraft,
   resolveLaunchValidationMessage,
   type HomeLaunchDraft,
+  type LaunchCharacterSelectionMode,
 } from "./home-launch-state.js";
 
 /** 作成を要求し、確認できた保存済み Session または要約を返す。結果未確認の場合は null。 */
 export type HomeLaunchSessionCreator = (
   input: CreateSessionRequest,
 ) => Promise<Session | SessionSummary | null>;
-/** 通常の起動通知、前提データの準備状態、作成結果に関する失敗を区別する。 */
-export type HomeLaunchFeedbackSource =
-  "launch" | "readiness" | "creation-error";
-/** 元の起動画面を離れていても、どの要求の結果かを示せるタイトルと案内。 */
-export type HomeLaunchResult = { title: string; message: string };
-/** 結果不明からの同じ試行の再実行に使う、ID を含む確定済みの作成入力。 */
-export type HomeLaunchCreationAttempt = { request?: CreateSessionRequest };
+/** 通常の起動通知と前提データの準備状態を区別する。 */
+export type HomeLaunchFeedbackSource = "launch" | "readiness";
+/** 保存結果が未確認の試行と、保存済み Session の窓起動失敗を区別する。 */
+export type HomeLaunchIssue = {
+  requestId: string;
+  title: string;
+  detail: string;
+} & ({ kind: "window-failed"; sessionId: string } | { kind: "unconfirmed" });
+/** 同一 ID の Retry を支える作成入力と、その要求に属する未確認結果。 */
+export type HomeLaunchCreationAttempt = {
+  request?: CreateSessionRequest;
+  unconfirmedIssue?: Extract<HomeLaunchIssue, { kind: "unconfirmed" }>;
+};
 
-/** ランダム選択に必要な利用履歴とウィンドウ一覧が揃ったか調べ、未準備と取得失敗を区別する。 */
-export function resolveRandomHomeLaunchReadiness(
-  characterUsageStatus: SessionSummariesLoadStatus,
-  openSessionsStatus: OpenSessionWindowIdsLoadStatus,
-): { kind: "loading" | "error"; message: string } | null {
+/** 新たに抽選する場合だけ、利用履歴とウィンドウ一覧の取得を待つ。 */
+export function resolveRandomHomeLaunchReadiness({
+  selectionMode,
+  retryRequest,
+  selectedProviderId,
+  characterUsageStatus,
+  openSessionsStatus,
+}: {
+  selectionMode: LaunchCharacterSelectionMode;
+  retryRequest?: CreateSessionRequest;
+  selectedProviderId: string | null;
+  characterUsageStatus: SessionSummariesLoadStatus;
+  openSessionsStatus: OpenSessionWindowIdsLoadStatus;
+}): { kind: "loading" | "error"; message: string } | null {
+  if (
+    selectionMode !== "random" ||
+    (retryRequest?.clientRequestId &&
+      retryRequest.provider === selectedProviderId)
+  ) {
+    return null;
+  }
   if (characterUsageStatus !== "loaded") {
     return characterUsageStatus === "loading"
       ? {
@@ -87,7 +110,8 @@ export type StartHomeLaunchInput = {
   ) => void;
   setLaunchStarting: (launchStarting: boolean) => void;
   isCurrentAttempt: () => boolean;
-  onDetachedResult: (result: HomeLaunchResult) => void;
+  onLaunchIssue: (issue: HomeLaunchIssue) => void;
+  onLaunchIssueResolved: (requestId: string) => void;
   upsertSessionSummary: (summary: HomeSessionSummary) => void;
   random?: () => number;
 };
@@ -111,13 +135,19 @@ export async function startHomeLaunch(
     return;
   }
 
-  const readiness =
-    input.draft.characterSelectionMode === "random"
-      ? resolveRandomHomeLaunchReadiness(
-          input.sessionCharacterUsageLoadStatus,
-          input.openSessionWindowIdsLoadStatus,
-        )
-      : null;
+  const retryRequest = input.creationAttempt?.request;
+  if (retryRequest && retryRequest.provider !== input.selectedProviderId) {
+    return;
+  }
+  const readiness = resolveRandomHomeLaunchReadiness({
+    selectionMode: input.draft.characterSelectionMode,
+    retryRequest: input.creationAttempt?.unconfirmedIssue
+      ? retryRequest
+      : undefined,
+    selectedProviderId: input.selectedProviderId,
+    characterUsageStatus: input.sessionCharacterUsageLoadStatus,
+    openSessionsStatus: input.openSessionWindowIdsLoadStatus,
+  });
   if (readiness) {
     input.setLaunchFeedback(readiness.message, "readiness");
     return;
@@ -126,25 +156,6 @@ export async function startHomeLaunch(
   input.setLaunchFeedback("");
   input.setLaunchStarting(true);
 
-  let createdSessionId: string | null = null;
-  /** 試行が現行なら起動欄に表示し、画面を離れていた場合は元のタイトル付きで別に通知する。 */
-  const reportFailure = (detail: string) => {
-    if (input.isCurrentAttempt()) {
-      input.setLaunchFeedback(
-        detail || "Could not confirm session creation.",
-        "creation-error",
-      );
-    } else {
-      const recovery = createdSessionId
-        ? "Session created, but its window could not be opened. Open it from Recent Sessions."
-        : "Could not confirm session creation. Check Recent Sessions before trying again.";
-      input.onDetachedResult({
-        title: input.draft.title,
-        message: detail ? `${recovery} ${detail}` : recovery,
-      });
-    }
-  };
-
   try {
     const openSessionWindowIdSet = new Set(input.openSessionWindowIds);
     const openSessionCharacterIds = input.sessions
@@ -152,7 +163,7 @@ export async function startHomeLaunch(
       .map((session) => session.characterId);
 
     const sessionInput =
-      input.creationAttempt?.request ??
+      retryRequest ??
       buildCreateSessionRequestFromLaunchDraft({
         draft: input.draft,
         mateProfile: input.mateProfile,
@@ -170,27 +181,49 @@ export async function startHomeLaunch(
     sessionInput.clientRequestId ??= crypto.randomUUID();
     if (input.creationAttempt) input.creationAttempt.request = sessionInput;
 
-    const createdSession = await input.createSession(sessionInput);
+    const resultTarget = {
+      requestId: sessionInput.clientRequestId,
+      title: sessionInput.taskTitle,
+    };
+    /** IPC の例外は保存前とは限らないため、同じ要求を再利用できる状態を保つ。 */
+    const reportUnconfirmedCreation = (detail: string) => {
+      const issue = { ...resultTarget, kind: "unconfirmed" as const, detail };
+      if (input.creationAttempt) input.creationAttempt.unconfirmedIssue = issue;
+      if (!input.isCurrentAttempt()) {
+        input.onLaunchIssue(issue);
+      }
+    };
+    let createdSession: Awaited<ReturnType<HomeLaunchSessionCreator>>;
+    try {
+      createdSession = await input.createSession(sessionInput);
+    } catch (error) {
+      reportUnconfirmedCreation(error instanceof Error ? error.message : "");
+      return;
+    }
     if (!createdSession) {
-      reportFailure("");
+      reportUnconfirmedCreation("");
       return;
     }
 
-    createdSessionId = createdSession.id;
+    const issue = input.creationAttempt?.unconfirmedIssue;
+    if (input.creationAttempt) delete input.creationAttempt.unconfirmedIssue;
     input.upsertSessionSummary(projectHomeSessionSummary(createdSession));
     if (!input.isCurrentAttempt()) {
-      input.onDetachedResult({
-        title: input.draft.title,
-        message: "Session created. Open it from Recent Sessions.",
-      });
+      if (issue) input.onLaunchIssueResolved(issue.requestId);
       return;
     }
+    // 作成の確定で入力は完了する。Window を開けなくても作成の Retry には戻さない。
     input.closeLaunchDialog();
-    await input.openSessionWindow(createdSession.id);
-  } catch (error) {
-    const detail =
-      error instanceof Error ? error.message : "Could not start session.";
-    reportFailure(detail);
+    try {
+      await input.openSessionWindow(createdSession.id);
+    } catch (error) {
+      input.onLaunchIssue({
+        ...resultTarget,
+        kind: "window-failed",
+        sessionId: createdSession.id,
+        detail: error instanceof Error ? error.message : "",
+      });
+    }
   } finally {
     if (input.isCurrentAttempt()) {
       input.setLaunchStarting(false);

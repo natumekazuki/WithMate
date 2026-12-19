@@ -39,6 +39,10 @@ export function ProviderLaunchPicker({
   const pickerRef = useRef<HTMLDivElement>(null);
   const loading = loadStatus === "loading";
   const selectionDisabled = disabled || loadStatus !== "loaded";
+  const selectedProvider = providers.find(
+    ({ id }) => id === selectedProviderId,
+  );
+  const tabEntryId = (selectedProvider ?? providers[0])?.id;
   return (
     <div className="launch-provider-picker" ref={pickerRef} tabIndex={-1}>
       <div
@@ -55,7 +59,7 @@ export function ProviderLaunchPicker({
             if (!selectionDisabled) {
               focusRovingItemByKey(event, {
                 orientation: "horizontal",
-                activateOnFocus: true,
+                activateOnFocus: selectedProvider !== undefined,
               });
             }
           }}
@@ -68,9 +72,7 @@ export function ProviderLaunchPicker({
               role="option"
               aria-selected={provider.id === selectedProviderId}
               tabIndex={
-                !selectionDisabled && provider.id === selectedProviderId
-                  ? 0
-                  : -1
+                !selectionDisabled && provider.id === tabEntryId ? 0 : -1
               }
               disabled={selectionDisabled}
               onClick={() => onSelectProvider(provider.id)}

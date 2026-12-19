@@ -29,6 +29,7 @@ type HomeRightPaneHandlers = {
   onCreateCharacter: () => void;
   onEditCharacter: (characterId: string) => void;
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
+  onScheduleViewInteraction?: () => void;
   onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
@@ -146,6 +147,7 @@ export function buildHomeRightPaneProps({
     onCreateCharacter: handlers.onCreateCharacter,
     onEditCharacter: handlers.onEditCharacter,
     onOpenSession: handlers.onOpenSession,
+    onScheduleViewInteraction: handlers.onScheduleViewInteraction,
     onChangeScheduleTargetFilter: handlers.onChangeScheduleTargetFilter,
     onShowSessionMonitorContextMenu: handlers.onShowSessionMonitorContextMenu,
     sessionWindowRestoreIds,

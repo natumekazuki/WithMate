@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef } from "react";
 
 import { isReadOnlySession } from "../../src-shared/session/session-state.js";
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
@@ -24,7 +24,6 @@ export type HomeRecentSessionsPanelProps = {
   sessionSummaryLoadStatus?: SessionSummariesLoadStatus;
   feedback?: string;
   onRetry?: () => void;
-  launchResults?: ReactNode;
 };
 
 const HOME_SESSION_WEEKDAYS = [
@@ -85,7 +84,6 @@ export function HomeRecentSessionsPanel({
   sessionSummaryLoadStatus = "loaded",
   feedback = "",
   onRetry,
-  launchResults,
 }: HomeRecentSessionsPanelProps) {
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -146,7 +144,12 @@ export function HomeRecentSessionsPanel({
     (sessionSummaryLoadStatus === "error" ? "Could not load sessions." : "");
 
   return (
-    <section className="panel session-list-panel home-session-list-panel rise-3">
+    <section
+      id="home-panel-recentSessions"
+      className="panel session-list-panel home-session-list-panel"
+      role="tabpanel"
+      aria-label="Recent Sessions"
+    >
       {loadErrorMessage ? (
         <LoadError
           message={loadErrorMessage}
@@ -159,7 +162,6 @@ export function HomeRecentSessionsPanel({
         className="session-card-list home-session-card-list"
         aria-busy={isLoading || loadingMore}
       >
-        {launchResults}
         {visibleSessionEntries.map((item) => {
           const { session } = item.entry;
           const isReadOnly = isReadOnlySession(session);

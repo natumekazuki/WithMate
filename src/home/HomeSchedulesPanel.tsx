@@ -50,6 +50,7 @@ export type HomeSchedulesPanelProps = {
   selectedTarget: SessionTarget | null;
   executionId?: string;
   navigationToken?: number;
+  onViewInteraction?: () => void;
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
 };
 
@@ -105,6 +106,7 @@ export function HomeSchedulesPanel({
   selectedTarget,
   executionId,
   navigationToken = 0,
+  onViewInteraction,
   onChangeSelectedTarget,
 }: HomeSchedulesPanelProps) {
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
@@ -135,6 +137,13 @@ export function HomeSchedulesPanel({
   );
   dialogKindRef.current = dialogMode?.kind ?? null;
   const lastNavigationTokenRef = useRef(navigationToken);
+  const showDialog = Boolean(api && dialogMode);
+
+  /** 一覧内から開く詳細やフォームも、ユーザーの新しい画面選択として通知する。 */
+  const openDialog = (mode: ScheduleDialogMode) => {
+    onViewInteraction?.();
+    setDialogMode(mode);
+  };
 
   // 外部 Session からの遷移時は詳細・取消・未編集フォームを閉じて指定先へ揃え、
   // 実行 ID 付きの完了通知遷移なら共通のコマンド実行詳細を直接開く。
@@ -309,6 +318,7 @@ export function HomeSchedulesPanel({
             aria-label="Schedules View"
             value={showCommands ? "runs" : "schedules"}
             onChange={(event) => {
+              onViewInteraction?.();
               setShowCommands(event.target.value === "runs");
               if (statusFilter !== "errors" && statusFilter !== "deleted")
                 setStatusFilter("all");
@@ -327,6 +337,7 @@ export function HomeSchedulesPanel({
           emptyLabel="All Sessions"
           onOpen={retryTargets}
           onChange={(value) => {
+            onViewInteraction?.();
             setLiveAnnouncement("");
             if (value === "all") {
               onChangeSelectedTarget(null);
@@ -344,6 +355,7 @@ export function HomeSchedulesPanel({
           aria-label="Filter By Status"
           value={statusFilter}
           onChange={(event) => {
+            onViewInteraction?.();
             setLiveAnnouncement("");
             setStatusFilter(event.target.value as ScheduleStatusFilter);
           }}
@@ -367,7 +379,7 @@ export function HomeSchedulesPanel({
           title="New Schedule"
           disabled={!api}
           onClick={() =>
-            setDialogMode({ kind: "new", initialTarget: selectedTarget })
+            openDialog({ kind: "new", initialTarget: selectedTarget })
           }
         >
           <span className="home-create-icon" aria-hidden="true">
@@ -421,7 +433,7 @@ export function HomeSchedulesPanel({
                   schedules?.find(
                     (item) => item.id === backgroundFailure.schedule.id,
                   ) ?? backgroundFailure.schedule;
-                setDialogMode({
+                openDialog({
                   kind: "detail",
                   schedule: latest,
                 });
@@ -458,7 +470,7 @@ export function HomeSchedulesPanel({
             )
           }
           onSelectCommand={({ result, waitingPosition }) =>
-            setDialogMode({
+            openDialog({
               kind: "command",
               target: result.target,
               executionId: result.executionId,
@@ -526,9 +538,7 @@ export function HomeSchedulesPanel({
                         type="button"
                         className="home-schedule-prompt-button"
                         title={promptLead}
-                        onClick={() =>
-                          setDialogMode({ kind: "detail", schedule })
-                        }
+                        onClick={() => openDialog({ kind: "detail", schedule })}
                       >
                         <span className="home-schedule-prompt-text">
                           {promptLead}

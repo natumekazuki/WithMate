@@ -71,6 +71,22 @@ export function renderHomeMentionsTabIcon() {
   );
 }
 
+/** Recent Sessions タブを表す履歴アイコン。 */
+export function renderHomeRecentSessionsTabIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <path
+        d="M3 4v4h4M3.5 8a6.5 6.5 0 1 1 .5 5M10 6.5V10l2.5 1.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /** Crew タブを表す階層ノードアイコン。 */
 export function renderHomeCrewTabIcon() {
   return (

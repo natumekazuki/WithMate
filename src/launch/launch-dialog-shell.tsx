@@ -5,7 +5,7 @@ import {
   type RefObject,
 } from "react";
 import { ButtonContent } from "../ui/button-content.js";
-import { ErrorDetailsButton } from "../ui/error-details.js";
+import { ErrorDetailsButton, ErrorDetailsIcon } from "../ui/error-details.js";
 
 /** 起動ダイアログの内容とフッター、アクセス可能な名前、閉じ方を呼び出し側から受け取る。 */
 type LaunchDialogShellProps = {
@@ -137,11 +137,15 @@ export function LaunchDialogError({
 }) {
   return (
     <div className="launch-error">
-      <ErrorDetailsButton
-        label={label}
-        message={message}
-        neutral={unconfirmed}
-      />
+      {message ? (
+        <ErrorDetailsButton
+          label={label}
+          message={message}
+          neutral={unconfirmed}
+        />
+      ) : (
+        <ErrorDetailsIcon neutral={unconfirmed} />
+      )}
       <span
         role={unconfirmed ? "status" : "alert"}
         className={unconfirmed ? undefined : "visually-hidden"}
