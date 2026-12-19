@@ -5,12 +5,16 @@ import type {
   MenuItemConstructorOptions,
 } from "electron";
 import {
+  coordinationShareMenuRequestSchema,
   sessionShareMenuRequestSchema,
+  WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL,
   WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL,
 } from "../../src-shared/window/session-share-menu.js";
 import {
   formatWithMateMarkdownLink,
+  type CoordinationOpenLinkTarget,
   type SessionOpenLinkTarget,
+  type WithMateOpenLinkTarget,
 } from "../../src-shared/window/withmate-open-link.js";
 import type { SessionMonitorContextMenuResult } from "../../src-shared/window/withmate-window-types.js";
 import { assertNotHtmlPreviewSender } from "../files/html-preview-isolation.js";
@@ -24,10 +28,6 @@ const sessionLabels = {
 
 /** Session の個体を共有する項目は、どのネイティブメニューでも同じ名前にする。 */
 export const COPY_SESSION_MARKDOWN_LINK_LABEL = "Copy Markdown Link";
-const failure = {
-  status: "failed",
-  message: "Session link could not be copied.",
-} as const;
 
 /** ネイティブメニューの非操作項目で、同名の別種会話とも区別できる対象名を示す。 */
 export function sessionShareMenuHeading(
@@ -42,26 +42,19 @@ export function sessionShareMenuHeading(
 }
 
 /** メニュー表示とコピーを実行する前に、同じ文書と保存済み対象を照合する。 */
-export function registerSessionShareMenuHandler(
+function registerSavedMarkdownShareMenu<T extends WithMateOpenLinkTarget>(
   ipc: IpcHandleRegistrar,
-  deps: {
-    /** 要求元のアプリ文書に対応する Window を返す。 */
-    authorizeWindow(event: IpcMainInvokeEvent): BrowserWindow;
-    /** 要求元に表示できる同じ保存個体のタイトルを返す。 */
-    readTitle(
-      window: BrowserWindow,
-      target: SessionOpenLinkTarget,
-    ): Promise<string | null>;
-    /** 項目から呼出元 Window に開くネイティブメニューを作る。 */
-    buildMenu(template: MenuItemConstructorOptions[]): Pick<Menu, "popup">;
-    /** 選ばれた Session を表す Markdown をシステムのクリップボードへ書く。 */
-    writeText(text: string): void;
-  },
+  channel: string,
+  parse: (input: unknown) => { target: T; point: { x: number; y: number } },
+  heading: (target: T, title: string) => MenuItemConstructorOptions,
+  failureMessage: string,
+  deps: ShareMenuDeps<T>,
 ): void {
-  ipc.handle(WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL, async (event, input) => {
+  const failure = { status: "failed", message: failureMessage } as const;
+  ipc.handle(channel, async (event, input) => {
     try {
       assertNotHtmlPreviewSender(event);
-      const { target, point } = sessionShareMenuRequestSchema.parse(input);
+      const { target, point } = parse(input);
       const frame = event.senderFrame;
       const url = frame?.url;
       const window = deps.authorizeWindow(event);
@@ -73,9 +66,7 @@ export function registerSessionShareMenuHandler(
           frame.url !== url ||
           deps.authorizeWindow(event) !== window
         )
-          throw new Error(
-            "The Session menu requires the current app document.",
-          );
+          throw new Error("The share menu requires the current app document.");
       };
       assertCurrent();
       const title = await deps.readTitle(window, target);
@@ -84,7 +75,7 @@ export function registerSessionShareMenuHandler(
       return await new Promise<SessionMonitorContextMenuResult>((resolve) => {
         let active = true;
         const menu = deps.buildMenu([
-          sessionShareMenuHeading(target.sessionKind, title, target.sessionId),
+          heading(target, title),
           { type: "separator" },
           {
             label: COPY_SESSION_MARKDOWN_LINK_LABEL,
@@ -119,4 +110,50 @@ export function registerSessionShareMenuHandler(
       return failure;
     }
   });
+}
+
+/** 保存済み個体を共有するネイティブメニューの境界。 */
+type ShareMenuDeps<T> = {
+  /** 要求元のアプリ文書に対応する Window を返す。 */
+  authorizeWindow(event: IpcMainInvokeEvent): BrowserWindow;
+  /** 要求元に表示できる同じ保存個体のタイトルを返す。 */
+  readTitle(window: BrowserWindow, target: T): Promise<string | null>;
+  /** 項目から呼出元 Window に開くネイティブメニューを作る。 */
+  buildMenu(template: MenuItemConstructorOptions[]): Pick<Menu, "popup">;
+  /** 選ばれた Session を表す Markdown をシステムのクリップボードへ書く。 */
+  writeText(text: string): void;
+};
+
+/** Session 名の共有操作を登録する。 */
+export function registerSessionShareMenuHandler(
+  ipc: IpcHandleRegistrar,
+  deps: ShareMenuDeps<SessionOpenLinkTarget>,
+): void {
+  registerSavedMarkdownShareMenu(
+    ipc,
+    WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL,
+    sessionShareMenuRequestSchema.parse,
+    (target, title) =>
+      sessionShareMenuHeading(target.sessionKind, title, target.sessionId),
+    "Session link could not be copied.",
+    deps,
+  );
+}
+
+/** 保存済み相談の名前に紐づく共有操作を登録する。 */
+export function registerCoordinationShareMenuHandler(
+  ipc: IpcHandleRegistrar,
+  deps: ShareMenuDeps<CoordinationOpenLinkTarget>,
+): void {
+  registerSavedMarkdownShareMenu(
+    ipc,
+    WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL,
+    coordinationShareMenuRequestSchema.parse,
+    (_target, title) => ({
+      label: title.replace(/&/g, "&&"),
+      enabled: false,
+    }),
+    "Consultation link could not be copied.",
+    deps,
+  );
 }

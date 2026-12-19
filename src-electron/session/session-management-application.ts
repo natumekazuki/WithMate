@@ -78,6 +78,7 @@ import {
   StorageWorkerUnknownOutcomeError,
 } from "../storage/storage-worker-client.js";
 import { formatSessionMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
+import { withCoordinationMarkdownLink } from "../../src-shared/coordination/coordination-markdown-link.js";
 
 /** 既に照会できる Session の説明にだけ、同じ表示名と保存世代の共有リンクを加える。 */
 function describeSessionLink({
@@ -872,15 +873,23 @@ export class SessionManagementApplication {
             "SESSION_TURN_UNAVAILABLE",
             "The actor has no current saved WithMate Turn.",
           );
-        return {
-          ok: true,
-          ...(await this.deps.coordinate(
-            actor,
-            turnId,
-            request,
-            context.assertCurrent,
-          )),
-        };
+        const result = await this.deps.coordinate(
+          actor,
+          turnId,
+          request,
+          context.assertCurrent,
+        );
+        return "record" in result
+          ? {
+              ok: true,
+              ...result,
+              record: withCoordinationMarkdownLink(result.record),
+            }
+          : {
+              ok: true,
+              ...result,
+              items: result.items.map(withCoordinationMarkdownLink),
+            };
       }
       case "list_issued_coordinations":
       case "list_sent_deliveries":

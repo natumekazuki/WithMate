@@ -1,4 +1,10 @@
 import { z } from "zod";
+import { coordinationIdentitySchema } from "../coordination/coordination-contract.js";
+
+const menuPoint = z.strictObject({
+  x: z.number().int().nonnegative(),
+  y: z.number().int().nonnegative(),
+});
 
 /** 会話名や行を操作したとき、保存世代とメニューを出す座標だけを伝える。 */
 export const sessionShareMenuRequestSchema = z.strictObject({
@@ -8,10 +14,7 @@ export const sessionShareMenuRequestSchema = z.strictObject({
     sessionId: z.string().min(1),
     incarnationId: z.string().min(1),
   }),
-  point: z.strictObject({
-    x: z.number().int().nonnegative(),
-    y: z.number().int().nonnegative(),
-  }),
+  point: menuPoint,
 });
 
 /** Session のコピー用メニューの要求。 */
@@ -22,3 +25,22 @@ export type SessionShareMenuRequest = z.infer<
 /** 保存済み Session の共有メニューを、操作したアプリ文書から要求する。 */
 export const WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL =
   "withmate:show-session-share-menu";
+
+/** 相談名や行を操作したときに、保存された相談IDと起票元を伝える。 */
+export const coordinationShareMenuRequestSchema = z.strictObject({
+  target: z.strictObject({
+    kind: z.literal("coordination"),
+    id: z.string().uuid(),
+    initiator: coordinationIdentitySchema,
+  }),
+  point: menuPoint,
+});
+
+/** 相談のコピー用メニューの要求。 */
+export type CoordinationShareMenuRequest = z.infer<
+  typeof coordinationShareMenuRequestSchema
+>;
+
+/** 保存済み相談の共有メニューを要求する。 */
+export const WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL =
+  "withmate:show-coordination-share-menu";

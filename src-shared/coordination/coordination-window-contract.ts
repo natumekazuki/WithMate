@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { CoordinationShareMenuRequest } from "../window/session-share-menu.js";
+import type { SessionMonitorContextMenuResult } from "../window/withmate-window-types.js";
 import {
   coordinationIdentitySchema,
   type CoordinationIdentity,
@@ -53,6 +55,10 @@ export type CoordinationStatusResult =
   CoordinationStatus | CoordinationDeletedResult;
 /** 相談画面が使う状態照会、操作、変更通知、画面起動の境界。 */
 export type CoordinationWindowApi = {
+  /** 操作した名前や行の保存済み相談のコピー用メニューを開く。 */
+  showCoordinationShareMenu(
+    request: CoordinationShareMenuRequest,
+  ): Promise<SessionMonitorContextMenuResult>;
   /** 保存された識別情報から現在の画面表示名を引き、見つからなければnullを返す。 */
   getCoordinationIdentity(
     identity: CoordinationIdentity,

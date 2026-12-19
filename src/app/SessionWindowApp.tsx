@@ -544,6 +544,7 @@ export default function AgentSessionWindowApp() {
         return;
       }
       setLinkReadPause(payload.linkedSession ? {} : null);
+      if (payload.linkedSession?.preserveConversation) return;
       if (payload.linkedSession) {
         scheduleRunJumpSeqRef.current += 1;
         setScheduleRunJump(null);
@@ -728,6 +729,10 @@ export default function AgentSessionWindowApp() {
       managedSubagent: selection,
       auxiliarySessionId,
     } = sessionNavigation;
+    if (linkedSession?.preserveConversation) {
+      setSessionNavigation(null);
+      return;
+    }
     if (
       linkedSession &&
       (hasActiveWindowModalOpen || hasActiveWindowModal(document))

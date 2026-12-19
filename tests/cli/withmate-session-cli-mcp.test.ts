@@ -1249,6 +1249,8 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       crewRootSessionId: "parent",
       state: "open",
       answerRevision: 0,
+      markdownLink:
+        "[Consultation](withmate://open/coordination/663ea880-6f29-4a2a-8eaa-0d3f93f904a8/main/parent?incarnation=parent-incarnation)",
     };
     const submission = {
       id: prId,
@@ -2495,6 +2497,9 @@ test("saved Coordination details cross the real application and both public sche
     const getTool = listed.tools.find(
       (entry) => entry.name === "session.coordination_get",
     )!;
+    const bundle = (await import(
+      new URL("../../resources/cli/withmate-session.mjs", import.meta.url).href
+    )) as { runWithMateSessionCli: typeof runWithMateSessionCli };
     assert.equal(getTool.annotations?.readOnlyHint, false);
     assert.equal(getTool.annotations?.idempotentHint, true);
     const actors = [
@@ -2517,7 +2522,7 @@ test("saved Coordination details cross the real application and both public sche
           operation: "create",
           operationId: randomUUID(),
           kind: "decision",
-          body: "Saved consultation",
+          body: "Saved [consultation]\nChoose blue.",
           choices: [],
           respondent: { kind: "user" },
           deliver: false,
@@ -2537,11 +2542,46 @@ test("saved Coordination details cross the real application and both public sche
         },
       });
       const input = { id: saved.record.id };
+      const expected = `[Saved \\[consultation\\] Choose blue.](withmate://open/coordination/${input.id}/${actor.kind}/${actor.sessionId}?incarnation=${encodeURIComponent(actor.incarnationId)})`;
+      const listInput = { offset: 0, limit: 50 };
+      const listCli = await cli(
+        "coordination-list",
+        listInput,
+        runtimeCall,
+        boundEnv,
+        bundle.runWithMateSessionCli,
+      );
+      const listMcp = await client.callTool({
+        name: "session.coordination_list",
+        arguments: listInput,
+      });
+      assert.equal(listCli.exit, 0);
+      assert.deepEqual(listCli.value, listMcp.structuredContent);
+      const items = listCli.value.items as Array<{
+        id: string;
+        markdownLink: string;
+      }>;
+      assert.equal(
+        items.find((item) => item.id === input.id)?.markdownLink,
+        expected,
+      );
+      const before = store.execute({
+        actor: { kind: "user" },
+        request: { operation: "get", id: input.id },
+      });
+      assert.ok("record" in before);
+      assert.equal(before.record.answers[0]?.acquiredAt, undefined);
       let command: Awaited<ReturnType<typeof cli>>;
       let tool: Awaited<ReturnType<typeof client.callTool>>;
       /** 同じ保存済み相談を bound CLI から取得する。 */
       const callCli = () =>
-        cli("coordination-get", input, runtimeCall, boundEnv);
+        cli(
+          "coordination-get",
+          input,
+          runtimeCall,
+          boundEnv,
+          bundle.runWithMateSessionCli,
+        );
       /** 同じ保存済み相談を SDK MCP から取得する。 */
       const callMcp = () =>
         client.callTool({ name: "session.coordination_get", arguments: input });
@@ -2556,8 +2596,8 @@ test("saved Coordination details cross the real application and both public sche
       assert.equal(tool.isError, undefined);
       assert.deepEqual(command.value, tool.structuredContent);
       assert.equal(
-        (command.value.record as { id: string }).id,
-        saved.record.id,
+        (command.value.record as { markdownLink: string }).markdownLink,
+        expected,
       );
       const answer = (
         command.value.record as { answers: Array<{ acquiredAt?: string }> }
@@ -2576,6 +2616,21 @@ test("saved Coordination details cross the real application and both public sche
             },
       );
     }
+    const missing = { id: randomUUID() };
+    const missingCli = await cli(
+      "coordination-get",
+      missing,
+      runtimeCall,
+      boundEnv,
+      bundle.runWithMateSessionCli,
+    );
+    const missingMcp = await client.callTool({
+      name: "session.coordination_get",
+      arguments: missing,
+    });
+    assert.notEqual(missingCli.exit, 0);
+    assert.equal(missingMcp.isError, true);
+    assert.deepEqual(missingCli.value, missingMcp.structuredContent);
   } finally {
     await client.close();
     await server.close();

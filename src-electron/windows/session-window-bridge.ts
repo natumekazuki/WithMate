@@ -448,7 +448,8 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     const openingWindow = this.openingSessionWindows.get(sessionId);
     if (openingWindow) {
       const presentation = this.windowPresentations.get(sessionId);
-      if (foreground && presentation) {
+      const pauseBeforeFocus = options.linkedSession?.preserveConversation;
+      if (foreground && presentation && !pauseBeforeFocus) {
         presentation.foreground = true;
         if (
           presentation.presented &&
@@ -469,6 +470,10 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
           "The Session Window belongs to a different incarnation.",
         );
       if (navigation) this.sendAuxiliarySessionNavigation(navigation, window);
+      if (foreground && pauseBeforeFocus && presentation) {
+        presentation.foreground = true;
+        if (presentation.presented) this.activateWindow(window);
+      }
       return window;
     }
 
