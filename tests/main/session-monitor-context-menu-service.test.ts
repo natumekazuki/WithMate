@@ -470,11 +470,13 @@ test("Session Monitor copies a Markdown link for the saved row only", async () =
     id: "shared",
     incarnationId: "original",
     sessionKind: "default",
+    taskTitle: "Shared",
   } as const;
   let stored: {
     id: string;
     incarnationId: string;
     sessionKind: "default" | "character-authoring";
+    taskTitle: string;
   } = displayed;
   const service = new SessionMonitorContextMenuService({
     /** コピーは開閉状態を変更しない。 */
@@ -513,6 +515,8 @@ test("Session Monitor copies a Markdown link for the saved row only", async () =
     invokeMenuItem(item);
   };
   const normal = openMenu(displayed);
+  assert.equal(harness.getTemplate()[0]?.label, "Main · Shared");
+  assert.equal(harness.getTemplate()[0]?.enabled, false);
   chooseCopy();
   assert.deepEqual(await normal, { status: "copied" });
   const stale = openMenu(displayed);

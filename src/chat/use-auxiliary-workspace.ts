@@ -1228,7 +1228,14 @@ export function useAuxiliaryWorkspace(input: {
       summaries.map((summary) => ({
         id: summary.id,
         label: summary.preview?.trim() ?? "",
-        searchText: summary.preview?.trim() ?? "",
+        selectedLabel: summary.title || undefined,
+        searchText: [summary.title, summary.preview].filter(Boolean).join("\n"),
+        shareTarget: {
+          kind: "session" as const,
+          sessionKind: "auxiliary" as const,
+          sessionId: summary.id,
+          incarnationId: summary.createdAt,
+        },
         icon: createElement(CharacterAvatar, {
           character: { name: "", iconPath: summary.characterIconPath ?? "" },
           size: "tiny",
@@ -1309,7 +1316,6 @@ export function useAuxiliaryWorkspace(input: {
         mainLiveRun: input.mainLiveRun,
         auxiliaryLiveRun: input.auxiliaryLiveRun,
         selectedAuxiliaryId: selectedId,
-        selectedAuxiliaryLink: selectedSession ?? undefined,
         auxiliaryItems,
         onAddAuxiliary: input.onAddAuxiliary,
         isAddAuxiliaryDisabled: input.isAddAuxiliaryDisabled,

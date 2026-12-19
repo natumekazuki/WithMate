@@ -97,7 +97,6 @@ import {
 } from "../chat/conversation/use-main-conversation-threads.js";
 import { ChatSessionModals } from "../chat/chat-session-modals.js";
 import { readManagedSubagentForView } from "../chat/managed-subagent-switcher.js";
-import { copySessionMarkdownLink } from "../ui/SessionMarkdownLinkCopy.js";
 import { usePastedFileReplacement } from "../chat/use-pasted-file-replacement.js";
 import { useResourceDiscovery } from "../chat/use-resource-discovery.js";
 import {
@@ -138,6 +137,7 @@ import { useSessionSummaryRead } from "../chat/runtime/use-session-summary-read.
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { useSessionHeaderOperations } from "../chat/shell/use-session-header-operations.js";
+import { openSessionShareMenu } from "../ui/session-context-menu-trigger.js";
 import { updateMainSessionTitle } from "../chat/runtime/main-session-mutation-operations.js";
 import {
   buildComposerSendabilityState,
@@ -4253,6 +4253,11 @@ export default function AgentSessionWindowApp() {
           >
             <ChatWindow
               {...chatWindowProps}
+              onShareSessionMenu={
+                withmateApi && selectedSession.sessionKind === "default"
+                  ? openSessionShareMenu
+                  : undefined
+              }
               suppressConversationRead={linkReadPause !== null}
               readNavigation={
                 userMentionJump
@@ -4414,21 +4419,24 @@ export default function AgentSessionWindowApp() {
               headerProps={{
                 ...chatWindowProps.headerProps,
                 taskTitle: selectedSession.taskTitle,
-                onCopyMarkdownLink:
-                  selectedSession.sessionKind === "default"
-                    ? () => {
-                        void copySessionMarkdownLink(
-                          selectedSession.taskTitle,
-                          "main",
-                          selectedSession.id,
-                          getSessionIncarnationId(selectedSession),
-                        );
-                      }
-                    : undefined,
                 isRunning: isSelectedSessionRunning,
                 isReadOnly: isSelectedSessionReadOnly || !loadedSession,
                 showRenameButton: true,
                 showDeleteButton: true,
+                onTitleContextMenu:
+                  withmateApi && selectedSession.sessionKind === "default"
+                    ? (point) =>
+                        openSessionShareMenu(
+                          {
+                            kind: "session",
+                            sessionKind: "main",
+                            sessionId: selectedSession.id,
+                            incarnationId:
+                              getSessionIncarnationId(selectedSession),
+                          },
+                          point,
+                        )
+                    : undefined,
               }}
               concurrentChats={concurrentChats}
               conversationAttention={conversationAttention}

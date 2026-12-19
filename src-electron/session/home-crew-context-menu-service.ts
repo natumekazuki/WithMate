@@ -15,6 +15,10 @@ import type {
   SessionWindowBridge,
   SessionWindowLike,
 } from "../windows/session-window-bridge.js";
+import {
+  COPY_SESSION_MARKDOWN_LINK_LABEL,
+  sessionShareMenuHeading,
+} from "./session-share-menu.js";
 
 /** メニューで Session の現在の表示名と保存済みの Crew・親・世代を照合するための最小要約。 */
 type CrewSession = Pick<
@@ -144,15 +148,28 @@ export class HomeCrewContextMenuService<
             );
           };
         /** クリック時に保存内容を再確認してから、指定された値をコピーする項目を作る。 */
-        const copy = (value: (session: CrewSession) => string) =>
+        const copy = (value: (session: CrewSession) => string | null) =>
           choose(async () => {
             const current = await readSelection();
             if (!current) return { status: "failed", message: memberChanged };
-            this.deps.writeText(value(current));
+            const text = value(current);
+            if (text === null)
+              return { status: "failed", message: memberChanged };
+            this.deps.writeText(text);
             return { status: "copied" };
           });
 
         const menu = this.deps.buildMenu([
+          ...(selection.sessionKind === "default"
+            ? [
+                sessionShareMenuHeading(
+                  "main",
+                  selection.taskTitle,
+                  selection.id,
+                ),
+                { type: "separator" as const },
+              ]
+            : []),
           {
             label: "Close",
             enabled: selectedWindow() !== null,
@@ -185,14 +202,17 @@ export class HomeCrewContextMenuService<
           ...(selection.sessionKind === "default"
             ? [
                 {
-                  label: "Copy Markdown Link",
+                  label: COPY_SESSION_MARKDOWN_LINK_LABEL,
                   click: copy((session) =>
-                    formatSessionMarkdownLink(
-                      session.taskTitle,
-                      "main",
-                      session.id,
-                      getSessionIncarnationId(session),
-                    ),
+                    session.sessionKind === "default" &&
+                    session.taskTitle === selection.taskTitle
+                      ? formatSessionMarkdownLink(
+                          session.taskTitle,
+                          "main",
+                          session.id,
+                          getSessionIncarnationId(session),
+                        )
+                      : null,
                   ),
                 },
               ]

@@ -18,7 +18,7 @@ import {
   readManagedSubagentForView,
 } from "./managed-subagent-switcher.js";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
-import { SessionMarkdownLinkCopy } from "../ui/SessionMarkdownLinkCopy.js";
+import type { OpenSessionShareMenu } from "../ui/session-context-menu-trigger.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import { useMessageViewTransition } from "./use-message-view-transition.js";
@@ -186,6 +186,7 @@ export type ChatWindowProps = Omit<
   mainContent?: ChatScreenProps["mainContent"];
   concurrentChats?: ConcurrentChatWindowProps;
   suppressConversationRead?: boolean;
+  onShareSessionMenu?: OpenSessionShareMenu;
   readNavigation?: ConversationReadNavigation & {
     column: "main" | "auxiliary";
   };
@@ -234,10 +235,6 @@ export type ConcurrentChatWindowProps = {
     | import("../../src-shared/session/runtime-state.js").LiveSessionRunState
     | null;
   selectedAuxiliaryId: string | null;
-  selectedAuxiliaryLink?: Pick<
-    AuxiliarySessionSummary,
-    "id" | "createdAt" | "title"
-  >;
   auxiliaryItems: readonly SessionSwitcherOption[];
   target: "main" | "auxiliary";
   widthRatio: number;
@@ -710,6 +707,7 @@ export function ChatWindow({
   compactActionDockProps,
   concurrentChats,
   suppressConversationRead,
+  onShareSessionMenu,
   readNavigation,
   onReadNavigationVisible,
   managedSubagents,
@@ -1788,6 +1786,7 @@ export function ChatWindow({
                     key={conversationPeerKey(managedSubagents.mainCaller)}
                     api={managedSubagents.api}
                     caller={managedSubagents.mainCaller}
+                    onShareSessionMenu={onShareSessionMenu}
                     child={viewingMainChild ? managedSubagents.child : null}
                     onSelect={(child) =>
                       managedSubagents.onSelect(
@@ -1944,17 +1943,7 @@ export function ChatWindow({
                     );
                   }}
                   onSelect={concurrentChats.onSelectAuxiliary}
-                />
-              ) : null}
-              {!viewingAuxiliaryChild &&
-              concurrentChats.selectedAuxiliaryLink ? (
-                <SessionMarkdownLinkCopy
-                  title={concurrentChats.selectedAuxiliaryLink.title}
-                  kind="auxiliary"
-                  id={concurrentChats.selectedAuxiliaryLink.id}
-                  incarnationId={
-                    concurrentChats.selectedAuxiliaryLink.createdAt
-                  }
+                  onOptionContextMenu={onShareSessionMenu}
                 />
               ) : null}
               {managedSubagents?.auxiliaryCaller ? (
@@ -1962,6 +1951,7 @@ export function ChatWindow({
                   key={conversationPeerKey(managedSubagents.auxiliaryCaller)}
                   api={managedSubagents.api}
                   caller={managedSubagents.auxiliaryCaller}
+                  onShareSessionMenu={onShareSessionMenu}
                   child={viewingAuxiliaryChild ? managedSubagents.child : null}
                   onSelect={(child) =>
                     managedSubagents.onSelect(

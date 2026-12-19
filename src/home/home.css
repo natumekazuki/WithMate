@@ -1388,12 +1388,6 @@
   scrollbar-gutter: stable;
 }
 
-.home-page .home-monitor-related-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-
 .home-page .home-monitor-auxiliary-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -1598,12 +1592,6 @@
   margin-top: 2px;
 }
 
-.home-page .home-session-card-buttons {
-  display: flex;
-  gap: 6px;
-  margin-top: auto;
-}
-
 .home-page .home-session-card-topline {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1624,6 +1612,7 @@
   width: 34px;
   min-width: 34px;
   height: 34px;
+  margin-top: auto;
   padding: 0;
   border: 1px solid
     color-mix(in srgb, var(--card-ink, var(--ink)) 22%, transparent);

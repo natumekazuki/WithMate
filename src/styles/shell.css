@@ -622,13 +622,16 @@
   top: calc(100% + 6px);
   right: 0;
   display: grid;
-  width: max-content;
   min-width: 148px;
   padding: 5px;
   border: 1px solid rgba(203, 213, 225, 0.16);
   border-radius: 10px;
   background: rgba(13, 18, 27, 0.98);
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34);
+}
+
+.session-header-more-menu .session-role-change-action {
+  white-space: nowrap;
 }
 
 .session-header-more-menu button {
@@ -639,7 +642,6 @@
   background: transparent;
   color: var(--ink);
   text-align: left;
-  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -695,14 +697,6 @@
 .session-header-icon-button:focus-visible {
   outline: 2px solid var(--character-main);
   outline-offset: 2px;
-}
-
-.session-link-copy {
-  display: inline-grid;
-  place-items: center;
-  inline-size: 26px;
-  block-size: 26px;
-  padding: 0;
 }
 
 .sr-only {

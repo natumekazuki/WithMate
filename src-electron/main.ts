@@ -385,8 +385,15 @@ import type { HomeLocalPrChange } from "../src-shared/local-pr/local-pr-overview
 import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
 import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
 import { registerMarkdownOpenLinkHandler } from "./ipc/markdown-open-link.js";
-import { openSavedSessionLink } from "./session/session-open-link.js";
-import { formatSessionMarkdownLink } from "../src-shared/window/withmate-open-link.js";
+import {
+  openSavedSessionLink,
+  resolveSessionLinkDestination,
+} from "./session/session-open-link.js";
+import { registerSessionShareMenuHandler } from "./session/session-share-menu.js";
+import {
+  formatSessionMarkdownLink,
+  type SessionOpenLinkTarget,
+} from "../src-shared/window/withmate-open-link.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
 import {
   registerHomeLocalPrHandlers,
@@ -1582,6 +1589,69 @@ function authorizeMarkdownOpenLink(event: Electron.IpcMainInvokeEvent) {
   )
     return;
   throw new Error("WithMate links are only available in app documents.");
+}
+
+/** 表示・コピーは、同じ保存世代と所有関係を照合する。 */
+function getSavedSessionLinkStore() {
+  const owner = mainStoreContext.activePersistentStoreOwner;
+  const stores = owner?.storageWorker?.stores;
+  if (!owner || !stores || databaseMaintenanceRequested) return null;
+  return {
+    owner,
+    lookup: {
+      /** 開窓できる準備済みの Main だけを対象にする。 */
+      readMain: (id: string) => stores.session.getReadySessionSummary(id),
+      /** 補助会話の照合で本文や下書きは要求しない。 */
+      readAuxiliary: async (id: string) =>
+        owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(id),
+      /** 管理の有無と実呼出元を保存記録から確定する。 */
+      readManagedCaller: (id: string) =>
+        stores.auxiliary.getManagedSubagentCaller(id),
+      /** 管理子の呼出元が同じ世代で現存することを確認する。 */
+      readCaller: async (caller: SessionTarget) =>
+        (await stores.session.readSessionManagementScope(caller, null)).actor,
+    },
+  };
+}
+
+/** Home の一覧または実際の所有 Window で表示する対象に限り、保存名を返す。 */
+async function readSessionShareTitle(
+  window: BrowserWindow,
+  target: SessionOpenLinkTarget,
+): Promise<string | null> {
+  const store = getSavedSessionLinkStore();
+  if (!store) return null;
+  const { owner, lookup } = store;
+  const destination = await resolveSessionLinkDestination(lookup, target);
+  if (typeof destination === "string") return null;
+  const bridge = requireSessionWindowBridge();
+  /** 所有 Window は列の選択状態ではなく、保存済みの親とその世代で照合する。 */
+  const isSource = () =>
+    requireAuxWindowService().getHomeWindow() === window ||
+    (bridge.getWindow(destination.mainId) === window &&
+      bridge.getWindowIncarnation(window) === destination.mainIncarnationId);
+  if (!isSource()) return null;
+  const currentTitle =
+    target.sessionKind === "main"
+      ? await lookup
+          .readMain(target.sessionId)
+          .then((main) =>
+            main &&
+            matchesMonitorMarkdownLink(
+              main,
+              target.sessionId,
+              target.incarnationId,
+            )
+              ? main.taskTitle
+              : null,
+          )
+      : await lookup
+          .readAuxiliary(target.sessionId)
+          .then((child) =>
+            child?.createdAt === target.incarnationId ? child.title : null,
+          );
+  assertPersistentStoreOwnerIsActive(owner, "Session share menu");
+  return isSource() ? currentTitle : null;
 }
 
 /** DB 保守中は Home から保存済み PR を取得・表示できない。 */
@@ -3066,6 +3136,18 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
             registerMainIpcHandlers: (ipc, deps) => {
               registerMainIpcHandlers(ipc, deps);
               localPrWindowService.register(ipc);
+              registerSessionShareMenuHandler(ipc, {
+                /** Chrome のプレビューではなく、要求を出した登録済みアプリ文書を使う。 */
+                authorizeWindow: (event) => {
+                  authorizeMarkdownOpenLink(event);
+                  return BrowserWindow.fromWebContents(event.sender)!;
+                },
+                readTitle: readSessionShareTitle,
+                /** 会話名と Home 行で同じネイティブ popup を使う。 */
+                buildMenu: (template) => Menu.buildFromTemplate(template),
+                /** 一覧と同じシステムクリップボードへ書く。 */
+                writeText: (value) => clipboard.writeText(value),
+              });
               registerMarkdownOpenLinkHandler(
                 ipc,
                 authorizeMarkdownOpenLink,
@@ -3095,35 +3177,15 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return { status: "opened" };
                 },
                 async (target, assertCurrent) => {
-                  const owner = mainStoreContext.activePersistentStoreOwner;
-                  const stores = owner?.storageWorker?.stores;
-                  if (!owner || !stores || databaseMaintenanceRequested)
+                  const store = getSavedSessionLinkStore();
+                  if (!store)
                     return {
                       status: "failed",
                       message: "The Session store is unavailable.",
                     };
+                  const { owner, lookup } = store;
                   return openSavedSessionLink(
-                    {
-                      /** 開く対象には準備済みの保存済み Session だけを使う。 */
-                      readMain: (id) =>
-                        stores.session.getReadySessionSummary(id),
-                      /** 補助会話の照合で本文や下書きは要求しない。 */
-                      readAuxiliary: async (id) =>
-                        owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
-                          id,
-                        ),
-                      /** 管理の有無と、その実呼出元を保存記録から確定する。 */
-                      readManagedCaller: (id) =>
-                        stores.auxiliary.getManagedSubagentCaller(id),
-                      /** 管理子の呼出元が同じ世代で現存することを照合する。 */
-                      readCaller: async (caller) =>
-                        (
-                          await stores.session.readSessionManagementScope(
-                            caller,
-                            null,
-                          )
-                        ).actor,
-                    },
+                    lookup,
                     target,
                     async () => {
                       await assertCurrent();

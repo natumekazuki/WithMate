@@ -8,6 +8,11 @@ import type {
   SessionMonitorContextMenuRequest,
   SessionMonitorContextMenuResult,
 } from "../../src-shared/window/withmate-window-types.js";
+import { formatSessionMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
+import {
+  COPY_SESSION_MARKDOWN_LINK_LABEL,
+  sessionShareMenuHeading,
+} from "./session-share-menu.js";
 
 /** 実際のメニュー表示に使うネイティブ popup だけを必要とする部分インターフェース。 */
 type SessionMonitorContextMenu = Pick<Menu, "popup">;
@@ -63,7 +68,7 @@ export class SessionMonitorContextMenuService {
     window: BrowserWindow | null,
     request: SessionMonitorContextMenuRequest,
     isPinned: boolean,
-    displayedSession?: MonitorLinkSession,
+    displayedSession?: MonitorLinkSession & Pick<SessionSummary, "taskTitle">,
   ): Promise<SessionMonitorContextMenuResult> {
     if (!window) {
       return Promise.resolve({
@@ -166,16 +171,30 @@ export class SessionMonitorContextMenuService {
       const { incarnationId, sessionId } = request;
       const readLink = this.deps.readSessionMarkdownLink;
       if (
+        displayedSession &&
         incarnationId &&
         readLink &&
         matchesMonitorMarkdownLink(displayedSession, sessionId, incarnationId)
       ) {
+        const title = displayedSession.taskTitle;
+        const markdown = formatSessionMarkdownLink(
+          title,
+          "main",
+          sessionId,
+          incarnationId,
+        );
+        template.unshift(sessionShareMenuHeading("main", title, sessionId), {
+          type: "separator",
+        });
         template.push({
-          label: "Copy Markdown Link",
+          label: COPY_SESSION_MARKDOWN_LINK_LABEL,
           /** メニューを出した行の世代にだけ対応するリンクをコピーする。 */
           click: () => {
             void copyText(
-              () => readLink(sessionId, incarnationId),
+              async () =>
+                (await readLink(sessionId, incarnationId)) === markdown
+                  ? markdown
+                  : null,
               "Session link could not be copied.",
             );
           },

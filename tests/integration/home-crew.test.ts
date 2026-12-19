@@ -944,8 +944,17 @@ test("Crew Copy uses the current saved incarnation and title, and single Close s
   assert.deepEqual(await menu.choose("Copy Session Title"), {
     status: "copied",
   });
-  const linkMenu = await f.openMenu(f.parent);
+  const renamedAfterPopup = await f.openMenu(f.parent);
+  assert.equal(
+    renamedAfterPopup.find("Main · Latest full title").enabled,
+    false,
+  );
   f.sessions.set(f.parent.id, { ...f.parent, taskTitle: "Latest [name]" });
+  assert.equal(
+    (await renamedAfterPopup.choose("Copy Markdown Link")).status,
+    "failed",
+  );
+  const linkMenu = await f.openMenu(f.parent);
   assert.deepEqual(await linkMenu.choose("Copy Markdown Link"), {
     status: "copied",
   });
