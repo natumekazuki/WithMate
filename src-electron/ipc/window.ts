@@ -20,7 +20,6 @@ import {
   WITHMATE_RESTORE_SESSION_WINDOWS_CHANNEL,
   WITHMATE_OPEN_SESSION_FILES_DIRECTORY_CHANNEL,
   WITHMATE_OPEN_SESSION_FILES_TERMINAL_CHANNEL,
-  WITHMATE_OPEN_SESSION_MONITOR_WINDOW_CHANNEL,
   WITHMATE_OPEN_SESSION_TERMINAL_CHANNEL,
   WITHMATE_OPEN_SETTINGS_WINDOW_CHANNEL,
   WITHMATE_OPEN_TERMINAL_AT_PATH_CHANNEL,
@@ -49,7 +48,6 @@ import type {
   MainIpcAuxiliaryLookupDeps,
   MainIpcEventWindowDeps,
   MainIpcHomeWindowDeps,
-  MainIpcSessionMonitorWindowDeps,
   MainIpcSessionWindowDeps,
   MainIpcWindowDeps,
   MainIpcWorkspaceValidationDeps,
@@ -58,7 +56,7 @@ import { resolveWindowAuxiliarySessionId } from "./shared.js";
 import {
   resolveTargetWindow,
   assertHomeWindowSender,
-  assertSessionMonitorContextMenuSender,
+  assertHomeMonitorSender,
 } from "./shared.js";
 import { registerHomeCrewHandlers } from "./home-crew.js";
 
@@ -66,7 +64,6 @@ import { registerHomeCrewHandlers } from "./home-crew.js";
 export type MainIpcWindowAssemblyContext = MainIpcEventWindowDeps &
   MainIpcHomeWindowDeps &
   MainIpcSessionWindowDeps &
-  MainIpcSessionMonitorWindowDeps &
   MainIpcWorkspaceValidationDeps &
   MainIpcAuxiliaryLookupDeps;
 
@@ -86,8 +83,6 @@ export type MainIpcWindowServiceDeps = MainIpcHomeCrewDeps & {
   restoreSessionWindows: MainIpcWindowDeps["restoreSessionWindows"];
   /** Home ウィンドウを開く。 */
   openHomeWindow(): Promise<BrowserWindow>;
-  /** Session Monitor ウィンドウを開く。 */
-  openSessionMonitorWindow(): Promise<BrowserWindow>;
   /** Settings ウィンドウを開く。 */
   openSettingsWindow(): Promise<BrowserWindow>;
   /** Character エディターを開く。対象 ID は省略できる。 */
@@ -129,10 +124,6 @@ export function createWindowIpcDeps(
     /** Home を開く処理の完了を待つ。 */
     openHomeWindow: async () => {
       await services.openHomeWindow();
-    },
-    /** Session Monitor を開く処理の完了を待つ。 */
-    openSessionMonitorWindow: async () => {
-      await services.openSessionMonitorWindow();
     },
     /** Settings を開く処理の完了を待つ。 */
     openSettingsWindow: async () => {
@@ -202,7 +193,7 @@ export function registerWindowHandlers(
       managedSubagent?: unknown,
     ) => {
       if (managedSubagent !== undefined) {
-        assertSessionMonitorContextMenuSender(event, deps);
+        assertHomeMonitorSender(event, deps);
         const selection = normalizeAuxiliarySessionNavigationPayload({
           parentSessionId: sessionId,
           auxiliarySessionId,
@@ -233,7 +224,7 @@ export function registerWindowHandlers(
   ipcMain.handle(
     WITHMATE_SHOW_SESSION_MONITOR_CONTEXT_MENU_CHANNEL,
     (event, input: unknown) => {
-      assertSessionMonitorContextMenuSender(event, deps);
+      assertHomeMonitorSender(event, deps);
       const request = parseSessionMonitorContextMenuRequest(input);
       return deps.showSessionMonitorContextMenu(event, request);
     },
@@ -251,9 +242,6 @@ export function registerWindowHandlers(
   });
   ipcMain.handle(WITHMATE_OPEN_HOME_WINDOW_CHANNEL, async () => {
     await deps.openHomeWindow();
-  });
-  ipcMain.handle(WITHMATE_OPEN_SESSION_MONITOR_WINDOW_CHANNEL, async () => {
-    await deps.openSessionMonitorWindow();
   });
   ipcMain.handle(WITHMATE_OPEN_SETTINGS_WINDOW_CHANNEL, async () => {
     await deps.openSettingsWindow();

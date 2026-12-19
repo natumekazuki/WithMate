@@ -163,20 +163,17 @@ type Harness = {
   close: () => Promise<void>;
 };
 
-/** 通常Homeまたは独立Monitorを同じUIで描画し、取得の状態と購読イベントをシナリオから差し替えられるようにする。 */
+/** Home内の各一覧で、取得の状態と購読イベントをシナリオから差し替えられるようにする。 */
 async function mountHome(initial?: {
   mainCancellation?: HomeSessionSummary["cancellationState"];
   auxiliaries?: AuxiliarySessionSummary[];
   auxiliaryError?: Error;
-  monitor?: boolean;
   openIds?: string[];
 }): Promise<Harness> {
   const dom = new JSDOM(
     '<!doctype html><html><body><div id="root"></div></body></html>',
     {
-      url: initial?.monitor
-        ? "https://withmate.local/?mode=monitor"
-        : "https://withmate.local/",
+      url: "https://withmate.local/",
     },
   );
   const previousWindow = globalThis.window;
@@ -476,112 +473,107 @@ async function mountHome(initial?: {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Homeと独立Monitorは結果更新eventでMainとAuxの未読を独立表示し、既読へ戻しても行順・実行状態と操作先を維持する"
+// claim = "HomeのMonitorは結果更新eventでMainとAuxの未読を独立表示し、既読へ戻しても行順・実行状態と操作先を維持する"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
 // fault = "既読更新が反映されない、親子が一緒に既読になる、または既読化でerrorや行順を変える"
 // observable = "描画されたMain/Auxの未読class・accessible name、状態icon、行順、開くAPIの対象ID"
 // observation_boundary = "component-behavior"
-// scope = "Home/Monitorのsnapshot購読と既読表示"
+// scope = "HomeのMonitorのsnapshot購読と既読表示"
 // lifecycle = "permanent"
 // impact = "複数セッションの未確認結果と確認済み結果を識別できない"
 // distinction = "service/observer単体では最終consumerの更新配線とMain/Aux領域の独立性を検証できない"
 // @end-test-value
 /** 同じ親子カードでも未読状態は独立に変わり、既読にしても実行状態・順序・操作先を維持することを確認する。 */
-test("HomeとMonitorは結果更新でMain/Auxを独立に既読表示する", async () => {
-  for (const monitor of [false, true]) {
-    const h = await mountHome({ monitor });
-    try {
-      let mainUnread = true;
-      let auxUnread = true;
-      h.setMonitorEntries(async () => [
-        { ...session("open"), runState: "error", hasUnreadResult: mainUnread },
-        session("other"),
-      ]);
-      h.setAuxiliaryQuery(async () => [
-        { ...auxiliary("aux"), hasUnreadResult: auxUnread },
-      ]);
-      await h.emitTurn("open");
-      /** 最新描画にある親子カードを参照する。 */
-      const card = () =>
-        h.element.querySelector<HTMLElement>(".home-monitor-card")!;
-      /** 親の未読表示とウィンドウを開く対象を確認するボタンを取得する。 */
-      const main = () =>
-        card().querySelector<HTMLButtonElement>(".home-monitor-parent-button")!;
-      /** 子の表示切替を行う親カード内の操作ボタンを取得する。 */
-      const disclosure = () =>
-        card().querySelector<HTMLButtonElement>(".home-monitor-disclosure")!;
-      /** 子Session自身の状態表示と操作先を検証する行を取得する。 */
-      const child = () =>
-        card().querySelector<HTMLButtonElement>(".home-monitor-auxiliary-row")!;
-      assert.ok(main().classList.contains("has-unread-result"));
-      assert.match(main().getAttribute("aria-label")!, /Unread Result/);
-      assert.ok(disclosure().classList.contains("has-unread-result"));
-      assert.match(disclosure().getAttribute("aria-label")!, /Unread Result/);
-      await act(async () => disclosure().click());
-      assert.ok(child().classList.contains("has-unread-result"));
-      assert.match(child().getAttribute("aria-label")!, /Unread Result/);
-      assert.deepEqual(h.opened, []);
-      mainUnread = false;
-      await h.emitTurn("open");
-      assert.equal(main().classList.contains("has-unread-result"), false);
-      assert.doesNotMatch(main().getAttribute("aria-label")!, /Unread Result/);
-      assert.ok(disclosure().classList.contains("has-unread-result"));
-      assert.match(disclosure().getAttribute("aria-label")!, /Unread Result/);
-      assert.ok(child().classList.contains("has-unread-result"));
-      assert.match(child().getAttribute("aria-label")!, /Unread Result/);
-      auxUnread = false;
-      await h.emitTurn("aux");
-      assert.equal(disclosure().classList.contains("has-unread-result"), false);
-      assert.doesNotMatch(
-        disclosure().getAttribute("aria-label")!,
-        /Unread Result/,
-      );
-      assert.equal(child().classList.contains("has-unread-result"), false);
-      assert.doesNotMatch(child().getAttribute("aria-label")!, /Unread Result/);
-      assert.ok(
-        card().querySelector(
-          '.home-monitor-parent-identity [aria-label="Main Failed"]',
-        ),
-      );
-      assert.deepEqual(
-        [...h.element.querySelectorAll(".home-monitor-parent-title")].map(
-          (title) => title.textContent,
-        ),
-        ["open", "other"],
-      );
-      await act(async () => {
-        main().click();
-        child().click();
-      });
-      assert.deepEqual(h.opened, [
-        ["open", undefined],
-        ["open", "aux"],
-      ]);
-    } finally {
-      await h.close();
-    }
+test("HomeのMonitorは結果更新でMain/Auxを独立に既読表示する", async () => {
+  const h = await mountHome();
+  try {
+    let mainUnread = true;
+    let auxUnread = true;
+    h.setMonitorEntries(async () => [
+      { ...session("open"), runState: "error", hasUnreadResult: mainUnread },
+      session("other"),
+    ]);
+    h.setAuxiliaryQuery(async () => [
+      { ...auxiliary("aux"), hasUnreadResult: auxUnread },
+    ]);
+    await h.emitTurn("open");
+    /** 最新描画にある親子カードを参照する。 */
+    const card = () =>
+      h.element.querySelector<HTMLElement>(".home-monitor-card")!;
+    /** 親の未読表示とウィンドウを開く対象を確認するボタンを取得する。 */
+    const main = () =>
+      card().querySelector<HTMLButtonElement>(".home-monitor-parent-button")!;
+    /** 子の表示切替を行う親カード内の操作ボタンを取得する。 */
+    const disclosure = () =>
+      card().querySelector<HTMLButtonElement>(".home-monitor-disclosure")!;
+    /** 子Session自身の状態表示と操作先を検証する行を取得する。 */
+    const child = () =>
+      card().querySelector<HTMLButtonElement>(".home-monitor-auxiliary-row")!;
+    assert.ok(main().classList.contains("has-unread-result"));
+    assert.match(main().getAttribute("aria-label")!, /Unread Result/);
+    assert.ok(disclosure().classList.contains("has-unread-result"));
+    assert.match(disclosure().getAttribute("aria-label")!, /Unread Result/);
+    await act(async () => disclosure().click());
+    assert.ok(child().classList.contains("has-unread-result"));
+    assert.match(child().getAttribute("aria-label")!, /Unread Result/);
+    assert.deepEqual(h.opened, []);
+    mainUnread = false;
+    await h.emitTurn("open");
+    assert.equal(main().classList.contains("has-unread-result"), false);
+    assert.doesNotMatch(main().getAttribute("aria-label")!, /Unread Result/);
+    assert.ok(disclosure().classList.contains("has-unread-result"));
+    assert.match(disclosure().getAttribute("aria-label")!, /Unread Result/);
+    assert.ok(child().classList.contains("has-unread-result"));
+    assert.match(child().getAttribute("aria-label")!, /Unread Result/);
+    auxUnread = false;
+    await h.emitTurn("aux");
+    assert.equal(disclosure().classList.contains("has-unread-result"), false);
+    assert.doesNotMatch(
+      disclosure().getAttribute("aria-label")!,
+      /Unread Result/,
+    );
+    assert.equal(child().classList.contains("has-unread-result"), false);
+    assert.doesNotMatch(child().getAttribute("aria-label")!, /Unread Result/);
+    assert.ok(
+      card().querySelector(
+        '.home-monitor-parent-identity [aria-label="Main Failed"]',
+      ),
+    );
+    assert.deepEqual(
+      [...h.element.querySelectorAll(".home-monitor-parent-title")].map(
+        (title) => title.textContent,
+      ),
+      ["open", "other"],
+    );
+    await act(async () => {
+      main().click();
+      child().click();
+    });
+    assert.deepEqual(h.opened, [
+      ["open", undefined],
+      ["open", "aux"],
+    ]);
+  } finally {
+    await h.close();
   }
 });
 
 // @test-value v2
 // kind = "contract"
-// claim = "Homeと独立Monitorは親・Auxiliary snapshotの初回取得・再取得失敗からMonitorだけをRetryし、pending中はbusyと重複防止を示しながら確定済みerrorと取得済み一覧を保持して回復する"
+// claim = "HomeのMonitorは親・Auxiliary snapshotの初回取得・再取得失敗からMonitorだけをRetryし、pending中はbusyと重複防止を示しながら確定済みerrorと取得済み一覧を保持して回復する"
 // oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "Monitor snapshot失敗でRetryがない、busyとdisabledがなく連打で追加取得する、無関係な取得を起こす、またはpending中にerrorや既知の一覧を隠す"
 // observable = "Retryのdisabled/aria-busy/spinner、領域のaria-busy、再試行API件数、保持中の親/子表示とalert、成功後の更新されたAuxiliary preview"
 // observation_boundary = "component-behavior"
-// scope = "HomeAppのhome/monitor consumerとMonitor snapshot取得の失敗・再試行"
+// scope = "Home内MonitorとMonitor snapshot取得の失敗・再試行"
 // lifecycle = "permanent"
 // impact = "Auxiliaryの状態を対象面から回復できず、別の取得や利用可能な一覧まで巻き込む"
-// distinction = "refresher単体や型checkでは検出できない両consumerのRetry配線と取得範囲を既存Home harnessで確認する"
+// distinction = "refresher単体や型checkでは検出できないHomeのRetry配線と取得範囲を既存Home harnessで確認する"
 // @end-test-value
 /** 初回と再読込の両方で失敗したMonitorだけを再試行し、既知の行と失敗理由を保ったまま回復することを確認する。 */
-test("Home and Monitor retry only the failed Monitor snapshot", async () => {
-  for (const { monitor, initiallyLoaded } of [false, true].flatMap((monitor) =>
-    [false, true].map((initiallyLoaded) => ({ monitor, initiallyLoaded })),
-  )) {
+test("Home retries only the failed Monitor snapshot", async () => {
+  for (const initiallyLoaded of [false, true]) {
     const home = await mountHome({
-      monitor,
       auxiliaries: initiallyLoaded ? [auxiliary("known-aux")] : [],
       auxiliaryError: initiallyLoaded
         ? undefined
@@ -697,72 +689,67 @@ test("Home and Monitor retry only the failed Monitor snapshot", async () => {
 
 // @test-value v2
 // kind = "contract"
-// claim = "HomeとMonitorは軽量status通知でsummaryを再取得し、Main/Auxiliary取消待ちをRunningへ投影し、終端null後の最後の実終了だけでStoppedへ戻り、終了時は購読を解除する"
+// claim = "HomeのMonitorは軽量status通知でsummaryを再取得し、Main/Auxiliary取消待ちをRunningへ投影し、終端null後の最後の実終了だけでStoppedへ戻り、終了時は購読を解除する"
 // oracle = { type = "contract", ref = "GitHub Issue #783 / docs/design/desktop-ui.md Home Window" }
 // fault = "軽量status通知を購読しない、null通知で再取得しない、MainとAuxiliaryを取り違える、一方の実終了で親をStoppedへ移す、終了後も購読が残る"
 // observable = "描画sectionの所属、Main/Auxiliaryのaccessible status、Auxiliaryを開くID、終了後のstatus購読数"
 // observation_boundary = "component-behavior"
-// scope = "HomeApp home/monitor初期snapshot・live無効化購読・展開/open操作"
+// scope = "HomeApp Monitor初期snapshot・live無効化購読・展開/open操作"
 // lifecycle = "permanent"
 // impact = "Session Windowでは送信不能の会話を停止済みと誤認し、対象を開く導線でも会話を取り違える"
-// distinction = "pure projectionや型checkでは検出できないHomeApp取得・購読・DOM・open引数の結線を両modeで確認する"
+// distinction = "pure projectionや型checkでは検出できないHomeApp取得・購読・DOM・open引数の結線を確認する"
 // @end-test-value
 /** 親子の取消待ちを再表示してRunning扱いにし、最後の実行が終了してからStoppedへ移すことを確認する。 */
-test("Home/Monitorの再表示で取消待ちを復元し、最後の実終了でStoppedへ戻る", async () => {
-  for (const monitor of [false, true]) {
-    const home = await mountHome({
-      mainCancellation: "terminating",
-      auxiliaries: [auxiliary("aux", "requested")],
-      monitor,
-    });
-    try {
-      await home.settle();
-      const running = home.element.querySelector(
-        '[aria-labelledby="home-monitor-running"]',
-      );
-      const stopped = home.element.querySelector(
-        '[aria-labelledby="home-monitor-inactive"]',
-      );
-      assert.ok(running);
-      assert.ok(stopped);
-      assert.ok(running?.querySelector('[aria-label="Main Waiting For Stop"]'));
-      assert.ok(
-        running?.querySelector('[aria-label="Auxiliary Canceling: 1"]'),
-      );
-      assert.equal(stopped?.querySelectorAll(".home-monitor-card").length, 0);
-      const disclosure = running.querySelector<HTMLButtonElement>(
-        '[aria-label="Show Auxiliary sessions for open"]',
-      );
-      assert.ok(disclosure);
-      await act(async () => disclosure.click());
-      assert.ok(
-        running.querySelector(
-          '.home-monitor-auxiliary-row [aria-label="Auxiliary Canceling"]',
-        ),
-      );
-      const openAuxiliary = running.querySelector<HTMLButtonElement>(
-        '[aria-label="Open Auxiliary: aux"]',
-      );
-      assert.ok(openAuxiliary);
-      await act(async () => openAuxiliary.click());
-      assert.deepEqual(home.opened, [["open", "aux"]]);
+test("HomeのMonitorの再表示で取消待ちを復元し、最後の実終了でStoppedへ戻る", async () => {
+  const home = await mountHome({
+    mainCancellation: "terminating",
+    auxiliaries: [auxiliary("aux", "requested")],
+  });
+  try {
+    await home.settle();
+    const running = home.element.querySelector(
+      '[aria-labelledby="home-monitor-running"]',
+    );
+    const stopped = home.element.querySelector(
+      '[aria-labelledby="home-monitor-inactive"]',
+    );
+    assert.ok(running);
+    assert.ok(stopped);
+    assert.ok(running?.querySelector('[aria-label="Main Waiting For Stop"]'));
+    assert.ok(running?.querySelector('[aria-label="Auxiliary Canceling: 1"]'));
+    assert.equal(stopped?.querySelectorAll(".home-monitor-card").length, 0);
+    const disclosure = running.querySelector<HTMLButtonElement>(
+      '[aria-label="Show Auxiliary sessions for open"]',
+    );
+    assert.ok(disclosure);
+    await act(async () => disclosure.click());
+    assert.ok(
+      running.querySelector(
+        '.home-monitor-auxiliary-row [aria-label="Auxiliary Canceling"]',
+      ),
+    );
+    const openAuxiliary = running.querySelector<HTMLButtonElement>(
+      '[aria-label="Open Auxiliary: aux"]',
+    );
+    assert.ok(openAuxiliary);
+    await act(async () => openAuxiliary.click());
+    assert.deepEqual(home.opened, [["open", "aux"]]);
 
-      home.setListPage(async (request) =>
-        page(request.scope === "open" ? [session("open")] : []),
-      );
-      home.setMonitorEntries(async () => [session("open")]);
-      await home.emitLive("open", null);
-      assert.ok(running.querySelector('[aria-label="Main Idle"]'));
-      assert.equal(running.querySelectorAll(".home-monitor-card").length, 1);
-      home.setAuxiliaryQuery(async () => [auxiliary("aux")]);
-      await home.emitLive("aux", null);
-      assert.equal(running.querySelectorAll(".home-monitor-card").length, 0);
-      assert.equal(stopped?.querySelectorAll(".home-monitor-card").length, 1);
-      assert.ok(stopped?.querySelector('[aria-label="Auxiliary Idle: 1"]'));
-    } finally {
-      await home.close();
-      assert.equal(home.liveSubscriptionCount(), 0);
-    }
+    home.setListPage(async (request) =>
+      page(request.scope === "open" ? [session("open")] : []),
+    );
+    home.setMonitorEntries(async () => [session("open")]);
+    await home.emitLive("open", null);
+    assert.ok(running.querySelector('[aria-label="Main Idle"]'));
+    assert.equal(running.querySelectorAll(".home-monitor-card").length, 1);
+    home.setAuxiliaryQuery(async () => [auxiliary("aux")]);
+    await home.emitLive("aux", null);
+    assert.equal(running.querySelectorAll(".home-monitor-card").length, 0);
+    assert.equal(stopped?.querySelectorAll(".home-monitor-card").length, 1);
+    assert.ok(stopped?.querySelector('[aria-label="Auxiliary Idle: 1"]'));
+  } finally {
+    await home.close();
+    assert.equal(home.liveSubscriptionCount(), 0);
   }
 });
 

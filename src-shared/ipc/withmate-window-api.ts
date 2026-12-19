@@ -224,8 +224,6 @@ export type WithMateWindowNavigationApi = HomeLocalPrApi & {
   restoreSessionWindows(): Promise<SessionWindowRestoreResult>;
   /** 会話などの別ウィンドウからアプリの主画面を表示する。 */
   openHomeWindow(): Promise<void>;
-  /** 会話ウィンドウとは別に、Session の稼働状況を確認する監視画面を表示する。 */
-  openSessionMonitorWindow(): Promise<void>;
   /** アプリ共通の設定を確認・編集する専用ウィンドウを表示する。 */
   openSettingsWindow(): Promise<void>;
   /** 指定 Character の編集画面を開く。ID の省略または null は新規作成用の画面を指す。 */

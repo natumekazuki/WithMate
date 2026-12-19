@@ -11,8 +11,8 @@ export type WindowLike = {
   loadFile(filePath: string, options?: { search?: string }): Promise<unknown>;
 };
 
-/** index.html を Home、監視、設定のいずれとして開くかを指定する。 */
-export type HomeEntryMode = "home" | "monitor" | "settings";
+/** index.html を Home または設定として開くかを指定する。 */
+export type HomeEntryMode = "home" | "settings";
 /** 会話画面が開く Main Session と、必要に応じて選択する Auxiliary の ID。 */
 export type ChatEntryMode = {
   kind: "agent";
@@ -34,7 +34,7 @@ export class WindowEntryLoader {
   /** 読み込み先の設定を保持する。この時点では文書を開かない。 */
   constructor(private readonly deps: WindowEntryLoaderDeps) {}
 
-  /** index.html を開く。監視と設定では mode を渡し、既定の Home では省略する。 */
+  /** index.html を開く。設定では mode を渡し、既定の Home では省略する。 */
   async loadHomeEntry(
     window: WindowLike,
     mode: HomeEntryMode = "home",

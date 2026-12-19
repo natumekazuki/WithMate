@@ -16,11 +16,6 @@ export async function openHomeWindow() {
   await withWithMateApi((api) => api.openHomeWindow());
 }
 
-/** Home 内のパネル切替ではなく、独立した Monitor を開くよう依頼する。 */
-export async function openSessionMonitorWindow() {
-  await withWithMateApi((api) => api.openSessionMonitorWindow());
-}
-
 /** 独立した設定ウィンドウの表示をデスクトップに依頼する。 */
 export async function openSettingsWindow() {
   await withWithMateApi((api) => api.openSettingsWindow());

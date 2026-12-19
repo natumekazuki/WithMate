@@ -222,11 +222,6 @@ export type MainIpcSettingsWindowDeps = {
   /** 渡されたウィンドウが管理中のSettingsに一致するかを判定する。 */
   isSettingsWindow(window: BrowserWindow): boolean;
 };
-/** Session Monitor向け操作で、送信元を識別するための依存。 */
-export type MainIpcSessionMonitorWindowDeps = {
-  /** 渡されたウィンドウがSession Monitorかを判定する。 */
-  isSessionMonitorWindow(window: BrowserWindow): boolean;
-};
 /** ディレクトリ入力の可否をファイルシステム上で検証するための依存。 */
 export type MainIpcWorkspaceValidationDeps = {
   /** 未検証の入力を受け取り、Workspaceに指定できるかを結果型で返す。 */
@@ -258,7 +253,6 @@ export type MainIpcWindowDeps = MainIpcEventWindowDeps &
   MainIpcHomeWindowDeps &
   MainIpcHomeCrewDeps &
   MainIpcSessionWindowDeps &
-  MainIpcSessionMonitorWindowDeps &
   MainIpcWorkspaceValidationDeps &
   MainIpcAuxiliaryLookupDeps & {
     /** Main Sessionのウィンドウを開き、指定時は親が一致するAuxiliaryへ移動する。 */
@@ -267,7 +261,7 @@ export type MainIpcWindowDeps = MainIpcEventWindowDeps &
       auxiliarySessionId?: string,
       managedSubagent?: import("../../src-shared/window/withmate-window-types.js").ManagedSubagentWindowSelection,
     ): Promise<void>;
-    /** HomeまたはSession Monitorからの要求で、Sessionのメニューを表示する。 */
+    /** Homeからの要求で、MonitorのSessionメニューを表示する。 */
     showSessionMonitorContextMenu(
       event: IpcSenderEvent,
       request: SessionMonitorContextMenuRequest,
@@ -278,8 +272,6 @@ export type MainIpcWindowDeps = MainIpcEventWindowDeps &
     restoreSessionWindows(): Promise<SessionWindowRestoreResult>;
     /** Session一覧などの起点となるHomeを表示する。 */
     openHomeWindow(): Promise<void>;
-    /** MainとAuxiliaryの状態を確認するSession Monitorを表示する。 */
-    openSessionMonitorWindow(): Promise<void>;
     /** アプリ設定とストレージ管理のウィンドウを表示する。 */
     openSettingsWindow(): Promise<void>;
     /** 編集するCharacterのIDを渡す。指定なしは既存Characterの指定を伴わない。 */

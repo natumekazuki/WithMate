@@ -15,7 +15,7 @@ export type HomeUserMentionsApi = Pick<
 > &
   Partial<Pick<WithMateWindowApi, "subscribeSessionInvalidation">>;
 
-/** Home と独立 Monitor 向けに未読メンション一覧を購読し、遷移操作と状態を返す。 */
+/** Home 向けに未読メンション一覧を購読し、遷移操作と状態を返す。 */
 export type HomeUserMentionsState = {
   items: HomeUnreadUserMentionItem[];
   totalCount: number;

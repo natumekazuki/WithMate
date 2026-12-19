@@ -36,7 +36,6 @@ type BaseWindowLike = WindowLike & {
   /** 対象ウィンドウの通常の閉鎖を要求する。 */
   close(): void;
   /** 監視ウィンドウの最前面表示とそのレベルを設定する。 */
-  setAlwaysOnTop(flag: boolean, level?: string): void;
   /** 初回表示が可能になった時点の処理を一度だけ登録する。 */
   once(event: "ready-to-show", listener: () => void): void;
   /** 閉鎖後にウィンドウと参照データの登録を外すための通知を受け取る。 */
@@ -76,7 +75,6 @@ export type AuxWindowServiceDeps<TWindow extends BaseWindowLike> = {
     minHeight?: number;
     maxWidth?: number;
     title: string;
-    alwaysOnTop?: boolean;
     homeBounds?: boolean;
   }): TWindow;
   /** 同じ renderer エントリを Home、監視または設定の表示として読み込む。 */
@@ -106,7 +104,6 @@ export type AuxWindowServiceDeps<TWindow extends BaseWindowLike> = {
 /** 会話ウィンドウ以外のアプリ画面を所有し、用途や参照内容に応じて再利用、起動、閉鎖する。 */
 export class AuxWindowService<TWindow extends BaseWindowLike> {
   private homeWindow: TWindow | null = null;
-  private sessionMonitorWindow: TWindow | null = null;
   private settingsWindow: TWindow | null = null;
   private readonly diffWindows = new Map<string, TWindow>();
   private readonly filePreviewWindows = new Map<string, TWindow>();
@@ -135,25 +132,17 @@ export class AuxWindowService<TWindow extends BaseWindowLike> {
     return this.settingsWindow === window && !window.isDestroyed();
   }
 
-  /** 指定ウィンドウが現在生きている Session Monitor と一致するか調べる。 */
-  isSessionMonitorWindow(window: TWindow): boolean {
-    return this.sessionMonitorWindow === window && !window.isDestroyed();
-  }
-
-  /** Home、Session Monitor、設定のうち現在生きているものを列挙する。 */
+  /** Home と設定のうち現在生きているものを列挙する。 */
   listHomeWindows(): TWindow[] {
-    return [
-      this.homeWindow,
-      this.sessionMonitorWindow,
-      this.settingsWindow,
-    ].filter((window): window is TWindow => !!window && !window.isDestroyed());
-  }
-
-  /** 軽量の実行状態通知を受ける Home と Session Monitor を列挙し、設定画面は含めない。 */
-  listLiveSessionRunStatusWindows(): TWindow[] {
-    return [this.homeWindow, this.sessionMonitorWindow].filter(
+    return [this.homeWindow, this.settingsWindow].filter(
       (window): window is TWindow => !!window && !window.isDestroyed(),
     );
+  }
+
+  /** 軽量の実行状態通知を受ける Home を列挙し、設定画面は含めない。 */
+  listLiveSessionRunStatusWindows(): TWindow[] {
+    const home = this.getHomeWindow();
+    return home ? [home] : [];
   }
 
   /** 差分ウィンドウのトークンに紐付く表示内容を返す。対応がなければ null。 */
@@ -312,32 +301,6 @@ export class AuxWindowService<TWindow extends BaseWindowLike> {
     window.on("closed", () => {
       if (this.homeWindow === window) this.homeWindow = null;
     });
-    return window;
-  }
-
-  /** Session Monitor を一つだけ開き、新規・再利用のどちらでも最前面表示を維持する。 */
-  async openSessionMonitorWindow(): Promise<TWindow> {
-    const existing = this.reuseWindow(this.sessionMonitorWindow);
-    if (existing) {
-      existing.setAlwaysOnTop(true, "screen-saver");
-      return existing;
-    }
-
-    const window = this.deps.createWindow({
-      width: 360,
-      height: 840,
-      minWidth: 300,
-      minHeight: 520,
-      title: "Session Monitor",
-      alwaysOnTop: true,
-    });
-    this.sessionMonitorWindow = window;
-    window.setAlwaysOnTop(true, "screen-saver");
-    window.once("ready-to-show", () => window.show());
-    window.on("closed", () => {
-      this.sessionMonitorWindow = null;
-    });
-    await this.deps.loadHomeEntry(window, "monitor");
     return window;
   }
 

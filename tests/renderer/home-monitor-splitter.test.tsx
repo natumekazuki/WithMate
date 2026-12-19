@@ -1376,7 +1376,7 @@ test("Monitorは他Sessionの更新で操作中の行を再mountしない", asyn
 // @test-value v2
 // kind = "contract"
 // claim = "Monitorは分類更新後もAuxiliary展開を維持し、親focus操作・stable child IDでの移動・keyboard context menuを区別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
 // fault = "分類移動で展開を失う、Auxiliary選択を親だけの移動へ変える、またはkeyboard menuで別親IDを渡す"
 // observable = "更新前後のdisclosure aria-expandedとAuxiliary button、およびopen/context menu callback引数"
 // observation_boundary = "component-behavior"
