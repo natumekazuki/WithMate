@@ -422,6 +422,7 @@ test("self and exact get distinguish the saved Auxiliary and its parent incarnat
     mainSessionId: other.id,
     mainIncarnationId: target.mainIncarnationId,
     title: "target",
+    markdownLink: "[target](withmate://open/session/target)",
     description: "Auxiliary task",
     workspacePath: "C:/synthetic",
     provider: "codex",

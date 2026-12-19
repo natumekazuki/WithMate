@@ -776,6 +776,8 @@ describe("database-schema-v6", () => {
           "local_pr_versions_v7",
           "local_pr_comments_v7",
           "local_pr_chat_links_v7",
+          "local_pr_repository_conditions",
+          "local_pr_version_conditions",
           "local_pr_ci_definition_permissions",
           "local_pr_ci_runs",
           "managed_subagent_callers",
