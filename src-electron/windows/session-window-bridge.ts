@@ -242,7 +242,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     if (!alreadyPersisted) void this.persistSnapshotBestEffort();
   }
 
-  /** 実行が始まった時だけ監視に載せ、表示を外した同じ実行の更新では載せ直さない。 */
+  /** 実行開始時に監視へ追加し、実行が終わっても監視対象に残す。 */
   updateSessionMonitorRun(
     runSessionId: string,
     monitorSessionId: string,
@@ -277,7 +277,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     }
   }
 
-  /** Monitor の Close は終了処理中を除き、現在の Window に対して通常の閉鎖を行い、なければ一覧からだけ外す。 */
+  /** Window があれば通常の閉鎖を行い、なければ待機中の Session だけ監視から外す。 */
   async closeSessionFromMonitor(
     sessionId: string,
   ): Promise<"closed" | "hidden" | "dismissed"> {
@@ -288,6 +288,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       return (await this.requestCloseSessionWindow(sessionId))
         ? "closed"
         : "dismissed";
+    if (this.deps.isRunInFlight(sessionId)) return "dismissed";
     const wasRestorable = this.retainedMonitorSessions.get(sessionId) === true;
     if (!this.retainedMonitorSessions.delete(sessionId)) {
       return "dismissed";

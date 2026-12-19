@@ -122,8 +122,6 @@ function createHarness(
     isApprovalNotificationEnabled: () => true,
     /** 本文のプレビューは必要なケースだけで有効にする。 */
     isResponsePreviewEnabled: () => false,
-    /** 通知対象のウィンドウは既定では開いているものとする。 */
-    isSessionWindowOpen: () => true,
     /** 既定では対象を非フォーカスにし、通知を抑止しない。 */
     isSessionWindowFocused: () => false,
     /** 画像の代わりにパスを保持し、表示用オプションの比較に使う。 */
@@ -199,22 +197,21 @@ async function flushAsyncListeners(): Promise<void> {
 describe("SessionTurnNotificationService", () => {
   // @test-value v2
   // kind = "contract"
-  // claim = "承認通知は独立設定と開いた親Windowの非focus条件を使い、Session名と承認待ちだけを通知する"
+  // claim = "承認通知は独立設定と親Windowのフォーカスを判定し、WindowがなくてもSession名と承認待ちだけを通知する"
   // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications" }
-  // fault = "完了通知の設定へ依存するか閉じたWindowへ通知するか会話の秘密を通知する"
+  // fault = "完了通知の設定へ依存するか対象のWindowがないと通知しないか会話の秘密を通知する"
   // observable = "notifyApprovalの戻り値、通知数とtitle/body/icon"
   // observation_boundary = "public-boundary"
   // scope = "approval-notification-eligibility-and-privacy"
   // lifecycle = "permanent"
   // impact = "承認待ちを見落とすかOS通知に会話本文が漏れる"
-  // distinction = "完了と質問の通知では独立設定とopen Window要件を検証できない"
+  // distinction = "完了と質問の通知では承認の独立設定を検証できない"
   // @end-test-value
   /** 承認専用の設定と親ウィンドウの状態で対象を絞り、会話本文を含まない通知にする。 */
-  it("承認通知は独立設定とopen Window条件で固定文を表示する", async () => {
+  it("承認通知はWindowがなくても独立設定とフォーカスに従い固定文を表示する", async () => {
     for (const condition of [
-      "enabled",
+      "windowless",
       "disabled",
-      "closed",
       "focused",
       "unsupported",
       "macOS",
@@ -225,8 +222,6 @@ describe("SessionTurnNotificationService", () => {
         isNotificationEnabled: () => false,
         /** 承認通知の設定を非同期で返し、無効の場合も扱う。 */
         isApprovalNotificationEnabled: async () => condition !== "disabled",
-        /** 閉じたウィンドウに通知するかを観測できるようにする。 */
-        isSessionWindowOpen: () => condition !== "closed",
         /** 対象にフォーカスがある場合だけ抑止条件を成立させる。 */
         isSessionWindowFocused: () => condition === "focused",
         /** 通知 API が使えないケースを設定から独立に指定する。 */
@@ -237,6 +232,7 @@ describe("SessionTurnNotificationService", () => {
         },
       });
       const session = createSession({
+        id: harness.session.id,
         messages: [{ role: "assistant", text: "secret command and path" }],
       });
       assert.equal(
@@ -245,13 +241,13 @@ describe("SessionTurnNotificationService", () => {
           "approval-1",
           new AbortController().signal,
         ),
-        condition === "enabled",
+        condition === "windowless",
       );
       assert.equal(
         harness.notifications.length,
-        condition === "enabled" ? 1 : 0,
+        condition === "windowless" ? 1 : 0,
       );
-      if (condition === "enabled") {
+      if (condition === "windowless") {
         assert.equal(harness.notifications[0]?.shown, true);
         assert.deepEqual(harness.options[0], {
           id: harness.options[0]?.id,
@@ -260,6 +256,10 @@ describe("SessionTurnNotificationService", () => {
           body: "通知テスト: approval required.",
           icon: { path: "C:/characters/a.png" },
         });
+        assert.deepEqual(harness.openedSessions, []);
+        harness.notifications[0]!.click();
+        await flushAsyncListeners();
+        assert.deepEqual(harness.openedSessions, [session.id]);
       }
     }
   });
@@ -377,14 +377,8 @@ describe("SessionTurnNotificationService", () => {
   // @end-test-value
   /** Auxiliary の承認で親を確認して子へ戻り、設定・生成・表示の失敗を呼び出し元へ投げない。 */
   it("Auxiliaryの承認対象へ戻り通知失敗を隔離する", async () => {
-    const openIds: string[] = [];
     const focusIds: string[] = [];
     const harness = createHarness({
-      /** 通知対象の開閉判定に使ったセッション ID を記録する。 */
-      isSessionWindowOpen: (id) => {
-        openIds.push(id);
-        return true;
-      },
       /** フォーカスを調べた対象を記録し、通知自体は抑止しない。 */
       isSessionWindowFocused: (id) => {
         focusIds.push(id);
@@ -407,7 +401,6 @@ describe("SessionTurnNotificationService", () => {
     );
     harness.notifications[0]?.click();
     await flushAsyncListeners();
-    assert.deepEqual(openIds, [harness.session.id]);
     assert.deepEqual(focusIds, [harness.session.id]);
     assert.deepEqual(harness.openedAuxiliarySessions, [
       { parentSessionId: harness.session.id, auxiliarySessionId: auxiliary.id },

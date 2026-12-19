@@ -262,6 +262,10 @@ it("queue準備中のAuxiliary取消はquit中止後のcloseでも親を監視�
       assert.deepEqual(bridge.listMonitorSessionIds(), [parent.id]);
       assert.deepEqual(bridge.listActiveMonitorRunIds(), [auxiliary.id]);
       assert.equal(runtime.isRunInFlight(auxiliary.id), true);
+      assert.equal(
+        await bridge.closeSessionFromMonitor(parent.id),
+        "dismissed",
+      );
       const canceling = await readMonitor();
       assert.deepEqual(
         canceling.entries.map((entry) => entry.id),

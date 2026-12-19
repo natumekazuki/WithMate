@@ -538,7 +538,7 @@ const sessionFileTreeContextMenuService = new SessionFileTreeContextMenuService(
   },
 );
 const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
-  /** 選択時に Window がなければ監視だけを解除し、両方の Monitor へ再取得を通知する。 */
+  /** Window の閉鎖を伴わず監視を解除したときは、Monitor に再取得を通知する。 */
   closeMonitorSession: async (sessionId) => {
     const result =
       await requireSessionWindowBridge().closeSessionFromMonitor(sessionId);
@@ -6806,11 +6806,6 @@ function requireSessionTurnNotificationService(): SessionTurnNotificationService
           !sessionWindow.isDestroyed() &&
           sessionWindow.isFocused(),
         );
-      },
-      /** 通知判断に使うため、対象 Session の Window が存続しているか返す。 */
-      isSessionWindowOpen: (sessionId) => {
-        const sessionWindow = requireSessionWindowBridge().getWindow(sessionId);
-        return Boolean(sessionWindow && !sessionWindow.isDestroyed());
       },
       /** 絶対パスから通知用画像を読み取り、相対パスや空の画像は使用しない。 */
       loadCharacterIcon: (iconPath) => {
