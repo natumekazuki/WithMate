@@ -8,11 +8,17 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import {
+  sessionContextMenuTrigger,
+  type OpenSessionShareMenu,
+} from "../ui/session-context-menu-trigger.js";
+import type { SessionOpenLinkTarget } from "../../src-shared/window/withmate-open-link.js";
 
 /** 切り替え候補の識別子と、表示・検索・処理中や未読の状態に使う情報。 */
 export type SessionSwitcherOption = {
   id: string;
   label: string;
+  selectedLabel?: string;
   icon?: ReactNode;
   preview?: string;
   searchText?: string;
@@ -20,6 +26,7 @@ export type SessionSwitcherOption = {
   hasUnreadResult?: boolean;
   trailing?: ReactNode;
   status?: string;
+  shareTarget?: SessionOpenLinkTarget;
 };
 
 /** 現在の候補と、一覧からの選択または前後への移動を呼び出し側と接続する。 */
@@ -36,6 +43,7 @@ export type SessionSwitcherProps = {
   iconTrigger?: ReactNode;
   listFeedback?: ReactNode;
   onListOpen?: () => void;
+  onOptionContextMenu?: OpenSessionShareMenu;
 };
 
 /** 会話切替と呼出元への復帰で同じ矢印コントロールを使う。 */
@@ -114,14 +122,23 @@ export function SessionSwitcher({
   iconTrigger,
   listFeedback,
   onListOpen,
+  onOptionContextMenu,
 }: SessionSwitcherProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const listId = useId();
-  const selectedOption =
-    options.find((option) => option.id === selectedId) ?? options[0];
+  const exactSelection = options.find((option) => option.id === selectedId);
+  const selectedOption = exactSelection ?? options[0];
+  /** 一覧の候補で対象を決める。表示だけの先頭候補を選択済みの個体として扱わない。 */
+  const menuForOption = (option: SessionSwitcherOption | undefined) => {
+    const target = option?.shareTarget;
+    return target && onOptionContextMenu
+      ? sessionContextMenuTrigger((point) => onOptionContextMenu(target, point))
+      : undefined;
+  };
+  const selectedMenu = menuForOption(exactSelection);
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredOptions = normalizedQuery
     ? options.filter((option) =>
@@ -228,7 +245,8 @@ export function SessionSwitcher({
     }
   };
 
-  const currentLabel = selectedOption?.label ?? emptyLabel ?? "";
+  const currentLabel =
+    exactSelection?.selectedLabel ?? selectedOption?.label ?? emptyLabel ?? "";
   const currentLabelText = currentLabel.trim();
   const currentPreviewText = selectedOption?.preview?.trim() ?? "";
   const currentAccessibleLabel =
@@ -248,6 +266,8 @@ export function SessionSwitcher({
           : currentAccessibleLabel
       }
       aria-description={switcherStatus(selectedOption)}
+      onContextMenu={selectedMenu?.onContextMenu}
+      aria-keyshortcuts={selectedMenu ? "Shift+F10" : undefined}
       onClick={() => {
         if (canOpen) {
           if (!isOpen) onListOpen?.();
@@ -255,6 +275,8 @@ export function SessionSwitcher({
         }
       }}
       onKeyDown={(event) => {
+        selectedMenu?.onKeyDown(event);
+        if (event.defaultPrevented) return;
         if (event.nativeEvent.isComposing) {
           return;
         }
@@ -386,6 +408,7 @@ export function SessionSwitcher({
                     }
                     aria-description={switcherStatus(option)}
                     title={option.isProcessing ? "Processing" : undefined}
+                    {...menuForOption(option)}
                     onClick={() => {
                       onSelect(option.id);
                       close(!iconTrigger);

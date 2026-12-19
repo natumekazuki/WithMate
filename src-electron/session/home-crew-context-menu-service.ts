@@ -9,16 +9,26 @@ import {
   type SessionSummary,
 } from "../../src-shared/session/session-state.js";
 import type { HomeCrewContextMenuRequest } from "../../src-shared/window/home-crew-types.js";
+import { formatSessionMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
 import type { SessionMonitorContextMenuResult } from "../../src-shared/window/withmate-window-types.js";
 import type {
   SessionWindowBridge,
   SessionWindowLike,
 } from "../windows/session-window-bridge.js";
+import {
+  COPY_SESSION_MARKDOWN_LINK_LABEL,
+  sessionShareMenuHeading,
+} from "./session-share-menu.js";
 
 /** メニューで Session の現在の表示名と保存済みの Crew・親・世代を照合するための最小要約。 */
 type CrewSession = Pick<
   SessionSummary,
-  "id" | "incarnationId" | "rootSessionId" | "parentSessionId" | "taskTitle"
+  | "id"
+  | "incarnationId"
+  | "rootSessionId"
+  | "parentSessionId"
+  | "taskTitle"
+  | "sessionKind"
 >;
 /** Window を閉じる時点の実行と端末の識別情報。確認の要否を端末ごとに保持する。 */
 type CloseEffects = {
@@ -138,15 +148,28 @@ export class HomeCrewContextMenuService<
             );
           };
         /** クリック時に保存内容を再確認してから、指定された値をコピーする項目を作る。 */
-        const copy = (value: (session: CrewSession) => string) =>
+        const copy = (value: (session: CrewSession) => string | null) =>
           choose(async () => {
             const current = await readSelection();
             if (!current) return { status: "failed", message: memberChanged };
-            this.deps.writeText(value(current));
+            const text = value(current);
+            if (text === null)
+              return { status: "failed", message: memberChanged };
+            this.deps.writeText(text);
             return { status: "copied" };
           });
 
         const menu = this.deps.buildMenu([
+          ...(selection.sessionKind === "default"
+            ? [
+                sessionShareMenuHeading(
+                  "main",
+                  selection.taskTitle,
+                  selection.id,
+                ),
+                { type: "separator" as const },
+              ]
+            : []),
           {
             label: "Close",
             enabled: selectedWindow() !== null,
@@ -176,6 +199,24 @@ export class HomeCrewContextMenuService<
             label: "Copy Session Title",
             click: copy(({ taskTitle }) => taskTitle),
           },
+          ...(selection.sessionKind === "default"
+            ? [
+                {
+                  label: COPY_SESSION_MARKDOWN_LINK_LABEL,
+                  click: copy((session) =>
+                    session.sessionKind === "default" &&
+                    session.taskTitle === selection.taskTitle
+                      ? formatSessionMarkdownLink(
+                          session.taskTitle,
+                          "main",
+                          session.id,
+                          getSessionIncarnationId(session),
+                        )
+                      : null,
+                  ),
+                },
+              ]
+            : []),
         ]);
         menu.popup({
           window: home,

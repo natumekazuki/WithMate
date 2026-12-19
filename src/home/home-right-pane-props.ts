@@ -34,6 +34,7 @@ type HomeRightPaneHandlers = {
     kind: SessionMonitorEntryKind,
     sessionId: string,
     point: SessionMonitorContextMenuPoint,
+    incarnationId?: string,
   ) => void;
 };
 

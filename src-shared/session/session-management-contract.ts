@@ -269,6 +269,7 @@ const relatedSessionSchema = z
     mainSessionId: id,
     mainIncarnationId: id,
     title: z.string(),
+    markdownLink: z.string().optional(),
     description: z.string(),
     runState: z.string(),
     provider: z.string(),
@@ -319,11 +320,12 @@ const receiptSchema = z
 const subagentSchema = z.object({
   target: sessionTargetSchema,
   title: z.string(),
+  markdownLink: z.string().optional(),
   provider: z.string(),
   runState: z.enum(["idle", "running", "error"]),
 });
 const crewSubagentSchema = subagentSchema
-  .omit({ provider: true, title: true })
+  .omit({ provider: true, title: true, markdownLink: true })
   .extend({
     target: auxiliarySessionTargetSchema,
     caller: sessionTargetSchema,
@@ -645,7 +647,7 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
     start_subagent:
       "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation. Use the same permission inputs and settings as create_child. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
     list_subagents:
-      "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations.",
+      "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations. Paste a child's full markdownLink for a user to view its saved conversation in WithMate.",
     list_crew_subagents:
       "Read managed Subagent status across the bound Session's Crew, including those called by other Main and Auxiliary Sessions. Returns each child, its owning Main (in target), actual caller, run and cancellation state, and whether approval or other input is pending. No Crew or actor selector, titles, request details, or additional control authority.",
     create_child:
@@ -663,8 +665,8 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
       "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its saved text, message position and whether the input changed since acceptance. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
     set_instructions:
       "Replace the bound Session's entire fixed instructions body (empty string clears it). Main and Auxiliary have independent bodies. No target is accepted. The limit is 8,192 UTF-8 bytes including whitespace and line breaks; oversized input is rejected without changing the saved body. Changes apply from the next Turn and do not change the running Turn. Success returns byteLength, not body. Update only when needed.",
-    list: "List saved Session metadata and public Character id/name/description across the current Crew by default. Session description describes the task; character.description is the public personality introduction. Search includes Character name/description. Explicit rootSessionId or allCrews can read other Crews. Descriptions are complete, not previews. Page with offset/limit (maximum 100). Listing grants no write permission.",
-    get: "Read metadata, saved public Character id/name/description, relationships, execution state, currentTurn and public Crew Folder reference of one exact Session/incarnation, without loading its conversation or Character definition. currentTurn.turnId is the running WithMate Turn ID, not the Provider native ID; null means no current saved Turn. An explicit other-Crew Folder reference does not mount that directory or grant filesystem write permission. List does not register every Crew's filesystem root.",
+    list: "List saved Session metadata and public Character id/name/description across the current Crew by default. Session description describes the task; character.description is the public personality introduction. Search includes Character name/description. Explicit rootSessionId or allCrews can read other Crews. Descriptions are complete, not previews. Page with offset/limit (maximum 100). Listing grants no write permission. Paste the full markdownLink to let a user view the exact saved Session in WithMate.",
+    get: "Read metadata, saved public Character id/name/description, relationships, execution state, currentTurn and public Crew Folder reference of one exact Session/incarnation, without loading its conversation or Character definition. currentTurn.turnId is the running WithMate Turn ID, not the Provider native ID; null means no current saved Turn. An explicit other-Crew Folder reference does not mount that directory or grant filesystem write permission. List does not register every Crew's filesystem root. Paste session.markdownLink in Markdown to let a user view that exact saved Session without sending a message or starting a Turn.",
     steer:
       "Send this parent's additional instruction to one exact running WithMate Turn of its saved direct normal child. Use get.currentTurn.turnId (not the Provider native ID) and the exact Session/incarnation. Supported on Codex and Antigravity when the exact Turn accepts input. Uses the running Turn's Model, Depth, Speed and permissions; no settings change, new Turn, queue receipt or automatic fallback. applied confirms delivery and saved additional input, not task completion; not-applied means no Provider dispatch. Unknown delivery returns SESSION_STEER_UNKNOWN with effect unknown and result.messageSeq when known. Inspect list_execution_inputs/get_execution_input for this Turn, including unresolved inputs; never automatically resend an unknown result. Saved inputOrigin identifies the actual parent, not a GUI user. Child reports and Coordination use their existing delivery routes.",
     list_directories:

@@ -369,6 +369,11 @@
   white-space: nowrap;
 }
 
+.session-window-title[tabindex]:focus-visible {
+  outline: 2px solid var(--character-main);
+  outline-offset: 2px;
+}
+
 .session-status.running {
   background: rgba(15, 139, 141, 0.12);
   color: #0c6b6d;

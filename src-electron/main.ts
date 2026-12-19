@@ -230,7 +230,10 @@ import { SessionFileExplorerRuntime } from "./files/session-file-explorer-runtim
 import { SessionFilePreviewImageCopyService } from "./files/session-file-preview-image-copy-service.js";
 import { SessionFileObjectCopyService } from "./files/session-file-object-copy-service.js";
 import { SessionFileTreeContextMenuService } from "./files/session-file-tree-context-menu-service.js";
-import { SessionMonitorContextMenuService } from "./session/session-monitor-context-menu-service.js";
+import {
+  matchesMonitorMarkdownLink,
+  SessionMonitorContextMenuService,
+} from "./session/session-monitor-context-menu-service.js";
 import { readSessionMonitorPage } from "./session/session-monitor-query.js";
 import { readHomeCrewPage } from "./session/home-crew-query.js";
 import { HomeCrewContextMenuService } from "./session/home-crew-context-menu-service.js";
@@ -382,6 +385,15 @@ import type { HomeLocalPrChange } from "../src-shared/local-pr/local-pr-overview
 import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
 import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
 import { registerMarkdownOpenLinkHandler } from "./ipc/markdown-open-link.js";
+import {
+  openSavedSessionLink,
+  resolveSessionLinkDestination,
+} from "./session/session-open-link.js";
+import { registerSessionShareMenuHandler } from "./session/session-share-menu.js";
+import {
+  formatSessionMarkdownLink,
+  type SessionOpenLinkTarget,
+} from "../src-shared/window/withmate-open-link.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
 import {
   registerHomeLocalPrHandlers,
@@ -538,7 +550,7 @@ const sessionFileTreeContextMenuService = new SessionFileTreeContextMenuService(
   },
 );
 const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
-  /** 選択時に Window がなければ監視だけを解除し、両方の Monitor へ再取得を通知する。 */
+  /** Window の閉鎖を伴わず監視を解除したときは、Monitor に再取得を通知する。 */
   closeMonitorSession: async (sessionId) => {
     const result =
       await requireSessionWindowBridge().closeSessionFromMonitor(sessionId);
@@ -551,6 +563,24 @@ const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
   /** 表示用の Session 概要からタイトルを取得し、見つからなければ null を返す。 */
   readSessionTitle: async (sessionId) =>
     (await getDisplaySessionSummary(sessionId))?.taskTitle ?? null,
+  /** Monitor の表示行を、現在の保存済み個体から別の Session に付け替えない。 */
+  readSessionMarkdownLink: async (sessionId, incarnationId) => {
+    const owner = requireActivePersistentStoreOwnerForFactory("Session link");
+    const summary =
+      await owner.storageWorker?.stores.session.getReadySessionSummary(
+        sessionId,
+      );
+    assertPersistentStoreOwnerIsActive(owner, "Session link");
+    return summary &&
+      matchesMonitorMarkdownLink(summary, sessionId, incarnationId)
+      ? formatSessionMarkdownLink(
+          summary.taskTitle,
+          "main",
+          summary.id,
+          incarnationId,
+        )
+      : null;
+  },
   /** 一覧のコピー操作で選んだ値をクリップボードへ書き込む。 */
   writeText: (value) => clipboard.writeText(value),
   /** Session 一覧のコンテキストメニューを組み立てる。 */
@@ -1561,6 +1591,69 @@ function authorizeMarkdownOpenLink(event: Electron.IpcMainInvokeEvent) {
   throw new Error("WithMate links are only available in app documents.");
 }
 
+/** 表示・コピーは、同じ保存世代と所有関係を照合する。 */
+function getSavedSessionLinkStore() {
+  const owner = mainStoreContext.activePersistentStoreOwner;
+  const stores = owner?.storageWorker?.stores;
+  if (!owner || !stores || databaseMaintenanceRequested) return null;
+  return {
+    owner,
+    lookup: {
+      /** 開窓できる準備済みの Main だけを対象にする。 */
+      readMain: (id: string) => stores.session.getReadySessionSummary(id),
+      /** 補助会話の照合で本文や下書きは要求しない。 */
+      readAuxiliary: async (id: string) =>
+        owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(id),
+      /** 管理の有無と実呼出元を保存記録から確定する。 */
+      readManagedCaller: (id: string) =>
+        stores.auxiliary.getManagedSubagentCaller(id),
+      /** 管理子の呼出元が同じ世代で現存することを確認する。 */
+      readCaller: async (caller: SessionTarget) =>
+        (await stores.session.readSessionManagementScope(caller, null)).actor,
+    },
+  };
+}
+
+/** Home の一覧または実際の所有 Window で表示する対象に限り、保存名を返す。 */
+async function readSessionShareTitle(
+  window: BrowserWindow,
+  target: SessionOpenLinkTarget,
+): Promise<string | null> {
+  const store = getSavedSessionLinkStore();
+  if (!store) return null;
+  const { owner, lookup } = store;
+  const destination = await resolveSessionLinkDestination(lookup, target);
+  if (typeof destination === "string") return null;
+  const bridge = requireSessionWindowBridge();
+  /** 所有 Window は列の選択状態ではなく、保存済みの親とその世代で照合する。 */
+  const isSource = () =>
+    requireAuxWindowService().getHomeWindow() === window ||
+    (bridge.getWindow(destination.mainId) === window &&
+      bridge.getWindowIncarnation(window) === destination.mainIncarnationId);
+  if (!isSource()) return null;
+  const currentTitle =
+    target.sessionKind === "main"
+      ? await lookup
+          .readMain(target.sessionId)
+          .then((main) =>
+            main &&
+            matchesMonitorMarkdownLink(
+              main,
+              target.sessionId,
+              target.incarnationId,
+            )
+              ? main.taskTitle
+              : null,
+          )
+      : await lookup
+          .readAuxiliary(target.sessionId)
+          .then((child) =>
+            child?.createdAt === target.incarnationId ? child.title : null,
+          );
+  assertPersistentStoreOwnerIsActive(owner, "Session share menu");
+  return isSource() ? currentTitle : null;
+}
+
 /** DB 保守中は Home から保存済み PR を取得・表示できない。 */
 function getHomeLocalPrStorage() {
   const generation = getLocalPrStorageOwner();
@@ -1673,6 +1766,12 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
           mainIncarnationId: actor.mainIncarnationId,
         },
         title: child.title,
+        markdownLink: formatSessionMarkdownLink(
+          child.title,
+          "managed",
+          child.id,
+          child.createdAt,
+        ),
         provider: child.provider,
         runState: child.runState,
       });
@@ -3037,6 +3136,18 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
             registerMainIpcHandlers: (ipc, deps) => {
               registerMainIpcHandlers(ipc, deps);
               localPrWindowService.register(ipc);
+              registerSessionShareMenuHandler(ipc, {
+                /** Chrome のプレビューではなく、要求を出した登録済みアプリ文書を使う。 */
+                authorizeWindow: (event) => {
+                  authorizeMarkdownOpenLink(event);
+                  return BrowserWindow.fromWebContents(event.sender)!;
+                },
+                readTitle: readSessionShareTitle,
+                /** 会話名と Home 行で同じネイティブ popup を使う。 */
+                buildMenu: (template) => Menu.buildFromTemplate(template),
+                /** 一覧と同じシステムクリップボードへ書く。 */
+                writeText: (value) => clipboard.writeText(value),
+              });
               registerMarkdownOpenLinkHandler(
                 ipc,
                 authorizeMarkdownOpenLink,
@@ -3064,6 +3175,38 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     };
                   await localPrWindowService.openFromApp(target);
                   return { status: "opened" };
+                },
+                async (target, assertCurrent) => {
+                  const store = getSavedSessionLinkStore();
+                  if (!store)
+                    return {
+                      status: "failed",
+                      message: "The Session store is unavailable.",
+                    };
+                  const { owner, lookup } = store;
+                  return openSavedSessionLink(
+                    lookup,
+                    target,
+                    async () => {
+                      await assertCurrent();
+                      assertPersistentStoreOwnerIsActive(owner, "Session link");
+                    },
+                    (destination, assertLinkedTarget) =>
+                      requireSessionWindowBridge().openSessionWindow(
+                        destination.mainId,
+                        {
+                          auxiliarySessionId: destination.auxiliaryId,
+                          managedSubagent: destination.managedSubagent,
+                          linkedSession: {
+                            mainIncarnationId: destination.mainIncarnationId,
+                            ...(destination.auxiliaryId
+                              ? { auxiliaryIncarnationId: target.incarnationId }
+                              : {}),
+                          },
+                          assertLinkedTarget,
+                        },
+                      ),
+                  );
                 },
               );
               registerHomeLocalPrHandlers(ipc, {
@@ -4041,6 +4184,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     BrowserWindow.fromWebContents(event.sender) ?? null,
                     request,
                     session.isPinned,
+                    session,
                   );
                 },
                 /** 保存された Session Window の復元スナップショットを取得する。 */
@@ -6806,11 +6950,6 @@ function requireSessionTurnNotificationService(): SessionTurnNotificationService
           !sessionWindow.isDestroyed() &&
           sessionWindow.isFocused(),
         );
-      },
-      /** 通知判断に使うため、対象 Session の Window が存続しているか返す。 */
-      isSessionWindowOpen: (sessionId) => {
-        const sessionWindow = requireSessionWindowBridge().getWindow(sessionId);
-        return Boolean(sessionWindow && !sessionWindow.isDestroyed());
       },
       /** 絶対パスから通知用画像を読み取り、相対パスや空の画像は使用しない。 */
       loadCharacterIcon: (iconPath) => {

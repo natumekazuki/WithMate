@@ -1,5 +1,9 @@
 import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-api.js";
 import type { UnreadSessionResult } from "../../../src-shared/session/session-turn-state.js";
+import {
+  hasActiveWindowModal,
+  observeWindowModalState,
+} from "../../ui/window-modal-state.js";
 
 /** 未読の実行結果を取得し、表示を確認した結果だけを既読にするための API。 */
 export type SessionResultReadApi = Pick<
@@ -13,8 +17,10 @@ export function observeSessionResultRead(input: {
   sessionId: string;
   list: HTMLElement;
   assistantMessageIndexes: ReadonlyMap<number, number>;
+  visibleTarget?: { seq: number; onVisible: () => void };
 }): () => void {
-  const { api, sessionId, list, assistantMessageIndexes } = input;
+  const { api, sessionId, list, assistantMessageIndexes, visibleTarget } =
+    input;
   const document = list.ownerDocument;
   const window = document.defaultView!;
   let active = true;
@@ -29,6 +35,10 @@ export function observeSessionResultRead(input: {
       !active ||
       !result ||
       pendingTurnId !== null ||
+      (visibleTarget &&
+        (result.assistantMessageSeq !== visibleTarget.seq ||
+          hasActiveWindowModal(document) ||
+          list.closest('[inert], [hidden], [aria-hidden="true"]'))) ||
       !document.hasFocus() ||
       document.visibilityState !== "visible"
     )
@@ -64,6 +74,7 @@ export function observeSessionResultRead(input: {
       return;
     const turnId = result.turnId;
     pendingTurnId = turnId;
+    visibleTarget?.onVisible();
     void api
       .markSessionResultRead(sessionId, turnId)
       .then((read) => {
@@ -101,6 +112,11 @@ export function observeSessionResultRead(input: {
   const unsubscribe = api.onSessionTurnUpdated((id) => {
     if (id === sessionId) refresh();
   });
+  const unsubscribeModal = visibleTarget
+    ? observeWindowModalState(document, (modalActive) => {
+        if (!modalActive) schedule();
+      })
+    : undefined;
   const mutation = new window.MutationObserver(schedule);
   mutation.observe(list, {
     childList: true,
@@ -124,6 +140,7 @@ export function observeSessionResultRead(input: {
   return () => {
     active = false;
     unsubscribe();
+    unsubscribeModal?.();
     mutation.disconnect();
     resize.disconnect();
     if (frame !== null) window.cancelAnimationFrame(frame);

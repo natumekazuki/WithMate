@@ -641,9 +641,9 @@ test(
       const fromAttention = attentionEntries[0]!.session.id;
       assert.equal(
         await bridge.closeSessionFromMonitor(fromAttention),
-        "hidden",
+        "dismissed",
       );
-      assert.deepEqual((await readMonitor()).entries, []);
+      assert.deepEqual((await readMonitor()).entries, snapshot.entries);
       assert.equal((await saved.getSession(fromAttention))?.id, fromAttention);
       assert.equal(runtime.isRunInFlight(fromAttention), true);
       assert.equal(
@@ -654,8 +654,8 @@ test(
         fromAttention,
         live.getLiveSessionRun(fromAttention),
       );
-      assert.deepEqual((await readMonitor()).entries, []);
-      assert.equal(windowCount, 0, "hiding must not create a Window");
+      assert.deepEqual((await readMonitor()).entries, snapshot.entries);
+      assert.equal(windowCount, 0, "Close must not create a Window");
       const window = await bridge.openSessionWindow(fromAttention);
       assert.equal(await bridge.openSessionWindow(fromAttention), window);
       assert.equal(windowCount, 1);
@@ -723,8 +723,10 @@ test(
         [recovered.id],
       );
       assert.deepEqual(await readCrew(), []);
-      await bridge.openSessionWindow(recovered.id);
-      assert.equal(await bridge.requestCloseSessionWindow(recovered.id), true);
+      assert.equal(
+        await bridge.closeSessionFromMonitor(recovered.id),
+        "hidden",
+      );
       assert.deepEqual((await readMonitor()).entries, []);
     } finally {
       allowApproval.resolve();

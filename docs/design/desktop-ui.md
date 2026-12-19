@@ -8,7 +8,7 @@ MainとAuxiliaryの末尾へ個別に移動したい場合は、Settingsの `Key
 
 ## Windows Session Notifications
 
-通知から承認を直接操作することはできません。Windowが閉じている場合は、Home の Monitor にある `Attention` から会話を開いて要求を確認します。
+通知から承認を直接操作することはできません。Windowが閉じていても、承認通知またはHomeのMonitorにある `Attention` から会話を開いて要求を確認できます。
 
 ## Question Forms
 
@@ -30,7 +30,7 @@ Providerの質問には会話に出るフォームで回答します。通常の
 
 ### Monitor
 
-履歴から作業を探して開くときはRecent Sessionsを、実行や対応待ちを追うときはMonitorを使います。Windowが閉じていてもMonitorから対象を開けます。WindowがないSessionをMonitorで `Close` すると監視一覧から外れますが、実行は止まりません。子孫Windowをまとめて閉じる場合は、Mainのメニューで `Close Descendant Windows` を選びます。
+履歴から作業を探して開くときはRecent Sessionsを、実行や対応待ちを追うときはMonitorを使います。Windowが閉じていてもMonitorから対象を開けます。実行中にWindowを閉じたりMonitorで `Close` を選んだりしても、Sessionは実行終了後も監視一覧に残ります。待機中に閉じると一覧から外れます。子孫Windowをまとめて閉じる場合は、Mainのメニューで `Close Descendant Windows` を選びます。
 
 ## Character Editor Window
 

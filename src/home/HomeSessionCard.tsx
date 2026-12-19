@@ -1,9 +1,4 @@
-import {
-  useId,
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useId, type ReactNode } from "react";
 
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
@@ -14,6 +9,10 @@ import type {
 import { ManagedSubagentIcon } from "../chat/managed-subagent-icon.js";
 import { ComposerIcon } from "../chat/composer/composer-icon.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
+import {
+  sessionContextMenuTrigger,
+  openSessionShareMenu,
+} from "../ui/session-context-menu-trigger.js";
 import {
   getHomeAuxiliarySessionState,
   HOME_SESSION_FAILURE_STATE,
@@ -171,30 +170,7 @@ export function HomeSessionCard({
     );
   };
 
-  /** 受け付けたメニュー操作を、ポインター座標またはキー操作元の行の位置とともに通知する。 */
-  const showMenu = (
-    event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>,
-  ) => {
-    if ("key" in event) {
-      // Chromium はコンテキストメニューキーで contextmenu を発火する。Crew はそのイベントを一度だけ処理する。
-      const contextMenuKey = event.key === "ContextMenu" && !windowState;
-      if (!contextMenuKey && !(event.key === "F10" && event.shiftKey)) return;
-    }
-    event.preventDefault();
-    const rect = (
-      "key" in event ? (event.target as HTMLElement) : event.currentTarget
-    ).getBoundingClientRect();
-    onShowContextMenu({
-      x: Math.max(
-        0,
-        Math.round("clientX" in event ? event.clientX : rect.left),
-      ),
-      y: Math.max(
-        0,
-        Math.round("clientY" in event ? event.clientY : rect.bottom),
-      ),
-    });
-  };
+  const mainMenu = sessionContextMenuTrigger(onShowContextMenu);
 
   const auxiliaryDisclosure = auxiliarySessions.length
     ? renderDisclosure(
@@ -222,6 +198,23 @@ export function HomeSessionCard({
       )
     : null;
   const groups = new Map<string, SessionMonitorManagedSubagent[]>();
+  /** 子行のクリックやメニューは親行へ移さず、その子自身の保存情報を使う。 */
+  const shareMenuFor = (
+    summary: AuxiliarySessionSummary,
+    sessionKind: "auxiliary" | "managed",
+  ) =>
+    session.sessionKind === "default" &&
+    sessionContextMenuTrigger((point) =>
+      openSessionShareMenu(
+        {
+          kind: "session",
+          sessionKind,
+          sessionId: summary.id,
+          incarnationId: summary.createdAt,
+        },
+        point,
+      ),
+    );
   if (managedExpanded)
     for (const child of managedSubagents) {
       const id = child.caller.sessionId;
@@ -234,8 +227,7 @@ export function HomeSessionCard({
     <div className="home-monitor-card">
       <div
         className="home-monitor-parent-row"
-        onContextMenu={showMenu}
-        onKeyDown={windowState ? showMenu : undefined}
+        onContextMenu={mainMenu.onContextMenu}
       >
         <div
           className="home-monitor-parent-identity"
@@ -255,7 +247,8 @@ export function HomeSessionCard({
             className={`home-monitor-parent-button${mainUnread ? " has-unread-result" : ""}${hasUnreadMention ? " has-unread-mention" : ""}`}
             type="button"
             onClick={onOpenMain}
-            onKeyDown={windowState ? undefined : showMenu}
+            onKeyDown={mainMenu.onKeyDown}
+            aria-keyshortcuts="Shift+F10"
             aria-label={mainLabel}
             title={windowState ? `${title} — ${windowState}` : title}
           >
@@ -298,6 +291,7 @@ export function HomeSessionCard({
             return (
               <button
                 key={summary.id}
+                {...shareMenuFor(summary, "auxiliary")}
                 className={`home-monitor-auxiliary-row${summary.hasUnreadResult ? " has-unread-result" : ""}${hasAuxiliaryMention ? " has-unread-mention" : ""}`}
                 type="button"
                 onClick={() => onOpenAuxiliary(summary.id)}
@@ -344,6 +338,7 @@ export function HomeSessionCard({
                   return (
                     <button
                       key={summary.id}
+                      {...shareMenuFor(summary, "managed")}
                       className="home-monitor-auxiliary-row"
                       type="button"
                       onClick={() => onOpenManaged?.(child)}

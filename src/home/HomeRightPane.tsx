@@ -54,6 +54,7 @@ export type HomeRightPaneProps = {
     kind: SessionMonitorEntryKind,
     sessionId: string,
     point: SessionMonitorContextMenuPoint,
+    incarnationId?: string,
   ) => void;
   localPrWindowOpen: HomeLocalPrOpenState;
   userMentions?: HomeUserMentionsState;

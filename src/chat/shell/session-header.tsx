@@ -1,5 +1,6 @@
 import { SelectionActionOverlayBoundary } from "../conversation/selection-action-overlay-context.js";
 import { ButtonContent } from "../../ui/button-content.js";
+import { sessionContextMenuTrigger } from "../../ui/session-context-menu-trigger.js";
 import {
   createContext,
   useCallback,
@@ -15,6 +16,7 @@ import {
 } from "react";
 
 import type { LiveBackgroundTask } from "../../../src-shared/session/runtime-state.js";
+import type { SessionMonitorContextMenuPoint } from "../../../src-shared/window/withmate-window-types.js";
 
 import type { ChatWindowModeKind } from "../../chat/chat-window-mode.js";
 import { SessionHeaderIcon } from "./session-header-icon.js";
@@ -55,6 +57,7 @@ export type SessionHeaderProps = {
   sessionFilesActions?: ReactNode;
   actions?: ReactNode;
   onTogglePin?: () => void;
+  onTitleContextMenu?: (point: SessionMonitorContextMenuPoint) => void;
   onOpenTerminal: () => void;
   onOpenExternalTerminal?: () => void;
   onTitleDraftChange: (value: string) => void;
@@ -87,6 +90,7 @@ export function SessionHeader({
   sessionFilesActions,
   actions,
   onTogglePin,
+  onTitleContextMenu,
   onOpenTerminal,
   onOpenExternalTerminal,
   onTitleDraftChange,
@@ -133,7 +137,17 @@ export function SessionHeader({
       >
         {!isEditingTitle ? (
           <div className="session-title-shell">
-            <span className="session-window-title session-title-accent">
+            <span
+              className="session-window-title session-title-accent"
+              {...(onTitleContextMenu
+                ? {
+                    tabIndex: 0,
+                    "aria-haspopup": "menu" as const,
+                    "aria-keyshortcuts": "Shift+F10",
+                    ...sessionContextMenuTrigger(onTitleContextMenu),
+                  }
+                : undefined)}
+            >
               {taskTitle}
             </span>
             {sessionRole ? (

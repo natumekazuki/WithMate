@@ -4,10 +4,13 @@ import type { IpcMainInvokeEvent, Session } from "electron";
 import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
 import { registerMarkdownOpenLinkHandler } from "../../src-electron/ipc/markdown-open-link.js";
 import { registerHtmlPreviewSession } from "../../src-electron/files/html-preview-isolation.js";
-import { WITHMATE_OPEN_LINK_CHANNEL } from "../../src-shared/window/withmate-open-link.js";
+import {
+  WITHMATE_OPEN_LINK_CHANNEL,
+  formatWithMateMarkdownLink,
+} from "../../src-shared/window/withmate-open-link.js";
 
-/** メイン文書だけが保存PRへ遷移でき、版や操作を持つURLは表示ルートに渡さない。 */
-test("the internal Markdown IPC opens only a saved PR from a current app document", async () => {
+/** メイン文書だけが保存先へ遷移でき、版、操作や位置を持つURLは表示ルートに渡さない。 */
+test("the internal Markdown IPC opens saved PR and Session targets only from a current app document", async () => {
   const prId = "a2026af5-c12a-4e8d-ae7e-11bb3da2cc9a";
   const target = `withmate://open/local-pr/${prId}`;
   const frame = { url: "file:///fixture/session.html?sessionId=main" };
@@ -27,6 +30,13 @@ test("the internal Markdown IPC opens only a saved PR from a current app documen
     async (pr, assertCurrent) => {
       await assertCurrent();
       opened.push(pr.prId);
+      return { status: "opened" };
+    },
+    async (session, assertCurrent) => {
+      await assertCurrent();
+      opened.push(
+        `${session.sessionKind}:${session.sessionId}:${session.incarnationId}`,
+      );
       return { status: "opened" };
     },
   );
@@ -52,10 +62,28 @@ test("the internal Markdown IPC opens only a saved PR from a current app documen
     async () => invoke(subframe, target),
     /current app document/,
   );
+  const session =
+    "withmate://open/session/auxiliary/child?incarnation=2026%2F12%2F20%2003%3A32";
+  assert.equal(
+    formatWithMateMarkdownLink("[Child]", {
+      kind: "session",
+      sessionKind: "auxiliary",
+      sessionId: "child",
+      incarnationId: "2026/12/20 03:32",
+    }),
+    `[\\[Child\\]](${session})`,
+  );
+  assert.deepEqual(await invoke(appEvent, session), { status: "opened" });
+  for (const suffix of ["&action=run", "&incarnation=other", "#message"]) {
+    assert.deepEqual(await invoke(appEvent, session + suffix), {
+      status: "failed",
+      message: "This Session link is invalid.",
+    });
+  }
   registerHtmlPreviewSession(sender.session);
   await assert.rejects(
     async () => invoke(appEvent, target),
     /HTML content cannot use WithMate IPC/,
   );
-  assert.deepEqual(opened, [prId]);
+  assert.deepEqual(opened, [prId, "auxiliary:child:2026/12/20 03:32"]);
 });

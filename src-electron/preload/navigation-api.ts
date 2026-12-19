@@ -52,6 +52,13 @@ export function createWindowApi(
         request,
       );
     },
+    /** 操作した名前や行の Session に紐付けたネイティブメニューを開く。 */
+    showSessionShareMenu(request) {
+      return ipcRenderer.invoke(
+        WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL,
+        request,
+      );
+    },
     /** 独立したファイルプレビューに対する操作をネイティブメニューとして表示する。 */
     showSessionFilePreviewContextMenu(request) {
       return ipcRenderer.invoke(
@@ -216,3 +223,4 @@ export function createCatalogApi(
     },
   };
 }
+import { WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL } from "../../src-shared/window/session-share-menu.js";

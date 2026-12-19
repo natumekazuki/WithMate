@@ -270,9 +270,16 @@ export function observeSessionUserMentionRead(input: {
   incarnationId?: string;
   list: HTMLElement;
   assistantMessageIndexes: ReadonlyMap<number, number>;
+  visibleTarget?: { seq: number; onVisible: () => void };
 }): () => void {
-  const { api, sessionId, incarnationId, list, assistantMessageIndexes } =
-    input;
+  const {
+    api,
+    sessionId,
+    incarnationId,
+    list,
+    assistantMessageIndexes,
+    visibleTarget,
+  } = input;
   const document = list.ownerDocument;
   const window = document.defaultView!;
   let active = true;
@@ -286,6 +293,8 @@ export function observeSessionUserMentionRead(input: {
     frame = null;
     if (!active || mentions.length === 0) return;
     for (const mention of [...mentions]) {
+      if (visibleTarget && mention.assistantMessageSeq !== visibleTarget.seq)
+        continue;
       if (
         incarnationId !== undefined &&
         mention.incarnationId !== incarnationId
@@ -302,6 +311,7 @@ export function observeSessionUserMentionRead(input: {
         continue;
       const { turnId, incarnationId: targetIncarnationId } = mention;
       pendingTurnIds.add(turnId);
+      visibleTarget?.onVisible();
       void api
         .markSessionUserMentionRead(sessionId, targetIncarnationId, turnId)
         .then((read) => {

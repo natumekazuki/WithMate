@@ -2462,6 +2462,7 @@ describe("HomeRecentSessionsPanel", () => {
           session: createSessionSummary({
             id: "recent",
             taskTitle: "Recent task",
+            incarnationId: "gen-recent",
             updatedAt: "2026-08-09T05:00:00.000Z",
           }),
           state: { kind: "neutral", label: "待機" },
@@ -2470,6 +2471,7 @@ describe("HomeRecentSessionsPanel", () => {
           session: createSessionSummary({
             id: "pinned",
             taskTitle: "Pinned task",
+            incarnationId: "gen-pinned",
             isPinned: true,
             updatedAt: "2026-08-08T05:00:00.000Z",
           }),
@@ -2486,6 +2488,11 @@ describe("HomeRecentSessionsPanel", () => {
     assert.match(html, /class="home-session-card-open"/);
     assert.match(html, /aria-pressed="true"/);
     assert.match(html, /aria-label="Unpin Pinned task"/);
+    assert.match(
+      html,
+      /class="home-session-card-open"[^>]*aria-keyshortcuts="Shift\+F10"/,
+    );
+    assert.doesNotMatch(html, /Copy Markdown Link/);
 
     const openButtonMarkup = html.match(
       /<button class="home-session-card-open"[^>]*>([\s\S]*?)<\/button>/,

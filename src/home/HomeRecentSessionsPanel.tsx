@@ -5,6 +5,10 @@ import type { HomeSessionSummary } from "../../src-shared/session/session-state.
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { ButtonContent } from "../ui/button-content.js";
+import {
+  openSessionShareMenu,
+  sessionContextMenuTrigger,
+} from "../ui/session-context-menu-trigger.js";
 import type { SessionSummariesLoadStatus } from "../chat/runtime/session-summary-subscription.js";
 import type { HomeSessionState } from "./home-session-projection.js";
 import { buildCardThemeStyle, CharacterAvatar } from "../ui/ui-utils.js";
@@ -168,15 +172,32 @@ export function HomeRecentSessionsPanel({
           const isCharacterAuthoring =
             session.sessionKind === "character-authoring";
           const isPinPending = pendingSessionPinIds.includes(session.id);
+          const { incarnationId } = session;
+          const shareMenu =
+            !isCharacterAuthoring && incarnationId
+              ? sessionContextMenuTrigger((point) =>
+                  openSessionShareMenu(
+                    {
+                      kind: "session",
+                      sessionKind: "main",
+                      sessionId: session.id,
+                      incarnationId,
+                    },
+                    point,
+                  ),
+                )
+              : undefined;
           return (
             <div
               key={`agent-${session.id}`}
               className={`session-card home-session-card is-pinnable${session.isPinned ? " is-pinned" : ""}`}
               style={buildCardThemeStyle(session.characterThemeColors)}
+              {...shareMenu}
             >
               <button
                 className="home-session-card-open"
                 type="button"
+                aria-keyshortcuts={shareMenu ? "Shift+F10" : undefined}
                 onClick={() => openSession(session.id)}
               >
                 <CharacterAvatar

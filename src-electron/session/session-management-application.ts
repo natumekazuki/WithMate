@@ -77,6 +77,24 @@ import {
   StorageWorkerRemoteError,
   StorageWorkerUnknownOutcomeError,
 } from "../storage/storage-worker-client.js";
+import { formatSessionMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
+
+/** 既に照会できる Session の説明にだけ、同じ表示名と保存世代の共有リンクを加える。 */
+function describeSessionLink({
+  characterAuthoring,
+  ...session
+}: RelatedSession) {
+  if (characterAuthoring) return session;
+  return {
+    ...session,
+    markdownLink: formatSessionMarkdownLink(
+      session.title,
+      session.managedCaller ? "managed" : session.kind,
+      session.id,
+      session.incarnationId,
+    ),
+  };
+}
 
 /** 現在の WithMate Turn の ID と、それに対応する受付・保存された起点。該当情報がなければ null。 */
 export type SessionCurrentTurn = {
@@ -808,7 +826,7 @@ export class SessionManagementApplication {
         const incarnationId = getSessionIncarnationId(created);
         return {
           ok: true,
-          session: {
+          session: describeSessionLink({
             ...relationship,
             id: created.id,
             incarnationId,
@@ -822,7 +840,7 @@ export class SessionManagementApplication {
             provider: created.provider,
             workspacePath: created.workspacePath,
             character: projectCharacterPublicProfile(created),
-          },
+          }),
           character: projectCharacterPublicProfile(created),
           provider: created.provider,
           workspacePath: created.workspacePath,
@@ -894,20 +912,24 @@ export class SessionManagementApplication {
       case "self":
         return {
           ok: true,
-          session: actor,
+          session: describeSessionLink(actor),
           currentTurn: await this.deps.currentTurn(actor),
           crewFolder: await this.deps.crewFolder(actor),
         };
       case "list":
         if (!page) throw new Error("The saved Session page is unavailable.");
-        return { ok: true, ...page };
+        return {
+          ok: true,
+          ...page,
+          entries: page.entries.map(describeSessionLink),
+        };
       case "get": {
         const destination = target(
           (parsed.data as SessionOperationRequest<"get">).target,
         );
         return {
           ok: true,
-          session: destination,
+          session: describeSessionLink(destination),
           currentTurn: await this.deps.currentTurn(destination),
           crewFolder: await this.deps.crewFolder(destination),
         };
