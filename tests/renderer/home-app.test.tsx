@@ -719,6 +719,7 @@ test("Homeのmate status read中も既存Sessionを開ける", async () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
     });
 
+    await act(async () => findButton(rootElement, "Recent Sessions").click());
     assert.ok(rootElement.textContent?.includes("Existing task"));
     const openRow = rootElement.querySelector<HTMLButtonElement>(
       ".home-session-card-open",

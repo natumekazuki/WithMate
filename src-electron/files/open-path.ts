@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { isSupportedExternalUrlScheme } from "../../src-shared/window/external-link-scheme.js";
+import { isWithMateLink } from "../../src-shared/window/withmate-open-link.js";
 
 import type {
   OpenPathOptions,
@@ -87,16 +89,6 @@ function isWindowsFileUrl(url: URL): boolean {
   return (
     /^\/[a-zA-Z]:\//.test(url.pathname) ||
     /^\/\/[^/]+\/[^/]+(?:\/|$)/.test(url.pathname)
-  );
-}
-
-/** 小文字化したスキームが外部アプリで開く対象かを判定する。 */
-function isSupportedExternalUrlScheme(scheme: string): boolean {
-  return (
-    scheme === "http" ||
-    scheme === "https" ||
-    scheme === "mailto" ||
-    scheme === "tel"
   );
 }
 
@@ -263,11 +255,13 @@ export function resolveOpenPathTarget(
   };
 }
 
-/** コピー時はローカルリンクをファイルシステムのパスへ正規化し、外部URLは元の表記を保つ。制御文字は拒否する。 */
+/** コピー時はローカルファイルだけをパスに正規化し、内部・外部URLは元の表記を保つ。 */
 export function resolveMarkdownLinkCopyTarget(target: string): string {
-  const resolvedTarget = resolveOpenPathTarget(target);
+  const resolvedTarget = isWithMateLink(target)
+    ? null
+    : resolveOpenPathTarget(target);
   const copyTarget =
-    resolvedTarget.type === "local-path" ? resolvedTarget.targetPath : target;
+    resolvedTarget?.type === "local-path" ? resolvedTarget.targetPath : target;
   if (/[\u0000-\u001f\u007f]/.test(copyTarget)) {
     throw new Error("Markdown link copy target contains control characters.");
   }

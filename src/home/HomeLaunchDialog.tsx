@@ -41,7 +41,7 @@ export type HomeLaunchDialogProps = {
   canStartSession: boolean;
   launchFeedback: string;
   randomLaunchReadiness?: ReturnType<typeof resolveRandomHomeLaunchReadiness>;
-  launchCreationError?: string;
+  launchCreationDetail?: string;
   launchStarting: boolean;
   onClose: () => void;
   onChangeTitle: (value: string) => void;
@@ -80,7 +80,7 @@ export function HomeLaunchDialog({
   canStartSession,
   launchFeedback,
   randomLaunchReadiness,
-  launchCreationError = "",
+  launchCreationDetail,
   launchStarting,
   onClose,
   onChangeTitle,
@@ -112,9 +112,10 @@ export function HomeLaunchDialog({
   const resolvedCharacterLoadStatus =
     characterLoadStatus ?? (charactersLoaded ? "loaded" : "loading");
   const providerLoadReady = providerLoadStatus === "loaded";
+  const creationUnconfirmed = launchCreationDetail !== undefined;
   const readiness =
     !launchStarting &&
-    !launchCreationError &&
+    !creationUnconfirmed &&
     !launchFeedback &&
     providerLoadReady &&
     resolvedCharacterLoadStatus === "loaded"
@@ -146,12 +147,12 @@ export function HomeLaunchDialog({
           cancelPlacement="start"
           feedback={
             !launchStarting &&
-            (launchCreationError ? (
+            (creationUnconfirmed ? (
               <LaunchDialogError
-                key={launchCreationError}
-                message={launchCreationError}
+                key={launchCreationDetail}
+                message={launchCreationDetail}
                 label="Session Creation Details"
-                announcement="Check Recent Sessions before trying again."
+                announcement="Creation Unconfirmed"
                 unconfirmed
               />
             ) : launchFeedback ? (
@@ -168,7 +169,7 @@ export function HomeLaunchDialog({
               <LoadingIndicator label={readiness.message} inline />
             ) : null)
           }
-          retry={!!launchCreationError}
+          retry={!!creationUnconfirmed}
           startButtonDisabled={!canStartSession || !providerLoadReady}
           startButtonBusy={launchStarting}
           onCancel={onClose}
@@ -187,6 +188,7 @@ export function HomeLaunchDialog({
             className="launch-field-input"
             type="text"
             value={title}
+            readOnly={launchStarting}
             onChange={(event) => onChangeTitle(event.target.value)}
           />
         </div>
@@ -201,6 +203,7 @@ export function HomeLaunchDialog({
               <button
                 className="browse-button compact"
                 type="button"
+                disabled={launchStarting}
                 onClick={onBrowseWorkspace}
               >
                 Browse
@@ -209,6 +212,7 @@ export function HomeLaunchDialog({
                 className={`browse-button compact${sessionFolderSelected ? " active" : ""}`}
                 type="button"
                 aria-pressed={sessionFolderSelected}
+                disabled={launchStarting}
                 onClick={onSelectSessionFolder}
               >
                 Session Folder
@@ -219,6 +223,7 @@ export function HomeLaunchDialog({
           validation={workspaceValidation}
           errorMessage={workspaceValidationMessage}
           checkingLabel="Checking workspace path…"
+          readOnly={launchStarting}
           onChange={onChangeWorkspacePath}
         />
       </section>
@@ -235,6 +240,7 @@ export function HomeLaunchDialog({
             selectedProviderId={selectedLaunchProviderId}
             onSelectProvider={onSelectProvider}
             onRetryLoad={onRetryProviderLoad}
+            disabled={launchStarting}
           />
         </div>
       </section>

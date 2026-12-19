@@ -1,5 +1,6 @@
 import type {
   CreateSessionRequest,
+  CreateSessionWorkspaceRequest,
   HomeSessionSummary,
 } from "../../src-shared/session/session-state.js";
 import {
@@ -255,6 +256,57 @@ export function resolveLaunchValidationMessage({
   return "";
 }
 
+/** 作成要求のタイトルとWorkspaceを、表示・検証中の入力から分けて取り出す。 */
+function resolveHomeLaunchRequestFields(draft: HomeLaunchDraft): {
+  taskTitle: string;
+  workspace: CreateSessionWorkspaceRequest | null;
+} {
+  const workspace = draft.workspace;
+  return {
+    taskTitle: draft.title.trim(),
+    workspace: !workspace
+      ? null
+      : isSessionFolderLaunchWorkspace(workspace)
+        ? { kind: "session-folder" }
+        : {
+            kind: "directory",
+            label: workspace.label,
+            path: workspace.path,
+            branch: workspace.branch,
+          },
+  };
+}
+
+/** 送信値と明示選択が同じかを、現在のカタログや抽選で元の要求を作り直さずに調べる。 */
+export function matchesHomeLaunchRequest(
+  draft: HomeLaunchDraft,
+  submittedDraft: HomeLaunchDraft | undefined,
+  request: CreateSessionRequest | undefined,
+): boolean {
+  if (
+    !submittedDraft ||
+    !request ||
+    draft.providerId !== submittedDraft.providerId ||
+    draft.sessionRole !== request.sessionRole ||
+    draft.characterSelectionMode !== submittedDraft.characterSelectionMode ||
+    (draft.characterSelectionMode === "specific" &&
+      draft.characterId !== submittedDraft.characterId)
+  ) {
+    return false;
+  }
+  const { taskTitle, workspace } = resolveHomeLaunchRequestFields(draft);
+  return (
+    taskTitle === request.taskTitle &&
+    workspace !== null &&
+    workspace.kind === request.workspace.kind &&
+    (workspace.kind === "session-folder" ||
+      (request.workspace.kind === "directory" &&
+        workspace.label === request.workspace.label &&
+        workspace.path === request.workspace.path &&
+        workspace.branch === request.workspace.branch))
+  );
+}
+
 /** 起動に必要な値を確定し、ディレクトリと専用フォルダーを区別した作成要求を作る。不足があれば null。 */
 export function buildCreateSessionRequestFromLaunchDraft({
   draft,
@@ -273,8 +325,8 @@ export function buildCreateSessionRequestFromLaunchDraft({
   openSessionCharacterIds?: readonly string[];
   random?: () => number;
 }): CreateSessionRequest | null {
-  const normalizedTitle = draft.title.trim();
-  if (!normalizedTitle || !draft.workspace || !selectedProviderId) {
+  const { taskTitle, workspace } = resolveHomeLaunchRequestFields(draft);
+  if (!taskTitle || !workspace || !selectedProviderId) {
     return null;
   }
   const characterSnapshot = buildLaunchCharacterSnapshot(
@@ -287,19 +339,10 @@ export function buildCreateSessionRequestFromLaunchDraft({
   if (!characterSnapshot) {
     return null;
   }
-  const workspace = isSessionFolderLaunchWorkspace(draft.workspace)
-    ? { kind: "session-folder" as const }
-    : {
-        kind: "directory" as const,
-        label: draft.workspace.label,
-        path: draft.workspace.path,
-        branch: draft.workspace.branch,
-      };
-
   return {
     provider: selectedProviderId,
     sessionRole: draft.sessionRole,
-    taskTitle: normalizedTitle,
+    taskTitle,
     workspace,
     characterId: characterSnapshot.characterId,
     character: characterSnapshot.character,

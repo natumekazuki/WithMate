@@ -1043,7 +1043,7 @@ it("直接Steerは未送信と不明結果を保存しACK喪失でも自動再�
         assert.deepEqual(stored.messages.at(-1)?.replyTo, reference);
         assert.match(
           input.userMessage,
-          /# Reply To\n\nsessionId: [^\n]+\nincarnationId: [^\n]+\nseq: 0\n\n# User Input\n\nadditional$/,
+          /# Reply To\n\nkind: "main"\nsessionId: [^\n]+\nincarnationId: [^\n]+\nseq: 0\n\n# User Input\n\nadditional$/,
         );
         assert.doesNotMatch(input.userMessage, /# Conversation Thread/);
         if (mode === "unknown") throw new Error("Provider outcome unknown");
@@ -1542,7 +1542,7 @@ it("keeps the saved managed Subagent role across Turns without a provider bindin
         async (input) => {
           assert.equal(input.agentRuntimeBinding, null);
           assert.equal(input.runtimeOwner?.kind, "auxiliary");
-          prompts.push(composeProviderPrompt(input).systemBodyText);
+          prompts.push(composeProviderPrompt(input).inputBodyText);
           return createPartialResult({ assistantText: "Done" });
         },
         {
@@ -1561,10 +1561,7 @@ it("keeps the saved managed Subagent role across Turns without a provider bindin
       }
       assert.equal(prompts.length, 2);
       for (const prompt of prompts)
-        assert.equal(
-          prompt.split("# Session Role\n\n")[1]?.split("\n\n")[0],
-          role,
-        );
+        assert.equal(prompt.match(/^Role: (.+)$/mu)?.[1], role);
     }
   } finally {
     auxiliaries.close();
@@ -3009,10 +3006,10 @@ it("実行中の次設定とdirs変更は現在Turnの失敗後も次queueへ適
 
 // @test-value v2
 // kind = "contract"
-// claim = "queued実行は保存済みTurn・入力seqとprovider native IDを区別し、MainのProviderに正本の入力seqと最終回答目印を渡す。明示返信の参照は開始保存とProviderへ同じ値を渡す"
+// claim = "queued実行は保存済みTurn・入力seqとprovider native IDを区別する。明示返信の参照は開始保存とProviderへ同じ値を渡す"
 // oracle = { type = "contract", ref = "src-electron/providers/provider-prompt.ts#composeProviderPrompt; docs/design/desktop-ui.md: Main／Auxiliaryの通常応答はrequest／turnの表示identityを保つ" }
-// fault = "保存Turn/receiptの対応をlive stateで失う、Providerに渡す開始入力seqや最終回答目印を取り違える、または保存・実行の一方で返信参照を失う"
-// observable = "開始通知のTurn ID、Provider境界のmessageIdentity（Mainのみ）、Main/Auxiliaryのlive state、開始保存とProviderのreplyTo"
+// fault = "保存Turn/receiptの対応をlive stateで失うか、保存・実行の一方で返信参照を失う"
+// observable = "開始通知のTurn ID、Main/Auxiliaryのlive state、開始保存とProviderのreplyTo"
 // observation_boundary = "public-boundary"
 // scope = "SessionRuntimeServiceのqueued開始とprovider進捗合流"
 // lifecycle = "permanent"
@@ -3040,17 +3037,6 @@ it("queued runtimeは保存turn IDとnative turn IDをlive stateで区別する"
     const runtime = createProgressRuntime(
       session,
       async (input, progress) => {
-        assert.deepEqual(
-          input.messageIdentity,
-          auxiliary
-            ? undefined
-            : {
-                sessionId: session.id,
-                incarnationId: "owner",
-                seq: 0,
-                finalAnswerTurnId: "41",
-              },
-        );
         assert.deepEqual(input.replyTo, reference);
         for (const assistantText of ["partial", "partial updated"]) {
           await emitTestProgress(progress, {
@@ -5516,10 +5502,9 @@ describe("SessionRuntimeService", () => {
     assert.deepEqual(sent[0]?.attachments, receipt.captured.attachments);
     assert.match(sent[0]!.userMessage, /# Session Input\n\nqueued @captured/);
     assert.match(sent[0]!.userMessage, /Session: "actual-parent"/);
-    assert.match(sent[0]!.userMessage, /Changed since acceptance: false/);
     assert.match(
       sent[0]!.userMessage,
-      /# Reply To\n\nsessionId: "fixed-reply"\nincarnationId: "fixed-generation"\nseq: 2\nfinalAnswerTurnId: "6"\n\n# Session Input/,
+      /# Reply To\n\nkind: "main"\nsessionId: "fixed-reply"\nincarnationId: "fixed-generation"\nseq: 2\nfinalAnswerTurnId: "6"\n\n# Session Input/,
     );
     assert.ok(!sent[0]!.userMessage.includes("# Message Identity"));
     assert.doesNotMatch(
@@ -6778,15 +6763,15 @@ describe("SessionRuntimeService", () => {
 
   // @test-value v2
   // kind = "invariant"
-  // claim = "character-authoring turnの通知対象はturn開始時の最新Character snapshotを含む保存済みSession結果である"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "staleなSession snapshotを通知へ渡して誤ったCharacter iconまたはSession情報を表示する"
-  // scope = "session-runtime-terminal-notification-snapshot"
-  // observable = "terminal通知へ渡されたSessionのcharacterRuntimeSnapshot"
+  // claim = "character-authoring turnは開始時の最新Character snapshotを使用し、通常のユーザー宛て完了通知を出さない"
+  // oracle = { type = "contract", ref = "Character authoring Session runtime and user address scope" }
+  // fault = "古いCharacter snapshotで実行・保存する、または通常Session以外をユーザー宛てに通知する"
+  // scope = "session-runtime-character-authoring"
+  // observable = "Providerへ渡したCharacter、保存したSession、終端通知の有無"
   // observation_boundary = "public-boundary"
   // lifecycle = "permanent"
   // @end-test-value
-  /** Character authoring の最新スナップショットと Session フォルダーを Turn 開始時に使用し、保存と終端通知にも最新値と最終応答を残す。 */
+  /** Character authoring では最新のスナップショットを使い、通常のユーザー宛て完了通知の対象にはしない。 */
   it("character-authoring session は turn 開始時の最新 Character snapshot を使う", async () => {
     const staleSession = createSession({
       sessionKind: "character-authoring",
@@ -6819,8 +6804,7 @@ describe("SessionRuntimeService", () => {
     };
     let runSessionName = "";
     let runSessionFolderPath = "";
-    const notifiedSessions: Session[] = [];
-    let notifiedLastNonEmptyAssistantMessageText = "";
+    const notifications: TerminalNotificationInput[] = [];
 
     const adapter: ProviderCodingAdapter = {
       /** Authoring 開始時にスナップショットを受け取るプロンプト依存先を、固定の出力で接続する。 */
@@ -6930,14 +6914,9 @@ describe("SessionRuntimeService", () => {
       resolvePendingApprovalRequest() {},
       /** エリシテーションを生成しない Authoring 条件に固定する。 */
       resolvePendingElicitationRequest() {},
-      /** 完了通知の Session と最後の非空応答を取得し、最新の定義が保存結果だけに留まらないことを照合する。 */
+      /** 通常のユーザー宛て通知が候補になった場合だけ記録する。 */
       notifySessionTurnTerminal(notification) {
-        assert.equal(notification.outcome, "completed");
-        notifiedSessions.push(notification.session);
-        notifiedLastNonEmptyAssistantMessageText =
-          notification.outcome === "completed"
-            ? notification.lastNonEmptyAssistantMessageText
-            : "";
+        notifications.push(notification);
       },
       currentTimestampLabel,
     });
@@ -6953,15 +6932,10 @@ describe("SessionRuntimeService", () => {
       `F:/user-data/session-files/${freshSession.id}`,
     );
     assert.equal(result.characterRuntimeSnapshot?.name, "Fresh");
-    const notifiedSession = notifiedSessions.at(-1);
-    assert.ok(notifiedSession);
-    assert.equal(notifiedSession, result);
-    assert.equal(notifiedSession?.id, freshSession.id);
-    assert.equal(
-      notifiedSession?.characterRuntimeSnapshot?.definitionSha256,
-      "fresh",
-    );
-    assert.equal(notifiedLastNonEmptyAssistantMessageText, "完了したよ。");
+    assert.equal(result.id, freshSession.id);
+    assert.equal(result.characterRuntimeSnapshot?.definitionSha256, "fresh");
+    assert.equal(result.messages.at(-1)?.mentionsUser, undefined);
+    assert.deepEqual(notifications, []);
   });
 
   // @test-value v2
@@ -9678,5 +9652,194 @@ describe("SessionRuntimeService", () => {
       (notifiedSession as Session | null)!.messages.at(-1)?.text,
       "完了したよ。",
     );
+  });
+
+  /** 起点による既定値を自己 Turn だけで変更でき、保存された宛先と本文で完了通知を判断する。 */
+  it("initializes and persists the user address for Main and Auxiliary Turns and notifies from the saved answer", async () => {
+    const session = createSession();
+    const owner = {
+      sessionId: session.id,
+      incarnationId: getSessionIncarnationId(session),
+    };
+    const otherIncarnation = { ...owner, incarnationId: "replaced" };
+    const notifications: TerminalNotificationInput[] = [];
+    const scenarios: Array<{
+      origin?: "gui" | "session" | "schedule" | "command-check-in";
+      retryFrom?: "schedule";
+      auxiliary?: boolean;
+      initial?: true;
+      toggle?: boolean;
+      blank?: true;
+      failure?: true;
+      mention?: true;
+      notice?: "completed" | "failed";
+    }> = [
+      {
+        origin: "gui",
+        initial: true,
+        mention: true,
+        notice: "completed",
+      },
+      {
+        auxiliary: true,
+        initial: true,
+        toggle: false,
+      },
+      { origin: "session" },
+      { origin: "schedule" },
+      { origin: "command-check-in" },
+      { origin: "gui", retryFrom: "schedule" },
+      {
+        origin: "session",
+        auxiliary: true,
+        toggle: true,
+        mention: true,
+        notice: "completed",
+      },
+      {
+        initial: true,
+        blank: true,
+        mention: true,
+      },
+      {
+        origin: "schedule",
+        auxiliary: true,
+        failure: true,
+        notice: "failed",
+      },
+    ];
+    let index = 0;
+    let lastTurn = "0";
+    let terminalTurn = "0";
+    let lastSavedAnswer: Session["messages"][number] | undefined;
+    let storedSession = session;
+    const runtime: ProductionSessionRuntimeService = createProgressRuntime(
+      session,
+      async (input, onProgress) => {
+        const scenario = scenarios[index];
+        const live = runtime.getLiveRequestRun(owner.sessionId);
+        assert.ok(live?.sessionTurnId);
+        const turnId = live.sessionTurnId;
+        terminalTurn = turnId;
+        assert.equal(live.mentionsUser, scenario.initial);
+        assert.equal(runtime.setUserMention(owner, lastTurn, true), false);
+        assert.equal(
+          runtime.setUserMention(otherIncarnation, turnId, true),
+          false,
+        );
+        if (scenario.toggle !== undefined) {
+          const enabled = scenario.toggle;
+          assert.equal(runtime.setUserMention(owner, turnId, enabled), true);
+          assert.equal(
+            runtime.getLiveRequestRun(owner.sessionId)?.mentionsUser,
+            enabled || undefined,
+          );
+          await emitTestProgress(
+            onProgress,
+            createLiveRunState({
+              sessionId: input.session.id,
+              assistantText: "途中",
+            }),
+          );
+          assert.equal(
+            runtime.getLiveRequestRun(owner.sessionId)?.mentionsUser,
+            enabled || undefined,
+          );
+          assert.equal(notifications.length, 0);
+        }
+        if (scenario.failure) throw new Error("Provider failed");
+        return createPartialResult({
+          assistantText: scenario.blank ? " \n\t " : "回答",
+          lastNonEmptyAssistantMessageText: scenario.blank ? "途中" : "",
+        });
+      },
+      {
+        /** 連続した Turn は直前の保存結果から開始する。 */
+        getSession: () => storedSession,
+        /** 直接実行の開始を終端保存と同じストアに記録する。 */
+        upsertSession: (saved) => (storedSession = saved),
+        /** Main のキューと通常 Auxiliary の直接実行の両方を同じランタイムで通す。 */
+        isAuxiliarySession: () => scenarios[index].auxiliary ?? false,
+        /** 前段の受付で解決済みの添付をテストの環境には要求しない。 */
+        assertCapturedComposerAttachmentsAvailable: async () => undefined,
+        /** キュー入力の解決では、送信者を識別し、予約の再試行は直接送信と同じ権限区分に残す。 */
+        readOrchestrationSource: async (_, input) =>
+          input.origin?.kind === "session"
+            ? { kind: "agent", provider: "codex" }
+            : { kind: "direct" },
+        /** キュー開始も実行ごとに異なる保存 Turn ID を返す。 */
+        persistQueuedTurnStart: (saved, count, _id, input) => ({
+          session: saved,
+          turn: { ...input, id: index + 1, userMessageSeq: count },
+        }),
+        /** 異なる保存済み Turn を作り、直前の確定 Turn から変更を持ち越さないことを確かめる。 */
+        createSessionTurn: (input) => ({ ...input, id: index + 1 }),
+        /** 終端保存の時点ではもうライブ宛先を変更できない。 */
+        upsertTerminalSession: (saved) => {
+          if (
+            saved.status === "idle" &&
+            saved.messages.at(-1)?.role === "assistant"
+          ) {
+            lastSavedAnswer = saved.messages.at(-1);
+            assert.equal(
+              runtime.setUserMention(owner, terminalTurn, true),
+              false,
+            );
+          }
+          return (storedSession = saved);
+        },
+        /** 成功と失敗の通知判断を、ネイティブ表示の可否を混ぜずに観測する。 */
+        notifySessionTurnTerminal: (notification) => {
+          notifications.push(notification);
+        },
+      },
+    );
+    for (const [position, scenario] of scenarios.entries()) {
+      index = position;
+      lastSavedAnswer = undefined;
+      let savedMessage: Session["messages"][number] | undefined;
+      if (scenario.origin) {
+        const receipt = queuedReceipt(session);
+        const origin = {
+          kind: scenario.origin,
+          operation: "send" as const,
+          targetSessionId: owner.sessionId,
+          targetIncarnationId: owner.incarnationId,
+        };
+        const input = {
+          ...receipt.captured!,
+          origin,
+          ...(scenario.retryFrom
+            ? {
+                retrySource: {
+                  receiptId: "prior-receipt",
+                  turnId: lastTurn,
+                  origin: { ...origin, kind: scenario.retryFrom },
+                  changedSinceAcceptance: false,
+                },
+              }
+            : {}),
+        };
+        const outcome = await runtime.runQueuedSessionTurn(
+          { ...receipt, captured: input, accepted: input, dispatched: input },
+          async () => undefined,
+        );
+        assert.equal(outcome.state, scenario.failure ? "failed" : "completed");
+        savedMessage = lastSavedAnswer;
+      } else {
+        const result = await runtime.runSessionTurn(session.id, {
+          executionOptions: TEST_EXECUTION_OPTIONS,
+          userMessage: "確認して",
+        });
+        savedMessage = result.messages.at(-1);
+      }
+      assert.equal(savedMessage?.role, "assistant");
+      assert.equal(savedMessage.mentionsUser, scenario.mention);
+      assert.deepEqual(
+        notifications.splice(0).map(({ outcome }) => outcome),
+        scenario.notice ? [scenario.notice] : [],
+      );
+      lastTurn = terminalTurn;
+    }
   });
 });

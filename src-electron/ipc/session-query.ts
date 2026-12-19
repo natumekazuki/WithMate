@@ -884,18 +884,26 @@ export function registerSessionQueryHandlers(
     WITHMATE_SHOW_MARKDOWN_LINK_CONTEXT_MENU_CHANNEL,
     async (event, input: unknown) => {
       const request = parseMarkdownLinkContextMenuRequest(input);
-      if (!deps.resolveEventWindow(event)) {
+      const window = deps.resolveEventWindow(event);
+      if (!window) {
         throw new TypeError(
           "Markdown link context menu is only available from a WithMate window.",
         );
       }
       if (request.fileContext) {
-        await assertSessionFileLinkSender(
-          event,
-          request.fileContext.sessionId,
-          request.fileContext.baseResource,
-          deps,
-        );
+        try {
+          await assertSessionFileLinkSender(
+            event,
+            request.fileContext.sessionId,
+            request.fileContext.baseResource,
+            deps,
+          );
+        } catch {
+          // 参照先を読む権限がなくても、表示済みのリンク文字列はコピーできる。
+          delete request.fileContext;
+        }
+        if (deps.resolveEventWindow(event) !== window)
+          throw new Error("The Markdown link menu source changed.");
       }
       return deps.showMarkdownLinkContextMenu(event, request);
     },

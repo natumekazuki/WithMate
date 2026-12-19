@@ -4150,8 +4150,8 @@ test("file tree context menu IPCはstrict requestとowning Session windowだけ�
 // scope = "main IPC markdown link context menu"
 // lifecycle = "permanent"
 // @end-test-value
-/** Markdown リンクの対象文字列と認可用コンテキストを保持し、別 Window や不適切なコンテキストを拒否することを確認する。 */
-test("Markdown link context menu IPCはtargetと認可用file contextを変換せず渡す", async () => {
+/** リンク文字列はコピーできるが、所有 Window 以外では実ファイルを解決しない。 */
+test("Markdown link context menu separates link copying from authorized file copying", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
   const sourceWindow = createWindowStub(
     "file:///session.html?sessionId=session-1",
@@ -4229,15 +4229,15 @@ test("Markdown link context menu IPCはtargetと認可用file contextを変換�
   assert.deepEqual(requests, [request]);
 
   currentWindow = otherOwnerWindow;
-  await assert.rejects(
-    () =>
-      handlers.get(WITHMATE_SHOW_MARKDOWN_LINK_CONTEXT_MENU_CHANNEL)?.(
-        {},
-        request,
-      ) as Promise<unknown>,
-    /File Preview navigation must use the current Preview resource as its base/,
+  const linkOnly = { target: request.target, point: request.point };
+  assert.deepEqual(
+    await handlers.get(WITHMATE_SHOW_MARKDOWN_LINK_CONTEXT_MENU_CHANNEL)?.(
+      {},
+      request,
+    ),
+    { status: "link-copied" },
   );
-  assert.deepEqual(requests, [request]);
+  assert.deepEqual(requests, [request, linkOnly]);
 
   currentWindow = null;
   await assert.rejects(
@@ -4248,7 +4248,7 @@ test("Markdown link context menu IPCはtargetと認可用file contextを変換�
       ) as Promise<unknown>,
     /only available from a WithMate window/,
   );
-  assert.deepEqual(requests, [request]);
+  assert.deepEqual(requests, [request, linkOnly]);
 });
 
 // @test-value v2

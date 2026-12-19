@@ -15,6 +15,7 @@ export type HomeMonitorContentInput = {
   providerQuota?: ReactNode;
   runningEntries: HomeMonitorEntry[];
   nonRunningEntries: HomeMonitorEntry[];
+  unreadMentionSessionIds?: ReadonlySet<string>;
   auxiliaryDataState: HomeMonitorAuxiliaryDataState;
   auxiliaryRefreshing?: boolean;
   sessionWindowsDataState?: "loading" | "loaded" | "error";
@@ -36,6 +37,7 @@ export function buildHomeMonitorContentProps({
   providerQuota,
   runningEntries,
   nonRunningEntries,
+  unreadMentionSessionIds,
   auxiliaryDataState,
   auxiliaryRefreshing,
   sessionWindowsDataState,
@@ -51,6 +53,7 @@ export function buildHomeMonitorContentProps({
     providerQuota,
     runningEntries,
     nonRunningEntries,
+    unreadMentionSessionIds,
     auxiliaryDataState,
     auxiliaryRefreshing,
     sessionWindowsDataState,

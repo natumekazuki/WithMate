@@ -15,9 +15,11 @@ import { HomeCharactersPanel } from "./HomeCharactersPanel.js";
 import { HomeCrewPanel } from "./HomeCrewPanel.js";
 import type { HomeRightPaneView } from "./HomeHeader.js";
 import { HomeMonitorContent } from "./HomeMonitorContent.js";
+import { HomeMentionsPanel } from "./HomeMentionsPanel.js";
 import { HomePreviewsPanel } from "./HomePreviewsPanel.js";
 import { HomeLocalPrPanel } from "./HomeLocalPrPanel.js";
 import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
+import type { HomeUserMentionsState } from "./use-home-user-mentions.js";
 import { HomeSchedulesPanel } from "./HomeSchedulesPanel.js";
 
 /** 現在の右ペインに表示する検索・監視・Character の状態と、各操作の実行先。 */
@@ -25,6 +27,7 @@ export type HomeRightPaneProps = {
   searchText: string;
   providerQuota?: ReactNode;
   rightPaneView: HomeRightPaneView;
+  recentSessionsPanel?: ReactNode;
   approvalMonitorEntries: HomeMonitorEntry[];
   runningMonitorEntries: HomeMonitorEntry[];
   nonRunningMonitorEntries: HomeMonitorEntry[];
@@ -45,6 +48,7 @@ export type HomeRightPaneProps = {
   scheduleTargetFilter?: SessionTarget | null;
   scheduleExecutionId?: string;
   scheduleNavigationToken?: number;
+  onScheduleViewInteraction?: () => void;
   onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
@@ -52,6 +56,7 @@ export type HomeRightPaneProps = {
     point: SessionMonitorContextMenuPoint,
   ) => void;
   localPrWindowOpen: HomeLocalPrOpenState;
+  userMentions?: HomeUserMentionsState;
 };
 
 /** Crew パネルを保持し、選択タブに応じて監視、プレビュー、または Character 一覧を表示する。 */
@@ -59,6 +64,7 @@ export function HomeRightPane({
   searchText,
   providerQuota,
   rightPaneView,
+  recentSessionsPanel,
   approvalMonitorEntries,
   runningMonitorEntries,
   nonRunningMonitorEntries,
@@ -79,17 +85,23 @@ export function HomeRightPane({
   scheduleTargetFilter = null,
   scheduleExecutionId,
   scheduleNavigationToken = 0,
+  onScheduleViewInteraction,
   onChangeScheduleTargetFilter,
   onShowSessionMonitorContextMenu,
   localPrWindowOpen,
+  userMentions,
 }: HomeRightPaneProps) {
   return (
-    <section className="panel home-right-pane rise-3">
+    <section
+      className={`panel home-right-pane rise-3${rightPaneView === "recentSessions" ? " home-right-pane-recent" : ""}`}
+    >
       <HomeCrewPanel
         active={rightPaneView === "crew"}
         searchText={searchText}
       />
-      {rightPaneView === "monitor" ? (
+      {rightPaneView === "recentSessions" ? (
+        recentSessionsPanel
+      ) : rightPaneView === "monitor" ? (
         <section
           id="home-panel-monitor"
           className="home-monitor-panel"
@@ -101,6 +113,7 @@ export function HomeRightPane({
             providerQuota={providerQuota}
             runningEntries={runningMonitorEntries}
             nonRunningEntries={nonRunningMonitorEntries}
+            unreadMentionSessionIds={userMentions?.unreadSessionIds}
             auxiliaryDataState={auxiliaryDataState}
             auxiliaryRefreshing={auxiliaryRefreshing}
             sessionWindowsDataState={sessionWindowsDataState}
@@ -112,6 +125,8 @@ export function HomeRightPane({
             onShowContextMenu={onShowSessionMonitorContextMenu}
           />
         </section>
+      ) : rightPaneView === "mentions" && userMentions ? (
+        <HomeMentionsPanel searchText={searchText} mentions={userMentions} />
       ) : rightPaneView === "previews" ? (
         <section
           id="home-panel-previews"
@@ -127,6 +142,7 @@ export function HomeRightPane({
           selectedTarget={scheduleTargetFilter}
           executionId={scheduleExecutionId}
           navigationToken={scheduleNavigationToken}
+          onViewInteraction={onScheduleViewInteraction}
           onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
         />
       ) : rightPaneView === "localPr" ? (

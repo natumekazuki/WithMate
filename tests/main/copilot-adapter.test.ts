@@ -2469,7 +2469,7 @@ describe("CopilotAdapter env", () => {
     );
     assert.match(
       prompt.inputBodyText,
-      /# Current Date[\s\S]*# User Input\n\nhello/,
+      /# Session Context[\s\S]*Current Date: 2026-08-04T21:32:00\+09:00[\s\S]*# User Input\n\nhello/,
     );
     assert.deepEqual(buildCopilotMessageAttachments(input.attachments), []);
     assert.deepEqual(prompt.imagePaths, []);
@@ -3061,8 +3061,9 @@ it("Copilot final projectionはbinding referenceを通常履歴から除去す�
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    /** 同じ参照を含むツール結果と最終本文を送ってから idle にする。 */
-    async send() {
+    /** 共通入力を受け取り、同じ参照を含むツール結果と最終本文を送ってから idle にする。 */
+    async send({ prompt }: { prompt: string }) {
+      assert.equal(prompt, adapter.composePrompt(input).inputBodyText);
       /** 登録先へ合成したイベントを順に配信する。 */
       const emit = (event: unknown) => {
         for (const listener of listeners) listener(event as SessionEvent);

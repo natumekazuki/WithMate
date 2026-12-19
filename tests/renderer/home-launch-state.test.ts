@@ -9,6 +9,7 @@ import {
   markLaunchWorkspacePathValidationPending,
   closeLaunchDraft,
   createClosedLaunchDraft,
+  matchesHomeLaunchRequest,
   openLaunchDraft,
   resolveLaunchCharacterId,
   resolveLaunchValidationMessage,
@@ -132,6 +133,49 @@ describe("home-launch-state", () => {
     });
     assert.equal(draft.workspacePathInput, "F:/work/demo");
     assert.equal(draft.workspaceValidation, "valid");
+  });
+
+  /** 送信に使わない入力表現や再生成したWorkspaceを識別子の変更にせず、異なる作成入力とは区別する。 */
+  it("Retryは送信値と明示選択の同値だけを判定する", () => {
+    const submitted = setLaunchWorkspaceFromPath(
+      { ...openLaunchDraft(createClosedLaunchDraft(), "codex"), title: "Task" },
+      "C:/work/demo",
+    );
+    const request = buildCreateSessionRequestFromLaunchDraft({
+      draft: submitted,
+      mateProfile: null,
+      selectedProviderId: "codex",
+    });
+    assert.ok(request);
+    assert.equal(
+      matchesHomeLaunchRequest(
+        setLaunchWorkspaceFromPath(
+          {
+            ...submitted,
+            title: " Task ",
+            characterId: "unused-previous-choice",
+          },
+          "C:/work/demo",
+        ),
+        submitted,
+        request,
+      ),
+      true,
+    );
+    for (const changed of [
+      { ...submitted, title: "Another task" },
+      // ラベルが同じでも、Mainへ渡すディレクトリパスは原文のまま。
+      setLaunchWorkspaceFromPath(submitted, "C:/work/demo/"),
+      setLaunchWorkspaceToSessionFolder(submitted),
+      updateLaunchDraftForProviderSelection(submitted, "copilot"),
+      { ...submitted, sessionRole: "overall-coordinator" as const },
+      updateLaunchDraftForCharacterSelection(submitted, request.characterId),
+    ]) {
+      assert.equal(
+        matchesHomeLaunchRequest(changed, submitted, request),
+        false,
+      );
+    }
   });
 
   /** 手入力の検証中や失敗時はWorkspaceを確定せず、成功したときだけ末尾区切り付きの原文パスと表示名の組を作る。 */

@@ -443,6 +443,89 @@
 .local-pr-tabs .local-pr-status {
   margin-inline-start: 6px;
 }
+.local-pr-conditions-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.local-pr-condition {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-block-start: 1px solid var(--line);
+}
+.local-pr-condition-heading,
+.local-pr-condition-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.local-pr-condition-source,
+.local-pr-condition-evidence dt,
+.local-pr-condition-picker small {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.local-pr-condition-text,
+.local-pr-condition-evidence dd,
+.local-pr-condition-picker span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.local-pr-app .local-pr-condition-tag {
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+}
+.local-pr-app .local-pr-condition-tag[aria-pressed="true"] {
+  border-color: var(--local-pr-focus);
+}
+.local-pr-condition-evidence {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.local-pr-condition-evidence dd {
+  margin: 0;
+}
+.local-pr-condition-form,
+.local-pr-condition-form > label {
+  display: grid;
+  gap: 8px;
+}
+.local-pr-condition-fields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.local-pr-condition-form textarea {
+  resize: vertical;
+}
+.local-pr-condition-actions {
+  margin-block-start: 8px;
+}
+.local-pr-condition-picker {
+  display: grid;
+  gap: 6px;
+  max-height: 30vh;
+  min-width: 0;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+}
+.local-pr-condition-picker label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.local-pr-condition-picker small {
+  display: block;
+}
 .local-pr-ci,
 .local-pr-ci-log {
   display: flex;
@@ -630,6 +713,10 @@
 
 .local-pr-form > button {
   justify-self: start;
+}
+
+.local-pr-create-actions {
+  justify-content: space-between;
 }
 
 .local-pr-section-heading,

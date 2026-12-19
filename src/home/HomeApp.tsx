@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   createDefaultAppSettings,
@@ -16,6 +16,7 @@ import {
   applyLaunchWorkspacePathValidation,
   beginLaunchWorkspacePathValidation,
   markLaunchWorkspacePathValidationPending,
+  matchesHomeLaunchRequest,
   type HomeCharacterLoadStatus,
   type HomeLaunchCharacterCatalog,
   type HomeLaunchDraft,
@@ -32,7 +33,7 @@ import {
   buildHomeLaunchHandlers,
   type HomeLaunchLifetime,
 } from "./home-launch-handlers.js";
-import { HomeLaunchResults } from "./HomeLaunchResults.js";
+import { HomeLaunchErrors } from "./HomeLaunchErrors.js";
 import {
   buildHomeProviderSettingRows,
   type HomeProviderSettingRow,
@@ -99,13 +100,13 @@ import type {
   ManagedSubagentWindowSelection,
 } from "../../src-shared/window/withmate-window-types.js";
 import { useHomeSessionMonitor } from "./use-home-session-monitor.js";
+import { useHomeUserMentions } from "./use-home-user-mentions.js";
 import {
-  resolveRandomHomeLaunchReadiness,
   type HomeLaunchFeedbackSource,
-  type HomeLaunchResult,
+  type HomeLaunchIssue,
 } from "./home-launch-actions.js";
 
-import { homeRightPaneLabels, type HomeRightPaneView } from "./HomeHeader.js";
+import type { HomeRightPaneView } from "./HomeHeader.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 
 /** 表示モードに応じて Home、Monitor、設定に必要な購読と操作を各画面へ接続する。 */
@@ -127,13 +128,18 @@ export default function HomeApp() {
     !isSettingsWindowMode,
     openSessionWindowIds,
   );
+  const userMentions = useHomeUserMentions(!isSettingsWindowMode);
+  const homeViewRevisionRef = useRef(0);
+  const markHomeViewInteraction = useCallback(() => {
+    homeViewRevisionRef.current += 1;
+  }, []);
   const {
     inputText: searchInputText,
     searchText: sessionSearchText,
     onChangeInputText,
     onCompositionStart,
     onCompositionEnd,
-  } = useHomeSearchInput();
+  } = useHomeSearchInput(markHomeViewInteraction);
   const [pendingSessionPinIds, setPendingSessionPinIds] = useState<string[]>(
     [],
   );
@@ -165,7 +171,15 @@ export default function HomeApp() {
     useState<SessionTarget | null>(null);
   const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
-  const [revealRightPaneToken, setRevealRightPaneToken] = useState(0);
+  /** タブの選び直しや、そのタブ内での後続の画面操作も優先する。 */
+  const changeHomeView = useCallback(
+    (view: HomeRightPaneView) => {
+      markHomeViewInteraction();
+      setRightPaneView(view);
+      if (view !== "schedules") setScheduleExecutionId(undefined);
+    },
+    [markHomeViewInteraction],
+  );
   const localPrWindowOpen = useHomeLocalPrOpen(openLocalPrWindow);
   useEffect(() => {
     if (isSettingsWindowMode || isMonitorWindowMode) return;
@@ -177,10 +191,9 @@ export default function HomeApp() {
         "executionId" in request ? request.executionId : undefined,
       );
       setScheduleNavigationToken((current) => current + 1);
-      setRightPaneView("schedules");
-      setRevealRightPaneToken((current) => current + 1);
+      changeHomeView("schedules");
     });
-  }, [isMonitorWindowMode, isSettingsWindowMode]);
+  }, [changeHomeView, isMonitorWindowMode, isSettingsWindowMode]);
   const {
     settingsFeedback,
     storageMaintenanceFeedback,
@@ -234,7 +247,7 @@ export default function HomeApp() {
     message: "",
     source: "launch" as HomeLaunchFeedbackSource,
   });
-  /** 起動時の通知を、準備待ちや作成失敗の表示を分けられるよう発生元と一緒に保存する。 */
+  /** 起動時の通知を、準備待ちや作成未確認の表示を分けられるよう発生元と一緒に保存する。 */
   const setLaunchFeedback = (
     message: string,
     source: HomeLaunchFeedbackSource = "launch",
@@ -243,7 +256,7 @@ export default function HomeApp() {
   };
   const [launchStarting, setLaunchStarting] = useState(false);
   const launchLifetimeRef = useRef<HomeLaunchLifetime>({ starting: false });
-  const [launchResults, setLaunchResults] = useState<HomeLaunchResult[]>([]);
+  const [launchIssues, setLaunchIssues] = useState<HomeLaunchIssue[]>([]);
   const [mateState, setMateState] = useState<MateStorageState | null>(null);
   const [mateLoadStatus, setMateLoadStatus] =
     useState<ProviderLaunchLoadStatus>("loading");
@@ -748,6 +761,7 @@ export default function HomeApp() {
     if (!api || sessionWindowRestorePending) {
       return;
     }
+    const viewRevision = homeViewRevisionRef.current;
     setSessionWindowRestorePending(true);
     setSessionWindowRestoreFeedback("");
     try {
@@ -755,6 +769,12 @@ export default function HomeApp() {
       setSessionWindowRestoreFeedback(
         buildSessionWindowRestoreFeedback(result),
       );
+      if (
+        result.openedSessionIds.length > 0 &&
+        viewRevision === homeViewRevisionRef.current
+      ) {
+        changeHomeView("monitor");
+      }
     } catch (error) {
       setSessionWindowRestoreFeedback(
         error instanceof Error
@@ -813,11 +833,32 @@ export default function HomeApp() {
     monitorRunningEmptyMessage,
     monitorCompletedEmptyMessage,
   } = sessionProjection;
+  const {
+    request: launchRequest,
+    draft: submittedLaunchDraft,
+    unconfirmedIssue,
+  } = launchLifetimeRef.current;
+  const retryRequest =
+    unconfirmedIssue &&
+    matchesHomeLaunchRequest(launchDraft, submittedLaunchDraft, launchRequest)
+      ? launchRequest
+      : undefined;
+  const keepLaunchProvider = launchRequest !== undefined;
+  const launchProviderId =
+    launchDraft.providerId === submittedLaunchDraft?.providerId
+      ? (launchRequest?.provider ?? launchDraft.providerId)
+      : launchDraft.providerId;
+  const openSessionsLoadStatus =
+    openSessionWindowIdsState.status === "loaded"
+      ? sessionSummariesState.openStatus
+      : openSessionWindowIdsState.status;
   const launchProjection = useMemo(
     () =>
       buildHomeLaunchProjection({
         modelCatalog,
-        launchProviderId: launchDraft.providerId,
+        launchProviderId,
+        keepLaunchProvider,
+        retryRequest,
         launchRole: launchDraft.sessionRole,
         launchTitle: launchDraft.title,
         launchWorkspace: launchDraft.workspace,
@@ -831,7 +872,7 @@ export default function HomeApp() {
         characterLoadStatus: launchCharacterCatalog.status,
         sessionCharacterUsageLoadStatus:
           sessionSummariesState.characterUsageStatus,
-        openSessionWindowIdsLoadStatus: openSessionWindowIdsState.status,
+        openSessionWindowIdsLoadStatus: openSessionsLoadStatus,
         appSettings,
         providerLoadStatus:
           modelCatalogLoadStatus === "error" ||
@@ -854,17 +895,26 @@ export default function HomeApp() {
       appSettingsLoadStatus,
       launchCharacterCatalog,
       launchDraft,
+      launchProviderId,
+      keepLaunchProvider,
+      retryRequest,
       modelCatalog,
       modelCatalogLoadError,
       modelCatalogLoadStatus,
-      openSessionWindowIdsState.status,
+      openSessionsLoadStatus,
       sessionSummariesState.characterUsageStatus,
     ],
   );
-  const { enabledLaunchProviders, selectedLaunchProvider } = launchProjection;
+  const {
+    enabledLaunchProviders,
+    selectedLaunchProvider,
+    randomLaunchReadiness,
+  } = launchProjection;
 
   useEffect(() => {
     setLaunchDraft((current) => {
+      // カタログの更新は、送信済みの下書きを別の作成要求に変えない。
+      if (launchLifetimeRef.current.request) return current;
       const nextProviderId = resolveSelectedLaunchProviderDraftId(
         enabledLaunchProviders,
         current.providerId,
@@ -883,23 +933,24 @@ export default function HomeApp() {
 
   const homePageClassName = `page-shell home-page${isMonitorWindowMode ? " home-page-monitor-window" : ""}`;
 
-  const openSessionsLoadStatus =
-    openSessionWindowIdsState.status === "loaded"
-      ? sessionSummariesState.openStatus
-      : openSessionWindowIdsState.status;
-  const randomLaunchReadiness =
-    launchDraft.characterSelectionMode === "random"
-      ? resolveRandomHomeLaunchReadiness(
-          sessionSummariesState.characterUsageStatus,
-          openSessionsLoadStatus,
-        )
-      : null;
   const launchFeedback =
     launchFeedbackState.source === "launch" ? launchFeedbackState.message : "";
-  const launchCreationError =
-    launchFeedbackState.source === "creation-error"
-      ? launchFeedbackState.message
-      : "";
+  const launchCreationDetail =
+    retryRequest && !launchStarting ? unconfirmedIssue?.detail : undefined;
+  /** 閉じたダイアログでの Retry が再度未確認でも、要求ごとの復旧行は一つにする。 */
+  const onLaunchIssue = (issue: HomeLaunchIssue) =>
+    setLaunchIssues((current) =>
+      current.some((entry) => entry.requestId === issue.requestId)
+        ? current.map((entry) =>
+            entry.requestId === issue.requestId ? issue : entry,
+          )
+        : [issue, ...current],
+    );
+  /** 復旧済み、または利用者が閉じた要求だけを既存の一覧から外す。 */
+  const dismissLaunchIssue = (requestId: string) =>
+    setLaunchIssues((current) =>
+      current.filter((entry) => entry.requestId !== requestId),
+    );
   const randomLaunchWaiting = randomLaunchReadiness !== null;
   useEffect(() => {
     if (!randomLaunchWaiting) {
@@ -916,9 +967,8 @@ export default function HomeApp() {
     launchDialogAttemptRef,
     launchStarting,
     launchLifetimeRef,
-    /** ダイアログを離れた後に完了した起動の結果を、ダイアログ外で確認できるよう蓄積する。 */
-    onDetachedResult: (result) =>
-      setLaunchResults((current) => [...current, result]),
+    onLaunchIssue,
+    onLaunchIssueResolved: dismissLaunchIssue,
     mateState,
     mateProfile,
     enabledLaunchProviders,
@@ -939,6 +989,8 @@ export default function HomeApp() {
     },
     setLaunchCharacterCatalog,
     setLaunchFeedback,
+    /** 未確認結果は作成試行に残し、入力に依存する案内だけを消す。 */
+    clearLaunchFeedbackOnEdit: () => setLaunchFeedback(""),
     setLaunchStarting,
     setLaunchDraft,
     /** 起動先を選ぶために Desktop のディレクトリ選択を要求する。 */
@@ -1138,6 +1190,7 @@ export default function HomeApp() {
         providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
         runningEntries: runningMonitorEntries,
         nonRunningEntries: nonRunningMonitorEntries,
+        unreadMentionSessionIds: userMentions.unreadSessionIds,
         auxiliaryDataState:
           monitorSnapshot.status === "loaded"
             ? "ready"
@@ -1153,7 +1206,7 @@ export default function HomeApp() {
       }),
     });
 
-  const { header, recentSessionsPanel, rightPane, launchDialog } =
+  const { header, selectedDashboardPanel, launchDialog } =
     buildHomeDashboardSlots({
       recentSessionsPanel: buildHomeRecentSessionsPanelProps({
         filteredSessionEntries,
@@ -1175,16 +1228,6 @@ export default function HomeApp() {
         sessionSummaryLoadStatus: sessionListLoadStatus,
         feedback: sessionListFeedback,
         onRetry: retrySessionSummaryLoad,
-        launchResults: launchDraft.open ? null : (
-          <HomeLaunchResults
-            results={launchResults}
-            onDismiss={(result) =>
-              setLaunchResults((current) =>
-                current.filter((entry) => entry !== result),
-              )
-            }
-          />
-        ),
       }),
       rightPane: buildHomeRightPaneProps({
         searchText: sessionSearchText,
@@ -1219,12 +1262,7 @@ export default function HomeApp() {
           onSearchCompositionStart: onCompositionStart,
           onSearchCompositionEnd: onCompositionEnd,
           onOpenLaunchDialog: homeLaunchHandlers.onOpenLaunchDialog,
-          /** タブ切替時に折りたたまれた右ペインも同時に開き、Schedules 外へ移ったら単件実行指定を解除する。 */
-          onChangeRightPaneView: (view) => {
-            setRightPaneView(view);
-            if (view !== "schedules") setScheduleExecutionId(undefined);
-            setRevealRightPaneToken((current) => current + 1);
-          },
+          onChangeRightPaneView: changeHomeView,
           /** Home 内の表示タブは変えず、独立した Monitor ウィンドウを開く。 */
           onOpenSessionMonitorWindow: () => void openSessionMonitorWindow(),
           /** Home 右ペインから独立したアプリ設定ウィンドウを開く。 */
@@ -1237,6 +1275,8 @@ export default function HomeApp() {
           onEditCharacter: (characterId) =>
             void openCharacterEditorWindow(characterId),
           onOpenSession: openMonitorSession,
+          /** 復元より後の予約一覧の条件やダイアログを自動切替で失わない。 */
+          onScheduleViewInteraction: () => changeHomeView("schedules"),
           /** ユーザーが一覧の絞り込みを変更したら、通知から開いた個別表示を解除する。 */
           onChangeScheduleTargetFilter: (target) => {
             setScheduleTargetFilter(target);
@@ -1254,14 +1294,21 @@ export default function HomeApp() {
         /** Character 一覧の取得を取り直す。Mate の再取得は発火しない。 */
         onRetryCharacters: () => setCharacterRetry((current) => current + 1),
         localPrWindowOpen,
+        userMentions: {
+          ...userMentions,
+          /** 返信を開く操作も、保留中の Restore による自動タブ切替より優先する。 */
+          openMention: (item) => {
+            markHomeViewInteraction();
+            return userMentions.openMention(item);
+          },
+        },
       }),
       launchDialog: buildHomeLaunchDialogProps({
         draft: launchDraft,
         projection: launchProjection,
         canUsePrimaryFeatures,
         launchFeedback,
-        randomLaunchReadiness,
-        launchCreationError,
+        launchCreationDetail,
         launchStarting,
         characterLoadError: launchCharacterCatalog.error,
         onRetryLaunchCharacters: homeLaunchHandlers.onRetryLaunchCharacters,
@@ -1283,8 +1330,7 @@ export default function HomeApp() {
         onSelectCharacter: homeLaunchHandlers.onSelectLaunchCharacter,
         onSelectRandomCharacter:
           homeLaunchHandlers.onSelectRandomLaunchCharacter,
-        /** ダイアログの確定操作を、下書きの検証と Session 作成を扱う起動処理へ渡す。 */
-        onStartSession: () => void homeLaunchHandlers.onStartSession(),
+        onStartSession: homeLaunchHandlers.onStartSession,
       }),
     });
 
@@ -1299,11 +1345,20 @@ export default function HomeApp() {
       isMonitorWindowMode={isMonitorWindowMode}
       monitorContent={monitorContent}
       header={header}
-      rightPaneLabel={homeRightPaneLabels[rightPaneView]}
-      recentSessionsPanel={recentSessionsPanel}
-      rightPane={rightPane}
+      content={selectedDashboardPanel}
+      launchErrors={
+        <HomeLaunchErrors
+          issues={launchIssues}
+          onOpenSession={openSessionWindow}
+          onShowRecentSessions={() => {
+            changeHomeView("recentSessions");
+            // 保存後に作成応答が失われたときは、一覧更新もまだ届いていない場合がある。
+            void refreshSessionSummaries("preserve", null);
+          }}
+          onDismiss={dismissLaunchIssue}
+        />
+      }
       launchDialog={launchDialog}
-      revealRightPaneToken={revealRightPaneToken}
     />
   );
 }

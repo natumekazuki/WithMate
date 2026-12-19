@@ -2,7 +2,7 @@
 
 ## 復元操作
 
-アプリの再起動後、Homeの `Restore Sessions` を選ぶと、前回使用していたSessionをHome内と独立Monitorの一覧へ復元できます。作業を再開したいSessionはHomeやMonitorから個別に開きます。
+アプリの再起動後、Homeの `Restore Sessions` で前回使用していたSessionを一覧に追加できます。追加されたSessionは `Monitor` で確認し、必要なものだけを個別に開けます。
 
 ## 失敗時の扱い
 

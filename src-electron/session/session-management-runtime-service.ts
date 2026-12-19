@@ -127,6 +127,7 @@ export class SessionManagementRuntimeService {
     const binding = resolved.binding;
     const isSchedule = isSessionScheduleAgentOperation(operation);
     const isCommand = isSessionCommandOperation(operation);
+    const isUserMention = operation === "set_user_mention";
     const actor = sessionTargetSchema.safeParse(
       binding.authoritySnapshot.sessionIdentity,
     );
@@ -148,7 +149,7 @@ export class SessionManagementRuntimeService {
         "The captured provider Turn is inactive.",
       );
     if (
-      (isSchedule || isCommand) &&
+      (isSchedule || isCommand || isUserMention) &&
       binding.authoritySnapshot.sessionKind !== "default"
     )
       return failure(
@@ -156,7 +157,9 @@ export class SessionManagementRuntimeService {
         "SESSION_FORBIDDEN",
         isCommand
           ? "Commands require a normal Main or Auxiliary Session."
-          : "Schedules require a normal Main or Auxiliary Session.",
+          : isSchedule
+            ? "Schedules require a normal Main or Auxiliary Session."
+            : "User mentions require a normal Main or Auxiliary Session.",
       );
     /** 最初と同じバインディング世代・Turn ハンドルが有効かを確認し、異なれば操作の続行を拒否する。 */
     const assertCurrent = () => {
@@ -187,6 +190,7 @@ export class SessionManagementRuntimeService {
       operation === "get_instructions" ||
       operation === "set_instructions" ||
       operation === "get_turn_context" ||
+      isUserMention ||
       operation === "list_logs" ||
       operation === "list_crew_subagents" ||
       operation === "list_live_requests" ||

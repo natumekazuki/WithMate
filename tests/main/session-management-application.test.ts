@@ -81,10 +81,42 @@ function setup(entries: RelatedSession[]) {
       return {};
     },
     /** 送信の直前に世代を確認し、記録された主体とターンを捕捉する。 */
-    enqueue: async (_target, _input, actor, turnId, current) => {
+    enqueue: async (target, input, actor, turnId, current) => {
       current();
       calls.push(`${actor.id}:${turnId}`);
-      return { id: "receipt" };
+      return {
+        id: "receipt",
+        sessionId: target.id,
+        incarnationId: target.incarnationId,
+        requestId: input.requestId,
+        sequence: 1,
+        queuePosition: 1,
+        state: "queued",
+        captured: {
+          provider: target.provider,
+          workspacePath: target.workspacePath,
+          attachments: [],
+          request: {
+            clientRequestId: input.requestId,
+            userMessage: input.message,
+            executionOptions: {
+              model: input.model ?? "",
+              reasoningEffort: input.reasoningEffort ?? "",
+              approvalMode: "on-request",
+              codexSandboxMode: "workspace-write",
+              codexSpeed: "standard",
+              codexReviewer: "user",
+              customAgentName: "",
+            },
+          },
+        },
+        turnId: null,
+        userMessageSeq: null,
+        reason: null,
+        releasedAt: null,
+        createdAt: "now",
+        updatedAt: "now",
+      };
     },
     /** 既定では既存の受付記録を返さず、復旧テストだけで差し替える。 */
     getReceipt: async () => null,

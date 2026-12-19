@@ -63,6 +63,7 @@ import {
 } from "./conversation/use-session-turn-queue.js";
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import {
+  isFailedTurnReceipt,
   projectSessionTurnQueue,
   savedQueuedInputSeqs,
 } from "./conversation/session-turn-queue-projection.js";
@@ -81,6 +82,7 @@ import {
   type ComposerControllerRegistry,
 } from "./composer-controller.js";
 import { observeSessionResultRead } from "./conversation/observe-session-result-read.js";
+import { observeSessionUserMentionRead } from "./conversation/observe-session-user-mention-read.js";
 import type {
   ConversationReadWarning,
   QueueOperationWarning,
@@ -129,15 +131,18 @@ function turnResponsePosition(
   for (const [index, message] of history.entries()) {
     const messageSeq = getMessageHistoryIndex(message, index);
     if (messageSeq < seq) continue;
+    while (seq < messageSeq && confirmedInputs?.get(seq) === withMateTurnId)
+      seq++;
     if (
       messageSeq !== seq ||
       message.role !== "user" ||
       (message.turnInput?.turnId ?? confirmedInputs?.get(seq)) !==
         withMateTurnId
     )
-      break;
+      return seq;
     seq++;
   }
+  while (confirmedInputs?.get(seq) === withMateTurnId) seq++;
   return seq;
 }
 
@@ -145,6 +150,7 @@ function turnResponsePosition(
 function positionResponseBridge<T extends Omit<ResponseBridge, "text">>(
   bridge: T,
   history: readonly Message[],
+  confirmedInputs: ReadonlyMap<number, string>,
 ): T {
   if (!bridge.withMateTurnId || bridge.userMessageSeq === undefined)
     return bridge;
@@ -152,6 +158,7 @@ function positionResponseBridge<T extends Omit<ResponseBridge, "text">>(
     history,
     bridge.userMessageSeq,
     bridge.withMateTurnId,
+    confirmedInputs,
   );
   return messageIndex === bridge.messageIndex
     ? bridge
@@ -212,6 +219,9 @@ export type ConversationMessageColumnApi = Partial<
     | "getUnreadSessionResult"
     | "markSessionResultRead"
     | "onSessionTurnUpdated"
+    | "getSessionUnreadUserMentions"
+    | "markSessionUserMentionRead"
+    | "subscribeUserMentionsChanged"
   >
 >;
 
@@ -245,11 +255,13 @@ export type UseConversationMessageColumnInput = {
   baseProps: SessionMessageColumnProps;
   messageSourceKind?: "session" | "auxiliary";
   enabled: boolean;
+  canObserveUserMentionRead?: boolean;
   navigatorActive?: boolean;
   api?: ConversationMessageColumnApi;
   liveRun?: LiveSessionRunState | null;
   stateCache?: Map<string, ConversationColumnCache>;
   onColumnControls?: (controls: ConversationColumnControls) => void;
+  onColumnControlsUnmount?: () => void;
   composerRegistry?: ComposerControllerRegistry;
   frame?: MainConversationFrame;
   mainThreads?: ConversationThreads;
@@ -260,6 +272,8 @@ export type UseConversationMessageColumnInput = {
 /** 親の操作面に公開する追尾、折りたたみ、履歴移動、実行中の要求への導線。 */
 export type ConversationColumnControls = {
   sessionId: string;
+  incarnationId?: string;
+  isMounted?: () => boolean;
   messageCollapseTargetKeys: readonly string[];
   collapsedMessageKeys: ReadonlySet<string>;
   allMessagesCollapsed: boolean;
@@ -276,6 +290,7 @@ export type ConversationColumnControls = {
     seq: number,
     sentKey: string | undefined,
     isCurrent: () => boolean,
+    options?: { expandCollapsed?: boolean },
   ) => void;
   replyOwnerKey?: string;
   captureReadingPosition?: () => void;
@@ -290,11 +305,13 @@ export function useConversationMessageColumn({
   baseProps,
   messageSourceKind = "session",
   enabled,
+  canObserveUserMentionRead,
   navigatorActive = false,
   api,
   liveRun: liveRunOverride,
   stateCache,
   onColumnControls,
+  onColumnControlsUnmount,
   composerRegistry = composerControllerRegistry,
   frame,
   mainThreads,
@@ -1194,7 +1211,7 @@ export function useConversationMessageColumn({
     !!(liveRun?.sessionTurnId || liveRun?.turnId) &&
     previousResponse?.owner === pageOwner &&
     !!previousResponse.requestId &&
-    !conversation.liveBridgeBody &&
+    !conversation.liveBridgeBody?.text &&
     queue.receipts.some(
       (receipt) =>
         !receipt.inputTurnId &&
@@ -1230,6 +1247,20 @@ export function useConversationMessageColumn({
     : api || frame
       ? (liveRun?.assistantText ?? "")
       : baseProps.liveRunAssistantText;
+  const confirmedInputs = useMemo(
+    () =>
+      new Map(
+        queue.receipts.flatMap((receipt) =>
+          receipt.state === "completed" &&
+          receipt.inputTurnId &&
+          receipt.turnId &&
+          receipt.userMessageSeq !== null
+            ? [[receipt.userMessageSeq, receipt.turnId] as const]
+            : [],
+        ),
+      ),
+    [queue.receipts],
+  );
   const queuedResponseIndex = queue.receipts.reduce((index, receipt) => {
     const ownsRun =
       (receipt.state === "running" && !receipt.inputTurnId) ||
@@ -1281,9 +1312,61 @@ export function useConversationMessageColumn({
     bridgeRun?.queueReceipt?.incarnationId === queueIncarnationId
       ? bridgeRun.queueReceipt
       : undefined;
-  const currentBridge = assistantText
-    ? positionResponseBridge(
-        {
+  if (retainedBridges.current.owner !== pageOwner)
+    retainedBridges.current = { owner: pageOwner, projections: [] };
+  if (
+    !liveBelongsHere &&
+    rawLiveRun?.turnId &&
+    conversation.liveBridgeBody?.turnId === rawLiveRun.turnId
+  ) {
+    conversation.bridge = null;
+    delete conversation.liveBridgeBody;
+  }
+  const previousBridge = conversation.bridge;
+  const previousBody = conversation.liveBridgeBody;
+  const sameBridgeTurn =
+    bridgeRun?.sessionTurnId && previousBridge?.withMateTurnId
+      ? bridgeRun.sessionTurnId === previousBridge.withMateTurnId
+      : previousBody?.turnId === liveRun?.turnId;
+  const liveOwnsPreviousBridge =
+    !!previousBody &&
+    !!(bridgeRun?.sessionTurnId || bridgeRun?.turnId) &&
+    sameBridgeTurn;
+  /** 追加入力の成否ではなく、この応答を所有する Turn 自体の終端を照合する。 */
+  const isUnsuccessfulResponse = (turnId: string | undefined) =>
+    !!turnId &&
+    (allQueue.isResponseTurnCanceled(turnId) ||
+      allQueue.receipts.some(
+        (receipt) =>
+          receipt.turnId === turnId &&
+          !receipt.inputTurnId &&
+          (receipt.state === "canceled" || isFailedTurnReceipt(receipt)),
+      ));
+  /** 保存待ちの本文は維持しつつ、非成功が確定した応答の宛先だけを外す。 */
+  const positionBridge = <T extends Omit<ResponseBridge, "text">>(
+    candidate: T,
+  ) => {
+    const positioned = positionResponseBridge(
+      candidate,
+      tailMessages,
+      confirmedInputs,
+    );
+    return positioned.mentionsUser &&
+      isUnsuccessfulResponse(positioned.withMateTurnId)
+      ? { ...positioned, mentionsUser: undefined }
+      : positioned;
+  };
+  const liveMentionsUser =
+    hasActiveRun &&
+    !isResponseBindingPending &&
+    bridgeRun?.mentionsUser === true &&
+    !isUnsuccessfulResponse(bridgeRun.sessionTurnId);
+  const bridgeMentionsUser = hasActiveRun
+    ? liveMentionsUser
+    : liveOwnsPreviousBridge && previousBridge?.mentionsUser;
+  const currentBridge =
+    assistantText || (liveMentionsUser && !liveOwnsPreviousBridge)
+      ? positionBridge({
           sessionId,
           threadId: liveRun?.threadId ?? session?.threadId ?? null,
           ...(bridgeRun?.sessionTurnId
@@ -1306,31 +1389,14 @@ export function useConversationMessageColumn({
             queuedResponseIndex,
           ),
           text: assistantText,
-        },
-        tailMessages,
-      )
-    : null;
-  if (retainedBridges.current.owner !== pageOwner)
-    retainedBridges.current = { owner: pageOwner, projections: [] };
-  if (
-    !liveBelongsHere &&
-    rawLiveRun?.turnId &&
-    conversation.liveBridgeBody?.turnId === rawLiveRun.turnId
-  ) {
-    conversation.bridge = null;
-    delete conversation.liveBridgeBody;
-  }
-  const previousBridge = conversation.bridge;
-  const previousBody = conversation.liveBridgeBody;
-  const isDifferentTurn =
-    currentBridge?.withMateTurnId && previousBridge?.withMateTurnId
-      ? currentBridge.withMateTurnId !== previousBridge.withMateTurnId
-      : previousBody?.turnId !== liveRun?.turnId;
+          ...(bridgeMentionsUser ? { mentionsUser: true as const } : {}),
+        })
+      : null;
   if (
     currentBridge &&
     previousBridge &&
     previousBody &&
-    isDifferentTurn &&
+    !sameBridgeTurn &&
     previousBridge.messageIndex !== currentBridge.messageIndex
   ) {
     if (
@@ -1352,7 +1418,7 @@ export function useConversationMessageColumn({
       : 0;
   const positionedRetained = enabled
     ? retainedBridges.current.projections
-        .map((candidate) => positionResponseBridge(candidate, tailMessages))
+        .map(positionBridge)
         .filter((candidate) => candidate.messageIndex >= displayWindowStart)
     : [];
   retainedBridges.current.projections = positionedRetained.filter(
@@ -1363,9 +1429,20 @@ export function useConversationMessageColumn({
     const { text, ...position } = currentBridge;
     conversation.bridge = position;
     conversation.liveBridgeBody = { text, turnId: liveRun?.turnId };
+  } else if (
+    previousBridge &&
+    liveOwnsPreviousBridge &&
+    hasActiveRun &&
+    !isResponseBindingPending
+  ) {
+    // 同じ Turn の本文が一時的に空でも、宛先の変更は保存待ちの行に反映する。
+    conversation.bridge = {
+      ...previousBridge,
+      mentionsUser: liveMentionsUser || undefined,
+    };
   }
   const remembered = conversation.bridge
-    ? positionResponseBridge(conversation.bridge, tailMessages)
+    ? positionBridge(conversation.bridge)
     : null;
   conversation.bridge = remembered;
   const cachedMessage = remembered
@@ -1395,7 +1472,7 @@ export function useConversationMessageColumn({
     cachedBridge,
     sessionId,
   );
-  const bridge = currentBridge ?? cachedBridge;
+  const bridge = currentBridge?.text ? currentBridge : cachedBridge;
   const bridgeKey = bridge ? responseBridgeKey(bridge) : null;
   if (stableMessageKeys.current.owner !== pageOwner)
     stableMessageKeys.current = {
@@ -1416,20 +1493,6 @@ export function useConversationMessageColumn({
     () => savedQueuedInputSeqs(tailMessages),
     [tailMessages],
   );
-  const confirmedInputs = useMemo(
-    () =>
-      new Map(
-        queue.receipts.flatMap((receipt) =>
-          receipt.state === "completed" &&
-          receipt.inputTurnId &&
-          receipt.turnId &&
-          receipt.userMessageSeq !== null
-            ? [[receipt.userMessageSeq, receipt.turnId] as const]
-            : [],
-        ),
-      ),
-    [queue.receipts],
-  );
   for (const receipt of queue.receipts) {
     const seq = receipt.userMessageSeq ?? savedInputs.get(receipt.id);
     if (seq !== undefined)
@@ -1439,7 +1502,7 @@ export function useConversationMessageColumn({
       });
   }
   for (const candidate of [
-    ...positionedRetained,
+    ...positionedRetained.filter((candidate) => candidate.text),
     ...(bridge && enabled ? [bridge] : []),
   ]) {
     const key = responseBridgeKey(candidate);
@@ -1575,17 +1638,22 @@ export function useConversationMessageColumn({
       bridgeKey,
       bridge?.messageIndex,
       bridge?.text,
+      bridge?.mentionsUser,
       isBrowsing,
     ],
   );
   const retainedSignature = retainedBridges.current.projections
     .map(
       (candidate) =>
-        `${candidate.messageIndex}:${candidate.withMateTurnId}:${candidate.text.length}`,
+        `${candidate.messageIndex}:${candidate.withMateTurnId}:${candidate.text.length}:${candidate.mentionsUser === true}`,
     )
     .join(",");
   const liveProjection = useMemo(() => {
-    const candidates = isBrowsing ? [] : retainedBridges.current.projections;
+    const candidates = isBrowsing
+      ? []
+      : retainedBridges.current.projections.filter(
+          (candidate) => candidate.text,
+        );
     if (!candidates.length && !bridge) return currentLiveProjection;
     const allBridges = [...candidates, ...(bridge ? [bridge] : [])];
     const expanded = candidates.reduce(
@@ -1662,6 +1730,16 @@ export function useConversationMessageColumn({
       );
     });
   }, [liveProjection.sources, queue.receipts, isBrowsing, frame]);
+  const pendingMentionTurns = [
+    ...retainedBridges.current.projections,
+    ...(remembered && conversation.liveBridgeBody ? [remembered] : []),
+  ]
+    .flatMap((candidate) =>
+      !candidate.mentionsUser || !candidate.withMateTurnId || isBrowsing
+        ? []
+        : [candidate.withMateTurnId],
+    )
+    .join(",");
   const queuedProjection = useMemo(
     () =>
       projectSessionTurnQueue(
@@ -1680,6 +1758,9 @@ export function useConversationMessageColumn({
           },
           bindingRequestId,
           responseKeys,
+          pendingMentionTurnIds: new Set(
+            pendingMentionTurns.split(",").filter(Boolean),
+          ),
         },
       ),
     [
@@ -1695,6 +1776,7 @@ export function useConversationMessageColumn({
       sessionHasActiveRun,
       bindingRequestId,
       responseKeySignature,
+      pendingMentionTurns,
     ],
   );
   const projection = queuedProjection.projection;
@@ -1735,6 +1817,7 @@ export function useConversationMessageColumn({
       ...(bridge ? [bridge] : []),
     ].filter(
       (candidate) =>
+        candidate.text &&
         !hasPersistedLiveAssistantMessage(
           tailMessages,
           [],
@@ -1893,6 +1976,13 @@ export function useConversationMessageColumn({
     presentationResponseIndex >= 0
       ? projection.keys[presentationResponseIndex]
       : null;
+  const waitingBridgeMentionsUser =
+    !liveRun &&
+    !isResponseBindingPending &&
+    receiptTurnId !== undefined &&
+    receiptTurnId === remembered?.withMateTurnId &&
+    remembered?.mentionsUser === true &&
+    conversation.liveBridgeBody?.text === "";
   const projectionScrollSignature = useMemo(
     () =>
       `${projection.keys.join("\u001f")}:${projection.messages.map((message) => message.text.length).join(",")}`,
@@ -1998,6 +2088,31 @@ export function useConversationMessageColumn({
       ),
     [projection.sources, projection.messages],
   );
+  const activePendingRowKey =
+    !isBrowsing && (hasActiveRun || isResponseBindingPending)
+      ? (pendingResponseMessageKey ?? presentationResponseKey)
+      : null;
+  const mentionAssistantMessageIndexes = useMemo(
+    () =>
+      new Map(
+        projection.sources.flatMap((source, index) =>
+          (source.kind === "session" || source.kind === "auxiliary") &&
+          projection.messages[index].role === "assistant" &&
+          projection.keys[index] !== activePendingRowKey
+            ? [[source.messageIndex, index] as const]
+            : [],
+        ),
+      ),
+    [
+      projection.sources,
+      projection.messages,
+      projection.keys,
+      activePendingRowKey,
+    ],
+  );
+  const mentionReadObservationActive =
+    canObserveUserMentionRead ??
+    (enabled && baseProps.isContentActive !== false);
   useEffect(() => {
     const list = following.messageListRef.current;
     if (
@@ -2026,6 +2141,35 @@ export function useConversationMessageColumn({
     following.messageListRef,
     sessionId,
     assistantMessageIndexes,
+  ]);
+  useEffect(() => {
+    const list = following.messageListRef.current;
+    if (
+      !mentionReadObservationActive ||
+      !list ||
+      !api?.getSessionUnreadUserMentions ||
+      !api.markSessionUserMentionRead ||
+      !api.subscribeUserMentionsChanged
+    )
+      return;
+    return observeSessionUserMentionRead({
+      api: {
+        getSessionUnreadUserMentions: api.getSessionUnreadUserMentions,
+        markSessionUserMentionRead: api.markSessionUserMentionRead,
+        subscribeUserMentionsChanged: api.subscribeUserMentionsChanged,
+      },
+      sessionId,
+      incarnationId: queueIncarnationId || undefined,
+      list,
+      assistantMessageIndexes: mentionAssistantMessageIndexes,
+    });
+  }, [
+    api,
+    mentionReadObservationActive,
+    following.messageListRef,
+    sessionId,
+    queueIncarnationId,
+    mentionAssistantMessageIndexes,
   ]);
   const anchorFrame = useRef<number | null>(null);
   const captureAnchor = useCallback(() => {
@@ -2467,6 +2611,7 @@ export function useConversationMessageColumn({
       seq: number,
       sentKey: string | undefined,
       isCurrent: () => boolean,
+      options?: { expandCollapsed?: boolean },
     ) => {
       if (
         !displayEnabled.current ||
@@ -2494,6 +2639,37 @@ export function useConversationMessageColumn({
         setPageLoading(false);
         setPageError("");
       }
+      if (options?.expandCollapsed) {
+        if (paged) {
+          if (isHistoryCollapsed(seq)) {
+            conversation.collapseExceptions = new Map(
+              conversation.collapseExceptions,
+            );
+            if (!conversation.defaultCollapsed) {
+              conversation.collapseExceptions.delete(seq);
+            } else {
+              conversation.collapseExceptions.set(seq, false);
+            }
+          }
+        } else {
+          const targetKey =
+            collapseTargets.find((target) => target.source.messageIndex === seq)
+              ?.key ??
+            projection.keys[
+              projection.sources.findIndex(
+                (source) =>
+                  (source.kind === "session" || source.kind === "auxiliary") &&
+                  source.messageIndex === seq,
+              )
+            ];
+          if (targetKey && conversation.collapsedMessageKeys.has(targetKey)) {
+            conversation.collapsedMessageKeys = new Set(
+              conversation.collapsedMessageKeys,
+            );
+            conversation.collapsedMessageKeys.delete(targetKey);
+          }
+        }
+      }
       following.pauseMessageListFollowing();
       conversation.messageJumpRequest = {
         sessionId,
@@ -2504,7 +2680,11 @@ export function useConversationMessageColumn({
       refresh();
     },
     [
+      collapseTargets,
       conversation,
+      paged,
+      projection.keys,
+      projection.sources,
       refresh,
       sessionId,
       savedReplySourceIndexes,
@@ -2535,6 +2715,9 @@ export function useConversationMessageColumn({
   useEffect(() => {
     onColumnControls?.({
       sessionId,
+      incarnationId: queueIncarnationId || undefined,
+      /** 列コンポーネントが現在もマウント済みかを返す。 */
+      isMounted: () => mounted.current,
       messageCollapseTargetKeys: collapseTargets.map((target) => target.key),
       collapsedMessageKeys,
       allMessagesCollapsed,
@@ -2571,12 +2754,21 @@ export function useConversationMessageColumn({
     onColumnControls,
     onJumpToMessage,
     onJumpToReply,
+    queueIncarnationId,
     replyOwnerKey,
     sessionId,
     frameId,
     liveFrameId,
     runningFrameId,
   ]);
+  const onColumnControlsUnmountRef = useRef(onColumnControlsUnmount);
+  onColumnControlsUnmountRef.current = onColumnControlsUnmount;
+  useEffect(
+    () => () => {
+      onColumnControlsUnmountRef.current?.();
+    },
+    [],
+  );
   /** 回答後に最新状態を読み、会話の切替や新着イベントがあれば遅れて届いた結果で上書きしない。 */
   const reloadLiveRun = async (
     requestId: string,
@@ -3054,6 +3246,11 @@ export function useConversationMessageColumn({
             ? baseProps.pendingRunIndicatorAnnouncement
             : "Running",
     liveRunAssistantText: assistantText,
+    pendingMentionsUser:
+      !isBrowsing &&
+      (waitingBridgeMentionsUser ||
+        (liveMentionsUser &&
+          !(responseIndex >= 0 && (currentBridge || liveOwnsPreviousBridge)))),
     hasLiveRunAssistantText: assistantText.length > 0,
     liveApprovalRequest: isResponseBindingPending
       ? null

@@ -4,6 +4,9 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import type { Root } from "react-dom/client";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
+import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
+import type { OpenHomeSchedulesRequest } from "../../src-shared/session/session-schedule-window-contract.js";
+import type { SessionWindowRestoreResult } from "../../src-shared/window/session-window-restore.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import {
@@ -142,6 +145,351 @@ async function mountHome(
 
 // @test-value v2
 // kind = "contract"
+// claim = "HomeのRecent Sessionsから未読数付きのMentionsに移動して返信を開け、Restore待機中に開いた返信の一覧は復元成功でMonitorに置き換わらない"
+// oracle = { type = "contract", ref = "Issue #658 A: Restoreの操作優先とMentionsの両立" }
+// fault = "Homeの全幅化で未読一覧と返信への遷移が切れる、またはRestore完了が後から選んだ返信の一覧を閉じる"
+// observable = "Recent SessionsとMentionsの表示、未読数、返信遷移の対象と位置、Restore後の選択タブ"
+// observation_boundary = "component-behavior"
+// scope = "HomeAppのMentions・Recent SessionsとRestoreの競合"
+// lifecycle = "permanent"
+// @end-test-value
+/** 復元中に同じタブの返信を開くと、タブ選択が変わらなくてもその操作が優先される。 */
+test("Recent SessionsからMentionsで返信を開け、Restore成功後もMentionsを保つ", async () => {
+  const target = {
+    kind: "main",
+    sessionId: "mention-main",
+    incarnationId: "mention-incarnation",
+  } as const;
+  const position = { target, turnId: 12, assistantMessageSeq: 4 };
+  const opens: unknown[] = [];
+  let completeRestore!: (result: SessionWindowRestoreResult) => void;
+  const home = await mountHome({
+    /** 返信先とは別の Session を復元対象とする。 */
+    getSessionWindowRestoreSet: async () => ["restored"],
+    /** 候補変更による再描画はこの操作順に加えない。 */
+    subscribeSessionWindowRestoreSet: () => () => {},
+    /** 返信への遷移を先に実行できるように復元応答を保留する。 */
+    restoreSessionWindows: () =>
+      new Promise((resolve) => {
+        completeRestore = resolve;
+      }),
+    /** Monitor の一覧が空でも、独立した未読返信が表示される。 */
+    listUnreadUserMentions: async () => [
+      {
+        ...position,
+        completedAt: "2026-12-15T01:00:00.000Z",
+        preview: "Review reply",
+        chatTitle: "Review",
+        characterName: "Reviewer",
+        characterIconPath: "",
+      },
+    ],
+    /** Session だけでなく返信位置まで遷移要求に含まれることを観測する。 */
+    openUserMention: async (request) => {
+      opens.push(request);
+    },
+  });
+  try {
+    const recent = home.container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label="Recent Sessions"]',
+    );
+    assert.ok(recent);
+    await act(async () => recent.click());
+    assert.ok(home.container.querySelector("#home-panel-recentSessions"));
+
+    const mentions = home.container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label="Mentions (1 unread)"]',
+    );
+    assert.ok(mentions);
+    await act(async () => mentions.click());
+    const panel = home.container.querySelector("#home-panel-mentions");
+    const reply = panel?.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Open Mention in Review: Review reply"]',
+    );
+    assert.ok(reply);
+
+    await act(async () => home.restoreButton().click());
+    await act(async () => reply.click());
+    assert.deepEqual(opens, [position]);
+    await act(async () =>
+      completeRestore({
+        requestedSessionIds: ["restored"],
+        openedSessionIds: ["restored"],
+        failures: [],
+      }),
+    );
+    assert.equal(mentions.getAttribute("aria-selected"), "true");
+    assert.equal(reply.isConnected, true);
+  } finally {
+    await home.dispose();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "Restore成功は待ち時間中のタブ選択、Home検索編集、Schedulesのビュー・絞り込み・予約フォーム、通知によるCommand Run遷移を上書きしない"
+// oracle = { type = "contract", ref = "ISSUE-658 A Local PR v1 review" }
+// fault = "Restore開始時と現在のタブ名だけを比べるか、通知による遷移を明示選択として扱わない"
+// observable = "Homeの選択タブ、Schedulesの選択値、予約フォームの入力、通知が指定するCommand Runの本文、部分失敗の案内"
+// observation_boundary = "component-behavior"
+// scope = "HomeAppのRestore完了とユーザー操作・Schedules通知の競合"
+// lifecycle = "permanent"
+// @end-test-value
+/** Restoreを保留して、後続の画面選択とコマンド実行詳細を優先することを確かめる。 */
+test("Restore待ちのタブ選択・Home検索・Schedulesの操作を保つ", async () => {
+  const target = {
+    kind: "main",
+    sessionId: "notify-main",
+    incarnationId: "notify-incarnation",
+  } as const;
+  const command: SessionCommandResult = {
+    target,
+    executionId: "bf1a476b-eff4-45e3-86c1-4367c5f12345",
+    command: "npm run verify",
+    cwd: "C:/demo",
+    state: "completed",
+    resume: "both",
+    source: null,
+    exitCode: 0,
+    error: null,
+    acceptedAt: "2026-12-16T15:00:00.000Z",
+    startedAt: "2026-12-16T15:00:01.000Z",
+    finishedAt: "2026-12-16T15:00:02.000Z",
+    resultPath: "C:/demo/result.json",
+    stdoutPath: "C:/demo/stdout.log",
+    stderrPath: "C:/demo/stderr.log",
+  };
+  let completeRestore!: (value: SessionWindowRestoreResult) => void;
+  let notify!: (request: OpenHomeSchedulesRequest) => void;
+  const pendingIds = ["restored", "missing"];
+  const home = await mountHome({
+    /** APIが応答する前にタブ操作と通知が届く順序を作る。 */
+    restoreSessionWindows: () =>
+      new Promise((resolve) => {
+        completeRestore = resolve;
+      }),
+    /** 復元ボタンを操作できるよう保存済みの候補を提供する。 */
+    getSessionWindowRestoreSet: async () => pendingIds,
+    /** このケースでは別途候補更新のイベントを送らない。 */
+    subscribeSessionWindowRestoreSet: () => () => {},
+    /** Homeが開いている間に受けた通知を、実際の購読コールバックへ渡す。 */
+    subscribeOpenHomeSchedules: (listener) => {
+      notify = listener;
+      return () => {};
+    },
+    /** Schedulesの別データは増やさず、通知の対象だけを検証する。 */
+    executeSessionSchedule: (async () => ({
+      ok: true,
+      data: { items: [], total: 0, nextOffset: null },
+    })) as WithMateWindowApi["executeSessionSchedule"],
+    /** 通知のtargetとexecutionIdで取得した場合にだけ対象コマンドを返す。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation === "get") {
+        assert.deepEqual(request.target, target);
+        assert.equal(request.executionId, command.executionId);
+        return { ok: true, data: { result: command, waitingPosition: null } };
+      }
+      return { ok: true, data: { items: [], nextOffset: null } };
+    },
+    /** 通知が指定したSessionの表示名を返す。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target,
+        title: "Notification Target",
+        parentTitle: null,
+        characterName: "",
+        characterIconPath: "",
+        isOpen: false,
+        updatedAt: command.finishedAt!,
+      },
+    ],
+    /** このケースの表示名は候補で足りるため、追加の対象は解決しない。 */
+    resolveSessionScheduleTargets: async () => [],
+    /** 実行詳細を表示している間はコマンドの状態を変更しない。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+  });
+  /** 操作するタブを実際のナビゲーションから選ぶ。 */
+  const choose = async (name: string) => {
+    const tab = home.container.querySelector<HTMLButtonElement>(
+      `[role="tab"][aria-label="${name}"]`,
+    );
+    assert.ok(tab);
+    await act(async () => tab.click());
+  };
+  /** Homeで選択中の一覧を取得する。 */
+  const selected = () =>
+    home.container
+      .querySelector('[role="tab"][aria-selected="true"]')
+      ?.getAttribute("aria-label");
+  /** 登録成功と対象別エラーの両方を伴う復元応答を返す。 */
+  const finishRestore = async () => {
+    await act(async () =>
+      completeRestore({
+        requestedSessionIds: pendingIds,
+        openedSessionIds: ["restored"],
+        failures: [{ sessionId: "missing", reason: "missing" }],
+      }),
+    );
+    assert.match(home.container.textContent ?? "", /missing \(Deleted\)/);
+  };
+  /** 一覧のselectを実際の変更イベントで操作する。 */
+  const selectOption = async (label: string, value: string) => {
+    const select = home.container.querySelector<HTMLSelectElement>(
+      `select[aria-label="${label}"]`,
+    );
+    assert.ok(select);
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(
+        new home.dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    return select;
+  };
+  try {
+    await choose("Characters");
+    for (const returnViaRecent of [false, true]) {
+      await act(async () => home.restoreButton().click());
+      if (returnViaRecent) await choose("Recent Sessions");
+      await choose("Characters");
+      await finishRestore();
+      assert.equal(selected(), "Characters");
+    }
+
+    await choose("Recent Sessions");
+    const search = home.container.querySelector<HTMLInputElement>(
+      '[aria-label="Search Sessions And Characters"]',
+    );
+    assert.ok(search);
+    for (const { value, composing } of [
+      { value: "Pending search", composing: false },
+      { value: "復元中の検索", composing: true },
+    ]) {
+      await act(async () => home.restoreButton().click());
+      search.focus();
+      await act(async () => {
+        if (composing) {
+          search.dispatchEvent(
+            new home.dom.window.CompositionEvent("compositionstart", {
+              bubbles: true,
+            }),
+          );
+        }
+        Object.getOwnPropertyDescriptor(
+          home.dom.window.HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(search, value);
+        search.dispatchEvent(
+          new home.dom.window.InputEvent("input", {
+            bubbles: true,
+            isComposing: composing,
+          }),
+        );
+      });
+      await finishRestore();
+      assert.equal(selected(), "Recent Sessions");
+      assert.equal(search.value, value);
+      assert.equal(home.dom.window.document.activeElement, search);
+      if (composing) {
+        await act(async () =>
+          search.dispatchEvent(
+            new home.dom.window.CompositionEvent("compositionend", {
+              bubbles: true,
+              data: value,
+            }),
+          ),
+        );
+      }
+    }
+
+    await choose("Schedules");
+    await act(async () => home.restoreButton().click());
+    const newSchedule = home.container.querySelector<HTMLButtonElement>(
+      '[aria-label="New Schedule"]',
+    );
+    assert.ok(newSchedule);
+    await act(async () => newSchedule.click());
+    const prompt = home.container.querySelector<HTMLTextAreaElement>(
+      '[aria-label="Schedule Prompt"]',
+    );
+    assert.ok(prompt);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        home.dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(prompt, "Keep this schedule draft");
+      prompt.dispatchEvent(
+        new home.dom.window.Event("input", { bubbles: true }),
+      );
+    });
+    await finishRestore();
+    assert.equal(selected(), "Schedules");
+    assert.equal(
+      home.container.querySelector('[aria-label="Schedule Prompt"]'),
+      prompt,
+    );
+    assert.equal(prompt.value, "Keep this schedule draft");
+    await choose("Characters");
+
+    await choose("Schedules");
+    await act(async () => home.restoreButton().click());
+    const view = await selectOption("Schedules View", "runs");
+    await finishRestore();
+    assert.equal(selected(), "Schedules");
+    assert.ok(view.isConnected);
+    assert.equal(view.value, "runs");
+
+    await act(async () => home.restoreButton().click());
+    const status = await selectOption("Filter By Status", "errors");
+    await finishRestore();
+    assert.equal(selected(), "Schedules");
+    assert.ok(status.isConnected);
+    assert.equal(status.value, "errors");
+    assert.equal(view.value, "runs");
+
+    await act(async () => home.restoreButton().click());
+    const filter = home.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Filter By Session"]',
+    );
+    assert.ok(filter);
+    await act(async () => filter.click());
+    const option = [
+      ...home.dom.window.document.querySelectorAll<HTMLElement>(
+        '[role="option"]',
+      ),
+    ].find((entry) => entry.textContent?.includes("Notification Target"));
+    assert.ok(option);
+    await act(async () => option.click());
+    await finishRestore();
+    assert.equal(selected(), "Schedules");
+    assert.ok(filter.isConnected);
+    assert.match(filter.textContent ?? "", /Notification Target/);
+    assert.equal(view.value, "runs");
+    assert.equal(status.value, "errors");
+    await choose("Characters");
+
+    await act(async () => home.restoreButton().click());
+    await act(async () => notify({ target, executionId: command.executionId }));
+    const detail = home.container.querySelector('[role="dialog"]');
+    assert.ok(detail);
+    assert.equal(
+      detail.querySelector(".schedule-prompt-full")?.textContent,
+      command.command,
+    );
+    await finishRestore();
+    assert.equal(selected(), "Schedules");
+    assert.equal(home.container.querySelector('[role="dialog"]'), detail);
+    assert.equal(
+      detail.querySelector(".schedule-prompt-full")?.textContent,
+      command.command,
+    );
+  } finally {
+    await home.dispose();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
 // claim = "Homeは初期復元候補の取得errorを表示し、障害解消後のfocus再取得で同じserviceの通知・候補・復元操作を回復する"
 // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#失敗時の扱い" }
 // fault = "読込失敗を0件へ隠すか、回復してもerrorと無効な復元操作を残すか、正常時もfocusごとに再読込する"
@@ -250,9 +598,11 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
         onSnapshot = undefined;
       };
     },
-    /** 復元操作の回数を記録し、保存済み対象を開けなかった結果を返す。 */
+    /** 復元失敗と、別の操作で候補がなくなった結果を順に返す。 */
     async restoreSessionWindows() {
       restores += 1;
+      if (restores > 1)
+        return { requestedSessionIds: [], openedSessionIds: [], failures: [] };
       return {
         requestedSessionIds: ["saved"],
         openedSessionIds: [],
@@ -268,8 +618,13 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
       false,
     );
     assert.equal(home.restoreButton().disabled, false);
+    const charactersTab = home.container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label="Characters"]',
+    )!;
+    await act(async () => charactersTab.click());
     await act(async () => home.restoreButton().click());
     assert.equal(restores, 1);
+    assert.equal(charactersTab.getAttribute("aria-selected"), "true");
     assert.match(
       home.container.textContent ?? "",
       /saved \(Could not add to Monitor\)/,
@@ -279,6 +634,9 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
       home.container.textContent ?? "",
       /saved \(Could not add to Monitor\)/,
     );
+    await act(async () => home.restoreButton().click());
+    assert.equal(restores, 2);
+    assert.equal(charactersTab.getAttribute("aria-selected"), "true");
   } finally {
     await home.dispose();
   }
@@ -286,18 +644,18 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
 
 // @test-value v2
 // kind = "contract"
-// claim = "HomeのRestore Sessionsは表示タブや既存Windowを変えずMonitor一覧へ未読状態ごと復元し、行から必要なWindowだけ開ける"
+// claim = "HomeのRestore SessionsはMonitor一覧へ未読状態ごと復元し、成功時はWindowを開かずMonitorへ切り替える"
 // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#復元操作" }
-// fault = "Restoreでタブ切替やWindow生成を行うか、Monitor再取得が発火せず未読や対象行が欠けるか、行クリックで別Sessionを開く"
+// fault = "Restoreで別タブに残る、Windowを生成する、復元した対象や未読状態を表示できない、または行クリックで別Sessionを開く"
 // observable = "選択中タブ、openSession呼出し列、Home Monitorのカード一覧と未読表示、Restoreボタン状態"
 // observation_boundary = "consumer"
 // scope = "Home restore-to-monitor flow with unread state and row open"
 // lifecycle = "permanent"
-// impact = "利用者が復元時に既存画面を奪われず、Monitorから必要なSessionだけを開ける"
-// distinction = "Main単体ではHomeのタブ維持・invalidation購読経由のMonitor再描画・行クリックによる個別openの結線を検証できない"
+// impact = "復元先が分からない、または再開不要なSessionのWindowまで開いてしまう"
+// distinction = "Main単体ではタブ切替・Monitorの再描画・個別openの結線を検証できない"
 // @end-test-value
-/** Home のタブを維持したまま Restore Sessions で監視一覧へ復元し、未読表示を保って行から必要な Window だけ開けることを確かめる。 */
-test("HomeのRestore Sessionsはタブを変えずMonitorへ復元し、未読表示を保って行から個別openできる", async () => {
+/** 復元の成功後に Monitor へ移り、各行から必要な Window だけ開けることを確かめる。 */
+test("HomeのRestore Sessionsは成功時だけMonitorへ切り替え、行から個別openできる", async () => {
   const alpha = projectHomeSessionSummary(
     buildNewSession({
       id: "session-alpha",
@@ -446,10 +804,9 @@ test("HomeのRestore Sessionsはタブを変えずMonitorへ復元し、未読�
     await act(async () => home.restoreButton().click());
     assert.equal(createdWindows, 0);
     assert.deepEqual(openedSessions, []);
-    assert.equal(charactersTab.getAttribute("aria-selected"), "true");
+    assert.equal(monitorTab.getAttribute("aria-selected"), "true");
     assert.equal(home.restoreButton().disabled, true);
 
-    await act(async () => monitorTab.click());
     const rowButtons = Array.from(
       home.container.querySelectorAll<HTMLButtonElement>(
         "#home-panel-monitor .home-monitor-parent-button",

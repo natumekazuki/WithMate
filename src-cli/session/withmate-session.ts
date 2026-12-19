@@ -51,6 +51,7 @@ Session self/list/get/create-child return saved public Character id/name/descrip
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
 get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}
 set-instructions (JSON input: {"body":"..."}): ${SESSION_OPERATION_DESCRIPTIONS.set_instructions}
+set-user-mention (JSON input: {"enabled":true}): ${SESSION_OPERATION_DESCRIPTIONS.set_user_mention}
 list-live-requests: ${SESSION_OPERATION_DESCRIPTIONS.list_live_requests}
 answer-live-request: ${SESSION_OPERATION_DESCRIPTIONS.answer_live_request}
 Normal messages enqueue only between actual direct parents and children, including mixed Providers. A receipt is not a completed Turn.
@@ -82,8 +83,13 @@ ${LOCAL_PR_AGENT_WORKFLOW}
 pr-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_list}
 pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
+pr-set-review-contact: ${SESSION_OPERATION_DESCRIPTIONS.pr_set_review_contact}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
+pr-repository-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_conditions_list}
+pr-repository-condition-update: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_condition_update}
+pr-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_conditions_list}
+pr-condition-update: ${SESSION_OPERATION_DESCRIPTIONS.pr_condition_update}
 pr-ci-log: ${SESSION_OPERATION_DESCRIPTIONS.pr_ci_log}
 Use schema for exact shared input schemas and operation descriptions.
 `;
