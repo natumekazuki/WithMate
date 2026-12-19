@@ -9,8 +9,13 @@ import { CharacterAvatar } from "../ui/ui-utils.js";
 import { useHomePreviews } from "./use-home-previews.js";
 
 /** Home の実 Window API をプレビュー一覧の表示と操作へ接続する。 */
-export function HomePreviewsPanel() {
-  return <HomePreviewsContent {...useHomePreviews(window.withmate!)} />;
+export function HomePreviewsPanel({ searchText }: { searchText: string }) {
+  return (
+    <HomePreviewsContent
+      {...useHomePreviews(window.withmate!)}
+      searchText={searchText}
+    />
+  );
 }
 
 /** 右クリックまたはメニュー用キーの位置をネイティブメニューへ渡し、他のキーは処理しない。 */
@@ -39,6 +44,7 @@ function showContextMenu(
 /** 親 Session とそのプレビューを展開可能な行にし、親を開く操作と個別の前面化・閉じる操作を分ける。 */
 export function HomePreviewsContent({
   groups,
+  searchText,
   status,
   readError,
   actionError,
@@ -48,8 +54,11 @@ export function HomePreviewsContent({
   focus,
   showPreviewMenu,
   showGroupMenu,
-}: ReturnType<typeof useHomePreviews>) {
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+}: ReturnType<typeof useHomePreviews> & { searchText: string }) {
+  const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(
+    new Map(),
+  );
+  const query = searchText.trim().toLocaleLowerCase();
   const id = useId();
   return (
     <div className="home-previews-body" aria-busy={status === "loading"}>
@@ -66,8 +75,17 @@ export function HomePreviewsContent({
           const title = group.session
             ? group.session.taskTitle || group.session.id
             : "Session unavailable";
-          const hasPreviews = group.previews.length > 0;
-          const isExpanded = hasPreviews && expanded.has(group.ownerSessionId);
+          const parentMatches = title.toLocaleLowerCase().includes(query);
+          const previews = parentMatches
+            ? group.previews
+            : group.previews.filter((preview) =>
+                preview.title.toLocaleLowerCase().includes(query),
+              );
+          if (!parentMatches && previews.length === 0) return null;
+          const hasPreviews = previews.length > 0;
+          const isExpanded =
+            hasPreviews &&
+            (expanded.get(group.ownerSessionId) ?? Boolean(query));
           const groupPending = pending.has(`group:${group.ownerSessionId}`);
           const sessionPending = pending.has(`session:${group.ownerSessionId}`);
           /** 閉じられるプレビューがあり、グループ操作が進行中でないときだけ親行のメニューを開く。 */
@@ -128,13 +146,9 @@ export function HomePreviewsContent({
                   aria-busy={groupPending}
                   disabled={!hasPreviews}
                   onClick={() =>
-                    setExpanded((current) => {
-                      const next = new Set(current);
-                      if (next.has(group.ownerSessionId))
-                        next.delete(group.ownerSessionId);
-                      else next.add(group.ownerSessionId);
-                      return next;
-                    })
+                    setExpanded((current) =>
+                      new Map(current).set(group.ownerSessionId, !isExpanded),
+                    )
                   }
                 >
                   <ButtonContent busy={groupPending}>
@@ -154,7 +168,7 @@ export function HomePreviewsContent({
                 aria-label={`Previews for ${title}`}
                 hidden={!isExpanded}
               >
-                {group.previews.map((preview) => {
+                {previews.map((preview) => {
                   const previewDescription = `${preview.title}, ${preview.path}`;
                   const focusPending = pending.has(`focus:${preview.token}`);
                   const closePending = pending.has(`close:${preview.token}`);

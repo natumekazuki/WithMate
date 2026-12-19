@@ -72,7 +72,7 @@
 }
 
 .home-local-pr-repo + .home-local-pr-repo,
-.home-local-pr-row + .home-local-pr-row {
+.home-local-pr-row:not([hidden]) ~ .home-local-pr-row:not([hidden]) {
   border-top: 1px solid var(--line);
 }
 
@@ -104,6 +104,10 @@
   justify-items: start;
   gap: 2px;
   padding: 8px 0;
+}
+
+.home-local-pr-row[hidden] {
+  display: none;
 }
 
 .home-local-pr-open {

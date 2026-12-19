@@ -134,7 +134,7 @@ export function HomeRightPane({
           role="tabpanel"
           aria-label="Previews"
         >
-          <HomePreviewsPanel />
+          <HomePreviewsPanel searchText={searchText} />
         </section>
       ) : rightPaneView === "schedules" ? (
         <HomeSchedulesPanel
@@ -146,7 +146,10 @@ export function HomeRightPane({
           onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
         />
       ) : rightPaneView === "localPr" ? (
-        <HomeLocalPrPanel windowOpen={localPrWindowOpen} />
+        <HomeLocalPrPanel
+          searchText={searchText}
+          windowOpen={localPrWindowOpen}
+        />
       ) : rightPaneView === "characters" ? (
         <section
           id="home-panel-characters"
