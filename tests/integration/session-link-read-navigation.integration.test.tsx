@@ -5,6 +5,7 @@ import type { CoordinationRecord } from "../../src-shared/coordination/coordinat
 import { getSessionIncarnationId } from "../../src-shared/session/session-state.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type { UnreadSessionResult } from "../../src-shared/session/session-turn-state.js";
+import { buildChatEntrySearch } from "../../src-electron/windows/window-entry-loader.js";
 import {
   createSessionWindowDom,
   loadBenchmarkWindowApi,
@@ -300,6 +301,106 @@ test("opening a Session Markdown link preserves unread until a normal Mentions n
     );
   } finally {
     await act(async () => root.unmount());
+    closeDom();
+  }
+});
+
+/** 再読込では初回リンクを再生せず、通常操作で選んだ表示に戻る。 */
+test("Auxiliary and managed Session links are consumed before a normal Window reload", async () => {
+  const { dom, closeDom } = createSessionWindowDom("https");
+  const { document, history, location, localStorage } = dom.window;
+  const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=2"]);
+  const main = (await api.getSession("benchmark-main"))!;
+  const mainIncarnationId = getSessionIncarnationId(main);
+  const auxiliaries = await api.listAuxiliarySessions(main.id);
+  const [first, second] = auxiliaries;
+  const managed = { ...first, id: "managed-linked", title: "Linked Managed" };
+  const caller = {
+    kind: "auxiliary" as const,
+    sessionId: first.id,
+    incarnationId: first.createdAt,
+    mainSessionId: main.id,
+    mainIncarnationId,
+  };
+  api.listAuxiliarySessions = async (_id, owner) =>
+    owner ? [managed] : auxiliaries;
+  api.subscribeLiveSessionRunStatus = () => () => {};
+  Object.defineProperty(dom.window, "withmate", { value: api });
+  const { createRoot } = await import("react-dom/client");
+  const App = await loadSessionWindowApp();
+  const container = document.getElementById("root")!;
+  let root: ReturnType<typeof createRoot> | null = null;
+  /** 同じ URL で再読込し、起動時の取得が完了した表示を確認する。 */
+  async function mount() {
+    const next = createRoot(container);
+    root = next;
+    await act(async () => next.render(<App />));
+  }
+  /** 再読込時は renderer の状態だけを破棄し、URL と保存済みの選択を残す。 */
+  async function unmount() {
+    const current = root;
+    root = null;
+    await act(async () => current?.unmount());
+  }
+  const aux = '[aria-label="Auxiliary conversation"]';
+  const back = '[aria-label="Back to Caller"]';
+  /** 通常 Aux の選択を、内部状態でなく表示名で確認する。 */
+  const selectedAux = () =>
+    document.querySelector(`${aux} .session-switcher-current`)?.textContent;
+  try {
+    for (const target of [first, managed]) {
+      localStorage.setItem(
+        `withmate:auxiliary-workspace:${main.id}`,
+        JSON.stringify({ selectedId: second.id, widthRatio: 0.5 }),
+      );
+      history.replaceState(
+        null,
+        "",
+        buildChatEntrySearch({
+          kind: "agent",
+          sessionId: main.id,
+          auxiliarySessionId: target.id,
+          linkedSession: {
+            mainIncarnationId,
+            auxiliaryIncarnationId: target.createdAt,
+          },
+          ...(target === managed
+            ? {
+                managedSubagent: {
+                  caller,
+                  childIncarnationId: target.createdAt,
+                },
+              }
+            : {}),
+        }),
+      );
+      await mount();
+      if (target === managed) {
+        assert.match(
+          document.querySelector(".managed-subagent-controls")?.textContent ??
+            "",
+          /Linked Managed/,
+        );
+        await act(async () =>
+          document.querySelector<HTMLButtonElement>(back)!.click(),
+        );
+      }
+      assert.match(selectedAux() ?? "", new RegExp(first.title));
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>(`${aux} [aria-label="Next"]`)!
+          .click(),
+      );
+      assert.match(selectedAux() ?? "", new RegExp(second.title));
+      await unmount();
+      await mount();
+      assert.equal(document.querySelector(back), null);
+      assert.match(selectedAux() ?? "", new RegExp(second.title));
+      assert.equal(location.search, `?sessionId=${main.id}`);
+      await unmount();
+    }
+  } finally {
+    if (root) await unmount();
     closeDom();
   }
 });

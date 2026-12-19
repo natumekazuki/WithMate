@@ -1,4 +1,7 @@
-import { normalizeAuxiliarySessionNavigationPayload } from "../../src-shared/window/withmate-window-types.js";
+import {
+  getConsumedSessionLinkUrl,
+  normalizeAuxiliarySessionNavigationPayload,
+} from "../../src-shared/window/withmate-window-types.js";
 
 /** 現在のウィンドウのクエリ文字列を取り出し、ブラウザー外でも空文字列で扱えるようにする。 */
 function getLocationSearch(): string {
@@ -43,6 +46,14 @@ export function getSessionNavigationFromLocation() {
   } catch {
     return null;
   }
+}
+
+/** 初回表示に取り込んだリンク情報を、通常の Window 再読み込みに引き継がない。 */
+export function consumeSessionLinkFromLocation(): void {
+  const { history, location } = window;
+  const nextUrl = getConsumedSessionLinkUrl(location.href);
+  if (nextUrl !== location.href)
+    history.replaceState(history.state, "", nextUrl);
 }
 
 /** 差分ウィンドウへ URL で渡されたトークンを取得し、未指定なら null を返す。 */
