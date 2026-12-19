@@ -47,6 +47,7 @@ export type HomeRightPanePropsInput = {
   rightPaneView: HomeRightPaneProps["rightPaneView"];
   scheduleTargetFilter?: SessionTarget | null;
   scheduleNavigationToken?: number;
+  scheduleLink?: HomeRightPaneProps["scheduleLink"];
   scheduleExecutionId?: string;
   approvalMonitorEntries: HomeMonitorEntry[];
   runningMonitorEntries: HomeMonitorEntry[];
@@ -82,6 +83,7 @@ export function buildHomeRightPaneProps({
   rightPaneView,
   scheduleTargetFilter,
   scheduleNavigationToken,
+  scheduleLink,
   scheduleExecutionId,
   approvalMonitorEntries,
   runningMonitorEntries,
@@ -119,6 +121,7 @@ export function buildHomeRightPaneProps({
     rightPaneView,
     scheduleTargetFilter,
     scheduleNavigationToken,
+    scheduleLink,
     scheduleExecutionId,
     approvalMonitorEntries,
     runningMonitorEntries,

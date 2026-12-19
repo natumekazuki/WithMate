@@ -6,13 +6,16 @@ import type {
 } from "electron";
 import {
   coordinationShareMenuRequestSchema,
+  scheduleShareMenuRequestSchema,
   sessionShareMenuRequestSchema,
   WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL,
+  WITHMATE_SHOW_SCHEDULE_SHARE_MENU_CHANNEL,
   WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL,
 } from "../../src-shared/window/session-share-menu.js";
 import {
   formatWithMateMarkdownLink,
   type CoordinationOpenLinkTarget,
+  type ScheduleOpenLinkTarget,
   type SessionOpenLinkTarget,
   type WithMateOpenLinkTarget,
 } from "../../src-shared/window/withmate-open-link.js";
@@ -149,11 +152,31 @@ export function registerCoordinationShareMenuHandler(
     ipc,
     WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL,
     coordinationShareMenuRequestSchema.parse,
-    (_target, title) => ({
-      label: title.replace(/&/g, "&&"),
-      enabled: false,
-    }),
+    savedTitleHeading,
     "Consultation link could not be copied.",
     deps,
   );
+}
+
+/** 予約名・行の共有を、既存のネイティブメニューに接続する。 */
+export function registerScheduleShareMenuHandler(
+  ipc: IpcHandleRegistrar,
+  deps: ShareMenuDeps<ScheduleOpenLinkTarget>,
+): void {
+  registerSavedMarkdownShareMenu(
+    ipc,
+    WITHMATE_SHOW_SCHEDULE_SHARE_MENU_CHANNEL,
+    scheduleShareMenuRequestSchema.parse,
+    savedTitleHeading,
+    "Schedule link could not be copied.",
+    deps,
+  );
+}
+
+/** 保存名のアンパサンドは Windows のメニューのアクセスキーにしない。 */
+function savedTitleHeading(
+  _target: WithMateOpenLinkTarget,
+  title: string,
+): MenuItemConstructorOptions {
+  return { label: title.replace(/&/g, "&&"), enabled: false };
 }

@@ -35,9 +35,10 @@ import {
   SESSION_SCHEDULE_PENDING_RUN_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_RESOLVE_TARGETS_CHANNEL,
   openHomeSchedulesRequestSchema,
+  homeSchedulesNavigationSchema,
   openScheduleRunConversationRequestSchema,
   resolveSessionScheduleTargetsRequestSchema,
-  type OpenHomeSchedulesRequest,
+  type HomeSchedulesNavigation,
   type OpenScheduleRunConversationRequest,
   type SessionScheduleTargetDisplay,
   type SessionScheduleTargetOption,
@@ -134,11 +135,28 @@ export function notifySessionCommandAcceptancesChanged(
 export function registerSessionScheduleHandlers(
   ipc: IpcHandleRegistrar,
   deps: MainIpcSessionScheduleDeps,
-): void {
-  const homeNavigation = new Map<number, OpenHomeSchedulesRequest>();
+) {
+  const homeNavigation = new Map<number, HomeSchedulesNavigation>();
   const runNavigation = new Map<number, OpenScheduleRunConversationRequest>();
   const homeCleanup = new WeakSet<BrowserWindow["webContents"]>();
   const runCleanup = new WeakSet<BrowserWindow["webContents"]>();
+
+  /** 通常の遷移と Markdown からの定義表示は同じ保留・通知経路を使う。 */
+  const navigateHomeSchedules = (
+    home: BrowserWindow,
+    request: HomeSchedulesNavigation,
+  ) => {
+    if (home.isDestroyed() || home !== deps.homeWindow())
+      throw new Error("The Home window is no longer available.");
+    const id = home.webContents.id;
+    if (!homeCleanup.has(home.webContents)) {
+      homeCleanup.add(home.webContents);
+      home.webContents.once("destroyed", () => homeNavigation.delete(id));
+    }
+    const navigation = homeSchedulesNavigationSchema.parse(request);
+    homeNavigation.set(id, navigation);
+    home.webContents.send(SESSION_SCHEDULE_NAVIGATE_HOME_EVENT, navigation);
+  };
 
   /** 現在の Home ウィンドウのメインフレームからの呼び出しだけを受け付ける。 */
   const requireHome = (event: IpcMainInvokeEvent): BrowserWindow => {
@@ -348,16 +366,7 @@ export function registerSessionScheduleHandlers(
         }
       }
       const home = await deps.openHomeWindow();
-      if (home.isDestroyed()) {
-        throw new Error("The Home window is no longer available.");
-      }
-      const id = home.webContents.id;
-      if (!homeCleanup.has(home.webContents)) {
-        homeCleanup.add(home.webContents);
-        home.webContents.once("destroyed", () => homeNavigation.delete(id));
-      }
-      homeNavigation.set(id, request);
-      home.webContents.send(SESSION_SCHEDULE_NAVIGATE_HOME_EVENT, request);
+      navigateHomeSchedules(home, request);
     },
   );
 
@@ -370,7 +379,7 @@ export function registerSessionScheduleHandlers(
     SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL,
     (event, rawRequest: unknown) => {
       const id = requireHome(event).webContents.id;
-      const request = openHomeSchedulesRequestSchema.parse(rawRequest ?? {});
+      const request = homeSchedulesNavigationSchema.parse(rawRequest ?? {});
       if (JSON.stringify(homeNavigation.get(id)) === JSON.stringify(request)) {
         homeNavigation.delete(id);
       }
@@ -418,4 +427,5 @@ export function registerSessionScheduleHandlers(
       }
     },
   );
+  return navigateHomeSchedules;
 }

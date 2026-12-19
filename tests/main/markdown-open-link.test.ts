@@ -46,6 +46,18 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
       );
       return { status: "opened" };
     },
+    async (schedule, assertCurrent) => {
+      await assertCurrent();
+      assert.deepEqual(schedule.target, {
+        kind: "auxiliary",
+        sessionId: "child",
+        incarnationId: "2026/12/20 03:32",
+        mainSessionId: "parent",
+        mainIncarnationId: "main (saved)",
+      });
+      opened.push(schedule.id);
+      return { status: "opened" };
+    },
   );
   const invoke = handlers.get(WITHMATE_OPEN_LINK_CHANNEL)!;
 
@@ -95,14 +107,30 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
       message: "This Consultation link is invalid.",
     });
   }
+  const scheduleId = "11111111-1111-1111-1111-111111111111";
+  const schedule = `withmate://open/schedule/${scheduleId}/auxiliary/child?incarnation=2026%2F12%2F20%2003%3A32`;
+  const savedSchedule = `${schedule}&main=parent&mainIncarnation=main%20%28saved%29`;
+  assert.deepEqual(await invoke(appEvent, savedSchedule), { status: "opened" });
+  for (const invalid of [
+    schedule,
+    savedSchedule.replace(scheduleId, "not-a-schedule-id"),
+    savedSchedule + "&action=run",
+    savedSchedule + "#attempt",
+  ]) {
+    assert.deepEqual(await invoke(appEvent, invalid), {
+      status: "failed",
+      message: "This Schedule link is invalid.",
+    });
+  }
   registerHtmlPreviewSession(sender.session);
   await assert.rejects(
-    async () => invoke(appEvent, target),
+    async () => invoke(appEvent, savedSchedule),
     /HTML content cannot use WithMate IPC/,
   );
   assert.deepEqual(opened, [
     prId,
     "auxiliary:child:2026/12/20 03:32",
     `consultation:${prId}:2026/12/20 03:32(saved)`,
+    scheduleId,
   ]);
 });

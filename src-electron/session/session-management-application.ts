@@ -64,6 +64,8 @@ import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 import type { SessionLiveRequestManagement } from "./session-live-request-management.js";
 import { isSessionScheduleRejection } from "./session-schedule-errors.js";
+import { scheduleLinkTitle } from "../../src-shared/session/session-schedule-label.js";
+import { formatWithMateMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
 import { isSessionCommandRejection } from "./session-command-errors.js";
 import {
   isSessionCommandOperation,
@@ -583,10 +585,38 @@ export class SessionManagementApplication {
           : parsed.data
       ) as SessionScheduleRequest<SessionScheduleOperation>;
       try {
+        const scheduleActor = {
+          ...context.actor,
+          turnId: context.sessionTurnId,
+        };
+        if (operation === "schedule_get") {
+          const schedule = await this.deps.schedule(
+            scheduleActor,
+            "get",
+            request as SessionScheduleRequest<"get">,
+          );
+          return {
+            ok: true,
+            // 削除済みの履歴には開ける定義のリンクを付けない。
+            result: schedule.deleted
+              ? schedule
+              : {
+                  ...schedule,
+                  markdownLink: formatWithMateMarkdownLink(
+                    scheduleLinkTitle(schedule),
+                    {
+                      kind: "schedule",
+                      id: schedule.id,
+                      target: schedule.target,
+                    },
+                  ),
+                },
+          };
+        }
         return {
           ok: true,
           result: await this.deps.schedule(
-            { ...context.actor, turnId: context.sessionTurnId },
+            scheduleActor,
             sessionScheduleOperation(operation),
             request,
           ),

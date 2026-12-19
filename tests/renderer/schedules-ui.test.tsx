@@ -4,6 +4,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import type { Root } from "react-dom/client";
+import { schedulePromptSummary } from "../../src-shared/session/session-schedule-label.js";
 import type {
   SessionSchedule,
   SessionScheduleChangeEvent,
@@ -14,7 +15,10 @@ import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
 import type { SessionSummaryInvalidation } from "../../src-shared/session/session-state.js";
 import type { SessionScheduleWindowApi } from "../../src-shared/session/session-schedule-window-contract.js";
-import { HomeSchedulesPanel } from "../../src/home/HomeSchedulesPanel.js";
+import {
+  HomeSchedulesPanel,
+  type HomeSchedulesPanelProps,
+} from "../../src/home/HomeSchedulesPanel.js";
 import { ScheduleDetailDialog } from "../../src/schedules/ScheduleDetailDialog.js";
 import {
   useHomeSchedules,
@@ -26,7 +30,6 @@ import {
   formatScheduleRunStatus,
   getActiveRetryAt,
   resolveEffectiveNextAt,
-  schedulePromptSummary,
   toScheduleListFilter,
   type ScheduleStatusFilter,
 } from "../../src/schedules/schedule-projection.js";
@@ -2506,6 +2509,7 @@ test("HomeSchedulesPanel handles external navigation dialog lifecycle, exact tar
   let openTargetErrorNext = false;
   const openRequests: Array<{ target: SessionTarget; turnId?: string | null }> =
     [];
+  const sharedTargets: unknown[] = [];
   let invalidationListener:
     | Parameters<
         NonNullable<HomeSchedulesApi["subscribeSessionInvalidation"]>
@@ -2518,6 +2522,11 @@ test("HomeSchedulesPanel handles external navigation dialog lifecycle, exact tar
     | null = null;
 
   const api: HomeSchedulesApi = {
+    /** 実行や詳細を開かず、操作した個体だけを共有する。 */
+    showScheduleShareMenu: async ({ target }) => {
+      sharedTargets.push(target);
+      return { status: "dismissed" };
+    },
     /** list / get / list_runs を返す。 */
     executeSessionSchedule: (async (operation: SessionScheduleOperation) => {
       if (operation === "list") {
@@ -2603,6 +2612,7 @@ test("HomeSchedulesPanel handles external navigation dialog lifecycle, exact tar
     const renderPanel = async (
       selectedTarget: SessionTarget | null,
       navigationToken: number,
+      scheduleLink?: HomeSchedulesPanelProps["scheduleLink"],
     ) => {
       await act(async () => {
         root!.render(
@@ -2611,6 +2621,7 @@ test("HomeSchedulesPanel handles external navigation dialog lifecycle, exact tar
             searchText=""
             selectedTarget={selectedTarget}
             navigationToken={navigationToken}
+            scheduleLink={scheduleLink}
             onChangeSelectedTarget={() => {}}
           />,
         );
@@ -2627,6 +2638,36 @@ test("HomeSchedulesPanel handles external navigation dialog lifecycle, exact tar
       ".home-schedule-session-link",
     );
     assert.ok(sessionLink);
+    const promptBtn = dom.window.document.querySelector<HTMLButtonElement>(
+      ".home-schedule-prompt-button",
+    );
+    assert.ok(promptBtn);
+    await act(async () => {
+      promptBtn.dispatchEvent(
+        new dom.window.MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      sessionLink.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "F10",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    assert.deepEqual(
+      sharedTargets,
+      Array.from({ length: 2 }, () => ({
+        kind: "schedule",
+        id: schedA.id,
+        target: targetA,
+      })),
+    );
+    assert.deepEqual(openRequests, []);
+    assert.equal(dom.window.document.querySelector('[role="dialog"]'), null);
     await act(async () => {
       sessionLink.click();
     });
@@ -2663,16 +2704,39 @@ test("HomeSchedulesPanel handles external navigation dialog lifecycle, exact tar
     });
 
     // Session A の詳細モーダルを開いた状態で外部 Session B 遷移が来ると、詳細モーダルは閉じる
-    const promptBtn = dom.window.document.querySelector<HTMLButtonElement>(
-      ".home-schedule-prompt-button",
-    );
-    assert.ok(promptBtn);
     await act(async () => {
       promptBtn.click();
     });
     assert.ok(dom.window.document.querySelector('[role="dialog"]'));
     await renderPanel(targetB, 1);
     assert.equal(dom.window.document.querySelector('[role="dialog"]'), null);
+    let consumed = 0;
+    const link = {
+      schedule: schedA,
+      /** 表示済み・編集保護で拒否したリンクはどちらも再遷移させない。 */
+      consume: () => {
+        consumed += 1;
+      },
+    };
+    await renderPanel(targetB, 2, link);
+    assert.match(
+      dom.window.document.querySelector('[role="dialog"]')?.textContent ?? "",
+      /prompt-a/,
+    );
+    assert.equal(consumed, 1);
+    await renderPanel(targetB, 2);
+    const closeLinkedDetail =
+      dom.window.document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close Schedule Dialog"]',
+      );
+    assert.ok(closeLinkedDetail);
+    await act(async () => {
+      closeLinkedDetail.click();
+      invalidationListener?.({ scope: "all" });
+    });
+    await renderPanel(targetA, 2);
+    assert.equal(dom.window.document.querySelector('[role="dialog"]'), null);
+    assert.equal(consumed, 1);
 
     // 新規作成ダイアログで本文入力中（dirty）のときは外部遷移でも黙って破棄しない
     const newBtn = dom.window.document.querySelector<HTMLButtonElement>(
@@ -2697,7 +2761,7 @@ test("HomeSchedulesPanel handles external navigation dialog lifecycle, exact tar
         new dom.window.Event("input", { bubbles: true }),
       );
     });
-    await renderPanel(targetA, 2);
+    await renderPanel(targetA, 4);
     assert.ok(dom.window.document.querySelector('[role="dialog"]'));
     assert.equal(
       dom.window.document.querySelector<HTMLTextAreaElement>(
@@ -2705,6 +2769,12 @@ test("HomeSchedulesPanel handles external navigation dialog lifecycle, exact tar
       )?.value,
       "Draft in progress",
     );
+    const warnings: string[] = [];
+    dom.window.alert = (message) => warnings.push(message);
+    await renderPanel(targetA, 5, link);
+    assert.equal(consumed, 2);
+    assert.match(warnings[0], /Save or discard the current edits/);
+    assert.equal(promptInput.value, "Draft in progress");
   } finally {
     await act(async () => {
       root?.unmount();
