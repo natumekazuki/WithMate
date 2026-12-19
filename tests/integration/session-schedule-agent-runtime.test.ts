@@ -26,6 +26,7 @@ import {
 } from "../../src-shared/session/session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
+import { parseWithMateOpenLink } from "../../src-shared/window/withmate-open-link.js";
 import { startSessionAgentRuntimeFixture } from "./session-agent-runtime-fixture.js";
 
 /** 実 HTTP MCP と配布 CLI を、それぞれの認証から Worker の予約と受付まで通す。 */
@@ -302,7 +303,7 @@ test(
     assert.deepEqual(ownList.result.items, [madeCron.result]);
     assert.deepEqual(ownList, await mainTurn.tool("schedule_list"));
 
-    const commandId = randomUUID();
+    const commandId = "11111111-1111-1111-1111-111111111111";
     const madeCommand =
       sessionScheduleAgentSuccessSchemas.schedule_create.parse(
         await auxTurn.tool("schedule_create", {
@@ -318,6 +319,15 @@ test(
     const readCommand = await auxTurn.command("schedule_get", {
       id: commandId,
     });
+    const { markdownLink } =
+      sessionScheduleAgentSuccessSchemas.schedule_get.parse(readCommand).result;
+    assert.ok(markdownLink);
+    assert.deepEqual(
+      parseWithMateOpenLink(
+        markdownLink.slice(markdownLink.lastIndexOf("](") + 2, -1),
+      ),
+      { kind: "schedule", id: commandId, target: auxTarget },
+    );
     assert.deepEqual(
       readCommand,
       await auxTurn.tool("schedule_get", { id: commandId }),
