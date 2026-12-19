@@ -1,7 +1,10 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { LocalPrWindowMode } from "../../src-shared/local-pr/local-pr-ipc.js";
-import type { ManagedSubagentWindowSelection } from "../../src-shared/window/withmate-window-types.js";
+import type {
+  LinkedSessionNavigation,
+  ManagedSubagentWindowSelection,
+} from "../../src-shared/window/withmate-window-types.js";
 
 /** renderer を開くために必要な Electron ウィンドウの読み込み操作。 */
 export type WindowLike = {
@@ -19,6 +22,7 @@ export type ChatEntryMode = {
   sessionId: string;
   auxiliarySessionId?: string | null;
   managedSubagent?: ManagedSubagentWindowSelection;
+  linkedSession?: LinkedSessionNavigation;
 };
 
 /** 開発用 URL がある場合はそれを使い、なければ renderer の配布ディレクトリから読み込むための設定。 */
@@ -140,5 +144,8 @@ export function buildChatEntrySearch(mode: ChatEntryMode): string {
   const managedQuery = mode.managedSubagent
     ? `&managedSubagent=${encodeURIComponent(JSON.stringify(mode.managedSubagent))}`
     : "";
-  return `?sessionId=${encodeURIComponent(mode.sessionId)}${auxiliarySessionQuery}${managedQuery}`;
+  const linkQuery = mode.linkedSession
+    ? `&linkedSession=${encodeURIComponent(JSON.stringify(mode.linkedSession))}`
+    : "";
+  return `?sessionId=${encodeURIComponent(mode.sessionId)}${auxiliarySessionQuery}${managedQuery}${linkQuery}`;
 }

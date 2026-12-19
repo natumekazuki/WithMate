@@ -18,6 +18,7 @@ import {
   readManagedSubagentForView,
 } from "./managed-subagent-switcher.js";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import type { OpenSessionShareMenu } from "../ui/session-context-menu-trigger.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import { useMessageViewTransition } from "./use-message-view-transition.js";
@@ -96,6 +97,7 @@ import {
   ConversationMessageColumn,
   type ConversationColumnSession,
   type ConversationMessageColumnApi,
+  type ConversationReadNavigation,
   type ConversationColumnCache,
   type ConversationColumnControls,
 } from "./conversation-message-column.js";
@@ -183,6 +185,12 @@ export type ChatWindowProps = Omit<
   ) => ReactNode;
   mainContent?: ChatScreenProps["mainContent"];
   concurrentChats?: ConcurrentChatWindowProps;
+  suppressConversationRead?: boolean;
+  onShareSessionMenu?: OpenSessionShareMenu;
+  readNavigation?: ConversationReadNavigation & {
+    column: "main" | "auxiliary";
+  };
+  onReadNavigationVisible?: () => void;
   managedSubagents?: {
     api: WithMateWindowApi;
     mainCaller: SessionTarget;
@@ -698,6 +706,10 @@ export function ChatWindow({
   skillPickerProps,
   compactActionDockProps,
   concurrentChats,
+  suppressConversationRead,
+  onShareSessionMenu,
+  readNavigation,
+  onReadNavigationVisible,
   managedSubagents,
   renderRightPane,
   conversationAttention,
@@ -1394,6 +1406,7 @@ export function ChatWindow({
           }}
           messageSourceKind="auxiliary"
           enabled={isConversationVisible}
+          suppressReadObservation={suppressConversationRead}
           navigatorActive={
             messageNavigatorActive && screenProps.isRightPaneVisible !== false
           }
@@ -1455,6 +1468,7 @@ export function ChatWindow({
       detail,
       detailError,
       isConversationVisible,
+      suppressConversationRead,
       messageNavigatorActive,
       screenProps.isRightPaneVisible,
       managedColumnApi,
@@ -1772,6 +1786,7 @@ export function ChatWindow({
                     key={conversationPeerKey(managedSubagents.mainCaller)}
                     api={managedSubagents.api}
                     caller={managedSubagents.mainCaller}
+                    onShareSessionMenu={onShareSessionMenu}
                     child={viewingMainChild ? managedSubagents.child : null}
                     onSelect={(child) =>
                       managedSubagents.onSelect(
@@ -1838,6 +1853,11 @@ export function ChatWindow({
                   }
                 }
                 messageSourceKind="session"
+                suppressReadObservation={suppressConversationRead}
+                readNavigation={
+                  readNavigation?.column === "main" ? readNavigation : undefined
+                }
+                onReadNavigationVisible={onReadNavigationVisible}
                 warningHeader={mainWarningHeader}
                 composerRegistry={composerProps.composerController?.registry}
                 baseProps={{
@@ -1923,6 +1943,7 @@ export function ChatWindow({
                     );
                   }}
                   onSelect={concurrentChats.onSelectAuxiliary}
+                  onOptionContextMenu={onShareSessionMenu}
                 />
               ) : null}
               {managedSubagents?.auxiliaryCaller ? (
@@ -1930,6 +1951,7 @@ export function ChatWindow({
                   key={conversationPeerKey(managedSubagents.auxiliaryCaller)}
                   api={managedSubagents.api}
                   caller={managedSubagents.auxiliaryCaller}
+                  onShareSessionMenu={onShareSessionMenu}
                   child={viewingAuxiliaryChild ? managedSubagents.child : null}
                   onSelect={(child) =>
                     managedSubagents.onSelect(
@@ -1960,6 +1982,13 @@ export function ChatWindow({
               ) : concurrentChats.auxiliary ? (
                 <>
                   <ConversationMessageColumn
+                    suppressReadObservation={suppressConversationRead}
+                    readNavigation={
+                      readNavigation?.column === "auxiliary"
+                        ? readNavigation
+                        : undefined
+                    }
+                    onReadNavigationVisible={onReadNavigationVisible}
                     session={
                       concurrentChats.auxiliarySession ?? {
                         id: concurrentChats.auxiliary.sessionId,

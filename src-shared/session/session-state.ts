@@ -174,6 +174,7 @@ export type SessionDetail = Session;
 /** Home の一覧に必要な表示用の概要。承認待ちや取り消し処理中、未読結果などの表示状態を持てる。 */
 export type HomeSessionSummary = {
   id: string;
+  incarnationId?: string;
   taskTitle: string;
   status: Session["status"];
   updatedAt: string;
@@ -891,6 +892,10 @@ function normalizeHomeSessionSummaryShape(
       : "Character";
   return {
     id,
+    ...(typeof candidate.incarnationId === "string" &&
+    candidate.incarnationId.trim()
+      ? { incarnationId: candidate.incarnationId.trim() }
+      : {}),
     taskTitle:
       typeof candidate.taskTitle === "string" && candidate.taskTitle.trim()
         ? candidate.taskTitle

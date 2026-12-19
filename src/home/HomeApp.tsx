@@ -1101,6 +1101,7 @@ export default function HomeApp() {
     kind: SessionMonitorEntryKind,
     sessionId: string,
     point: SessionMonitorContextMenuPoint,
+    incarnationId?: string,
   ) => {
     const api = getWithMateApi();
     if (!api) {
@@ -1108,7 +1109,7 @@ export default function HomeApp() {
     }
     runSessionMonitorContextMenu(
       api,
-      { kind, sessionId, point },
+      { kind, sessionId, point, ...(incarnationId ? { incarnationId } : {}) },
       setSessionMonitorFeedback,
     );
   };

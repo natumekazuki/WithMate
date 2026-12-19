@@ -4,6 +4,7 @@ import {
 } from "../../src-shared/session/session-state.js";
 import type {
   AuxiliarySessionNavigationPayload,
+  LinkedSessionNavigation,
   ManagedSubagentWindowSelection,
 } from "../../src-shared/window/withmate-window-types.js";
 import type { ChatEntryMode } from "./window-entry-loader.js";
@@ -392,18 +393,28 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     options: SessionWindowOpenOptions = {},
   ): Promise<TWindow> {
     const auxiliarySessionId = options.auxiliarySessionId?.trim() || null;
-    const navigation = auxiliarySessionId
-      ? {
-          parentSessionId: sessionId,
-          auxiliarySessionId,
-          ...(options.managedSubagent
-            ? { managedSubagent: options.managedSubagent }
-            : {}),
-        }
-      : null;
+    const navigation =
+      auxiliarySessionId || options.linkedSession
+        ? {
+            parentSessionId: sessionId,
+            auxiliarySessionId,
+            ...(options.linkedSession
+              ? { linkedSession: options.linkedSession }
+              : {}),
+            ...(options.managedSubagent
+              ? { managedSubagent: options.managedSubagent }
+              : {}),
+          }
+        : null;
     /** Crew の利用可否が確定してから通常の登録に進む。 */
     const open = () =>
-      this.openSessionWindowNow(sessionId, navigation, options);
+      options.assertLinkedTarget
+        ? options
+            .assertLinkedTarget()
+            .then(() =>
+              this.openSessionWindowNow(sessionId, navigation, options),
+            )
+        : this.openSessionWindowNow(sessionId, navigation, options);
     return this.deps.runWindowOpen
       ? this.deps.runWindowOpen(
           sessionId,
@@ -426,6 +437,14 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       );
     }
     const foreground = options.presentation !== "minimized";
+    const currentWindow = this.getWindow(sessionId);
+    if (
+      options.linkedSession &&
+      currentWindow &&
+      this.getWindowIncarnation(currentWindow) !==
+        options.linkedSession.mainIncarnationId
+    )
+      throw new Error("The Session Window belongs to a different incarnation.");
     const openingWindow = this.openingSessionWindows.get(sessionId);
     if (openingWindow) {
       const presentation = this.windowPresentations.get(sessionId);
@@ -440,6 +459,15 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
         }
       }
       const window = await openingWindow;
+      if (options.assertLinkedTarget) await options.assertLinkedTarget();
+      if (
+        options.linkedSession &&
+        this.getWindowIncarnation(window) !==
+          options.linkedSession.mainIncarnationId
+      )
+        throw new Error(
+          "The Session Window belongs to a different incarnation.",
+        );
       if (navigation) this.sendAuxiliarySessionNavigation(navigation, window);
       return window;
     }
@@ -449,6 +477,8 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       existingWindow &&
       (!foreground || this.rendererState(existingWindow) === "responsive")
     ) {
+      if (navigation)
+        this.sendAuxiliarySessionNavigation(navigation, existingWindow);
       if (foreground) {
         const presentation = this.windowPresentations.get(sessionId);
         if (presentation) {
@@ -457,8 +487,6 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
         }
         this.activateWindow(existingWindow);
       }
-      if (navigation)
-        this.sendAuxiliarySessionNavigation(navigation, existingWindow);
       return existingWindow;
     }
 
@@ -473,6 +501,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
           existingWindow,
           navigation,
           presentation,
+          options.assertLinkedTarget,
         )
       : this.createSessionWindow(sessionId, navigation, presentation);
     this.openingSessionWindows.set(sessionId, openingPromise);
@@ -548,6 +577,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     window: TWindow,
     navigation: AuxiliarySessionNavigationPayload | null,
     presentation: SessionWindowPresentation<TWindow>,
+    assertLinkedTarget?: () => Promise<void>,
   ): Promise<TWindow> {
     if (this.rendererState(window) === "gone") {
       const closed = new Promise<void>((resolve) =>
@@ -556,8 +586,11 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       window.destroy();
       await closed;
     } else if (!(await this.requestCloseSessionWindow(sessionId))) {
+      if (navigation?.linkedSession)
+        throw new Error("The Session Window was not switched.");
       return window;
     }
+    if (assertLinkedTarget) await assertLinkedTarget();
     if (this.draftFlushGateActive)
       throw new Error(
         "Session Window open is suspended while drafts are flushing.",
@@ -771,6 +804,9 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
           : {}),
         ...(navigation?.managedSubagent
           ? { managedSubagent: navigation.managedSubagent }
+          : {}),
+        ...(navigation?.linkedSession
+          ? { linkedSession: navigation.linkedSession }
           : {}),
       });
       return window;
@@ -1155,5 +1191,8 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
 export type SessionWindowOpenOptions = {
   auxiliarySessionId?: string | null;
   managedSubagent?: ManagedSubagentWindowSelection;
+  linkedSession?: LinkedSessionNavigation;
+  /** 既存の Crew 調停の内側で、Window を開く直前に保存済みの個体を再照合する。 */
+  assertLinkedTarget?: () => Promise<void>;
   presentation?: "minimized";
 };

@@ -46,6 +46,7 @@ export type HomeMonitorContentProps = {
     kind: SessionMonitorEntryKind,
     sessionId: string,
     point: SessionMonitorContextMenuPoint,
+    incarnationId?: string,
   ) => void;
 };
 
@@ -443,7 +444,12 @@ export function HomeMonitorContent({
             onOpenSession(entry.session.id, auxiliarySessionId)
           }
           onShowContextMenu={(point) =>
-            onShowContextMenu(entry.kind, entry.session.id, point)
+            onShowContextMenu(
+              entry.kind,
+              entry.session.id,
+              point,
+              entry.session.incarnationId,
+            )
           }
         />
       );

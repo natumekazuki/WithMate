@@ -1382,6 +1382,22 @@ describe("SessionWindowBridge", () => {
         auxiliarySessionId: "auxiliary-1",
       },
     ]);
+    const linkedSession = {
+      mainIncarnationId: getSessionIncarnationId(session),
+    };
+    await bridge.openSessionWindow(session.id, { linkedSession });
+    assert.deepEqual(navigationPayloads.at(-1), {
+      parentSessionId: session.id,
+      auxiliarySessionId: null,
+      linkedSession,
+    });
+    assert.equal(createCount, 1);
+    await assert.rejects(
+      bridge.openSessionWindow(session.id, {
+        linkedSession: { mainIncarnationId: "replaced" },
+      }),
+      /different incarnation/,
+    );
   });
 
   // @test-value v2
@@ -1493,20 +1509,38 @@ describe("SessionWindowBridge", () => {
       session.id,
       "auxiliary-1",
     );
+    const linkedSession = {
+      mainIncarnationId: getSessionIncarnationId(session),
+      auxiliaryIncarnationId: "saved-auxiliary-incarnation",
+    };
+    const linkOpen = bridge.openSessionWindow(session.id, {
+      auxiliarySessionId: "saved-auxiliary",
+      linkedSession,
+      /** 読込みの間も同じリンク先が保存されていることを前提にする。 */
+      assertLinkedTarget: async () => {},
+    });
+    await Promise.resolve();
     assert.equal(createCount, 1);
     assert.equal(loadCount, 1);
     assert.ok(resolveLoad);
     resolveLoad!();
 
-    const [mainWindow, auxiliaryWindow] = await Promise.all([
+    const [mainWindow, auxiliaryWindow, linkedWindow] = await Promise.all([
       mainOpen,
       auxiliaryOpen,
+      linkOpen,
     ]);
     assert.equal(mainWindow, auxiliaryWindow);
+    assert.equal(mainWindow, linkedWindow);
     assert.deepEqual(navigationPayloads, [
       {
         parentSessionId: session.id,
         auxiliarySessionId: "auxiliary-1",
+      },
+      {
+        parentSessionId: session.id,
+        auxiliarySessionId: "saved-auxiliary",
+        linkedSession,
       },
     ]);
   });

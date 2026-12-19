@@ -199,7 +199,7 @@ export function registerWindowHandlers(
           auxiliarySessionId,
           managedSubagent,
         });
-        if (!selection?.managedSubagent)
+        if (!selection?.managedSubagent || !selection.auxiliarySessionId)
           throw new Error("Invalid managed Subagent selection.");
         await deps.openSessionWindow(
           selection.parentSessionId,

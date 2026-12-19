@@ -8,6 +8,7 @@ import { MonitorStatusIcon } from "../home/HomeSessionCard.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
+import type { OpenSessionShareMenu } from "../ui/session-context-menu-trigger.js";
 import { ManagedSubagentIcon } from "./managed-subagent-icon.js";
 import {
   SessionSwitcher,
@@ -35,12 +36,14 @@ export function ManagedSubagentSwitcher({
   caller,
   child,
   onSelect,
+  onShareSessionMenu,
 }: {
   api: WithMateWindowApi;
   caller: SessionTarget;
   child: AuxiliarySessionSummary | null;
   /** 同じ列の閲覧だけを更新し、null なら呼出元に戻す。 */
   onSelect(child: AuxiliarySessionSummary | null): void;
+  onShareSessionMenu?: OpenSessionShareMenu;
 }) {
   const [requested, setRequested] = useState(false);
   const [items, setItems] = useState<AuxiliarySessionSummary[] | null>(null);
@@ -170,6 +173,12 @@ export function ManagedSubagentSwitcher({
           return {
             id: item.id,
             label: item.title,
+            shareTarget: {
+              kind: "session",
+              sessionKind: "managed",
+              sessionId: item.id,
+              incarnationId: item.createdAt,
+            },
             icon: (
               <CharacterAvatar
                 character={{
@@ -187,6 +196,7 @@ export function ManagedSubagentSwitcher({
         emptyLabel={child?.title}
         listFeedback={feedback}
         onListOpen={() => setRequested(true)}
+        onOptionContextMenu={onShareSessionMenu}
         onSelect={(id) => {
           const item = candidates.find((candidate) => candidate.id === id);
           if (item) onSelect(item);
