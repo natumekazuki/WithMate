@@ -1274,7 +1274,7 @@ test("検索後の最新取得待機中に旧一覧・履歴の失敗を適用�
     );
     home.setUsage(() => freshUsage.promise);
     const search = home.element.querySelector<HTMLInputElement>(
-      'input[aria-label="Search Sessions And Characters"]',
+      'input[aria-label="Search Home"]',
     );
     assert.ok(search);
     await act(async () => {
@@ -1397,7 +1397,7 @@ test("通知集中と検索・open変更は最新1件へ収束して旧2page目�
     }
     await home.focus();
     const search = home.element.querySelector<HTMLInputElement>(
-      'input[aria-label="Search Sessions And Characters"]',
+      'input[aria-label="Search Home"]',
     );
     assert.ok(search);
     await act(async () => {
@@ -1495,7 +1495,7 @@ test("header検索をSessions・Monitor・Charactersで共有し、タブ往復�
     /** 三つのタブで共通のヘッダー検索欄を取得する。 */
     const input = () => {
       const found = home.element.querySelector<HTMLInputElement>(
-        'input[aria-label="Search Sessions And Characters"]',
+        'input[aria-label="Search Home"]',
       );
       assert.ok(found);
       return found;
@@ -1616,7 +1616,7 @@ test("検索の取得待ちと部分失敗で旧rowを保持し、成功したsc
       return request.scope === "recent" ? recent.promise : pinned.promise;
     });
     const search = home.element.querySelector<HTMLInputElement>(
-      'input[aria-label="Search Sessions And Characters"]',
+      'input[aria-label="Search Home"]',
     );
     assert.ok(search);
     await act(async () => {

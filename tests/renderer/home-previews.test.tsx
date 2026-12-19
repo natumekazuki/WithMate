@@ -67,7 +67,7 @@ async function withPreviews(
   Object.defineProperty(dom.window, "withmate", { value: api });
   const root = createRoot(dom.window.document.getElementById("root")!);
   try {
-    await act(async () => root.render(<HomePreviewsPanel />));
+    await act(async () => root.render(<HomePreviewsPanel searchText="" />));
     await run(dom.window.document);
   } finally {
     await act(async () => root.unmount());

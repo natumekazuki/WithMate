@@ -6,10 +6,15 @@ import type { Root } from "react-dom/client";
 
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
+import type {
+  HomeLocalPrRowsInput,
+  LocalPrOverviewItem,
+} from "../../src-shared/local-pr/local-pr-overview.js";
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import type { MateStorageState } from "../../src-shared/mate/mate-state.js";
 import {
   buildNewSession,
+  normalizeSessionSummary,
   projectHomeSessionSummary,
   type CreateSessionRequest,
 } from "../../src-shared/session/session-state.js";
@@ -1171,8 +1176,8 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
     listHomeLocalPrs: async () => [
       {
         repositoryId: "repo-1",
-        repositoryPath: "C:\\repos\\app\\.git",
-        label: "app",
+        repositoryPath: "C:\\repos\\keep-search\\.git",
+        label: "keep-search",
         counts: { open: 1, merged: 1, closed: 0 },
       },
     ],
@@ -1321,7 +1326,7 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
     );
     assert.equal(
       rootElement.querySelector(".home-local-pr-toolbar h2")?.textContent,
-      "app",
+      "keep-search",
     );
 
     shouldFailOpen = true;
@@ -1360,6 +1365,225 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
       ).length,
       0,
     );
+  } finally {
+    await act(async () => root?.unmount());
+    cleanup();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "Homeの一つの検索語でPreviewsとPull Requestsを絞り込み、選択済みリポジトリと状態を保ったまま解除できる"
+// oracle = { type = "contract", ref = "Local PR #658 C Home検索条件" }
+// fault = "タブ移動で検索語が消える、非表示項目まで検索する、プレビューの親子かPRの階層・状態・操作先が失われる"
+// observable = "共通検索欄、各タブの表示行、PRのリポジトリ見出し・状態セレクトと取得要求、プレビューのフォーカストークン"
+// observation_boundary = "component-behavior"
+// scope = "HomeAppの共通検索入力からPreviewsとPull Requestsの表示と操作まで"
+// lifecycle = "permanent"
+// impact = "検索をやり直さずタブを移動でき、絞り込み中も意図したプレビューやPRに戻れる"
+// distinction = "パネル単体では共通検索語の引き継ぎ、Clearの即時反映、実際のAPI操作先を同時に確認できない"
+// @end-test-value
+/** Home の検索語を二つのタブに持ち運び、表示名と階層の絞り込みが元の操作先を変えないことを確認する。 */
+test("Homeの共通検索はPreviewsとPull Requestsを絞り込み、PRの階層と状態を保つ", async () => {
+  const { dom, rootElement, cleanup } = setupHomeAppDom();
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    attachEvent: {
+      /** Clear Search のフォーカス復帰時に JSDOM にない互換イベントの登録を受ける。 */
+      value: () => {},
+    },
+    detachEvent: {
+      /** JSDOM にない互換イベントの解除を受ける。 */
+      value: () => {},
+    },
+  });
+  const previewTargets: string[] = [];
+  const rowReads: HomeLocalPrRowsInput[] = [];
+  const openPr = createDeferred<void>();
+  const prTargets: unknown[] = [];
+  const merged: LocalPrOverviewItem[] = [
+    {
+      id: "release-pr",
+      title: "Release notes",
+      state: "merged",
+      latestVersion: 1,
+      targetBranch: "refs/heads/main",
+      approvalRequest: "preparing",
+    },
+    {
+      id: "maintenance-pr",
+      title: "Source cleanup",
+      state: "merged",
+      latestVersion: 1,
+      targetBranch: "refs/heads/maintenance",
+      approvalRequest: "preparing",
+    },
+  ];
+  dom.window.withmate = createIdleHomeWindowApi({
+    /** 検索語がSession名、プレビュー名、非表示のパスだけに一致する三通りを用意する。 */
+    listSessionFilePreviewWindows: async () => [
+      {
+        ownerSessionId: "build",
+        session: normalizeSessionSummary({ id: "build", taskTitle: "Build" }),
+        previews: [
+          {
+            token: "release",
+            title: "Release notes.md",
+            path: "C:/demo/release.md",
+          },
+          { token: "build-log", title: "Build.log", path: "C:/demo/build.log" },
+        ],
+      },
+      {
+        ownerSessionId: "release-review",
+        session: normalizeSessionSummary({
+          id: "release-review",
+          taskTitle: "Release Review",
+        }),
+        previews: [
+          { token: "notes", title: "Notes.md", path: "C:/demo/notes.md" },
+        ],
+      },
+      {
+        ownerSessionId: "other",
+        session: normalizeSessionSummary({ id: "other", taskTitle: "Other" }),
+        previews: [
+          { token: "other", title: "Draft.md", path: "C:/release/draft.md" },
+        ],
+      },
+    ],
+    /** この操作中はプレビューウィンドウを追加・削除しない。 */
+    subscribeSessionFilePreviewWindowsChanged: () => () => {},
+    /** 表示上の絞り込み後も元のプレビューにフォーカス要求が届くことを確認する。 */
+    focusSessionFilePreviewWindow: async (token) =>
+      void previewTargets.push(token),
+    /** 比較できる二つのリポジトリの表示名と件数を返す。 */
+    listHomeLocalPrs: async () => [
+      {
+        repositoryId: "release-repo",
+        label: "Release Tools",
+        repositoryPath: "C:/repos/release/.git",
+        counts: { open: 0, merged: 2, closed: 0 },
+      },
+      {
+        repositoryId: "other-repo",
+        label: "Other Tools",
+        repositoryPath: "C:/repos/other/.git",
+        counts: { open: 1, merged: 0, closed: 0 },
+      },
+    ],
+    /** 検索語だけでは選択状態も一覧取得も変わらないことを確認する。 */
+    listHomeLocalPrRows: async (request) => {
+      rowReads.push(request);
+      return request.state === "merged" ? merged : [];
+    },
+    /** PR の新着を受け取らず、利用者操作だけで描画を変える。 */
+    subscribeHomeLocalPrs: () => () => {},
+    /** 絞り込み中に開いた PR の完了を保留して、検索解除後も重複起動しないことを確認する。 */
+    openHomeLocalPr: async (target) => {
+      prTargets.push(target);
+      await openPr.promise;
+    },
+  }) as WithMateWindowApi;
+
+  /** タブまたはその配下のボタンを実際に押す。 */
+  const click = async (selector: string) => {
+    const button = rootElement.querySelector<HTMLButtonElement>(selector);
+    assert.ok(button, selector);
+    await act(async () => button.click());
+  };
+  /** 対象のリストにある表示中の行だけを取得する。 */
+  const labels = (selector: string) =>
+    Array.from(rootElement.querySelectorAll(selector), (el) =>
+      el.textContent?.trim(),
+    );
+  const previews = ".home-previews-children:not([hidden]) .home-previews-file";
+  const prRows = ".home-local-pr-row:not([hidden]) .home-local-pr-open";
+  let root: Root | null = null;
+  try {
+    const [{ default: HomeApp }, { createRoot }] = await Promise.all([
+      import("../../src/home/HomeApp.js"),
+      import("react-dom/client"),
+    ]);
+    await act(async () => {
+      root = createRoot(rootElement);
+      root.render(<HomeApp />);
+    });
+    const input = rootElement.querySelector<HTMLInputElement>(
+      'input[aria-label="Search Home"]',
+    )!;
+    /** 共通入力を操作し、確定した検索語が対象タブに反映されるまで待つ。 */
+    const search = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          dom.window.HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, value);
+        input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 320));
+      });
+    };
+
+    await search("  RELEASE  ");
+    await click('[role="tab"][aria-label="Previews"]');
+    assert.deepEqual(labels(".home-previews-session strong"), [
+      "Build",
+      "Release Review",
+    ]);
+    assert.deepEqual(labels(previews), ["Release notes.md", "Notes.md"]);
+    await click(`${previews}[aria-label^="Focus preview: Release notes.md"]`);
+    assert.deepEqual(previewTargets, ["release"]);
+
+    await click('[role="tab"][aria-label="Pull Requests"]');
+    assert.equal(input.value, "  RELEASE  ");
+    assert.deepEqual(labels(".home-local-pr-repo strong"), ["Release Tools"]);
+    await click(".home-local-pr-repo");
+    const status = rootElement.querySelector<HTMLSelectElement>(
+      'select[aria-label="Pull Request Status"]',
+    )!;
+    await act(async () => {
+      status.value = "merged";
+      status.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.deepEqual(labels(prRows), ["Release notes"]);
+    await click(prRows);
+    await search("maintenance");
+    assert.deepEqual(labels(prRows), ["Source cleanup"]);
+    await search("no match");
+    assert.deepEqual(labels(prRows), []);
+    assert.deepEqual(labels(".home-local-pr-toolbar h2"), ["Release Tools"]);
+    assert.equal(status.value, "merged");
+    assert.deepEqual(
+      rowReads.map(({ repositoryId, state }) => [repositoryId, state]),
+      [
+        ["release-repo", "open"],
+        ["release-repo", "merged"],
+      ],
+    );
+    await click('[aria-label="Clear Search"]');
+    assert.equal(input.value, "");
+    assert.equal(dom.window.document.activeElement, input);
+    assert.deepEqual(labels(prRows), ["Release notes", "Source cleanup"]);
+    const pendingRow = `${prRows}[aria-label="Open Release notes"]`;
+    assert.equal(
+      rootElement.querySelector<HTMLButtonElement>(pendingRow)?.disabled,
+      true,
+    );
+    await click(pendingRow);
+    assert.deepEqual(prTargets, [{ prId: "release-pr" }]);
+    await act(async () => openPr.resolve());
+    await click('[aria-label="Back To Repositories"]');
+    assert.deepEqual(labels(".home-local-pr-repo strong"), [
+      "Release Tools",
+      "Other Tools",
+    ]);
+    await click('[role="tab"][aria-label="Previews"]');
+    assert.deepEqual(labels(".home-previews-session strong"), [
+      "Build",
+      "Release Review",
+      "Other",
+    ]);
   } finally {
     await act(async () => root?.unmount());
     cleanup();

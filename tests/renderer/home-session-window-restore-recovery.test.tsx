@@ -358,7 +358,7 @@ test("Restore待ちのタブ選択・Home検索・Schedulesの操作を保つ", 
 
     await choose("Recent Sessions");
     const search = home.container.querySelector<HTMLInputElement>(
-      '[aria-label="Search Sessions And Characters"]',
+      '[aria-label="Search Home"]',
     );
     assert.ok(search);
     for (const { value, composing } of [
