@@ -16,8 +16,6 @@ import type { IpcHandleRegistrar } from "./contracts.js";
 
 /** 未読メンション IPC が参照するウィンドウ解決・認可・状態取得・遷移の依存。 */
 export type SessionUserMentionIpcDeps = {
-  /** Home および独立 Monitor のウィンドウ一覧を返す。 */
-  homeWindows(): BrowserWindow[];
   /** 主 Home ウィンドウを返す。未生成なら null。 */
   homeWindow(): BrowserWindow | null;
   /** IPC イベント送信元に対応するウィンドウを返す。 */
@@ -28,7 +26,7 @@ export type SessionUserMentionIpcDeps = {
   getConversationOwnerSessionId(sessionId: string): Promise<string | null>;
   /** 登録済みの Session ウィンドウかを判定する。 */
   isSessionWindow(window: BrowserWindow): boolean;
-  /** Home / 独立 Monitor 向けに現在の未読メンション一覧を解決して返す。 */
+  /** Home 向けに現在の未読メンション一覧を解決して返す。 */
   listUnreadUserMentions(): Promise<HomeUnreadUserMentionItem[]>;
   /** 単一会話の未読メンション一覧を返す。 */
   getSessionUnreadUserMentions(
@@ -52,27 +50,8 @@ export function registerSessionUserMentionHandlers(
   const pendingNavigation = new Map<number, OpenUserMentionRequest>();
   const navigationCleanup = new WeakSet<Electron.WebContents>();
 
-  /** Home または独立 Monitor のメインフレームからの要求だけを許可する。 */
-  const requireHomeOrMonitor = (event: IpcMainInvokeEvent): BrowserWindow => {
-    const senderWindow = deps.resolveEventWindow(event);
-    const allowed = deps.homeWindows();
-    if (
-      !senderWindow ||
-      senderWindow.isDestroyed() ||
-      event.sender.isDestroyed() ||
-      senderWindow.webContents !== event.sender ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !allowed.includes(senderWindow)
-    ) {
-      throw new Error(
-        "User mention list IPC requires a Home or Monitor window's main frame.",
-      );
-    }
-    return senderWindow;
-  };
-
-  /** 主 Home ウィンドウのメインフレームからの要求だけを許可する。 */
-  const requirePrimaryHome = (event: IpcMainInvokeEvent): BrowserWindow => {
+  /** 未読一覧と返信への遷移は、Home のメインフレームだけに許可する。 */
+  const requireHome = (event: IpcMainInvokeEvent): void => {
     const home = deps.homeWindow();
     const senderWindow = deps.resolveEventWindow(event);
     if (
@@ -84,10 +63,9 @@ export function registerSessionUserMentionHandlers(
       event.senderFrame !== event.sender.mainFrame
     ) {
       throw new Error(
-        "Opening a user mention requires the Home window's main frame.",
+        "User mention operations require the Home window's main frame.",
       );
     }
-    return home;
   };
 
   /** 登録済み Session ウィンドウのメインフレームからの要求だけを許可する。 */
@@ -141,9 +119,9 @@ export function registerSessionUserMentionHandlers(
   };
 
   ipc.handle(SESSION_USER_MENTIONS_LIST_CHANNEL, async (event) => {
-    requireHomeOrMonitor(event);
+    requireHome(event);
     const items = await deps.listUnreadUserMentions();
-    requireHomeOrMonitor(event);
+    requireHome(event);
     return items;
   });
 
@@ -175,7 +153,7 @@ export function registerSessionUserMentionHandlers(
   ipc.handle(
     SESSION_USER_MENTIONS_OPEN_CHANNEL,
     async (event, rawRequest: unknown) => {
-      requirePrimaryHome(event);
+      requireHome(event);
       const request = openUserMentionRequestSchema.parse(rawRequest);
       const sessionWindow = await deps.openUserMention(request);
       if (sessionWindow.isDestroyed()) {

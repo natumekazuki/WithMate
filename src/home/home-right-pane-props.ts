@@ -23,7 +23,6 @@ type HomeRightPaneHandlers = {
   onSearchCompositionEnd?: (value: string) => void;
   onOpenLaunchDialog: () => void;
   onChangeRightPaneView: (view: HomeRightPaneProps["rightPaneView"]) => void;
-  onOpenSessionMonitorWindow: () => void;
   onOpenSettingsWindow: () => void;
   onRestoreSessionWindows: () => void;
   onCreateCharacter: () => void;
@@ -58,7 +57,6 @@ export type HomeRightPanePropsInput = {
   monitorNonRunningEmptyMessage?: string;
   sessionMonitorFeedback?: string;
   onRetrySessionSummaries?: () => void;
-  monitorWindowIcon: ReactNode;
   characterEntries: CharacterCatalogEntry[];
   characterLoadStatus?: HomeCharacterLoadStatus;
   characterListFeedback?: string;
@@ -94,7 +92,6 @@ export function buildHomeRightPaneProps({
   monitorNonRunningEmptyMessage,
   sessionMonitorFeedback,
   onRetrySessionSummaries,
-  monitorWindowIcon,
   characterEntries,
   characterLoadStatus,
   characterListFeedback,
@@ -132,14 +129,12 @@ export function buildHomeRightPaneProps({
     monitorNonRunningEmptyMessage,
     sessionMonitorFeedback,
     onRetrySessionSummaries,
-    monitorWindowIcon,
     characterEntries,
     characterLoadStatus,
     characterListFeedback,
     onRetryCharacters,
     onChangeRightPaneView: handlers.onChangeRightPaneView,
     unreadMentionCount: userMentions?.totalCount ?? 0,
-    onOpenSessionMonitorWindow: handlers.onOpenSessionMonitorWindow,
     localPrWindowOpen,
     userMentions,
     onOpenSettingsWindow: handlers.onOpenSettingsWindow,

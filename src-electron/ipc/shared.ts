@@ -103,22 +103,17 @@ export function assertHomeWindowSender(
   );
 }
 
-/** Monitor のコンテキストメニュー要求を Home または Session Monitor に限る。 */
-export function assertSessionMonitorContextMenuSender(
+/** Monitor の専用操作を管理中の Home ウィンドウに限る。 */
+export function assertHomeMonitorSender(
   event: IpcMainInvokeEvent,
-  deps: MainIpcEventWindowDeps &
-    MainIpcHomeWindowDeps &
-    MainIpcSessionMonitorWindowDeps,
+  deps: MainIpcEventWindowDeps & MainIpcHomeWindowDeps,
 ): void {
   const window = deps.resolveEventWindow(event);
-  if (
-    window &&
-    (deps.resolveHomeWindow() === window || deps.isSessionMonitorWindow(window))
-  ) {
+  if (window && deps.resolveHomeWindow() === window) {
     return;
   }
   throw new Error(
-    "Session Monitor context menu IPC is only available from Home or Session Monitor window.",
+    "Monitor operations are only available from the Home window.",
   );
 }
 
@@ -901,7 +896,6 @@ import type {
   MainIpcEventWindowDeps,
   MainIpcFilePreviewWindowDeps,
   MainIpcHomeWindowDeps,
-  MainIpcSessionMonitorWindowDeps,
   MainIpcSessionWindowDeps,
   MainIpcSettingsWindowDeps,
   MainIpcWorkspaceValidationDeps,

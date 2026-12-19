@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { MateProfileScreen } from "../mate/MateProfileScreen.js";
 import { SettingsWindowScreen } from "../settings/SettingsWindowScreen.js";
 import { HomeDashboardScreen } from "./HomeDashboardScreen.js";
-import { HomeMonitorWindowScreen } from "./HomeMonitorWindowScreen.js";
 import { HomeStatusScreen } from "./HomeStatusScreen.js";
 
 /** 現在の実行環境・ウィンドウ種別と、選択した画面に挿入する内容。 */
@@ -14,15 +13,13 @@ type HomeAppRouterProps = {
   settingsContent: ReactNode;
   mateProfileEditorOpen: boolean;
   mateSetupContent: ReactNode;
-  isMonitorWindowMode: boolean;
-  monitorContent: ReactNode;
   header: ReactNode;
   content: ReactNode;
   launchErrors?: ReactNode;
   launchDialog: ReactNode;
 };
 
-/** デスクトップ外では状態案内を出し、設定、Mate 編集、独立 Monitor、Home の順で表示先を決める。 */
+/** デスクトップ外では状態案内を出し、設定、Mate 編集、Home の順で表示先を決める。 */
 export function HomeAppRouter({
   desktopRuntime,
   homePageClassName,
@@ -30,8 +27,6 @@ export function HomeAppRouter({
   settingsContent,
   mateProfileEditorOpen,
   mateSetupContent,
-  isMonitorWindowMode,
-  monitorContent,
   header,
   content,
   launchErrors,
@@ -60,15 +55,6 @@ export function HomeAppRouter({
       <MateProfileScreen
         homePageClassName={homePageClassName}
         content={mateSetupContent}
-      />
-    );
-  }
-
-  if (isMonitorWindowMode) {
-    return (
-      <HomeMonitorWindowScreen
-        homePageClassName={homePageClassName}
-        content={monitorContent}
       />
     );
   }

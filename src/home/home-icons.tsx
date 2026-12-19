@@ -19,8 +19,8 @@ export function renderHomePlusIcon() {
   );
 }
 
-/** 独立した Monitor ウィンドウを開くボタンに添える装飾アイコン。 */
-export function renderHomeMonitorWindowIcon() {
+/** Pull Requests の専用ウィンドウを開くボタンに添える装飾アイコン。 */
+export function renderHomeLocalPrWindowIcon() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <path

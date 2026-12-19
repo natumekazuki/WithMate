@@ -89,7 +89,7 @@ export class WindowBroadcastService<TWindow extends WindowLike> {
     );
   }
 
-  /** Home Crew の版を進め、会話ウィンドウを含めず Home と独立 Monitor にだけ再取得範囲を通知する。 */
+  /** Home Crew の版を進め、会話ウィンドウを含めず Home にだけ再取得範囲を通知する。 */
   public broadcastMonitorSessionInvalidation(
     payload: SessionSummaryInvalidation,
   ): void {

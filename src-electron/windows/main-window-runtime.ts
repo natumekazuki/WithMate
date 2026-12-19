@@ -41,7 +41,7 @@ export type MainWindowRuntimeDeps = {
   getStorageGeneration(): object | null;
   /** 復元対象の Session が保存先に残っているか、会話本文を読まずに要約だけで確認する。 */
   readSessionSummary(sessionId: string): Awaitable<SessionSummary | null>;
-  /** 監視一覧へ復元した Session 群を Home と独立 Monitor へ知らせる。 */
+  /** 監視一覧へ復元した Session 群を Home へ知らせる。 */
   onMonitorSessionsRestored?(sessionIds: readonly string[]): void;
   /** 実行詳細の宛先に使う所有 Main の ID を返す。Auxiliary の実行では親を解決する。 */
   getLiveSessionRunOwnerSessionId(sessionId: string): string | null;
@@ -125,7 +125,6 @@ export class MainWindowRuntime {
               minHeight: options.minHeight,
               maxWidth: options.maxWidth,
               title: options.title,
-              alwaysOnTop: options.alwaysOnTop,
             })
           : deps.composition.createCursorPlacedWindow({
               width: options.width,
@@ -134,7 +133,6 @@ export class MainWindowRuntime {
               minHeight: options.minHeight,
               maxWidth: options.maxWidth,
               title: options.title,
-              alwaysOnTop: options.alwaysOnTop,
             }),
       /** Home 系ウィンドウの表示モードをエントリローダーへ渡す。 */
       loadHomeEntry: (window, mode) =>

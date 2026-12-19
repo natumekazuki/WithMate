@@ -63,7 +63,6 @@ import { useHomeOpenWindowSubscriptions } from "./use-home-open-window-subscript
 import {
   openCharacterEditorWindow,
   openLocalPrWindow,
-  openSessionMonitorWindow,
   openSessionWindow,
   openSettingsWindow,
 } from "./home-launch-commands.js";
@@ -87,8 +86,6 @@ import {
 import { buildHomeMateSetupContentProps } from "../mate/home-mate-setup-props.js";
 import type { MateAvatarAction } from "../mate/MateSetupPanel.js";
 import { buildMateStatusRefreshers } from "../mate/mate-status-refreshers.js";
-import { buildHomeMonitorContentProps } from "./home-monitor-content-props.js";
-import { renderHomeMonitorWindowIcon } from "./home-icons.js";
 import {
   buildSessionWindowRestoreFeedback,
   selectPendingSessionWindowRestoreIds,
@@ -109,11 +106,10 @@ import {
 import type { HomeRightPaneView } from "./HomeHeader.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 
-/** 表示モードに応じて Home、Monitor、設定に必要な購読と操作を各画面へ接続する。 */
+/** Home と設定に必要な購読と操作を各画面へ接続する。 */
 export default function HomeApp() {
   const desktopRuntime = isDesktopRuntime();
   const homeWindowMode = useMemo(() => getHomeWindowMode(), []);
-  const isMonitorWindowMode = homeWindowMode === "monitor";
   const isSettingsWindowMode = homeWindowMode === "settings";
   const [sessionSummariesState, setSessionSummariesState] =
     useState<HomeSessionSummariesState>(createEmptyHomeSessionSummariesState);
@@ -182,7 +178,7 @@ export default function HomeApp() {
   );
   const localPrWindowOpen = useHomeLocalPrOpen(openLocalPrWindow);
   useEffect(() => {
-    if (isSettingsWindowMode || isMonitorWindowMode) return;
+    if (isSettingsWindowMode) return;
     const api = getWithMateApi();
     if (!api?.subscribeOpenHomeSchedules) return;
     return api.subscribeOpenHomeSchedules((request) => {
@@ -193,7 +189,7 @@ export default function HomeApp() {
       setScheduleNavigationToken((current) => current + 1);
       changeHomeView("schedules");
     });
-  }, [changeHomeView, isMonitorWindowMode, isSettingsWindowMode]);
+  }, [changeHomeView, isSettingsWindowMode]);
   const {
     settingsFeedback,
     storageMaintenanceFeedback,
@@ -546,7 +542,7 @@ export default function HomeApp() {
       };
     }
 
-    if (!isSettingsWindowMode && !isMonitorWindowMode) {
+    if (!isSettingsWindowMode) {
       setMateLoadStatus("loading");
       setMateLoadError("");
       void refreshMateStatus(withmateApi, {
@@ -570,10 +566,10 @@ export default function HomeApp() {
     return () => {
       active = false;
     };
-  }, [homeStateRetry, isMonitorWindowMode, isSettingsWindowMode]);
+  }, [homeStateRetry, isSettingsWindowMode]);
 
   useEffect(() => {
-    if (isSettingsWindowMode || isMonitorWindowMode) return;
+    if (isSettingsWindowMode) return;
     const api = getWithMateApi();
     if (!api) return;
     let active = true;
@@ -586,10 +582,9 @@ export default function HomeApp() {
     return () => {
       active = false;
     };
-  }, [characterRetry, isMonitorWindowMode, isSettingsWindowMode]);
+  }, [characterRetry, isSettingsWindowMode]);
 
   useEffect(() => {
-    if (isMonitorWindowMode) return;
     const api = getWithMateApi();
     if (!api) return;
     let active = true;
@@ -620,10 +615,9 @@ export default function HomeApp() {
       active = false;
       unsubscribe();
     };
-  }, [isMonitorWindowMode, modelCatalogRetry]);
+  }, [modelCatalogRetry]);
 
   useEffect(() => {
-    if (isMonitorWindowMode) return;
     const api = getWithMateApi();
     if (!api) return;
     let active = true;
@@ -652,12 +646,12 @@ export default function HomeApp() {
       active = false;
       unsubscribe();
     };
-  }, [appSettingsRetry, isMonitorWindowMode, isSettingsWindowMode]);
+  }, [appSettingsRetry, isSettingsWindowMode]);
 
   useEffect(() => {
     if (isSettingsWindowMode) return;
     const withmateApi = getWithMateApi();
-    if (!withmateApi || isSettingsWindowMode || isMonitorWindowMode) {
+    if (!withmateApi) {
       return;
     }
 
@@ -683,7 +677,7 @@ export default function HomeApp() {
 
     window.addEventListener("focus", refreshCharactersOnFocus);
     return () => window.removeEventListener("focus", refreshCharactersOnFocus);
-  }, [isMonitorWindowMode, isSettingsWindowMode]);
+  }, [isSettingsWindowMode]);
 
   useHomeOpenWindowSubscriptions({
     enabled: !isSettingsWindowMode,
@@ -693,7 +687,7 @@ export default function HomeApp() {
 
   useEffect(() => {
     const api = getWithMateApi();
-    if (!api || isSettingsWindowMode || isMonitorWindowMode) {
+    if (!api || isSettingsWindowMode) {
       return;
     }
     let active = true;
@@ -753,7 +747,7 @@ export default function HomeApp() {
       unsubscribe();
       window.removeEventListener("focus", retryOnFocus);
     };
-  }, [isMonitorWindowMode, isSettingsWindowMode]);
+  }, [isSettingsWindowMode]);
 
   /** 復元操作を多重実行せず、Desktop API から返った結果や取得失敗を Home の操作結果に反映する。 */
   const restoreSessionWindows = async () => {
@@ -931,7 +925,7 @@ export default function HomeApp() {
     });
   }, [enabledLaunchProviders]);
 
-  const homePageClassName = `page-shell home-page${isMonitorWindowMode ? " home-page-monitor-window" : ""}`;
+  const homePageClassName = "page-shell home-page";
 
   const launchFeedback =
     launchFeedbackState.source === "launch" ? launchFeedbackState.message : "";
@@ -1167,44 +1161,24 @@ export default function HomeApp() {
         ? "error"
         : "loaded";
 
-  const { settingsContent, mateSetupContent, monitorContent } =
-    buildHomeWindowContentSlots({
-      settingsContent: buildHomeSettingsContentProps(baseSettingsContentProps),
-      mateSetupContent: buildHomeMateSetupContentProps({
-        mateState,
-        mateProfile,
-        mateDisplayName,
-        mateCreating,
-        mateAvatarAction,
-        mateCreationFeedback,
-        onChangeDisplayName: mateProfileHandlers.onChangeDisplayName,
-        onSubmit: mateProfileHandlers.onSubmit,
-        /** Mate の設定画面から独立したアプリ設定ウィンドウを開く。 */
-        onOpenSettings: () => void openSettingsWindow(),
-        onCancelEdit: mateProfileHandlers.onCancelEdit,
-        onSelectAvatar: mateProfileHandlers.onSelectAvatar,
-        onClearAvatar: mateProfileHandlers.onClearAvatar,
-      }),
-      monitorContent: buildHomeMonitorContentProps({
-        approvalEntries: approvalMonitorEntries,
-        providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
-        runningEntries: runningMonitorEntries,
-        nonRunningEntries: nonRunningMonitorEntries,
-        unreadMentionSessionIds: userMentions.unreadSessionIds,
-        auxiliaryDataState:
-          monitorSnapshot.status === "loaded"
-            ? "ready"
-            : monitorSnapshot.status,
-        auxiliaryRefreshing: monitorSnapshot.refreshing,
-        sessionWindowsDataState: monitorSnapshot.status,
-        runningEmptyMessage: monitorRunningEmptyMessage,
-        nonRunningEmptyMessage: monitorCompletedEmptyMessage,
-        feedback: monitorFeedback,
-        onRetry: monitorSnapshot.feedback ? monitorSnapshot.retry : undefined,
-        onOpenSession: openMonitorSession,
-        onShowContextMenu: showSessionMonitorContextMenu,
-      }),
-    });
+  const { settingsContent, mateSetupContent } = buildHomeWindowContentSlots({
+    settingsContent: buildHomeSettingsContentProps(baseSettingsContentProps),
+    mateSetupContent: buildHomeMateSetupContentProps({
+      mateState,
+      mateProfile,
+      mateDisplayName,
+      mateCreating,
+      mateAvatarAction,
+      mateCreationFeedback,
+      onChangeDisplayName: mateProfileHandlers.onChangeDisplayName,
+      onSubmit: mateProfileHandlers.onSubmit,
+      /** Mate の設定画面から独立したアプリ設定ウィンドウを開く。 */
+      onOpenSettings: () => void openSettingsWindow(),
+      onCancelEdit: mateProfileHandlers.onCancelEdit,
+      onSelectAvatar: mateProfileHandlers.onSelectAvatar,
+      onClearAvatar: mateProfileHandlers.onClearAvatar,
+    }),
+  });
 
   const { header, selectedDashboardPanel, launchDialog } =
     buildHomeDashboardSlots({
@@ -1256,15 +1230,12 @@ export default function HomeApp() {
         characterEntries,
         characterLoadStatus,
         characterListFeedback,
-        monitorWindowIcon: renderHomeMonitorWindowIcon(),
         handlers: {
           onChangeSearchText: onChangeInputText,
           onSearchCompositionStart: onCompositionStart,
           onSearchCompositionEnd: onCompositionEnd,
           onOpenLaunchDialog: homeLaunchHandlers.onOpenLaunchDialog,
           onChangeRightPaneView: changeHomeView,
-          /** Home 内の表示タブは変えず、独立した Monitor ウィンドウを開く。 */
-          onOpenSessionMonitorWindow: () => void openSessionMonitorWindow(),
           /** Home 右ペインから独立したアプリ設定ウィンドウを開く。 */
           onOpenSettingsWindow: () => void openSettingsWindow(),
           /** 復元候補を開く操作を、進行中かどうかと結果表示を管理する処理へ渡す。 */
@@ -1342,8 +1313,6 @@ export default function HomeApp() {
       settingsContent={settingsContent}
       mateProfileEditorOpen={mateProfileEditorOpen}
       mateSetupContent={mateSetupContent}
-      isMonitorWindowMode={isMonitorWindowMode}
-      monitorContent={monitorContent}
       header={header}
       content={selectedDashboardPanel}
       launchErrors={

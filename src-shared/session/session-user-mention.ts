@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { sessionTargetSchema, type SessionTarget } from "./session-target.js";
 
-/** Home と独立 Monitor が未読メンション一覧を取得する IPC チャンネル。 */
+/** Home が未読メンション一覧を取得する IPC チャンネル。 */
 export const SESSION_USER_MENTIONS_LIST_CHANNEL =
   "withmate:session-user-mentions:list";
 /** Session ウィンドウが対象会話の未読メンション一覧を取得する IPC チャンネル。 */
@@ -71,7 +71,7 @@ export type HomeUnreadUserMentionItem = {
   parentCharacterIconPath?: string;
 };
 
-/** Home・独立 Monitor・Session ウィンドウが未読メンションの参照・既読・遷移に使う API 契約。 */
+/** Home と Session ウィンドウが未読メンションの参照・既読・遷移に使う API 契約。 */
 export type SessionUserMentionWindowApi = {
   /** 現在の未読メンション一覧を表示メタデータ付きで取得する。 */
   listUnreadUserMentions(): Promise<HomeUnreadUserMentionItem[]>;

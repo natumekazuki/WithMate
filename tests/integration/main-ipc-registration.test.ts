@@ -5147,7 +5147,7 @@ test("Auxiliary draft IPC はreadをownerへ、mutationをSession ownerへ限定
 // kind = "contract"
 // claim = "Auxiliary mutation/run IPCは対象外windowからdepsへ到達させない"
 // oracle = { type = "contract", ref = "src-electron/ipc/auxiliary.ts: assertAuxiliaryOwnerWindowSender" }
-// fault = "Home、Settings、Diff、MonitorからAuxiliaryの作成・更新・実行・取消を許可する"
+// fault = "Home、Settings、DiffからAuxiliaryの作成・更新・実行・取消を許可する"
 // observable = "各対象外Windowからの4操作のrejectionとmutationCallsが空であること"
 // observation_boundary = "public-boundary"
 // scope = "auxiliary-mutation-ipc-owner-authorization"
@@ -5197,7 +5197,6 @@ test("Auxiliary mutation/run IPC は対象外 window から deps mutation/run �
     createWindowStub("http://localhost:5173/"),
     createWindowStub("http://localhost:5173/?mode=settings"),
     createWindowStub("http://localhost:5173/?mode=diff&token=diff-1"),
-    createWindowStub("http://localhost:5173/?mode=monitor"),
   ];
 
   for (const window of unauthorizedWindows) {

@@ -239,8 +239,6 @@ test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個�
         rightPaneView="mentions"
         onChangeRightPaneView={() => {}}
         unreadMentionCount={0}
-        monitorWindowIcon={<span>M</span>}
-        onOpenSessionMonitorWindow={() => {}}
         localPrWindowOpen={{ opening: false, error: false, open: noop }}
         onOpenSettingsWindow={() => {}}
         onRestoreSessionWindows={() => {}}
@@ -278,8 +276,6 @@ test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個�
           rightPaneView="mentions"
           onChangeRightPaneView={() => {}}
           unreadMentionCount={5}
-          monitorWindowIcon={<span>M</span>}
-          onOpenSessionMonitorWindow={() => {}}
           localPrWindowOpen={{
             opening: false,
             error: false,
@@ -566,7 +562,7 @@ test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個�
 // observation_boundary = "component-behavior"
 // scope = "Monitorカードにおける通常未読と未読メンションの独立した強調表示"
 // lifecycle = "permanent"
-// impact = "独立MonitorやHome Monitorで未読メンションの見落としが生じる"
+// impact = "Home Monitorで未読メンションの見落としが生じる"
 // distinction = "service単体では通常未読と未読メンションのクラス共存・維持を検証できない"
 // @end-test-value
 /** Monitor カードで普通の未読が消えても未読メンションがあれば名前の強調が維持されることを検証する。 */
