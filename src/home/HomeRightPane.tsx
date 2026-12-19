@@ -27,6 +27,7 @@ export type HomeRightPaneProps = {
   searchText: string;
   providerQuota?: ReactNode;
   rightPaneView: HomeRightPaneView;
+  recentSessionsPanel?: ReactNode;
   approvalMonitorEntries: HomeMonitorEntry[];
   runningMonitorEntries: HomeMonitorEntry[];
   nonRunningMonitorEntries: HomeMonitorEntry[];
@@ -47,6 +48,7 @@ export type HomeRightPaneProps = {
   scheduleTargetFilter?: SessionTarget | null;
   scheduleExecutionId?: string;
   scheduleNavigationToken?: number;
+  onScheduleViewInteraction?: () => void;
   onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
@@ -62,6 +64,7 @@ export function HomeRightPane({
   searchText,
   providerQuota,
   rightPaneView,
+  recentSessionsPanel,
   approvalMonitorEntries,
   runningMonitorEntries,
   nonRunningMonitorEntries,
@@ -82,18 +85,23 @@ export function HomeRightPane({
   scheduleTargetFilter = null,
   scheduleExecutionId,
   scheduleNavigationToken = 0,
+  onScheduleViewInteraction,
   onChangeScheduleTargetFilter,
   onShowSessionMonitorContextMenu,
   localPrWindowOpen,
   userMentions,
 }: HomeRightPaneProps) {
   return (
-    <section className="panel home-right-pane rise-3">
+    <section
+      className={`panel home-right-pane rise-3${rightPaneView === "recentSessions" ? " home-right-pane-recent" : ""}`}
+    >
       <HomeCrewPanel
         active={rightPaneView === "crew"}
         searchText={searchText}
       />
-      {rightPaneView === "monitor" ? (
+      {rightPaneView === "recentSessions" ? (
+        recentSessionsPanel
+      ) : rightPaneView === "monitor" ? (
         <section
           id="home-panel-monitor"
           className="home-monitor-panel"
@@ -134,6 +142,7 @@ export function HomeRightPane({
           selectedTarget={scheduleTargetFilter}
           executionId={scheduleExecutionId}
           navigationToken={scheduleNavigationToken}
+          onViewInteraction={onScheduleViewInteraction}
           onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
         />
       ) : rightPaneView === "localPr" ? (

@@ -81,7 +81,9 @@ function createLaunchHarness(
       launchDialogAttemptRef,
       launchLifetimeRef,
       /** 作成を実行しない開閉テストでは、閉じた試行の結果を処理しない。 */
-      onDetachedResult: () => {},
+      onLaunchIssue: () => {},
+      /** ダイアログ開閉だけを扱うため、復旧行は用意しない。 */
+      onLaunchIssueResolved: () => {},
       launchStarting: false,
       mateState: "active",
       mateProfile: null,
@@ -106,6 +108,10 @@ function createLaunchHarness(
       /** 現在の起動フィードバックを保持し、旧試行の失敗が適用されたか比較できるようにする。 */
       setLaunchFeedback: (message) => {
         state.feedback = message;
+      },
+      /** 入力編集後に残る通常フィードバックを観測する。 */
+      clearLaunchFeedbackOnEdit: () => {
+        state.feedback = "";
       },
       /** 実際には作成しないため、開始中フラグの伝播は行わない。 */
       setLaunchStarting: () => {},
@@ -375,7 +381,9 @@ describe("home-launch-handlers", () => {
       launchStarting: false,
       launchLifetimeRef: { current: { starting: false } },
       /** 起動実行を調べるテストではないため、離脱済み試行の作成結果を扱わない。 */
-      onDetachedResult: () => {},
+      onLaunchIssue: () => {},
+      /** Home の表示は使わず、復旧行の削除は観測しない。 */
+      onLaunchIssueResolved: () => {},
       mateState: "active",
       mateProfile: null,
       enabledLaunchProviders: [createProvider()],
@@ -397,6 +405,8 @@ describe("home-launch-handlers", () => {
       },
       /** ダイアログ操作で表示したフィードバックを、発生順に保存する。 */
       setLaunchFeedback: (message) => feedback.push(message),
+      /** 入力編集による通知の消去も記録する。 */
+      clearLaunchFeedbackOnEdit: () => feedback.push(""),
       /** 作成待機の状態はこのケースで変更しない。 */
       setLaunchStarting: () => undefined,
       /** 直接値または更新関数を draft へ適用し、ランダム選択やパス変更を観測できるようにする。 */
@@ -498,7 +508,9 @@ describe("home-launch-handlers", () => {
       launchStarting: false,
       launchLifetimeRef: { current: { starting: false } },
       /** カタログの失敗だけを扱うため、離脱後の作成結果を受け取っても処理しない。 */
-      onDetachedResult: () => {},
+      onLaunchIssue: () => {},
+      /** Home の表示は使わず、復旧行の削除は観測しない。 */
+      onLaunchIssueResolved: () => {},
       mateState: "active",
       mateProfile: null,
       enabledLaunchProviders: [createProvider()],
@@ -520,6 +532,8 @@ describe("home-launch-handlers", () => {
       },
       /** 取得エラーが別の起動通知に混ざらないことを検査する。 */
       setLaunchFeedback: (message) => feedback.push(message),
+      /** 入力編集による通知の消去も記録する。 */
+      clearLaunchFeedbackOnEdit: () => feedback.push(""),
       /** カタログの失敗では Session 作成に進まないため、開始フラグを追跡しない。 */
       setLaunchStarting: () => undefined,
       /** 取得失敗後もダイアログとランダム選択を維持するか検査できるように、draft の更新を適用する。 */

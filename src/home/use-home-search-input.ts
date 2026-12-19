@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /** 入力欄を即時に更新し、検索は入力確定後にまとめる。IME 変換中は検索せず、空欄への戻しは即時反映する。 */
-export function useHomeSearchInput() {
+export function useHomeSearchInput(onEdit?: () => void) {
   const [inputText, setInputText] = useState("");
   const [searchText, setSearchText] = useState("");
   const inputTextRef = useRef("");
@@ -33,26 +33,30 @@ export function useHomeSearchInput() {
   const onChangeInputText = useCallback(
     (value: string) => {
       if (inputTextRef.current === value) return;
+      onEdit?.();
       inputTextRef.current = value;
       setInputText(value);
       if (!composingRef.current) applyAfterInput(value);
     },
-    [applyAfterInput],
+    [applyAfterInput, onEdit],
   );
 
   const onCompositionStart = useCallback(() => {
+    // IME の最初の入力は、検索語の反映より先に利用者の操作として扱う。
+    onEdit?.();
     composingRef.current = true;
     cancelPending();
-  }, [cancelPending]);
+  }, [cancelPending, onEdit]);
 
   const onCompositionEnd = useCallback(
     (value: string) => {
       composingRef.current = false;
+      if (inputTextRef.current !== value) onEdit?.();
       inputTextRef.current = value;
       setInputText(value);
       applyAfterInput(value);
     },
-    [applyAfterInput],
+    [applyAfterInput, onEdit],
   );
 
   return {

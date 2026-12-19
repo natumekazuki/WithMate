@@ -11,7 +11,7 @@ import {
 import { HomeRightPane, type HomeRightPaneProps } from "./HomeRightPane.js";
 import { HomeHeader, type HomeHeaderProps } from "./HomeHeader.js";
 
-/** 通常の Home を構成する各機能へ渡す表示引数。ヘッダーと右ペインは同じ接続を共有する。 */
+/** 通常の Home のヘッダー、タブと起動ダイアログに渡す表示引数。 */
 type HomeDashboardSlotsInput = {
   recentSessionsPanel: HomeRecentSessionsPanelProps;
   rightPane: HomeRightPaneProps & HomeHeaderProps;
@@ -21,8 +21,7 @@ type HomeDashboardSlotsInput = {
 /** 通常の Home のレイアウトに据える、組立て済みの領域と起動欄。 */
 type HomeDashboardSlots = {
   header: ReactNode;
-  recentSessionsPanel: ReactNode;
-  rightPane: ReactNode;
+  selectedDashboardPanel: ReactNode;
   launchDialog: ReactNode;
 };
 
@@ -34,8 +33,14 @@ export function buildHomeDashboardSlots({
 }: HomeDashboardSlotsInput): HomeDashboardSlots {
   return {
     header: <HomeHeader {...rightPane} />,
-    recentSessionsPanel: <HomeRecentSessionsPanel {...recentSessionsPanel} />,
-    rightPane: <HomeRightPane {...rightPane} />,
+    selectedDashboardPanel: (
+      <HomeRightPane
+        {...rightPane}
+        recentSessionsPanel={
+          <HomeRecentSessionsPanel {...recentSessionsPanel} />
+        }
+      />
+    ),
     launchDialog: <HomeLaunchDialog {...launchDialog} />,
   };
 }
