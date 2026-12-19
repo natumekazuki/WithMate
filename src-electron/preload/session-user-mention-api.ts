@@ -18,7 +18,7 @@ export function createSessionUserMentionApi(
   ipc: IpcRendererLike,
 ): SessionUserMentionWindowApi {
   return {
-    /** Home と独立 Monitor 向けに現在の未読メンション一覧を取得する。 */
+    /** Home 向けに現在の未読メンション一覧を取得する。 */
     listUnreadUserMentions: () =>
       ipc.invoke(SESSION_USER_MENTIONS_LIST_CHANNEL),
     /** 単一会話内の未読メンション一覧を取得する。 */

@@ -672,7 +672,7 @@ test("Homeのmate status read中も既存Sessionを開ける", async () => {
     listOpenSessionWindowIds: async () => [],
     /** ウィンドウの開閉更新はこの操作に割り込ませない。 */
     subscribeOpenSessionWindowIds: () => () => {},
-    /** 独立した Monitor の項目は用意しない。 */
+    /** Monitor の項目を空にし、履歴の個別オープンに絞る。 */
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
@@ -750,407 +750,400 @@ test("Homeのmate status read中も既存Sessionを開ける", async () => {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Homeと独立Monitorはopen Windowや履歴pageにない親も専用Monitor snapshotから表示し、quota cacheとlive通知の実行・取消・承認・入力待ち変化をMain/Auxiliaryへ反映する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window / 共通仕様のlive eventと軽量summary再読込" }
+// claim = "HomeのMonitorはopen Windowや履歴pageにない親も専用Monitor snapshotから表示し、quota cacheとlive通知の実行・取消・承認・入力待ち変化をMain/Auxiliaryへ反映する"
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor / 共通仕様のlive eventと軽量summary再読込" }
 // fault = "Monitorをopen IDsや履歴に制限する、quota経路を失う、実行・承認・入力待ち変化を捨てる、通知payloadをsnapshotの代わりに表示する、または本文更新ごとに再取得する"
 // observable = "provider残率とcacheOnly引数、Attention/Running/Stopped sectionの親card、Main/Auxiliaryのaccessible状態、summary API取得回数、unmount後のlive購読数"
 // observation_boundary = "component-behavior"
-// scope = "HomeAppのlive event購読とMonitor描画（home/monitor mode、Main/Auxiliary）"
+// scope = "HomeAppのlive event購読とMonitor描画（Main/Auxiliary）"
 // lifecycle = "permanent"
 // impact = "開いている会話の実行状態が古いまま残り、停止確認や実行中会話の識別ができなくなることを防ぐ"
 // distinction = "projection単体・型検査・refresher単体では検出できない通知の重複判定からsummary取得と画面更新への結線を、小さなin-memory APIで確認する"
 // @end-test-value
-/** Home と独立 Monitor が実行通知から専用一覧を再取得し、Main と Auxiliary の稼働・応答待ち・停止を表示する。 */
-test("Homeと独立MonitorはMainとAuxiliaryの実行状態をlive通知から同期する", async () => {
-  for (const mode of ["home", "monitor"]) {
-    const dom = new JSDOM(
-      '<!doctype html><html><body><div id="root"></div></body></html>',
-      {
-        url: `https://withmate.local/?mode=${mode}`,
-      },
-    );
-    const previousWindow = globalThis.window;
-    const previousDocument = globalThis.document;
-    const previousHTMLElement = globalThis.HTMLElement;
-    Object.defineProperty(globalThis, "window", {
-      value: dom.window,
-      configurable: true,
-    });
-    Object.defineProperty(globalThis, "document", {
-      value: dom.window.document,
-      configurable: true,
-    });
-    Object.defineProperty(globalThis, "HTMLElement", {
-      value: dom.window.HTMLElement,
-      configurable: true,
-    });
+/** Home の Monitor が実行通知から専用一覧を再取得し、Main と Auxiliary の稼働・応答待ち・停止を表示する。 */
+test("HomeのMonitorはMainとAuxiliaryの実行状態をlive通知から同期する", async () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div id="root"></div></body></html>',
+    {
+      url: "https://withmate.local/",
+    },
+  );
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const previousHTMLElement = globalThis.HTMLElement;
+  Object.defineProperty(globalThis, "window", {
+    value: dom.window,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "document", {
+    value: dom.window.document,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "HTMLElement", {
+    value: dom.window.HTMLElement,
+    configurable: true,
+  });
 
-    let summary = projectHomeSessionSummary(
-      buildNewSession({
-        id: "monitor-parent",
-        taskTitle: "Monitor task",
-        workspaceLabel: "Workspace",
-        workspacePath: "C:\\workspace",
-        branch: "main",
-        characterId: "character-1",
-        character: "Mia",
-        characterIconPath: "",
-        characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
-        approvalMode: "on-request",
-      }),
-    );
-    let auxiliary: AuxiliarySessionSummary = {
-      id: "monitor-aux",
-      parentSessionId: summary.id,
-      runState: "idle",
-      title: "Auxiliary",
-      preview: "Auxiliary task",
-      provider: "codex",
-      catalogRevision: 1,
-      model: "gpt-5.4",
-      reasoningEffort: "high",
+  let summary = projectHomeSessionSummary(
+    buildNewSession({
+      id: "monitor-parent",
+      taskTitle: "Monitor task",
+      workspaceLabel: "Workspace",
+      workspacePath: "C:\\workspace",
+      branch: "main",
+      characterId: "character-1",
+      character: "Mia",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
       approvalMode: "on-request",
-      codexSpeed: "standard",
-      codexReviewer: "auto-review",
-      codexSandboxMode: "danger-full-access",
-      customAgentName: "",
-      threadId: "",
-      displayAfterMessageIndex: null,
-      createdAt: "2026-10-07T00:00:00.000Z",
-      updatedAt: "2026-10-07T00:00:00.000Z",
-    };
-    const liveListeners = new Set<
-      Parameters<WithMateWindowApi["subscribeLiveSessionRunStatus"]>[0]
-    >();
-    let summaryReads = 0;
-    let monitorReads = 0;
-    const quotaReads: Parameters<
-      WithMateWindowApi["getProviderQuotaTelemetry"]
-    >[] = [];
-    const api: Partial<WithMateWindowApi> = {
-      /** Mate が未作成でも Monitor の描画を進める。 */
-      getMateState: async () => "not_created",
-      /** 表示に必要なプロバイダー構成を既定値から返す。 */
-      getAppSettings: async () => createDefaultAppSettings(),
-      /** Monitor テストでは設定を途中で更新しない。 */
-      subscribeAppSettings: () => () => {},
-      /** キャッシュ限定で取得したか記録し、使用済み割合から残量を表示できるようにする。 */
-      getProviderQuotaTelemetry: async (...args) => {
-        quotaReads.push(args);
-        return {
-          provider: "codex",
-          updatedAt: null,
-          snapshots: [],
-          rateLimits: [
-            {
-              quotaKey: "codex:primary",
-              usedPercentage: 34,
-              windowDurationMinutes: 10080,
-            },
-          ],
-        };
-      },
-      /** 使用枠の取得結果は購読で変更しない。 */
-      subscribeProviderQuotaTelemetry: () => () => {},
-      /** モデル一覧が未取得のままでも Monitor を表示できるよう保留する。 */
-      getModelCatalog: async () => new Promise(() => {}),
-      /** モデル一覧の変更通知は発生させない。 */
-      subscribeModelCatalog: () => () => {},
-      /** Monitor の稼働表示には有効 Character の一覧を必要としない。 */
-      listCharacters: async () => [],
-      /** 通常の履歴には対象を含めず、本文更新で無駄に取得しないか回数を数える。 */
-      listSessionSummaryPage: async (request) => {
-        summaryReads += 1;
-        return { entries: [], hasMore: false, nextCursor: null };
-      },
-      /** Character 使用状況は Monitor の分類に加えない。 */
-      listSessionCharacterUsage: async () => [],
-      /** 会話の一括失効通知は発生させず、実行状態通知から再取得させる。 */
-      subscribeSessionInvalidation: () => () => {},
-      /** ターン更新通知を送らず、実行通知と履歴取得の区別を保つ。 */
-      onSessionTurnUpdated: () => () => {},
-      /** 稼働一覧の親会話は開いているウィンドウの集合に含めない。 */
-      listOpenSessionWindowIds: async () => [],
-      /** 実行状態を変更してもウィンドウの開閉は通知しない。 */
-      subscribeOpenSessionWindowIds: () => () => {},
-      /** 表示確認にウィンドウの復元を使わない。 */
-      getSessionWindowRestoreSet: async () => [],
-      /** 復元一覧を変えず、専用の稼働一覧を検証する。 */
-      subscribeSessionWindowRestoreSet: () => () => {},
-      /** 現在の親と Auxiliary の要約を返し、実行状態の変化による読取回数を数える。 */
-      listSessionMonitorPage: async () => {
-        monitorReads += 1;
-        return {
-          entries: [summary],
-          auxiliarySessions: [auxiliary],
-          managedSubagents: [],
-          hasMore: false,
-          nextCursor: null,
-        };
-      },
-      /** 調整一覧は空にし、Monitor の分類を独立して観測する。 */
-      executeCoordination: async () => ({
-        items: [],
-        total: 0,
-        nextOffset: null,
-      }),
-      /** 調整の通知を使わずに実行状態の更新を調べる。 */
-      subscribeCoordinationChanged: () => () => {},
-      /** 個別会話を直接読み込まず、専用の一覧から最新状態を取得させる。 */
-      getSessionSummary: async () => null,
-      /** 変更の配信と破棄時の解除を確認できるよう、実行状態の購読を記録する。 */
-      subscribeLiveSessionRunStatus: (listener) => {
-        liveListeners.add(listener);
-        return () => {
-          liveListeners.delete(listener);
-        };
-      },
-    };
-    dom.window.withmate = api as WithMateWindowApi;
-    const rootElement = dom.window.document.getElementById("root");
-    assert.ok(rootElement);
-    /** 指定会話の実行・取消状態だけを持つライブ状態を組み立てる。 */
-    const createLiveState = (
-      sessionId: string,
-      runState: string,
-      cancellationState?: LiveSessionRunState["cancellationState"],
-    ): LiveSessionRunState => ({
-      sessionId,
-      threadId: "thread-1",
-      runState,
-      cancellationState,
-      assistantText: "",
-      steps: [],
-      backgroundTasks: [],
-      usage: null,
-      errorMessage: "",
-      approvalRequest: null,
-      elicitationRequest: null,
-    });
-    /** ライブ状態を軽量な通知データに投影し、登録された購読先へ届ける。 */
-    const emitLive = async (
-      sessionId: string,
-      state: LiveSessionRunState | null,
-    ) => {
-      await act(async () => {
-        const status = projectLiveSessionRunStatus(state);
-        for (const listener of liveListeners) listener(sessionId, status);
-      });
-    };
-    /** 対象の分類に親カードが一件だけあり、Main と Auxiliary のアクセシブルな状態が一致することを確かめる。 */
-    const assertMonitor = (
-      section: "approval" | "running" | "inactive",
-      mainLabel: string,
-      auxiliaryLabel: string,
-    ) => {
-      const card = rootElement.querySelector(
-        `[aria-labelledby="home-monitor-${section}"] .home-monitor-card`,
-      );
-      assert.ok(card, `${mode}: parent card should be in ${section}`);
-      assert.ok(
-        card.querySelector(`[aria-label="Main ${mainLabel}"]`),
-        `${mode}: Main ${mainLabel}`,
-      );
-      assert.ok(
-        card.querySelector(`[aria-label="Auxiliary ${auxiliaryLabel}: 1"]`),
-        `${mode}: Auxiliary ${auxiliaryLabel}`,
-      );
-      assert.equal(
-        rootElement.querySelectorAll(".home-monitor-card").length,
-        1,
-      );
-    };
-    let root: Root | null = null;
-    try {
-      const [{ default: HomeApp }, { createRoot }] = await Promise.all([
-        import("../../src/home/HomeApp.js"),
-        import("react-dom/client"),
-      ]);
-      await act(async () => {
-        root = createRoot(rootElement);
-        root.render(<HomeApp />);
-      });
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 150));
-      });
-      assertMonitor("inactive", "Idle", "Idle");
-      const quotas = rootElement.querySelector(
-        '[aria-label="Provider Quotas"]',
-      );
-      assert.ok(quotas);
-      assert.match(quotas.textContent ?? "", /Codex7d 66%/);
-      assert.deepEqual(quotaReads, [["codex", { cacheOnly: true }]]);
-      await emitLive(summary.id, null);
-
-      summary = { ...summary, status: "running", runState: "running" };
-      await emitLive(summary.id, createLiveState(summary.id, "running"));
-      assertMonitor("running", "Running", "Idle");
-
-      const readsBeforeStreaming = [summaryReads, monitorReads];
-      await emitLive(summary.id, {
-        ...createLiveState(summary.id, "running"),
-        assistantText: "Streaming text",
-      });
-      assert.deepEqual([summaryReads, monitorReads], readsBeforeStreaming);
-
-      const approvalRequest = {
-        requestId: "approval-1",
+    }),
+  );
+  let auxiliary: AuxiliarySessionSummary = {
+    id: "monitor-aux",
+    parentSessionId: summary.id,
+    runState: "idle",
+    title: "Auxiliary",
+    preview: "Auxiliary task",
+    provider: "codex",
+    catalogRevision: 1,
+    model: "gpt-5.4",
+    reasoningEffort: "high",
+    approvalMode: "on-request",
+    codexSpeed: "standard",
+    codexReviewer: "auto-review",
+    codexSandboxMode: "danger-full-access",
+    customAgentName: "",
+    threadId: "",
+    displayAfterMessageIndex: null,
+    createdAt: "2026-10-07T00:00:00.000Z",
+    updatedAt: "2026-10-07T00:00:00.000Z",
+  };
+  const liveListeners = new Set<
+    Parameters<WithMateWindowApi["subscribeLiveSessionRunStatus"]>[0]
+  >();
+  let summaryReads = 0;
+  let monitorReads = 0;
+  const quotaReads: Parameters<
+    WithMateWindowApi["getProviderQuotaTelemetry"]
+  >[] = [];
+  const api: Partial<WithMateWindowApi> = {
+    /** Mate が未作成でも Monitor の描画を進める。 */
+    getMateState: async () => "not_created",
+    /** 表示に必要なプロバイダー構成を既定値から返す。 */
+    getAppSettings: async () => createDefaultAppSettings(),
+    /** Monitor テストでは設定を途中で更新しない。 */
+    subscribeAppSettings: () => () => {},
+    /** キャッシュ限定で取得したか記録し、使用済み割合から残量を表示できるようにする。 */
+    getProviderQuotaTelemetry: async (...args) => {
+      quotaReads.push(args);
+      return {
         provider: "codex",
-        kind: "command",
-        title: "Command",
-        summary: "Run command",
-        decisionMode: "direct-decision" as const,
+        updatedAt: null,
+        snapshots: [],
+        rateLimits: [
+          {
+            quotaKey: "codex:primary",
+            usedPercentage: 34,
+            windowDurationMinutes: 10080,
+          },
+        ],
       };
-      const pendingMain = {
-        ...createLiveState(summary.id, "running"),
-        approvalRequest,
+    },
+    /** 使用枠の取得結果は購読で変更しない。 */
+    subscribeProviderQuotaTelemetry: () => () => {},
+    /** モデル一覧が未取得のままでも Monitor を表示できるよう保留する。 */
+    getModelCatalog: async () => new Promise(() => {}),
+    /** モデル一覧の変更通知は発生させない。 */
+    subscribeModelCatalog: () => () => {},
+    /** Monitor の稼働表示には有効 Character の一覧を必要としない。 */
+    listCharacters: async () => [],
+    /** 通常の履歴には対象を含めず、本文更新で無駄に取得しないか回数を数える。 */
+    listSessionSummaryPage: async (request) => {
+      summaryReads += 1;
+      return { entries: [], hasMore: false, nextCursor: null };
+    },
+    /** Character 使用状況は Monitor の分類に加えない。 */
+    listSessionCharacterUsage: async () => [],
+    /** 会話の一括失効通知は発生させず、実行状態通知から再取得させる。 */
+    subscribeSessionInvalidation: () => () => {},
+    /** ターン更新通知を送らず、実行通知と履歴取得の区別を保つ。 */
+    onSessionTurnUpdated: () => () => {},
+    /** 稼働一覧の親会話は開いているウィンドウの集合に含めない。 */
+    listOpenSessionWindowIds: async () => [],
+    /** 実行状態を変更してもウィンドウの開閉は通知しない。 */
+    subscribeOpenSessionWindowIds: () => () => {},
+    /** 表示確認にウィンドウの復元を使わない。 */
+    getSessionWindowRestoreSet: async () => [],
+    /** 復元一覧を変えず、専用の稼働一覧を検証する。 */
+    subscribeSessionWindowRestoreSet: () => () => {},
+    /** 現在の親と Auxiliary の要約を返し、実行状態の変化による読取回数を数える。 */
+    listSessionMonitorPage: async () => {
+      monitorReads += 1;
+      return {
+        entries: [summary],
+        auxiliarySessions: [auxiliary],
+        managedSubagents: [],
+        hasMore: false,
+        nextCursor: null,
       };
-      await emitLive(summary.id, pendingMain);
-      assertMonitor("running", "Running", "Idle");
+    },
+    /** 調整一覧は空にし、Monitor の分類を独立して観測する。 */
+    executeCoordination: async () => ({
+      items: [],
+      total: 0,
+      nextOffset: null,
+    }),
+    /** 調整の通知を使わずに実行状態の更新を調べる。 */
+    subscribeCoordinationChanged: () => () => {},
+    /** 個別会話を直接読み込まず、専用の一覧から最新状態を取得させる。 */
+    getSessionSummary: async () => null,
+    /** 変更の配信と破棄時の解除を確認できるよう、実行状態の購読を記録する。 */
+    subscribeLiveSessionRunStatus: (listener) => {
+      liveListeners.add(listener);
+      return () => {
+        liveListeners.delete(listener);
+      };
+    },
+  };
+  dom.window.withmate = api as WithMateWindowApi;
+  const rootElement = dom.window.document.getElementById("root");
+  assert.ok(rootElement);
+  /** 指定会話の実行・取消状態だけを持つライブ状態を組み立てる。 */
+  const createLiveState = (
+    sessionId: string,
+    runState: string,
+    cancellationState?: LiveSessionRunState["cancellationState"],
+  ): LiveSessionRunState => ({
+    sessionId,
+    threadId: "thread-1",
+    runState,
+    cancellationState,
+    assistantText: "",
+    steps: [],
+    backgroundTasks: [],
+    usage: null,
+    errorMessage: "",
+    approvalRequest: null,
+    elicitationRequest: null,
+  });
+  /** ライブ状態を軽量な通知データに投影し、登録された購読先へ届ける。 */
+  const emitLive = async (
+    sessionId: string,
+    state: LiveSessionRunState | null,
+  ) => {
+    await act(async () => {
+      const status = projectLiveSessionRunStatus(state);
+      for (const listener of liveListeners) listener(sessionId, status);
+    });
+  };
+  /** 対象の分類に親カードが一件だけあり、Main と Auxiliary のアクセシブルな状態が一致することを確かめる。 */
+  const assertMonitor = (
+    section: "approval" | "running" | "inactive",
+    mainLabel: string,
+    auxiliaryLabel: string,
+  ) => {
+    const card = rootElement.querySelector(
+      `[aria-labelledby="home-monitor-${section}"] .home-monitor-card`,
+    );
+    assert.ok(card, `parent card should be in ${section}`);
+    assert.ok(
+      card.querySelector(`[aria-label="Main ${mainLabel}"]`),
+      `Main ${mainLabel}`,
+    );
+    assert.ok(
+      card.querySelector(`[aria-label="Auxiliary ${auxiliaryLabel}: 1"]`),
+      `Auxiliary ${auxiliaryLabel}`,
+    );
+    assert.equal(rootElement.querySelectorAll(".home-monitor-card").length, 1);
+  };
+  let root: Root | null = null;
+  try {
+    const [{ default: HomeApp }, { createRoot }] = await Promise.all([
+      import("../../src/home/HomeApp.js"),
+      import("react-dom/client"),
+    ]);
+    await act(async () => {
+      root = createRoot(rootElement);
+      root.render(<HomeApp />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    assertMonitor("inactive", "Idle", "Idle");
+    const quotas = rootElement.querySelector('[aria-label="Provider Quotas"]');
+    assert.ok(quotas);
+    assert.match(quotas.textContent ?? "", /Codex7d 66%/);
+    assert.deepEqual(quotaReads, [["codex", { cacheOnly: true }]]);
+    await emitLive(summary.id, null);
+
+    summary = { ...summary, status: "running", runState: "running" };
+    await emitLive(summary.id, createLiveState(summary.id, "running"));
+    assertMonitor("running", "Running", "Idle");
+
+    const readsBeforeStreaming = [summaryReads, monitorReads];
+    await emitLive(summary.id, {
+      ...createLiveState(summary.id, "running"),
+      assistantText: "Streaming text",
+    });
+    assert.deepEqual([summaryReads, monitorReads], readsBeforeStreaming);
+
+    const approvalRequest = {
+      requestId: "approval-1",
+      provider: "codex",
+      kind: "command",
+      title: "Command",
+      summary: "Run command",
+      decisionMode: "direct-decision" as const,
+    };
+    const pendingMain = {
+      ...createLiveState(summary.id, "running"),
+      approvalRequest,
+    };
+    await emitLive(summary.id, pendingMain);
+    assertMonitor("running", "Running", "Idle");
+    summary = { ...summary, approvalPending: true };
+    await emitLive(summary.id, createLiveState(summary.id, "running"));
+    await emitLive(summary.id, pendingMain);
+    assertMonitor("approval", "Attention", "Idle");
+    const readsBeforeApprovalText = [summaryReads, monitorReads];
+    await emitLive(summary.id, {
+      ...pendingMain,
+      assistantText: "More text",
+    });
+    assert.deepEqual([summaryReads, monitorReads], readsBeforeApprovalText);
+    summary = { ...summary, approvalPending: false };
+    await emitLive(summary.id, createLiveState(summary.id, "running"));
+    assertMonitor("running", "Running", "Idle");
+
+    const questions: LiveElicitationRequest[] = [
+      {
+        requestId: "native",
+        provider: "codex",
+        kind: "question",
+        mode: "form",
+        blocking: true,
+        message: "Choose",
+        fields: [],
+      },
+      {
+        requestId: "nonblocking",
+        provider: "codex",
+        kind: "question",
+        mode: "form",
+        blocking: false,
+        message: "Choose",
+        fields: [],
+      },
+      {
+        requestId: "async",
+        provider: "codex",
+        kind: "question",
+        mode: "form",
+        delivery: "user-message",
+        turnId: "turn-1",
+        message: "Choose",
+        fields: [],
+      },
+      {
+        requestId: "mcp",
+        provider: "codex",
+        mode: "url",
+        message: "Authorize",
+        url: "https://example.com/auth",
+        fields: [],
+      },
+    ];
+    for (const elicitationRequest of questions) {
       summary = { ...summary, approvalPending: true };
-      await emitLive(summary.id, createLiveState(summary.id, "running"));
-      await emitLive(summary.id, pendingMain);
-      assertMonitor("approval", "Attention", "Idle");
-      const readsBeforeApprovalText = [summaryReads, monitorReads];
       await emitLive(summary.id, {
-        ...pendingMain,
-        assistantText: "More text",
+        ...createLiveState(summary.id, "running"),
+        elicitationRequest,
       });
-      assert.deepEqual([summaryReads, monitorReads], readsBeforeApprovalText);
+      assertMonitor("approval", "Attention", "Idle");
       summary = { ...summary, approvalPending: false };
       await emitLive(summary.id, createLiveState(summary.id, "running"));
       assertMonitor("running", "Running", "Idle");
+    }
 
-      const questions: LiveElicitationRequest[] = [
-        {
-          requestId: "native",
-          provider: "codex",
-          kind: "question",
-          mode: "form",
-          blocking: true,
-          message: "Choose",
-          fields: [],
-        },
-        {
-          requestId: "nonblocking",
-          provider: "codex",
-          kind: "question",
-          mode: "form",
-          blocking: false,
-          message: "Choose",
-          fields: [],
-        },
-        {
-          requestId: "async",
-          provider: "codex",
-          kind: "question",
-          mode: "form",
-          delivery: "user-message",
-          turnId: "turn-1",
-          message: "Choose",
-          fields: [],
-        },
-        {
-          requestId: "mcp",
-          provider: "codex",
-          mode: "url",
-          message: "Authorize",
-          url: "https://example.com/auth",
-          fields: [],
-        },
-      ];
-      for (const elicitationRequest of questions) {
-        summary = { ...summary, approvalPending: true };
-        await emitLive(summary.id, {
-          ...createLiveState(summary.id, "running"),
-          elicitationRequest,
-        });
-        assertMonitor("approval", "Attention", "Idle");
-        summary = { ...summary, approvalPending: false };
-        await emitLive(summary.id, createLiveState(summary.id, "running"));
-        assertMonitor("running", "Running", "Idle");
-      }
+    summary = { ...summary, status: "idle", runState: "idle" };
+    await emitLive(summary.id, null);
+    assertMonitor("inactive", "Idle", "Idle");
 
-      summary = { ...summary, status: "idle", runState: "idle" };
-      await emitLive(summary.id, null);
-      assertMonitor("inactive", "Idle", "Idle");
+    summary = { ...summary, status: "running", runState: "running" };
+    await emitLive(summary.id, createLiveState(summary.id, "running"));
+    assertMonitor("running", "Running", "Idle");
+    for (const [cancellationState, label] of [
+      ["requested", "Canceling"],
+      ["terminating", "Waiting For Stop"],
+    ] as const) {
+      summary = { ...summary, cancellationState };
+      await emitLive(
+        summary.id,
+        createLiveState(summary.id, "running", cancellationState),
+      );
+      assertMonitor("running", label, "Idle");
+    }
+    summary = {
+      ...summary,
+      status: "idle",
+      runState: "idle",
+      cancellationState: undefined,
+    };
+    await emitLive(summary.id, {
+      ...createLiveState(summary.id, "idle"),
+      reasoningText: "Retained reasoning",
+    });
+    assertMonitor("inactive", "Idle", "Idle");
 
-      summary = { ...summary, status: "running", runState: "running" };
-      await emitLive(summary.id, createLiveState(summary.id, "running"));
-      assertMonitor("running", "Running", "Idle");
-      for (const [cancellationState, label] of [
-        ["requested", "Canceling"],
-        ["terminating", "Waiting For Stop"],
-      ] as const) {
-        summary = { ...summary, cancellationState };
-        await emitLive(
-          summary.id,
-          createLiveState(summary.id, "running", cancellationState),
-        );
-        assertMonitor("running", label, "Idle");
-      }
-      summary = {
-        ...summary,
-        status: "idle",
-        runState: "idle",
-        cancellationState: undefined,
-      };
-      await emitLive(summary.id, {
-        ...createLiveState(summary.id, "idle"),
-        reasoningText: "Retained reasoning",
-      });
-      assertMonitor("inactive", "Idle", "Idle");
-
-      await emitLive(auxiliary.id, null);
-      auxiliary = { ...auxiliary, runState: "running" };
-      await emitLive(auxiliary.id, createLiveState(auxiliary.id, "running"));
-      assertMonitor("running", "Idle", "Running");
+    await emitLive(auxiliary.id, null);
+    auxiliary = { ...auxiliary, runState: "running" };
+    await emitLive(auxiliary.id, createLiveState(auxiliary.id, "running"));
+    assertMonitor("running", "Idle", "Running");
+    auxiliary = { ...auxiliary, approvalPending: true };
+    await emitLive(auxiliary.id, {
+      ...createLiveState(auxiliary.id, "running"),
+      approvalRequest,
+    });
+    assertMonitor("approval", "Idle", "Attention");
+    auxiliary = { ...auxiliary, approvalPending: false };
+    await emitLive(auxiliary.id, createLiveState(auxiliary.id, "running"));
+    assertMonitor("running", "Idle", "Running");
+    for (const elicitationRequest of questions) {
       auxiliary = { ...auxiliary, approvalPending: true };
       await emitLive(auxiliary.id, {
         ...createLiveState(auxiliary.id, "running"),
-        approvalRequest,
+        elicitationRequests: [elicitationRequest],
       });
       assertMonitor("approval", "Idle", "Attention");
       auxiliary = { ...auxiliary, approvalPending: false };
       await emitLive(auxiliary.id, createLiveState(auxiliary.id, "running"));
       assertMonitor("running", "Idle", "Running");
-      for (const elicitationRequest of questions) {
-        auxiliary = { ...auxiliary, approvalPending: true };
-        await emitLive(auxiliary.id, {
-          ...createLiveState(auxiliary.id, "running"),
-          elicitationRequests: [elicitationRequest],
-        });
-        assertMonitor("approval", "Idle", "Attention");
-        auxiliary = { ...auxiliary, approvalPending: false };
-        await emitLive(auxiliary.id, createLiveState(auxiliary.id, "running"));
-        assertMonitor("running", "Idle", "Running");
-      }
-      auxiliary = { ...auxiliary, runState: "error" };
-      await emitLive(auxiliary.id, createLiveState(auxiliary.id, "error"));
-      assertMonitor("inactive", "Idle", "Failed");
-      auxiliary = { ...auxiliary, runState: "running" };
-      await emitLive(auxiliary.id, createLiveState(auxiliary.id, "running"));
-      assertMonitor("running", "Idle", "Running");
-      auxiliary = { ...auxiliary, runState: "idle" };
-      await emitLive(auxiliary.id, null);
-      assertMonitor("inactive", "Idle", "Idle");
-    } finally {
-      await act(async () => root?.unmount());
-      assert.equal(liveListeners.size, 0);
-      dom.window.close();
-      Object.defineProperty(globalThis, "window", {
-        value: previousWindow,
-        configurable: true,
-      });
-      Object.defineProperty(globalThis, "document", {
-        value: previousDocument,
-        configurable: true,
-      });
-      Object.defineProperty(globalThis, "HTMLElement", {
-        value: previousHTMLElement,
-        configurable: true,
-      });
     }
+    auxiliary = { ...auxiliary, runState: "error" };
+    await emitLive(auxiliary.id, createLiveState(auxiliary.id, "error"));
+    assertMonitor("inactive", "Idle", "Failed");
+    auxiliary = { ...auxiliary, runState: "running" };
+    await emitLive(auxiliary.id, createLiveState(auxiliary.id, "running"));
+    assertMonitor("running", "Idle", "Running");
+    auxiliary = { ...auxiliary, runState: "idle" };
+    await emitLive(auxiliary.id, null);
+    assertMonitor("inactive", "Idle", "Idle");
+  } finally {
+    await act(async () => root?.unmount());
+    assert.equal(liveListeners.size, 0);
+    dom.window.close();
+    Object.defineProperty(globalThis, "window", {
+      value: previousWindow,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "document", {
+      value: previousDocument,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "HTMLElement", {
+      value: previousHTMLElement,
+      configurable: true,
+    });
   }
 });
 
@@ -1236,7 +1229,7 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
       Array.from(railActions.querySelectorAll("button"), (button) =>
         button.getAttribute("aria-label"),
       ),
-      ["Open session monitor window", "Open Pull Requests", "Settings"],
+      ["Open Pull Requests", "Settings"],
     );
     const shortcut = railActions.querySelector<HTMLButtonElement>(
       ".home-local-pr-window-button",

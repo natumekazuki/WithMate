@@ -2292,7 +2292,7 @@ describe("SessionWindowRestoreService", () => {
         /** ウィンドウを作らず実ブリッジの監視一覧へ復元する。 */
         restoreMonitorSession: (sessionId) =>
           bridge.restoreMonitorSession(sessionId),
-        /** Home と独立 Monitor 向けの復元通知を記録する。 */
+        /** Home 向けの復元通知を記録する。 */
         onMonitorSessionsRestored: (ids) => {
           monitorNotifications.push([...ids]);
         },

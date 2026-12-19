@@ -25,7 +25,7 @@ type SessionWindowRestoreServiceDeps = {
   >;
   /** ウィンドウを生成せずに対象 Session を監視一覧へ復元する。 */
   restoreMonitorSession(sessionId: string): Awaitable<void>;
-  /** 監視一覧へ復元した Session 群を Home と独立 Monitor へ通知する。 */
+  /** 監視一覧へ復元した Session 群を Home へ通知する。 */
   onMonitorSessionsRestored?(sessionIds: readonly string[]): void;
   /** 現在の復元候補を購読側へ通知する。通知の失敗で復元結果を覆さない。 */
   onRestoreSetChanged?(sessionIds: readonly string[]): void;

@@ -128,12 +128,6 @@ export function createWindowApi(
     openHomeWindow() {
       return ipcRenderer.invoke(channels.WITHMATE_OPEN_HOME_WINDOW_CHANNEL);
     },
-    /** 会話とは別に稼働状況を見る Session Monitor を表示する。 */
-    openSessionMonitorWindow() {
-      return ipcRenderer.invoke(
-        channels.WITHMATE_OPEN_SESSION_MONITOR_WINDOW_CHANNEL,
-      );
-    },
     /** アプリ設定を扱うウィンドウを表示する。 */
     openSettingsWindow() {
       return ipcRenderer.invoke(channels.WITHMATE_OPEN_SETTINGS_WINDOW_CHANNEL);

@@ -1137,7 +1137,6 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "openSessionFilesDirectory",
     "openSessionFilesTerminal",
     "openSessionLocalPr",
-    "openSessionMonitorWindow",
     "openSessionTerminal",
     "openSettingsWindow",
     "openTerminalAtPath",

@@ -71,8 +71,6 @@ export type HomeHeaderProps = {
   rightPaneView: HomeRightPaneView;
   onChangeRightPaneView: (view: HomeRightPaneView) => void;
   unreadMentionCount?: number;
-  monitorWindowIcon: ReactNode;
-  onOpenSessionMonitorWindow: () => void;
   localPrWindowOpen: HomeLocalPrOpenState;
   onOpenSettingsWindow: () => void;
   onRestoreSessionWindows: () => void;
@@ -95,8 +93,6 @@ export function HomeHeader({
   rightPaneView,
   onChangeRightPaneView,
   unreadMentionCount = 0,
-  monitorWindowIcon,
-  onOpenSessionMonitorWindow,
   localPrWindowOpen,
   onOpenSettingsWindow,
   onRestoreSessionWindows,
@@ -194,15 +190,6 @@ export function HomeHeader({
         </div>
 
         <div className="home-nav-rail-actions">
-          <button
-            className="launch-toggle home-nav-icon-button home-monitor-window-button"
-            type="button"
-            aria-label="Open session monitor window"
-            title="Open Session Monitor Window"
-            onClick={onOpenSessionMonitorWindow}
-          >
-            {monitorWindowIcon}
-          </button>
           <button
             className="launch-toggle home-nav-icon-button home-local-pr-window-button"
             type="button"
