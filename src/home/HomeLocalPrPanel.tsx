@@ -30,9 +30,11 @@ const stateLabels = {
 /** 保存済みの PR の状態別件数と、各 PR を開く操作をリポジトリ単位で描画する。 */
 export function HomeLocalPrPanel({
   api = getWithMateApi(),
+  searchText,
   windowOpen,
 }: {
   api?: HomeLocalPrApi | null;
+  searchText: string;
   windowOpen: HomeLocalPrOpenState;
 }) {
   const [filter, setFilter] = useState<HomeLocalPrRowsInput["state"]>("open");
@@ -43,6 +45,10 @@ export function HomeLocalPrPanel({
   const { data } = groups;
   const visibleData = selectedId ? rows.data : data;
   const labels = repositoryDisplayLabels(data ?? []);
+  const query = searchText.trim().toLocaleLowerCase();
+  const visibleRepositories = data?.filter((repo) =>
+    labels.get(repo.repositoryId)?.toLocaleLowerCase().includes(query),
+  );
 
   return (
     <section
@@ -111,7 +117,7 @@ export function HomeLocalPrPanel({
       <div className="home-local-pr-results">
         {api &&
           !selectedId &&
-          data?.map((repo) => (
+          visibleRepositories?.map((repo) => (
             <button
               type="button"
               className="home-local-pr-repo"
@@ -135,7 +141,12 @@ export function HomeLocalPrPanel({
         {api && selectedId && rows.data && (
           <ul className="home-local-pr-items">
             {rows.data.map((item) => (
-              <HomeLocalPrRow key={item.id} api={api} item={item} />
+              <HomeLocalPrRow
+                key={item.id}
+                api={api}
+                item={item}
+                query={query}
+              />
             ))}
           </ul>
         )}
@@ -148,13 +159,20 @@ export function HomeLocalPrPanel({
 function HomeLocalPrRow({
   api,
   item,
+  query,
 }: {
   api: HomeLocalPrApi;
   item: LocalPrOverviewItem;
+  query: string;
 }) {
   const detailsId = useId();
+  const targetBranch = item.targetBranch.replace(/^refs\/heads\//u, "");
+  const matches = [item.title, targetBranch].some((label) =>
+    label.toLocaleLowerCase().includes(query),
+  );
+  // 絞り込みで非表示の間も、開始済みの Open と失敗時の Retry を保持する。
   return (
-    <li className="home-local-pr-row">
+    <li className="home-local-pr-row" hidden={!matches}>
       <HomeLocalPrOpen
         api={api}
         target={{ prId: item.id }}
@@ -166,8 +184,7 @@ function HomeLocalPrRow({
       </HomeLocalPrOpen>
       <span className="home-local-pr-meta" id={detailsId}>
         {localPrOpenRowStatusLabel(item) ?? stateLabels[item.state]} ·
-        Submission {item.latestVersion.toLocaleString("en-US")} ·{" "}
-        {item.targetBranch.replace(/^refs\/heads\//u, "")}
+        Submission {item.latestVersion.toLocaleString("en-US")} · {targetBranch}
       </span>
     </li>
   );

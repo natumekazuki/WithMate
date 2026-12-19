@@ -234,7 +234,7 @@ export function HomeHeader({
               ref={searchInputRef}
               className="toolbar-search-input"
               type="search"
-              aria-label="Search Sessions And Characters"
+              aria-label="Search Home"
               value={searchInputText}
               onChange={(event) => onChangeSearchText(event.target.value)}
               onCompositionStart={onSearchCompositionStart}

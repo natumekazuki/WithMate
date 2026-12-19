@@ -3575,7 +3575,7 @@ describe("HomeRightPane", () => {
     assert.ok(html.includes("説明文"));
     assert.ok(html.includes("home-create-icon"));
     assert.ok(!html.includes("<h3>Characters</h3>"));
-    assert.ok(html.includes('aria-label="Search Sessions And Characters"'));
+    assert.ok(html.includes('aria-label="Search Home"'));
     assert.ok(!html.includes(">Default</span>"));
     assert.match(html, /<button class="home-character-card"/);
     assert.ok(!html.includes("home-character-card-edit"));
