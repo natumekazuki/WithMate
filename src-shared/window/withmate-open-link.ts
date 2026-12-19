@@ -1,4 +1,6 @@
 import type { CoordinationIdentity } from "../coordination/coordination-contract.js";
+import { z } from "zod";
+import { sessionTargetSchema } from "../session/session-target.js";
 
 /** OSではなく、アプリ内の表示操作にだけ使う。 */
 export const WITHMATE_OPEN_LINK_CHANNEL = "withmate:open-saved-target";
@@ -7,7 +9,20 @@ export const WITHMATE_OPEN_LINK_CHANNEL = "withmate:open-saved-target";
 export type WithMateOpenLinkTarget =
   | { kind: "local-pr"; prId: string }
   | SessionOpenLinkTarget
-  | CoordinationOpenLinkTarget;
+  | CoordinationOpenLinkTarget
+  | ScheduleOpenLinkTarget;
+
+/** 予約IDだけでなく対象と所属 Main の保存個体を指定する。 */
+export const scheduleOpenLinkTargetSchema = z.strictObject({
+  kind: z.literal("schedule"),
+  id: z.uuid(),
+  target: sessionTargetSchema,
+});
+
+/** アプリ内で表示できる保存済み予約定義の参照。 */
+export type ScheduleOpenLinkTarget = z.infer<
+  typeof scheduleOpenLinkTargetSchema
+>;
 
 /** 保存された相談と、その保存時の起票元を照合するための参照。 */
 export type CoordinationOpenLinkTarget = {
@@ -31,6 +46,12 @@ export type WithMateOpenLinkResult =
 const localPrPrefix = "withmate://open/local-pr/";
 const sessionPrefix = "withmate://open/session/";
 const coordinationPrefix = "withmate://open/coordination/";
+const schedulePrefix = "withmate://open/schedule/";
+
+/** 予約形式の不正なリンクに、専用の案内を返すために使う。 */
+export function isWithMateScheduleLink(value: string): boolean {
+  return value.toLowerCase().startsWith(schedulePrefix);
+}
 
 /** 相談形式の不正なリンクを通常のリンクと区別する。 */
 export function isWithMateCoordinationLink(value: string): boolean {
@@ -68,6 +89,8 @@ export function parseWithMateOpenLink(
 ): WithMateOpenLinkTarget | null {
   if (value.toLowerCase().startsWith(localPrPrefix))
     return { kind: "local-pr", prId: value.slice(localPrPrefix.length) };
+  if (isWithMateScheduleLink(value))
+    return parseScheduleOpenLink(value.slice(schedulePrefix.length));
   if (isWithMateCoordinationLink(value)) {
     const match =
       /^([0-9a-f-]+)\/(main|auxiliary)\/([^/?#\\\s]+)\?incarnation=([^&?#=\/\\\s]+)$/iu.exec(
@@ -108,6 +131,33 @@ export function parseWithMateOpenLink(
     : null;
 }
 
+/** Auxiliary のリンクでは所属 Main のIDと世代も必須にする。 */
+function parseScheduleOpenLink(value: string): ScheduleOpenLinkTarget | null {
+  const match =
+    /^([^/?#]+)\/(main|auxiliary)\/([^/?#\\\s]+)\?incarnation=([^&?#=\/\\\s]+)(?:&main=([^&?#=\/\\\s]+)&mainIncarnation=([^&?#=\/\\\s]+))?$/u.exec(
+      value,
+    );
+  if (!match) return null;
+  const [, id, kind, session, incarnation, main, mainIncarnation] = match;
+  if ((kind === "auxiliary") !== (main !== undefined)) return null;
+  const parsed = scheduleOpenLinkTargetSchema.safeParse({
+    kind: "schedule",
+    id,
+    target: {
+      kind,
+      sessionId: decodeLinkValue(session),
+      incarnationId: decodeLinkValue(incarnation),
+      ...(kind === "auxiliary"
+        ? {
+            mainSessionId: decodeLinkValue(main),
+            mainIncarnationId: decodeLinkValue(mainIncarnation),
+          }
+        : {}),
+    },
+  });
+  return parsed.success ? parsed.data : null;
+}
+
 /** 表示名をMarkdownの構文として解釈させず、アプリとツールで同じ文字列を渡す。 */
 export function formatWithMateMarkdownLink(
   title: string,
@@ -123,13 +173,21 @@ export function formatWithMateMarkdownLink(
       return `[${label}](${sessionPrefix}${target.sessionKind}/${encodeURIComponent(target.sessionId)}?incarnation=${encodeURIComponent(target.incarnationId)})`;
     case "coordination": {
       const { kind, sessionId, incarnationId } = target.initiator;
-      return `[${label}](${coordinationPrefix}${target.id}/${kind}/${encodeCoordinationLinkValue(sessionId)}?incarnation=${encodeCoordinationLinkValue(incarnationId)})`;
+      return `[${label}](${coordinationPrefix}${target.id}/${kind}/${encodeLinkValue(sessionId)}?incarnation=${encodeLinkValue(incarnationId)})`;
+    }
+    case "schedule": {
+      const owner = target.target;
+      const main =
+        owner.kind === "auxiliary"
+          ? `&main=${encodeLinkValue(owner.mainSessionId)}&mainIncarnation=${encodeLinkValue(owner.mainIncarnationId)}`
+          : "";
+      return `[${label}](${schedulePrefix}${target.id}/${owner.kind}/${encodeLinkValue(owner.sessionId)}?incarnation=${encodeLinkValue(owner.incarnationId)}${main})`;
     }
   }
 }
 
 /** URLの値に含まれる括弧でMarkdownのリンク先を閉じないようにする。 */
-function encodeCoordinationLinkValue(value: string): string {
+function encodeLinkValue(value: string): string {
   return encodeURIComponent(value).replace(/[()]/g, (character) =>
     character === "(" ? "%28" : "%29",
   );

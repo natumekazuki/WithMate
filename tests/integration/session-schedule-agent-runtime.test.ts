@@ -249,7 +249,7 @@ test(
     const cron = {
       id: randomUUID(),
       trigger: { kind: "cron", expression: "*/10 * * * *" },
-      input: { userMessage: "Periodic work" },
+      input: { userMessage: "Periodic [work]\ncheck" },
     };
     const once = {
       id: randomUUID(),
@@ -263,10 +263,16 @@ test(
       ...mainTarget,
       turnId: mainTurn.turnId,
     });
+    const cronLink = `[Periodic \\[work\\] check](withmate://open/schedule/${cron.id}/main/${main.id}?incarnation=${mainTarget.incarnationId})`;
+    const readCron = await mainTurn.command("schedule_get", { id: cron.id });
     assert.deepEqual(
-      madeCron,
-      await mainTurn.command("schedule_get", { id: cron.id }),
+      readCron,
+      await mainTurn.tool("schedule_get", { id: cron.id }),
     );
+    assert.deepEqual(readCron.result, {
+      ...madeCron.result,
+      markdownLink: cronLink,
+    });
     const madeOnce = sessionScheduleAgentSuccessSchemas.schedule_create.parse(
       await auxTurn.command("schedule_create", once),
     );
@@ -276,10 +282,16 @@ test(
       ...auxTarget,
       turnId: auxTurn.turnId,
     });
+    const onceLink = `[Later work](withmate://open/schedule/${once.id}/auxiliary/aux?incarnation=${encodeURIComponent(auxTarget.incarnationId)}&main=${main.id}&mainIncarnation=${mainTarget.incarnationId})`;
+    const readOnce = await auxTurn.tool("schedule_get", { id: once.id });
     assert.deepEqual(
-      madeOnce,
-      await auxTurn.tool("schedule_get", { id: once.id }),
+      readOnce,
+      await auxTurn.command("schedule_get", { id: once.id }),
     );
+    assert.deepEqual(readOnce, {
+      ok: true,
+      result: { ...madeOnce.result, markdownLink: onceLink },
+    });
     const wrongTurn = await auxTurn.cli(
       ["schedule-cancel", "--json", JSON.stringify({ id: once.id })],
       { WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY: mainTurn.turn.capability },
@@ -287,7 +299,7 @@ test(
     assert.equal(wrongTurn.exit, 1, wrongTurn.stdout);
     assert.equal(JSON.parse(wrongTurn.stdout).code, "SESSION_BINDING_INVALID");
     const ownList = await mainTurn.command("schedule_list");
-    assert.deepEqual(ownList.result.items, [madeCron.result]);
+    assert.deepEqual(ownList.result.items, [readCron.result]);
     assert.deepEqual(ownList, await mainTurn.tool("schedule_list"));
 
     for (const operation of [
@@ -355,7 +367,7 @@ test(
       limit: 1,
     });
     assert.deepEqual(pausedPage.result, {
-      items: [paused.result],
+      items: [{ ...paused.result, markdownLink: cronLink }],
       total: 1,
       nextOffset: null,
     });
@@ -407,7 +419,13 @@ test(
     assert.equal(createdBounded.result.nextAt, "2030-09-09T12:00:00.000Z");
     assert.deepEqual(
       await mainTurn.command("schedule_get", { id: boundedId }),
-      createdBounded,
+      {
+        ok: true,
+        result: {
+          ...createdBounded.result,
+          markdownLink: `[Bounded agent cron](withmate://open/schedule/${boundedId}/main/${main.id}?incarnation=${mainTarget.incarnationId})`,
+        },
+      },
     );
 
     const invalidWindowUpdate = await mainTurn.command(
@@ -488,7 +506,10 @@ test(
       id: once.id,
     });
     assert.deepEqual(
-      canceled,
+      {
+        ok: true,
+        result: { ...(canceled.result as object), markdownLink: onceLink },
+      },
       await later.command("schedule_get", { id: once.id }),
     );
     const saved =
@@ -663,10 +684,27 @@ test(
     const deleted = await active.command("schedule_delete", { id: errorId });
     assert.equal(deleted.result.deleted, true);
     assert.equal(deleted.result.latestRun.status, "running");
-    assert.ok(
-      (
-        await active.command("schedule_list", { deletedOnly: true })
-      ).result.items.find((item: { id: string }) => item.id === errorId),
+    const deletedList = await active.command("schedule_list", {
+      deletedOnly: true,
+    });
+    assert.deepEqual(
+      await active.tool("schedule_list", { deletedOnly: true }),
+      deletedList,
+    );
+    assert.deepEqual(
+      deletedList.result.items.find(
+        (item: { id: string }) => item.id === errorId,
+      ),
+      deleted.result,
+    );
+    assert.deepEqual(
+      await active.command("schedule_get", { id: errorId }),
+      await active.tool("schedule_get", { id: errorId }),
+    );
+    assert.equal(
+      (await active.command("schedule_get", { id: errorId })).result
+        .markdownLink,
+      undefined,
     );
     assert.equal(
       (await active.command("schedule_list_runs", { id: errorId })).result

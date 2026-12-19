@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { scheduleActionText } from "../../src-shared/session/session-schedule-label.js";
 import type {
   SessionSchedule,
   SessionScheduleInput,
@@ -49,7 +50,6 @@ import {
   getActiveRetryAt,
   isSameSessionTarget,
   sessionTargetKey,
-  scheduleActionText,
 } from "./schedule-projection.js";
 import { useCommandRunDetailView } from "./CommandRunDetail.js";
 import {

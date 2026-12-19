@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   sessionScheduleRequestSchemas,
+  sessionScheduleSchema,
   type SessionScheduleChangeEvent,
   type SessionScheduleOperation,
   type SessionScheduleRequest,
@@ -13,6 +14,8 @@ import {
   type SessionCommandResponse,
   type SessionCommandResult,
 } from "./session-command.js";
+import type { ScheduleShareMenuRequest } from "../window/session-share-menu.js";
+import type { SessionMonitorContextMenuResult } from "../window/withmate-window-types.js";
 
 /** 予約管理の共通操作を Home メインフレームから実行する IPC チャンネル。 */
 export const SESSION_SCHEDULE_EXECUTE_CHANNEL =
@@ -140,6 +143,17 @@ export const openHomeSchedulesRequestSchema = z.union([
   z.strictObject(commandControl),
 ]);
 
+/** 検証済みの予約定義は Main からの通知でだけ渡し、renderer の起動要求には受け付けない。 */
+export const homeSchedulesNavigationSchema = z.union([
+  openHomeSchedulesRequestSchema,
+  z.strictObject({ schedule: sessionScheduleSchema }),
+]);
+
+/** Home が受け取る Schedules 遷移。 */
+export type HomeSchedulesNavigation = z.infer<
+  typeof homeSchedulesNavigationSchema
+>;
+
 /** 予約の実行履歴から、対応する Session の会話・Turn を開く要求。 */
 export const openScheduleRunConversationRequestSchema = z
   .object({
@@ -225,9 +239,13 @@ export type SessionScheduleWindowApi = {
   ): () => void;
   /** Session ウィンドウから Home の Schedules 画面を対象個体で絞って開く。 */
   openHomeSchedules(request?: OpenHomeSchedulesRequest): Promise<void>;
+  /** 操作した予約定義の共有メニューを Home から要求する。 */
+  showScheduleShareMenu?(
+    request: ScheduleShareMenuRequest,
+  ): Promise<SessionMonitorContextMenuResult>;
   /** Home が他ウィンドウからの Schedules 画面遷移要求を受け取る。 */
   subscribeOpenHomeSchedules(
-    listener: (request: OpenHomeSchedulesRequest) => void,
+    listener: (request: HomeSchedulesNavigation) => void,
   ): () => void;
   /** 予約の試行履歴から、対応する Session ウィンドウと Turn を開く。 */
   openScheduleRunConversation(

@@ -1,9 +1,11 @@
 import {
   WITHMATE_OPEN_LINK_CHANNEL,
   isWithMateCoordinationLink,
+  isWithMateScheduleLink,
   isWithMateSessionLink,
   parseWithMateOpenLink,
   type CoordinationOpenLinkTarget,
+  type ScheduleOpenLinkTarget,
   type SessionOpenLinkTarget,
   type WithMateOpenLinkResult,
 } from "../../src-shared/window/withmate-open-link.js";
@@ -31,6 +33,10 @@ export function registerMarkdownOpenLinkHandler(
     target: CoordinationOpenLinkTarget,
     assertCurrent: () => void | Promise<void>,
   ) => Promise<WithMateOpenLinkResult>,
+  openSchedule: (
+    target: ScheduleOpenLinkTarget,
+    assertCurrent: () => void | Promise<void>,
+  ) => Promise<WithMateOpenLinkResult>,
 ): void {
   ipc.handle(WITHMATE_OPEN_LINK_CHANNEL, async (event, value: unknown) => {
     assertNotHtmlPreviewSender(event);
@@ -53,7 +59,9 @@ export function registerMarkdownOpenLinkHandler(
             ? "This Session link is invalid."
             : typeof value === "string" && isWithMateCoordinationLink(value)
               ? "This Consultation link is invalid."
-              : "This WithMate link is not supported.",
+              : typeof value === "string" && isWithMateScheduleLink(value)
+                ? "This Schedule link is invalid."
+                : "This WithMate link is not supported.",
       };
     switch (target.kind) {
       case "local-pr": {
@@ -71,6 +79,8 @@ export function registerMarkdownOpenLinkHandler(
         return openSession(target, assertCurrent);
       case "coordination":
         return openCoordination(target, assertCurrent);
+      case "schedule":
+        return openSchedule(target, assertCurrent);
     }
   });
 }
