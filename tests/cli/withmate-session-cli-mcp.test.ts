@@ -1021,12 +1021,28 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       SessionScheduleAgentOperation | SessionCommandOperation
     >;
     const inputs: Record<FixtureOperation, Record<string, unknown>> = {
+      pr_repository_conditions_list: { repositoryId: "repo-id" },
+      pr_repository_condition_update: {
+        repositoryId: "repo-id",
+        change: { action: "put", text: "Review boundaries" },
+      },
+      pr_conditions_list: pr,
+      pr_condition_update: {
+        ...pr,
+        change: {
+          action: "judge",
+          id: operationId,
+          expectedText: "Review boundaries",
+          judgment: { status: "OK", evidence: "Verified" },
+        },
+      },
       pr_list: {},
       pr_branches: {},
       pr_get: { prId },
       pr_create: { headCommit, targetBranch, title: "Review" },
       pr_submit: { prId, headCommit, expectedVersion: 1 },
-      pr_request_approval: pr,
+      pr_request_approval: { ...pr, expectedTargetCommit: targetCommit },
+      pr_set_review_contact: { prId, contact: target },
       pr_update_description: {
         prId,
         expectedVersion: 1,
@@ -1054,6 +1070,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       self: {},
       get_instructions: {},
       get_turn_context: {},
+      set_user_mention: { enabled: true },
       list_live_requests: { target },
       answer_live_request: {
         target,
@@ -1240,6 +1257,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       targetBranch,
       sourceBranch: null,
       title: "Review",
+      markdownLink: `[Review](withmate://open/local-pr/${prId})`,
       description: "",
       createdBy: target,
       createdAt: "t",
@@ -1289,6 +1307,37 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       error: null,
     };
     const values: Record<FixtureOperation, Record<string, unknown>> = {
+      pr_repository_conditions_list: {
+        data: { repositoryId: "repo-id", entries: [] },
+      },
+      pr_repository_condition_update: {
+        data: {
+          repositoryId: "repo-id",
+          entries: [{ id: operationId, text: "Review boundaries", tags: [] }],
+        },
+      },
+      pr_conditions_list: { data: { ...pr, editable: true, entries: [] } },
+      pr_condition_update: {
+        data: {
+          ...pr,
+          editable: true,
+          entries: [
+            {
+              id: operationId,
+              text: "Review boundaries",
+              tags: [],
+              origin: { kind: "pr" },
+              judgment: {
+                status: "OK",
+                evidence: "Verified",
+                actor: target,
+                actorTitle: "Reviewer",
+                judgedAt: "t",
+              },
+            },
+          ],
+        },
+      },
       pr_list: { data: { entries: [submission], hasMore: false } },
       pr_branches: {
         data: {
@@ -1303,6 +1352,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_create: { data: detail },
       pr_submit: { data: detail },
       pr_request_approval: { data: pr },
+      pr_set_review_contact: { data: { prId, contact: target } },
       pr_update_description: { data: detail },
       pr_close: { data: { ...detail, state: "closed", approvalRequest: null } },
       pr_reopen: { data: detail },
@@ -1412,6 +1462,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         turnId: "1",
         context: { queuedMessages: [], unresolvedCoordination: [] },
       },
+      set_user_mention: { turnId: "1", enabled: true },
       collect_turn_input: {
         input: {
           receiptId: requestId,

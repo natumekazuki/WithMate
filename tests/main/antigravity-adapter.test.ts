@@ -18,6 +18,7 @@ import { AntigravityDiffs } from "../../src-electron/providers/antigravity/antig
 import {
   ProviderSteerNotSentError,
   ProviderTurnError,
+  type RunSessionTurnInput,
 } from "../../src-electron/providers/provider-runtime.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import type { ComposerAttachment } from "../../src-shared/session/runtime-state.js";
@@ -494,7 +495,7 @@ test("Antigravity uses advertised model configs and refreshes the same conversat
     sessionInstructions: "first",
   });
   assert.ok(first.threadId);
-  const resumed = await adapter.runSessionTurn({
+  const resumeInput: RunSessionTurnInput = {
     ...turnInput("main", first.threadId),
     sessionInstructions: "second",
     agentRuntimeBinding: {
@@ -511,7 +512,8 @@ test("Antigravity uses advertised model configs and refreshes the same conversat
         token: "fixture-token",
       },
     },
-  });
+  };
+  const resumed = await adapter.runSessionTurn(resumeInput);
   const resume = calls.sessions.at(-1);
   assert.ok(resume && "sessionId" in resume);
   assert.equal(resume.sessionId, first.threadId);
@@ -519,7 +521,14 @@ test("Antigravity uses advertised model configs and refreshes the same conversat
     calls.environments.at(-1)?.WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY,
     "fixture-capability",
   );
-  assert.match(JSON.stringify(resume._meta), /Session Instructions.*second/);
+  const expected = adapter.composePrompt(resumeInput);
+  assert.deepEqual(resume._meta?.antigravity, {
+    systemPrompt: { append: expected.systemBodyText },
+    eagerMcpServers: true,
+  });
+  assert.deepEqual((calls.prompts.at(-1) as { prompt: unknown }).prompt, [
+    { type: "text", text: expected.inputBodyText },
+  ]);
   assert.doesNotMatch(
     JSON.stringify(calls.prompts),
     /Session Instructions|fixture-token/,

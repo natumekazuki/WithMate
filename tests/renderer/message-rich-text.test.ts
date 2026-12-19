@@ -890,11 +890,10 @@ test("MessageRichText は fenced code blockだけにaccessibleなcopy操作を�
   );
 });
 
-/** メディアを展開しない分岐でも、段落内コードの装飾がコードブロックに適用されない DOM を検証する。 */
-test("MessageRichText はメディアを展開しない表示でもコードブロックを段落内コードと区別する", () => {
+/** 提供元がない本文でも、インラインコード・フェンス・図を共通の描画部品へ分ける。 */
+test("MessageRichText は提供元がなくてもコードコピーとMermaidを区別する", () => {
   const html = renderToStaticMarkup(
     React.createElement(MessageRichText, {
-      embeddedMedia: "text",
       text: [
         "Status: `ready`",
         "",
@@ -920,21 +919,22 @@ test("MessageRichText はメディアを展開しない表示でもコードブ�
 
   assert.deepEqual(
     Array.from(
-      document.querySelectorAll("pre.message-code-block > code"),
+      document.querySelectorAll(
+        "pre.message-code-block > code:not(.language-mermaid)",
+      ),
       (code) => code.textContent,
     ),
-    [
-      "sample first\nsample second",
-      "plain fence",
-      "indented code",
-      "flowchart LR\n  A --> B",
-    ],
+    ["sample first\nsample second", "plain fence", "indented code"],
   );
   assert.equal(
     document.querySelector("p > code.message-inline-code")?.textContent,
     "ready",
   );
-  assert.equal(document.querySelector(".message-code-block-shell"), null);
+  assert.equal(
+    document.querySelectorAll(".message-code-block-shell.copyable").length,
+    2,
+  );
+  assert.ok(document.querySelector(".message-code-block-shell.mermaid"));
 });
 
 // @test-value v2
@@ -2117,17 +2117,17 @@ test("MessageRichText は code literal 内の local path link 風テキストを
 
 // @test-value v2
 // kind = "contract"
-// claim = "MessageRichText はdataとexternal画像を直接表示し、resolverのないlocal画像は読込errorを示す"
+// claim = "MessageRichText はdataとexternal画像を直接表示し、resolverのないlocal画像には認可済みプレビューを案内する"
 // oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
 // fault = "local画像がMainの画像検査を通さず直接表示される、またはexternal画像のURL正規化が失われる"
-// observable = "3つのexternal img srcとlocal画像のerror表示"
+// observable = "3つのexternal img srcとlocal画像の認可案内"
 // observation_boundary = "component-behavior"
 // scope = "MessageRichTextのMarkdown image URL rendering"
 // lifecycle = "permanent"
 // distinction = "型検査やbuildでは確認できない実行時のMarkdown表示または操作結果を直接観測する"
 // @end-test-value
-/** dataとWeb画像はsrcを指定して直接表示し、resolverの無いローカル画像は読込失敗として示す。 */
-test("MessageRichText はexternal画像を直接表示しresolverのないlocal画像はerrorを示す", () => {
+/** dataとWeb画像は直接表示し、解決元のないローカル画像には認可済みプレビューを案内する。 */
+test("MessageRichText は外部画像を直接表示し解決元のないローカル画像に認可案内を示す", () => {
   const html = renderToStaticMarkup(
     React.createElement(MessageRichText, {
       text: [
@@ -2140,7 +2140,7 @@ test("MessageRichText はexternal画像を直接表示しresolverのないlocal�
   );
 
   assert.equal((html.match(/<img\b/g) ?? []).length, 3);
-  assert.match(html, /Image could not be loaded\./);
+  assert.match(html, /Local images require an authorized file preview\./);
   assert.match(html, /src="data:image\/png;base64,AAAA"/);
   assert.match(html, /src="https:\/\/example\.test\/image\.png"/);
   assert.match(html, /src="https:\/\/cdn\.example\.test\/image\.png"/);
@@ -3553,13 +3553,13 @@ test("MessageRichText のリンク付き画像は拡大と終了を親リンク�
 // claim = "MessageRichText は chat context の相対 Markdown image を環境依存URLとして読み込まない"
 // oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
 // fault = "chat contextの相対imageを環境依存URLへ変換してimgを作る"
-// observable = "render HTMLのimg不在とImage could not be loaded text"
+// observable = "render HTMLのimg不在と認可済みプレビューの案内"
 // observation_boundary = "component-behavior"
 // scope = "MessageRichText chat-context relative image safety"
 // lifecycle = "permanent"
 // distinction = "型検査やbuildでは確認できない実行時のMarkdown表示または操作結果を直接観測する"
 // @end-test-value
-/** チャット内の相対画像パスを環境依存URLのimgにせず、読み込めないことを表示する。 */
+/** チャット内の相対画像パスを環境依存URLのimgにせず、認可済みプレビューを案内する。 */
 test("MessageRichText は chat context の相対 Markdown image を環境依存URLとして読み込まない", () => {
   const html = renderToStaticMarkup(
     React.createElement(MessageRichText, {
@@ -3568,7 +3568,7 @@ test("MessageRichText は chat context の相対 Markdown image を環境依存U
   );
 
   assert.doesNotMatch(html, /<img\b/);
-  assert.match(html, /Image could not be loaded\./);
+  assert.match(html, /Local images require an authorized file preview\./);
 });
 
 // @test-value v2

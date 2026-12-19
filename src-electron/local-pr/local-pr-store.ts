@@ -6,10 +6,13 @@ import type {
   LocalPrChatRead,
 } from "../../src-shared/local-pr/local-pr-chat.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import { formatWithMateMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
 import type {
   LocalPrComment,
+  LocalPrCondition,
   LocalPrData,
   LocalPrDetail,
+  LocalPrRepositoryCondition,
   LocalPrReview,
   LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
@@ -22,6 +25,7 @@ import {
 } from "../repository/repository-storage.js";
 import type { LocalPrObservation } from "./local-pr-review.js";
 import type { LocalPrDiffVersion } from "./local-pr-diff.js";
+import { snapshotLocalPrCondition } from "./local-pr-conditions.js";
 
 /** 照会不能は表示に使い、状態変化の比較には最後に確定できた観測を残す。 */
 export type LocalPrRecordedObservation = LocalPrObservation & {
@@ -39,9 +43,12 @@ export type LocalPrSummary = Omit<
   | "currentTargetCommit"
   | keyof RegisteredRepository
   | "review"
+  | "markdownLink"
 > & {
-  /** 最後に依頼した版を残し、Close 後に同じ版で再依頼しても再通知しない。 */
+  /** 依頼状態は、マージや GUI 承認とは別に版に結び付ける。 */
   lastApprovalRequest?: { version: number; active: boolean };
+  /** 依頼を閉じたり比較先が戻ったりしても、一度通知対象にした組は再発行しない。 */
+  notifiedApprovalPairs?: Pick<LocalPrVersion, "headCommit" | "targetCommit">[];
 };
 
 /** 旧データや別の版の依頼を、現在の承認待ちとして扱わない。 */
@@ -58,12 +65,19 @@ export function projectLocalPrApprovalRequest(
     : "preparing";
 }
 
-/** 内部の依頼履歴は返さず、現在の版の依頼状態を公開する。 */
+/** 現在の版の依頼状態と、版を特定しない共有リンクを保存済みの概要から作る。 */
 export function projectLocalPrSummary(summary: LocalPrSummary) {
-  const { lastApprovalRequest: _lastApprovalRequest, ...publicSummary } =
-    summary;
+  const {
+    lastApprovalRequest: _lastApprovalRequest,
+    notifiedApprovalPairs: _notifiedApprovalPairs,
+    ...publicSummary
+  } = summary;
   return {
     ...publicSummary,
+    markdownLink: formatWithMateMarkdownLink(summary.title, {
+      kind: "local-pr",
+      prId: summary.id,
+    }),
     approvalRequest: projectLocalPrApprovalRequest(summary),
   };
 }
@@ -74,7 +88,13 @@ type LocalPrListRow = LocalPrData<"pr_list">["entries"][number];
 /** 親の特定に使う保存済みのブランチと提出履歴。本文や会話は取得しない。 */
 export type LocalPrStackEntry = Pick<
   LocalPrSummary,
-  "id" | "title" | "sourceBranch" | "targetBranch" | "state" | "mergedCommit"
+  | "id"
+  | "title"
+  | "sourceBranch"
+  | "targetBranch"
+  | "state"
+  | "mergedCommit"
+  | "reviewContact"
 > &
   Pick<LocalPrRecord, "revision" | "approval" | "observation"> & {
     latest: LocalPrVersion;
@@ -96,9 +116,12 @@ export type LocalPrRecord = RegisteredRepository & {
 export type LocalPrChange = {
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
+  /** 明示依頼と同じ保存で、新しい組を記録した場合だけ通知する。 */
+  notifyApprovalRequest?: boolean;
   observation?: LocalPrRecordedObservation;
   version?: LocalPrVersion;
   previousTargetBranch?: string;
+  conditions?: LocalPrCondition[];
   comments?: LocalPrComment[];
   newCommentRequestId?: string;
   deleteDraft?: string;
@@ -140,6 +163,21 @@ export type LocalPrStore = {
   ): Promise<SessionTarget | null>;
   /** 待ち合わせ先の固定 ID を、PR 本文や履歴を取得せずに解決する。 */
   readLocalPrRepositoryId(prId: string): Promise<string | null>;
+  /** 固定リポジトリ ID の現在の共通観点を読む。 */
+  readRepositoryConditions(
+    repositoryId: string,
+  ): Promise<LocalPrRepositoryCondition[]>;
+  /** 共通観点を更新し、すでに取り込まれた条件には触れない。 */
+  saveRepositoryConditions(
+    repositoryId: string,
+    conditions: LocalPrRepositoryCondition[],
+  ): Promise<void>;
+  /** 指定版の条件と判定だけを読む。 */
+  readVersionConditions(
+    repositoryId: string,
+    prId: string,
+    version: number,
+  ): Promise<LocalPrCondition[]>;
   /** 登録先と指定版の差分端点だけを取得する。 */
   readLocalPrDiffVersions(
     repositoryId: string,
@@ -221,6 +259,51 @@ export class LocalPrStorage {
   /** ストレージ世代の終了に合わせて接続を解放する。 */
   close(): void {
     this.db.close();
+  }
+
+  /** 旧データに共通観点の行がなければ、観点はない。 */
+  readRepositoryConditions(repositoryId: string): LocalPrRepositoryCondition[] {
+    assertRuntimeTurnAdmission();
+    const row = this.db
+      .prepare(
+        "SELECT conditions_json AS value FROM local_pr_repository_conditions WHERE repository_id=?",
+      )
+      .get(repositoryId) as JsonRow | undefined;
+    return row ? (JSON.parse(row.value) as LocalPrRepositoryCondition[]) : [];
+  }
+
+  /** 次の PR 作成・明示追加で使う共通観点を保存する。 */
+  saveRepositoryConditions(
+    repositoryId: string,
+    conditions: LocalPrRepositoryCondition[],
+  ): void {
+    assertRuntimeTurnAdmission();
+    this.db
+      .prepare(
+        `
+      INSERT INTO local_pr_repository_conditions(repository_id, conditions_json) VALUES(?, ?)
+      ON CONFLICT(repository_id) DO UPDATE SET conditions_json=excluded.conditions_json
+    `,
+      )
+      .run(repositoryId, JSON.stringify(conditions));
+  }
+
+  /** 条件の保存前に作成された版も、同じ一覧として読み取る。 */
+  readVersionConditions(
+    repositoryId: string,
+    prId: string,
+    version: number,
+  ): LocalPrCondition[] {
+    assertRuntimeTurnAdmission();
+    const row = this.db
+      .prepare(
+        `
+      SELECT conditions_json AS value FROM local_pr_version_conditions
+      WHERE repository_id=? AND pr_id=? AND version=?
+    `,
+      )
+      .get(repositoryId, prId, version) as JsonRow | undefined;
+    return row ? (JSON.parse(row.value) as LocalPrCondition[]) : [];
   }
 
   /** 記録がなければ未許可とする。 */
@@ -368,6 +451,7 @@ export class LocalPrStorage {
         `
       SELECT p.id, p.revision, p.approval_json AS approval,
         p.summary_json -> '$.observation' AS observation,
+        p.summary_json -> '$.reviewContact' AS reviewContact,
         json_extract(p.summary_json, '$.title') AS title,
         json_extract(p.summary_json, '$.sourceBranch') AS sourceBranch,
         json_extract(p.summary_json, '$.targetBranch') AS targetBranch,
@@ -386,17 +470,32 @@ export class LocalPrStorage {
       .all(repositoryId) as Array<
       Omit<
         LocalPrStackEntry,
-        "latest" | "submittedHeads" | "approval" | "observation"
+        | "latest"
+        | "submittedHeads"
+        | "approval"
+        | "observation"
+        | "reviewContact"
       > & {
         latest: string;
         submittedHeads: string;
         approval: string | null;
         observation: string | null;
+        reviewContact: string | null;
       }
     >;
     return rows.map(
-      ({ latest, submittedHeads, approval, observation, ...entry }) => ({
+      ({
+        latest,
+        submittedHeads,
+        approval,
+        observation,
+        reviewContact,
+        ...entry
+      }) => ({
         ...entry,
+        ...(reviewContact
+          ? { reviewContact: JSON.parse(reviewContact) as SessionTarget }
+          : {}),
         approval: approval
           ? (JSON.parse(approval) as LocalPrRecord["approval"])
           : null,
@@ -599,6 +698,14 @@ export class LocalPrStorage {
           JSON.stringify({ ...summary, notifyOnCiCompletion }),
         );
       this.insertVersion(registered.repositoryId, summary.id, version);
+      const conditions = this.readRepositoryConditions(registered.repositoryId);
+      if (conditions.length)
+        this.saveVersionConditions(
+          registered.repositoryId,
+          summary.id,
+          version.version,
+          conditions.map(snapshotLocalPrCondition),
+        );
       if (chatSource)
         this.insertChatLink(registered.repositoryId, summary, chatSource);
       return registered;
@@ -663,7 +770,29 @@ export class LocalPrStorage {
           .run(change.previousTargetBranch, repositoryId, id);
       }
       // 表示用の状態と異なり、提出版は追加のみで更新しない。
-      if (change.version) this.insertVersion(repositoryId, id, change.version);
+      if (change.version) {
+        const version = change.version.version;
+        this.insertVersion(repositoryId, id, change.version);
+        const previous = this.readVersionConditions(
+          repositoryId,
+          id,
+          version - 1,
+        );
+        if (previous.length)
+          this.saveVersionConditions(
+            repositoryId,
+            id,
+            version,
+            previous.map((condition) => ({ ...condition, judgment: null })),
+          );
+      }
+      if (change.conditions)
+        this.saveVersionConditions(
+          repositoryId,
+          id,
+          change.summary.latestVersion,
+          change.conditions,
+        );
       // 要求されたすべてのコメント行の公開・追加・編集を同じトランザクションで行う。
       for (const comment of change.comments ?? []) {
         this.db
@@ -771,6 +900,23 @@ export class LocalPrStorage {
         "INSERT INTO local_pr_versions_v7(repository_id,pr_id,version,version_json) VALUES(?,?,?,?)",
       )
       .run(repositoryId, prId, version.version, JSON.stringify(version));
+  }
+
+  /** 版の受付や最新 PR のリビジョン照合と同じトランザクションで保存する。 */
+  private saveVersionConditions(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    conditions: LocalPrCondition[],
+  ): void {
+    this.db
+      .prepare(
+        `
+      INSERT INTO local_pr_version_conditions(repository_id, pr_id, version, conditions_json) VALUES(?, ?, ?, ?)
+      ON CONFLICT(repository_id, pr_id, version) DO UPDATE SET conditions_json=excluded.conditions_json
+    `,
+      )
+      .run(repositoryId, prId, version, JSON.stringify(conditions));
   }
 
   /** SQLite を使い、接続をまたいで PR の状態と従属行の整合性を保つ。 */

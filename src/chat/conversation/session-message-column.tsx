@@ -85,6 +85,7 @@ import {
   sentInstructionKey,
 } from "./use-sent-deliveries.js";
 import { SentDeliveryRow } from "./sent-delivery-row.js";
+import { CoordinationMarkdown } from "../../coordination/CoordinationMarkdown.js";
 import { ReplyQuote, replySelectionKey } from "./reply-quote.js";
 import type { SessionReply } from "../../../src-shared/session/session-reply.js";
 import { conversationPeerKey } from "../../../src-shared/session/conversation-threads.js";
@@ -320,6 +321,7 @@ export type SessionMessageColumnProps = {
   elicitationActionRequestId: string | null;
   elicitationAction?: LiveElicitationResponse["action"] | null;
   liveRunAssistantText: string;
+  pendingMentionsUser?: boolean;
   hasLiveRunAssistantText: boolean;
   liveRunErrorMessage: string;
   pendingMessageText?: string;
@@ -774,6 +776,7 @@ export function SessionMessageColumn({
   elicitationActionRequestId,
   elicitationAction,
   liveRunAssistantText,
+  pendingMentionsUser,
   hasLiveRunAssistantText,
   liveRunErrorMessage,
   pendingMessageText = "",
@@ -2790,6 +2793,7 @@ export function SessionMessageColumn({
         )}
       </div>
     );
+  const userMentionLabel = <div className="message-character-name">@User</div>;
   /** 確定した応答行が到着するまで、応答の状態をアバター付きの行として表示する。 */
   const renderPendingResponse = (className = "") => (
     <article
@@ -2802,6 +2806,7 @@ export function SessionMessageColumn({
           className="message-avatar"
         />
       </div>
+      {pendingMentionsUser ? userMentionLabel : null}
       <div className="message-card assistant pending-message-card">
         {renderResponseStatus()}
       </div>
@@ -3014,6 +3019,13 @@ export function SessionMessageColumn({
                 const isAwaitingSavedResponse =
                   isAssistant &&
                   (queuedState === "completed" || queuedState === "canceled");
+                const mentionsUser =
+                  isAssistant &&
+                  (message.mentionsUser ||
+                    (pendingMentionsUser &&
+                      absoluteIndex === pendingResponseMessageIndex &&
+                      (absoluteIndex === sharedPendingIndex ||
+                        isAwaitingSavedResponse)));
                 const artifact = artifactExpanded
                   ? (loadedArtifactDetails.current.get(artifactKey) ??
                     message.artifact)
@@ -3222,6 +3234,7 @@ export function SessionMessageColumn({
                                 origin={author}
                               />
                             ) : null}
+                            {mentionsUser ? userMentionLabel : null}
                             <div
                               className={
                                 splitManagedResults
@@ -3434,22 +3447,26 @@ export function SessionMessageColumn({
                                             read.coordination.consultation
                                           }
                                         >
-                                          <MessageRichText
+                                          <CoordinationMarkdown
                                             text={read.text}
                                             displayMode={messageViewMode}
-                                            onOpenPath={onOpenPath}
-                                            resolveImageSource={
-                                              resolveImageSource
+                                            ownerSessionId={
+                                              read.coordination.fileSessionId
                                             }
-                                            markdownImageContext={
-                                              markdownLinkFileContext
-                                            }
-                                            markdownLinkFileContext={
-                                              markdownLinkFileContext
+                                            fileSourceUnresolved={
+                                              message.isCoordinationAnswer &&
+                                              !read.coordination.fileSessionId
                                             }
                                           />
                                         </ReceivedCoordinationContent>
                                       </>
+                                    ) : shouldRenderFullMessage &&
+                                      message.isCoordinationAnswer ? (
+                                      <CoordinationMarkdown
+                                        text={read.text}
+                                        displayMode={messageViewMode}
+                                        fileSourceUnresolved
+                                      />
                                     ) : shouldRenderFullMessage ? (
                                       <InlineResponseContent
                                         sessionId={sessionId}

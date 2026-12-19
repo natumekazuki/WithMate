@@ -1232,8 +1232,7 @@ test("Main queued runtimeは実Worker保存でFIFO捕捉とthread継承を結合
     assert.equal(stored?.threadId, "thread-2");
     for (const [index, thread] of [a, b].entries()) {
       const prompt = composeProviderPrompt(providerInputs[index]);
-      const identity = `sessionId: "${saved.id}"\nincarnationId: "${owner.incarnationId}"\nseq: ${2 * index}\n`;
-      assert.ok(prompt.inputBodyText.includes(identity));
+      assert.doesNotMatch(prompt.inputBodyText, /# Message Identity/u);
       const frame = prompt.inputBodyText.match(
         /^# Conversation Thread\n\nthread: (.+)$/m,
       );

@@ -1,8 +1,12 @@
-import type { OpenPathResult } from "../../src-shared/window/withmate-window-types.js";
-
 /** パスを開けた場合は空文字列とし、それ以外は結果または例外から利用者向けの理由を得る。 */
 export async function resolveOpenPathFeedback(
-  operation: () => Promise<OpenPathResult>,
+  operation: () => Promise<
+    | { status: "opened" }
+    | {
+        status: "revealed" | "not-found" | "not-previewable" | "failed";
+        message: string;
+      }
+  >,
   fallbackMessage: string,
 ): Promise<string> {
   try {

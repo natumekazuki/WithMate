@@ -25,14 +25,14 @@ type NotificationDeps = {
   logWarning(error: unknown): void;
 };
 
-/** 各版で初めて承認待ちに切り替わった依頼だけをネイティブ通知に渡す。 */
+/** 提出と統合先のコミットの組ごとに、明示依頼をネイティブ通知に渡す。 */
 export class LocalPrDesktopNotifications {
   private readonly handles = new Set<SessionTurnNotificationHandle>();
 
   /** 設定の取得、通知表示と閲覧 UI をテスト可能な境界として受け取る。 */
   constructor(private readonly deps: NotificationDeps) {}
 
-  /** 再提出や、同じ版で有効にし直した依頼は通知しない。 */
+  /** 保存側で新しい組と確定した明示依頼だけを表示する。 */
   async notify(
     repositoryPath: string,
     event: LocalPrChangeEvent,

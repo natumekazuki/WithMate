@@ -1621,6 +1621,10 @@ test("Local PR review notices require exact saved recipients and preserve accept
     const taskExecutorRecipients =
       await queue.listLocalPrReviewRecipients(taskExecutorTarget);
     assert.deepEqual(taskExecutorRecipients, [taskExecutorTarget, taskTarget]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskExecutorTarget, true),
+      [taskExecutorTarget],
+    );
     assert.deepEqual(await queue.listLocalPrReviewRecipients(taskTarget), [
       taskTarget,
     ]);
@@ -1638,6 +1642,10 @@ test("Local PR review notices require exact saved recipients and preserve accept
     const taskAuxRecipients =
       await queue.listLocalPrReviewRecipients(taskAuxTarget);
     assert.deepEqual(taskAuxRecipients, [taskAuxTarget, taskTarget]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskAuxTarget, true),
+      [taskAuxTarget],
+    );
     assert.deepEqual(
       await queue.listLocalPrReviewRecipients(taskExecutorAuxTarget),
       [taskExecutorAuxTarget, taskTarget],
@@ -1823,6 +1831,70 @@ test("Local PR review notices require exact saved recipients and preserve accept
   }
 });
 
+/** 再送自体の出所と別に、記録当時の通知を新しい受付から取り出す。 */
+test("Local PR review retry receipt preserves the observed commits instead of resolving the current PR", async () => {
+  const f = await fixture();
+  const { queue, execution } = f.bundle.stores;
+  try {
+    const owner = {
+      kind: "main",
+      sessionId: f.session.id,
+      incarnationId: getSessionIncarnationId(f.session),
+    } as const;
+    const notice = {
+      id: randomUUID(),
+      prId: randomUUID(),
+      title: "Review notice",
+      version: 2,
+      headCommit: "a".repeat(40),
+      targetBranch: "refs/heads/main",
+      targetCommit: "b".repeat(40),
+      changes: ["approved" as const],
+    };
+    const accepted = await queue.enqueueLocalPrReview(owner, owner, notice, {
+      provider: f.session.provider,
+      workspacePath: f.session.workspacePath,
+      executionOptions: captureSessionExecutionOptions(f.session),
+      targetSnapshot: captureSessionTurnQueueDisplay(f.session),
+    });
+    const entry = await queue.claimNext(owner);
+    assert.equal(entry?.id, accepted.id);
+    assert.ok(entry?.dispatched?.origin);
+    await queue.settle(owner, accepted.id, "failed");
+    const retry = await queue.enqueue(owner, {
+      ...entry.dispatched,
+      request: {
+        ...entry.dispatched.request,
+        clientRequestId: randomUUID(),
+        submitSource: "retry",
+      },
+      origin: {
+        kind: "gui",
+        operation: "send",
+        targetSessionId: owner.sessionId,
+        targetIncarnationId: owner.incarnationId,
+      },
+      retrySource: {
+        receiptId: accepted.id,
+        turnId: null,
+        origin: entry.dispatched.origin,
+        changedSinceAcceptance: false,
+      },
+    });
+    const result = executionOperationResultSchemas.get_execution.parse(
+      await execution.execute({
+        operation: "get_execution",
+        target: owner,
+        request: { target: owner, receiptId: retry.id },
+      }),
+    );
+    assert.equal(result.origin?.kind, "gui");
+    assert.deepEqual(result.retrySource?.origin.localPrReview, notice);
+  } finally {
+    await f.dispose();
+  }
+});
+
 /** 通知を同じ Turn の Main/Aux 履歴に取り込み、受付時の本文と来歴を保持する。 */
 test("system notices support Steer and collection without becoming editable", async () => {
   const f = await fixture();
@@ -1893,7 +1965,8 @@ test("system notices support Steer and collection without becoming editable", as
                 prId: randomUUID(),
                 title: "Review notice",
                 targetBranch: "refs/heads/main",
-                targetCommit: null,
+                headCommit: "a".repeat(40),
+                targetCommit: "b".repeat(40),
                 version: 1,
                 changes: ["approved"],
               },
@@ -2042,6 +2115,29 @@ test("system notices support Steer and collection without becoming editable", as
               }),
             );
           assert.deepEqual(display.origin, receipt.captured.origin);
+          if (receipt.id === notice.id && owner.kind === "main") {
+            const exact = executionOperationResultSchemas.get_execution.parse(
+              await execution.execute({
+                operation: "get_execution",
+                target: owner,
+                request: { target: owner, receiptId: receipt.id },
+              }),
+            );
+            assert.equal(exact.receiptId, receipt.id);
+            assert.deepEqual(exact.origin?.localPrReview, {
+              ...notice.captured.origin?.localPrReview,
+              headCommit: "a".repeat(40),
+              targetCommit: "b".repeat(40),
+            });
+            const start = executionOperationResultSchemas.get_execution.parse(
+              await execution.execute({
+                operation: "get_execution",
+                target: owner,
+                request: { target: owner, turnId: storedTurnId },
+              }),
+            );
+            assert.equal(start.origin?.localPrReview, undefined);
+          }
         }
         assert.deepEqual(
           (await queue.readTurnContext(owner, storedTurnId)).queuedMessages,

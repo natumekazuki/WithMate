@@ -19,6 +19,7 @@ type LiveSessionWindowShellPropsInput = {
   recoveryActions?: ChatWindowProps["recoveryActions"];
   mainContent?: ReactNode;
   isActionDockExpanded: boolean;
+  onCollapseActionDock?: () => void;
   terminalContent?: ReactNode;
   actionDockModeControl?: ChatWindowProps["actionDockModeControl"];
   composerProps: ChatWindowProps["composerProps"];
@@ -66,6 +67,7 @@ export function buildLiveSessionWindowShellProps(
     recoveryActions: input.recoveryActions,
     mainContent: input.mainContent,
     isActionDockExpanded: input.isActionDockExpanded,
+    onCollapseActionDock: input.onCollapseActionDock,
     terminalContent: input.terminalContent,
     actionDockModeControl: input.actionDockModeControl,
     composerProps: input.composerProps,

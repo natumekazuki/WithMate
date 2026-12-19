@@ -50,14 +50,14 @@ export function readManagedSubagentResults(
     const parsed = results.parse(
       JSON.parse(text.slice(MANAGED_SUBAGENT_RESULT_PREFIX.length)),
     );
-    return parsed.filter((row, index) => {
+    return parsed.flatMap((row, index) => {
       const source = sources[index];
-      return (
-        source?.childSessionId === row.childSessionId &&
+      return source?.childSessionId === row.childSessionId &&
         source.childIncarnationId === row.childIncarnationId &&
         source.turnId === row.turnId &&
         source.requestId === row.requestId
-      );
+        ? [{ ...row, provider: source.provider }]
+        : [];
     });
   } catch {
     return [];

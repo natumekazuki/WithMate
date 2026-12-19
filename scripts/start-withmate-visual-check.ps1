@@ -2,9 +2,9 @@
 .SYNOPSIS
 分離された WithMate の描画確認環境をビルドして起動します。
 .DESCRIPTION
-%APPDATA%\WithMate-visual-check を使います。Reuse は既存のディレクトリを維持し、
+Windows の Roaming AppData 配下にある WithMate-visual-check を使います。Reuse は既存のディレクトリを維持し、
 通常のアプリ起動時に移行処理を適用します。Fresh は検証用ディレクトリを空にして起動します。
-Copy はそのディレクトリを %APPDATA%\WithMate のスナップショットで置き換えます。
+Copy はそのディレクトリを同じ Roaming AppData 配下の WithMate のスナップショットで置き換えます。
 .PARAMETER DataMode
 Reuse（既定）、Fresh、Copy のいずれかを指定します。Reuse には既存のディレクトリが必要です。
 .PARAMETER ValidateOnly
@@ -37,14 +37,18 @@ param(
 $ErrorActionPreference = "Stop"
 $VisualCheckProcessMarker = "--withmate-visual-check"
 
-if (-not ("WithMate.VisualCheck.NativeCommandLine" -as [type])) {
+if (-not ("WithMate.VisualCheck.WindowsShell" -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
 namespace WithMate.VisualCheck {
-  public static class NativeCommandLine {
+  public static class WindowsShell {
+    public static string GetRoamingAppDataPath() {
+      return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+    }
+
     [DllImport("shell32.dll", SetLastError = true)]
     private static extern IntPtr CommandLineToArgvW(
       [MarshalAs(UnmanagedType.LPWStr)] string commandLine,
@@ -372,7 +376,7 @@ function Get-CommandLineArguments {
     return @()
   }
 
-  return @([WithMate.VisualCheck.NativeCommandLine]::Split($CommandLine))
+  return @([WithMate.VisualCheck.WindowsShell]::Split($CommandLine))
 }
 
 function Test-VisualCheckProcess {
@@ -478,8 +482,13 @@ function Stop-ExistingVisualCheckProcess {
 }
 
 $resolvedWorktreePath = Resolve-FullPath $WorktreePath
-$resolvedUserDataPath = Resolve-FullPath (Join-Path $env:APPDATA "WithMate-visual-check")
-$resolvedSourceUserDataPath = Resolve-FullPath (Join-Path $env:APPDATA "WithMate")
+# 実環境に影響させず動作検証するため、検証先は Windows の Roaming AppData 配下に固定し、環境変数では変えない。
+$roamingAppDataPath = [WithMate.VisualCheck.WindowsShell]::GetRoamingAppDataPath()
+if (-not [System.IO.Path]::IsPathFullyQualified($roamingAppDataPath)) {
+  throw "Unable to resolve the current Windows user's Roaming AppData folder."
+}
+$resolvedUserDataPath = Resolve-FullPath (Join-Path $roamingAppDataPath "WithMate-visual-check")
+$resolvedSourceUserDataPath = Resolve-FullPath (Join-Path $roamingAppDataPath "WithMate")
 
 if (-not (Test-Path -LiteralPath (Join-Path $resolvedWorktreePath "package.json") -PathType Leaf)) {
   throw "WorktreePath is not a WithMate repository: $resolvedWorktreePath"
@@ -580,18 +589,26 @@ try {
     }
   }
 
-  $env:WITHMATE_USER_DATA_PATH = $resolvedUserDataPath
-  Remove-Item Env:VITE_DEV_SERVER_URL -ErrorAction SilentlyContinue
   $launchArguments = @($mainPath, $VisualCheckProcessMarker)
   if ($null -ne $RemoteDebuggingPort) {
     $launchArguments += "--remote-debugging-address=127.0.0.1"
     $launchArguments += "--remote-debugging-port=$RemoteDebuggingPort"
   }
-  $process = Start-Process `
-    -FilePath $resolvedElectronPath `
-    -ArgumentList $launchArguments `
-    -WorkingDirectory $resolvedWorktreePath `
-    -PassThru
+  # 作成・再利用した検証先だけを子プロセスに渡し、呼び出し元の環境に残さない。
+  $previousUserDataPath = $env:WITHMATE_USER_DATA_PATH
+  $previousDevServerUrl = $env:VITE_DEV_SERVER_URL
+  try {
+    $env:WITHMATE_USER_DATA_PATH = $resolvedUserDataPath
+    $env:VITE_DEV_SERVER_URL = $null
+    $process = Start-Process `
+      -FilePath $resolvedElectronPath `
+      -ArgumentList $launchArguments `
+      -WorkingDirectory $resolvedWorktreePath `
+      -PassThru
+  } finally {
+    $env:WITHMATE_USER_DATA_PATH = $previousUserDataPath
+    $env:VITE_DEV_SERVER_URL = $previousDevServerUrl
+  }
 
   Start-Sleep -Seconds 3
   if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {

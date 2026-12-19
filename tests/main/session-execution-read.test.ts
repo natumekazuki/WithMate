@@ -24,6 +24,7 @@ import {
 import { projectProviderOutput } from "../../src-shared/session/provider-output.js";
 import {
   executionOperationResultSchemas,
+  executionWindowResultSchemas,
   type ExecutionReadOperation,
 } from "../../src-shared/session/session-execution-read.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
@@ -3033,6 +3034,25 @@ test("outgoing deliveries batch exact source Turns with full immutable content a
     );
     const recipientTarget = { kind: "main" as const, ...recipientOwner };
     for (const receipt of [coordinated, natural, ordinary]) {
+      const display =
+        executionWindowResultSchemas.read_turn_input_display.parse(
+          read.execute({
+            target: recipientTarget,
+            operation: "read_turn_input_display",
+            request: { target: recipientTarget, receiptId: receipt.id },
+          }),
+        );
+      assert.deepEqual(
+        display.coordination,
+        receipt === ordinary
+          ? undefined
+          : {
+              id: "coordination",
+              text: answer,
+              consultation: "Saved question",
+              fileSessionId: sender.id,
+            },
+      );
       const execution = executionOperationResultSchemas.get_execution.parse(
         read.execute({
           target: recipientTarget,
@@ -3064,6 +3084,42 @@ test("outgoing deliveries batch exact source Turns with full immutable content a
         );
       assert.equal(original.text, receipt === natural ? answer : notification);
     }
+    const user = { kind: "user" } as const;
+    const guiAnswer = queue.enqueue(recipientOwner, {
+      ...legacy,
+      request: {
+        ...legacy.request,
+        clientRequestId: randomUUID(),
+        userMessage: answer,
+      },
+      origin: {
+        kind: "gui",
+        operation: "send",
+        targetSessionId: recipientOwner.sessionId,
+        targetIncarnationId: recipientOwner.incarnationId,
+      },
+      coordination: {
+        ...legacy.coordination,
+        actor: user,
+        notification: {
+          ...snapshot,
+          actor: user,
+          answer: { ...snapshot.answer, actor: user },
+        },
+      },
+    });
+    const userDisplay =
+      executionWindowResultSchemas.read_turn_input_display.parse(
+        read.execute({
+          target: recipientTarget,
+          operation: "read_turn_input_display",
+          request: { target: recipientTarget, receiptId: guiAnswer.id },
+        }),
+      );
+    assert.equal(
+      userDisplay.coordination?.fileSessionId,
+      recipientOwner.sessionId,
+    );
   });
 });
 

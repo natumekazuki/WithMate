@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { localPrCommitSchema } from "./local-pr-contract.js";
 
 const reviewChange = z.enum([
   "approved",
@@ -21,6 +22,8 @@ export const localPrReviewNoticeSchema = z.strictObject({
   prId: z.uuid(),
   title: z.string(),
   version: z.number().int().positive(),
+  // 既存の受信済み Turn には提出コミットが保存されていない。
+  headCommit: localPrCommitSchema.optional(),
   targetBranch: z.string(),
   targetCommit: z.string().nullable(),
   changes: z.array(reviewChange).min(1),

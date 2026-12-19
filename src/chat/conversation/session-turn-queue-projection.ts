@@ -58,6 +58,7 @@ export function projectSessionTurnQueue(
     };
     bindingRequestId?: string;
     responseKeys?: ReadonlyMap<string, string>;
+    pendingMentionTurnIds?: ReadonlySet<string>;
   },
 ) {
   /** 同じセッション ID でも別 incarnation の受付を現在の表示から除外する。 */
@@ -84,6 +85,9 @@ export function projectSessionTurnQueue(
     projection.messages.splice(index, 0, {
       role: "user",
       text: coordinationDeliveryText(input),
+      ...(input.coordination?.operation === "answer"
+        ? { isCoordinationAnswer: true }
+        : {}),
       ...(input.request.replyTo ? { replyTo: input.request.replyTo } : {}),
     });
     projection.keys.splice(index, 0, key);
@@ -160,12 +164,14 @@ export function projectSessionTurnQueue(
     );
     if (savedIndex >= 0) {
       projection.keys[savedIndex] = key;
-      if (receipt.captured.coordination)
+      const input = receipt.dispatched ?? receipt.captured;
+      if (input.coordination)
         projection.messages[savedIndex] = {
           ...projection.messages[savedIndex],
-          text: coordinationDeliveryText(
-            receipt.dispatched ?? receipt.captured,
-          ),
+          text: coordinationDeliveryText(input),
+          ...(input.coordination.operation === "answer"
+            ? { isCoordinationAnswer: true }
+            : {}),
         };
       if (receipt.state !== "completed" && receipt.state !== "canceled")
         metadata.set(key, receipt);
@@ -378,6 +384,11 @@ export function projectSessionTurnQueue(
     projection.messages.splice(pendingIndex, 0, {
       role: "assistant",
       text: "",
+      ...(receipt.state === "completed" &&
+      receipt.turnId &&
+      options?.pendingMentionTurnIds?.has(receipt.turnId)
+        ? { mentionsUser: true }
+        : {}),
     });
     projection.keys.splice(pendingIndex, 0, responseKey);
     projection.sources.splice(pendingIndex, 0, { kind: "turn-queue", receipt });

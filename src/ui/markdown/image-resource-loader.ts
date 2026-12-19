@@ -22,7 +22,7 @@ export type MarkdownImageContext = Omit<SessionImageResourceRequest, "target">;
 /** 外部画像はURLを返し、ローカル画像はキューで同時読込を制限しつつ同一リビジョンの全バイトからBlob URLを作る。 */
 export function createMarkdownImageLoader(
   api: MarkdownImageApi | null,
-  context: MarkdownImageContext,
+  context: MarkdownImageContext | undefined,
   queue = new PreviewResourceQueue(4),
 ) {
   const activeParts = new Set<ArrayBuffer[]>();
@@ -31,7 +31,7 @@ export function createMarkdownImageLoader(
     if (signal?.aborted) return null;
     const imageTarget = resolveMarkdownImageTarget(target);
     if (imageTarget.kind === "external") return imageTarget.source;
-    if (imageTarget.kind === "unsupported" || !api) return null;
+    if (imageTarget.kind === "unsupported" || !api || !context) return null;
     const request = { ...context, target: imageTarget.target };
     return queue.run(async (isQueueCurrent) => {
       /** キュー世代と個別要求の両方が有効な間だけ、待機後の結果を使う。 */
@@ -108,7 +108,7 @@ export function createMarkdownImageLoader(
 /** キューを再利用しながら、API・セッション文脈・リビジョンが切り替わると旧要求を無効にする。 */
 export function useMarkdownImageResolver(
   api: MarkdownImageApi | null,
-  context: MarkdownImageContext,
+  context: MarkdownImageContext | undefined,
   revision: string | number = "",
 ): MarkdownImageResolver {
   const [queue] = useState(() => new PreviewResourceQueue(4));
