@@ -97,6 +97,7 @@ import {
   ConversationMessageColumn,
   type ConversationColumnSession,
   type ConversationMessageColumnApi,
+  type ConversationReadNavigation,
   type ConversationColumnCache,
   type ConversationColumnControls,
 } from "./conversation-message-column.js";
@@ -185,6 +186,10 @@ export type ChatWindowProps = Omit<
   mainContent?: ChatScreenProps["mainContent"];
   concurrentChats?: ConcurrentChatWindowProps;
   suppressConversationRead?: boolean;
+  readNavigation?: ConversationReadNavigation & {
+    column: "main" | "auxiliary";
+  };
+  onReadNavigationVisible?: () => void;
   managedSubagents?: {
     api: WithMateWindowApi;
     mainCaller: SessionTarget;
@@ -705,6 +710,8 @@ export function ChatWindow({
   compactActionDockProps,
   concurrentChats,
   suppressConversationRead,
+  readNavigation,
+  onReadNavigationVisible,
   managedSubagents,
   renderRightPane,
   conversationAttention,
@@ -1848,6 +1855,10 @@ export function ChatWindow({
                 }
                 messageSourceKind="session"
                 suppressReadObservation={suppressConversationRead}
+                readNavigation={
+                  readNavigation?.column === "main" ? readNavigation : undefined
+                }
+                onReadNavigationVisible={onReadNavigationVisible}
                 warningHeader={mainWarningHeader}
                 composerRegistry={composerProps.composerController?.registry}
                 baseProps={{
@@ -1982,6 +1993,12 @@ export function ChatWindow({
                 <>
                   <ConversationMessageColumn
                     suppressReadObservation={suppressConversationRead}
+                    readNavigation={
+                      readNavigation?.column === "auxiliary"
+                        ? readNavigation
+                        : undefined
+                    }
+                    onReadNavigationVisible={onReadNavigationVisible}
                     session={
                       concurrentChats.auxiliarySession ?? {
                         id: concurrentChats.auxiliary.sessionId,

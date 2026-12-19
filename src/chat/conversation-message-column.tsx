@@ -249,6 +249,14 @@ export type ConversationColumnCache = {
   anchor?: { key: string; offset: number; messageIndex?: number };
 };
 
+/** 別 Window からの通常遷移でも、リンクで止めた既読観測は指定の返信が見えた場合だけ再開する。 */
+export type ConversationReadNavigation = {
+  kind: "mention" | "result";
+  sessionId: string;
+  incarnationId: string;
+  seq: number;
+};
+
 /** 会話列を構成する元の表示入力と、履歴・実行状態の取得方法および相手別の範囲。 */
 export type UseConversationMessageColumnInput = {
   session: ConversationColumnSession | null;
@@ -256,6 +264,8 @@ export type UseConversationMessageColumnInput = {
   messageSourceKind?: "session" | "auxiliary";
   enabled: boolean;
   suppressReadObservation?: boolean;
+  readNavigation?: ConversationReadNavigation;
+  onReadNavigationVisible?: () => void;
   canObserveUserMentionRead?: boolean;
   navigatorActive?: boolean;
   api?: ConversationMessageColumnApi;
@@ -307,6 +317,8 @@ export function useConversationMessageColumn({
   messageSourceKind = "session",
   enabled,
   suppressReadObservation = false,
+  readNavigation,
+  onReadNavigationVisible,
   canObserveUserMentionRead,
   navigatorActive = false,
   api,
@@ -2112,15 +2124,26 @@ export function useConversationMessageColumn({
       activePendingRowKey,
     ],
   );
+  const readNavigationSeq =
+    suppressReadObservation &&
+    onReadNavigationVisible &&
+    readNavigation?.sessionId === sessionId &&
+    readNavigation.incarnationId === queueIncarnationId
+      ? readNavigation.seq
+      : undefined;
+  const scopedMentionSeq =
+    readNavigation?.kind === "mention" ? readNavigationSeq : undefined;
+  const scopedResultSeq =
+    readNavigation?.kind === "result" ? readNavigationSeq : undefined;
   const mentionReadObservationActive =
-    !suppressReadObservation &&
+    (!suppressReadObservation || scopedMentionSeq !== undefined) &&
     (canObserveUserMentionRead ??
       (enabled && baseProps.isContentActive !== false));
   useEffect(() => {
     const list = following.messageListRef.current;
     if (
       !enabled ||
-      suppressReadObservation ||
+      (suppressReadObservation && scopedResultSeq === undefined) ||
       baseProps.isContentActive === false ||
       !list ||
       !api?.getUnreadSessionResult ||
@@ -2137,11 +2160,21 @@ export function useConversationMessageColumn({
       sessionId,
       list,
       assistantMessageIndexes,
+      ...(scopedResultSeq !== undefined && onReadNavigationVisible
+        ? {
+            visibleTarget: {
+              seq: scopedResultSeq,
+              onVisible: onReadNavigationVisible,
+            },
+          }
+        : {}),
     });
   }, [
     api,
     enabled,
     suppressReadObservation,
+    scopedResultSeq,
+    onReadNavigationVisible,
     baseProps.isContentActive,
     following.messageListRef,
     sessionId,
@@ -2167,10 +2200,20 @@ export function useConversationMessageColumn({
       incarnationId: queueIncarnationId || undefined,
       list,
       assistantMessageIndexes: mentionAssistantMessageIndexes,
+      ...(scopedMentionSeq !== undefined && onReadNavigationVisible
+        ? {
+            visibleTarget: {
+              seq: scopedMentionSeq,
+              onVisible: onReadNavigationVisible,
+            },
+          }
+        : {}),
     });
   }, [
     api,
     mentionReadObservationActive,
+    scopedMentionSeq,
+    onReadNavigationVisible,
     following.messageListRef,
     sessionId,
     queueIncarnationId,

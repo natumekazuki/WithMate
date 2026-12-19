@@ -230,7 +230,10 @@ import { SessionFileExplorerRuntime } from "./files/session-file-explorer-runtim
 import { SessionFilePreviewImageCopyService } from "./files/session-file-preview-image-copy-service.js";
 import { SessionFileObjectCopyService } from "./files/session-file-object-copy-service.js";
 import { SessionFileTreeContextMenuService } from "./files/session-file-tree-context-menu-service.js";
-import { SessionMonitorContextMenuService } from "./session/session-monitor-context-menu-service.js";
+import {
+  matchesMonitorMarkdownLink,
+  SessionMonitorContextMenuService,
+} from "./session/session-monitor-context-menu-service.js";
 import { readSessionMonitorPage } from "./session/session-monitor-query.js";
 import { readHomeCrewPage } from "./session/home-crew-query.js";
 import { HomeCrewContextMenuService } from "./session/home-crew-context-menu-service.js";
@@ -561,8 +564,8 @@ const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
         sessionId,
       );
     assertPersistentStoreOwnerIsActive(owner, "Session link");
-    return summary?.sessionKind === "default" &&
-      getSessionIncarnationId(summary) === incarnationId
+    return summary &&
+      matchesMonitorMarkdownLink(summary, sessionId, incarnationId)
       ? formatSessionMarkdownLink(
           summary.taskTitle,
           "main",
@@ -4119,6 +4122,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     BrowserWindow.fromWebContents(event.sender) ?? null,
                     request,
                     session.isPinned,
+                    session,
                   );
                 },
                 /** 保存された Session Window の復元スナップショットを取得する。 */

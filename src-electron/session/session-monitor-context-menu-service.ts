@@ -1,4 +1,8 @@
 import type { BrowserWindow, Menu, MenuItemConstructorOptions } from "electron";
+import {
+  getSessionIncarnationId,
+  type SessionSummary,
+} from "../../src-shared/session/session-state.js";
 
 import type {
   SessionMonitorContextMenuRequest,
@@ -29,6 +33,26 @@ export type SessionMonitorContextMenuServiceDeps = {
 
 const MENU_FAILED_MESSAGE = "Session Monitor menu could not be opened.";
 
+/** 表示時とコピー時に共通で照合する、保存 Session の種別・識別情報。 */
+type MonitorLinkSession = Pick<
+  SessionSummary,
+  "id" | "incarnationId" | "sessionKind"
+>;
+
+/** メニューの表示と選択時の再照会で、共有できる通常 Session の同じ個体だけを認める。 */
+export function matchesMonitorMarkdownLink(
+  session: MonitorLinkSession | null | undefined,
+  sessionId: string,
+  incarnationId: string | undefined,
+): boolean {
+  return (
+    session?.sessionKind === "default" &&
+    session.id === sessionId &&
+    Boolean(incarnationId) &&
+    getSessionIncarnationId(session) === incarnationId
+  );
+}
+
 /** Session モニターの操作をメニューで受け付け、利用者が選んだ操作と実際の結果を対応付ける。 */
 export class SessionMonitorContextMenuService {
   /** Window の照会・操作とネイティブメニューの生成を、それぞれ依存として取得する。 */
@@ -39,6 +63,7 @@ export class SessionMonitorContextMenuService {
     window: BrowserWindow | null,
     request: SessionMonitorContextMenuRequest,
     isPinned: boolean,
+    displayedSession?: MonitorLinkSession,
   ): Promise<SessionMonitorContextMenuResult> {
     if (!window) {
       return Promise.resolve({
@@ -140,7 +165,11 @@ export class SessionMonitorContextMenuService {
       ];
       const { incarnationId, sessionId } = request;
       const readLink = this.deps.readSessionMarkdownLink;
-      if (incarnationId && readLink) {
+      if (
+        incarnationId &&
+        readLink &&
+        matchesMonitorMarkdownLink(displayedSession, sessionId, incarnationId)
+      ) {
         template.push({
           label: "Copy Markdown Link",
           /** メニューを出した行の世代にだけ対応するリンクをコピーする。 */

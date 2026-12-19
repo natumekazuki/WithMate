@@ -4,6 +4,7 @@ import test from "node:test";
 import type { BrowserWindow, MenuItemConstructorOptions } from "electron";
 
 import {
+  matchesMonitorMarkdownLink,
   SessionMonitorContextMenuService,
   type SessionMonitorContextMenuServiceDeps,
 } from "../../src-electron/session/session-monitor-context-menu-service.js";
@@ -465,7 +466,16 @@ test("Session Monitor copies a Markdown link for the saved row only", async () =
   const link =
     "[Shared](withmate://open/session/main/shared?incarnation=original)";
   const copied: string[] = [];
-  let storedIncarnation = "original";
+  const displayed = {
+    id: "shared",
+    incarnationId: "original",
+    sessionKind: "default",
+  } as const;
+  let stored: {
+    id: string;
+    incarnationId: string;
+    sessionKind: "default" | "character-authoring";
+  } = displayed;
   const service = new SessionMonitorContextMenuService({
     /** コピーは開閉状態を変更しない。 */
     closeMonitorSession: async () => false,
@@ -473,7 +483,7 @@ test("Session Monitor copies a Markdown link for the saved row only", async () =
     readSessionTitle: async () => "Shared",
     /** 表示行と保存世代が一致するときだけ照会を成功させる。 */
     readSessionMarkdownLink: async (id, incarnationId) =>
-      id === "shared" && incarnationId === storedIncarnation ? link : null,
+      matchesMonitorMarkdownLink(stored, id, incarnationId) ? link : null,
     /** 失敗時に従来のクリップボードを上書きしていないか確認する。 */
     writeText: (value) => {
       copied.push(value);
@@ -481,9 +491,9 @@ test("Session Monitor copies a Markdown link for the saved row only", async () =
     setSessionPinned: ignorePin,
     buildMenu: harness.buildMenu,
   });
-  /** 同じ世代の行を操作し、表示したメニューのリンクコピーを選ぶ。 */
-  const chooseCopy = () => {
-    const result = service.showContextMenu(
+  /** 表示された行と選択時の保存状態を分け、表示中に対象が変わる場合を扱う。 */
+  const openMenu = (session: typeof stored) =>
+    service.showContextMenu(
       {} as BrowserWindow,
       {
         kind: "agent",
@@ -492,17 +502,39 @@ test("Session Monitor copies a Markdown link for the saved row only", async () =
         point: { x: 12, y: 34 },
       },
       false,
+      session,
     );
+  /** 表示済みメニューのリンクコピーを選ぶ。 */
+  const chooseCopy = () => {
     const item = harness
       .getTemplate()
       .find(({ label }) => label === "Copy Markdown Link");
     assert.ok(item);
     invokeMenuItem(item);
-    return result;
   };
-  assert.deepEqual(await chooseCopy(), { status: "copied" });
-  storedIncarnation = "replacement";
-  assert.equal((await chooseCopy()).status, "failed");
+  const normal = openMenu(displayed);
+  chooseCopy();
+  assert.deepEqual(await normal, { status: "copied" });
+  const stale = openMenu(displayed);
+  stored = { ...displayed, incarnationId: "replacement" };
+  chooseCopy();
+  assert.equal((await stale).status, "failed");
+  const authoring = {
+    ...displayed,
+    sessionKind: "character-authoring",
+  } as const;
+  const changedKind = openMenu(displayed);
+  stored = authoring;
+  chooseCopy();
+  assert.equal((await changedKind).status, "failed");
+  const authoringMenu = openMenu(authoring);
+  const labels = harness.getTemplate().map(({ label }) => label);
+  assert.ok(labels.includes("Close"));
+  assert.ok(labels.includes("Pin"));
+  assert.ok(labels.includes("Copy Session Title"));
+  assert.ok(!labels.includes("Copy Markdown Link"));
+  harness.getPopupOptions()?.callback?.();
+  assert.deepEqual(await authoringMenu, { status: "dismissed" });
   assert.deepEqual(copied, [link]);
 });
 
