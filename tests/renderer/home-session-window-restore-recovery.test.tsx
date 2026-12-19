@@ -145,6 +145,88 @@ async function mountHome(
 
 // @test-value v2
 // kind = "contract"
+// claim = "HomeのRecent Sessionsから未読数付きのMentionsに移動して返信を開け、Restore待機中に開いた返信の一覧は復元成功でMonitorに置き換わらない"
+// oracle = { type = "contract", ref = "Issue #658 A: Restoreの操作優先とMentionsの両立" }
+// fault = "Homeの全幅化で未読一覧と返信への遷移が切れる、またはRestore完了が後から選んだ返信の一覧を閉じる"
+// observable = "Recent SessionsとMentionsの表示、未読数、返信遷移の対象と位置、Restore後の選択タブ"
+// observation_boundary = "component-behavior"
+// scope = "HomeAppのMentions・Recent SessionsとRestoreの競合"
+// lifecycle = "permanent"
+// @end-test-value
+/** 復元中に同じタブの返信を開くと、タブ選択が変わらなくてもその操作が優先される。 */
+test("Recent SessionsからMentionsで返信を開け、Restore成功後もMentionsを保つ", async () => {
+  const target = {
+    kind: "main",
+    sessionId: "mention-main",
+    incarnationId: "mention-incarnation",
+  } as const;
+  const position = { target, turnId: 12, assistantMessageSeq: 4 };
+  const opens: unknown[] = [];
+  let completeRestore!: (result: SessionWindowRestoreResult) => void;
+  const home = await mountHome({
+    /** 返信先とは別の Session を復元対象とする。 */
+    getSessionWindowRestoreSet: async () => ["restored"],
+    /** 候補変更による再描画はこの操作順に加えない。 */
+    subscribeSessionWindowRestoreSet: () => () => {},
+    /** 返信への遷移を先に実行できるように復元応答を保留する。 */
+    restoreSessionWindows: () =>
+      new Promise((resolve) => {
+        completeRestore = resolve;
+      }),
+    /** Monitor の一覧が空でも、独立した未読返信が表示される。 */
+    listUnreadUserMentions: async () => [
+      {
+        ...position,
+        completedAt: "2026-12-15T01:00:00.000Z",
+        preview: "Review reply",
+        chatTitle: "Review",
+        characterName: "Reviewer",
+        characterIconPath: "",
+      },
+    ],
+    /** Session だけでなく返信位置まで遷移要求に含まれることを観測する。 */
+    openUserMention: async (request) => {
+      opens.push(request);
+    },
+  });
+  try {
+    const recent = home.container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label="Recent Sessions"]',
+    );
+    assert.ok(recent);
+    await act(async () => recent.click());
+    assert.ok(home.container.querySelector("#home-panel-recentSessions"));
+
+    const mentions = home.container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label="Mentions (1 unread)"]',
+    );
+    assert.ok(mentions);
+    await act(async () => mentions.click());
+    const panel = home.container.querySelector("#home-panel-mentions");
+    const reply = panel?.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Open Mention in Review: Review reply"]',
+    );
+    assert.ok(reply);
+
+    await act(async () => home.restoreButton().click());
+    await act(async () => reply.click());
+    assert.deepEqual(opens, [position]);
+    await act(async () =>
+      completeRestore({
+        requestedSessionIds: ["restored"],
+        openedSessionIds: ["restored"],
+        failures: [],
+      }),
+    );
+    assert.equal(mentions.getAttribute("aria-selected"), "true");
+    assert.equal(reply.isConnected, true);
+  } finally {
+    await home.dispose();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
 // claim = "Restore成功は待ち時間中のタブ選択、Home検索編集、Schedulesのビュー・絞り込み・予約フォーム、通知によるCommand Run遷移を上書きしない"
 // oracle = { type = "contract", ref = "ISSUE-658 A Local PR v1 review" }
 // fault = "Restore開始時と現在のタブ名だけを比べるか、通知による遷移を明示選択として扱わない"

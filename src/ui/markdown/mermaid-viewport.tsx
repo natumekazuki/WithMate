@@ -1,4 +1,5 @@
 import {
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -13,7 +14,12 @@ import {
   type ImageZoom,
 } from "../image-viewport.js";
 import { useViewportPan } from "../viewport-pan.js";
-import { isAllowedMarkdownHref, openMarkdownLink } from "./markdown-links.js";
+import {
+  handleMarkdownLinkContextMenu,
+  isAllowedMarkdownHref,
+  openMarkdownLink,
+} from "./markdown-links.js";
+import { MarkdownRenderContext } from "./markdown-context.js";
 import type { MermaidImageError } from "./mermaid-images.js";
 
 // MermaidDiagram の strict レンダラーが生成した SVG だけを受け付ける。
@@ -27,6 +33,9 @@ export function MermaidViewport({
   onOpenPath?: (target: string) => void;
   imageErrors?: MermaidImageError[];
 }) {
+  const { linkFileContext, onLinkContextMenuResult } = useContext(
+    MarkdownRenderContext,
+  );
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const diagramHtml = useMemo(() => ({ __html: svg }), [svg]);
@@ -63,7 +72,34 @@ export function MermaidViewport({
     openMarkdownLink(
       target.startsWith("//") ? `https:${target}` : target,
       onOpenPath,
+      linkFileContext,
     );
+  };
+
+  /** SVG 内のアンカーだけを通常の Markdown リンクメニューへ委ねる。 */
+  const handleLinkMenu = (event: MouseEvent<HTMLDivElement>) => {
+    const link = (event.target as Element).closest?.("a");
+    if (!link || !event.currentTarget.contains(link)) return;
+    const target = (
+      link.getAttribute("href") ??
+      link.getAttribute("xlink:href") ??
+      ""
+    ).trim();
+    void handleMarkdownLinkContextMenu(
+      {
+        currentTarget: link,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        /** SVG のリンクメニューを開く場合だけブラウザー側のメニューを抑える。 */
+        preventDefault: () => event.preventDefault(),
+      },
+      target.startsWith("//") ? `https:${target}` : target,
+      undefined,
+      linkFileContext,
+    ).then((result) => {
+      if (result && result.status !== "dismissed")
+        onLinkContextMenuResult?.(result);
+    });
   };
 
   useLayoutEffect(() => {
@@ -119,6 +155,7 @@ export function MermaidViewport({
         onLostPointerCapture={pan.handlePanCaptureLoss}
         onClick={handleLinkClick}
         onAuxClick={handleLinkClick}
+        onContextMenu={handleLinkMenu}
         title="Ctrl + left-drag to pan"
         role="region"
         aria-label="Mermaid diagram"

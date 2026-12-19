@@ -5,6 +5,7 @@ import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { HomeRightPaneProps } from "./HomeRightPane.js";
 import type { HomeHeaderProps } from "./HomeHeader.js";
 import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
+import type { HomeUserMentionsState } from "./use-home-user-mentions.js";
 import type {
   HomeMonitorAuxiliaryDataState,
   HomeMonitorEntry,
@@ -70,6 +71,7 @@ export type HomeRightPanePropsInput = {
   mateLoadError?: string;
   onRetryMateStatus?: () => void;
   localPrWindowOpen: HomeLocalPrOpenState;
+  userMentions?: HomeUserMentionsState;
 };
 
 /** Home の所有状態と操作を、ヘッダーと右ペインが受け取る表示用の引数へまとめる。 */
@@ -105,6 +107,7 @@ export function buildHomeRightPaneProps({
   mateLoadError,
   onRetryMateStatus,
   localPrWindowOpen,
+  userMentions,
 }: HomeRightPanePropsInput): HomeRightPaneProps & HomeHeaderProps {
   return {
     searchText,
@@ -135,8 +138,10 @@ export function buildHomeRightPaneProps({
     characterListFeedback,
     onRetryCharacters,
     onChangeRightPaneView: handlers.onChangeRightPaneView,
+    unreadMentionCount: userMentions?.totalCount ?? 0,
     onOpenSessionMonitorWindow: handlers.onOpenSessionMonitorWindow,
     localPrWindowOpen,
+    userMentions,
     onOpenSettingsWindow: handlers.onOpenSettingsWindow,
     onRestoreSessionWindows: handlers.onRestoreSessionWindows,
     onCreateCharacter: handlers.onCreateCharacter,

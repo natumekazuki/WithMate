@@ -8,23 +8,27 @@ import {
 } from "./assistant-file-references.js";
 import { OPERATING_POLICY_PROVIDERS } from "../session/session-operating-policy.js";
 
-/** 登録 Provider の応答だけにプレビューを適用し、Codex 固有構文は Codex に残す。 */
-export function providerResponseMarkdownExtensions(provider?: string) {
-  if (OPERATING_POLICY_PROVIDERS.some((id) => id === provider)) {
-    return {
-      extensions: [assistantFileReferencesSyntax(provider === "codex")],
-      mdastExtensions: [assistantFileReferencesFromMarkdown()],
-    };
-  }
-  return { extensions: [], mdastExtensions: [] };
+/** 新しいプレビュー構文に加え、保存された Codex 応答だけで旧トークンを認識する。 */
+function markdownFileReferenceExtensions(provider?: string) {
+  return {
+    extensions: [assistantFileReferencesSyntax(provider === "codex")],
+    mdastExtensions: [assistantFileReferencesFromMarkdown()],
+  };
 }
 
-/** remarkに処理系固有の拡張を追加し、呼び出し元が登録済みの拡張は残す。 */
-export const remarkProviderResponse: Plugin<[string?], Root> = function (
+/** 保存済み応答の検索用投影は、従来のProvider別の解析を維持する。 */
+export function providerResponseMarkdownExtensions(provider?: string) {
+  return OPERATING_POLICY_PROVIDERS.some((id) => id === provider)
+    ? markdownFileReferenceExtensions(provider)
+    : { extensions: [], mdastExtensions: [] };
+}
+
+/** 共通プレビュー構文はすべての本文で扱い、Codexの保存済み応答では旧構文も読む。 */
+export const remarkMarkdownFileReferences: Plugin<[string?], Root> = function (
   provider,
 ) {
   const data = this.data();
-  const extensions = providerResponseMarkdownExtensions(provider);
+  const extensions = markdownFileReferenceExtensions(provider);
   (data.micromarkExtensions ??= []).push(...extensions.extensions);
   (data.fromMarkdownExtensions ??= []).push(...extensions.mdastExtensions);
 };

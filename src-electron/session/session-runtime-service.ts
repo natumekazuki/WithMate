@@ -209,11 +209,14 @@ export type SessionRuntimeServiceDeps = {
     session: Session,
     expected: Session,
   ): Awaitable<Session>;
-  /** Turn の終端結果を保存し、確認済みの最終応答が渡された場合は保存処理へ伝える。 */
+  /** Turn の終端結果を保存し、確認済みの最終応答や管理 Subagent 判定を保存処理へ伝える。 */
   appendTerminalSession(
     session: Session,
     terminalCommit: SessionTurnTerminalCommit,
-    options?: { confirmedFinalAssistantText?: string | null },
+    options?: {
+      confirmedFinalAssistantText?: string | null;
+      isManagedSubagent?: boolean;
+    },
   ): Awaitable<Session>;
   /** 入力元を表示するためのインメモリスコープを開く。返す同期の解放処理は、ストレージに書き込まず、この Turn のスコープだけを解放する。 */
   beginSourceDisplayTurn?(session: Session, turnId: string): () => void;
@@ -753,14 +756,21 @@ function queuedInputProvenance(
   receipt: SessionTurnQueueReceipt,
   input: SessionTurnQueueCapturedInput,
 ): NonNullable<RunSessionTurnInput["inputProvenance"]> {
+  const delivery = input.coordination;
   return {
+    receiptId: receipt.id,
     origin: input.origin ?? null,
     originalChanged: queuedInputChangedSinceAcceptance(receipt.accepted, input),
     ...(input.retrySource ? { retrySource: input.retrySource } : {}),
-    ...(input.coordination
+    ...(delivery
       ? {
-          coordinationOperation: input.coordination.operation,
-          coordination: readCoordinationNotification(input) ?? undefined,
+          coordination: {
+            id: delivery.id,
+            operation: delivery.operation,
+            actorKind: delivery.actor.kind,
+            answerId: delivery.answerId,
+            answerRevision: delivery.answerRevision,
+          },
         }
       : {}),
   };
@@ -820,6 +830,13 @@ export class SessionRuntimeService {
   private readonly pendingSessionInputs = new Map<string, Promise<unknown>>();
   private readonly dispatchedSessionInputs = new Set<string>();
   private readonly finishingSessionTurns = new Set<string>();
+  private readonly turnAudience = new Map<
+    string,
+    SessionTurnQueueOwner & {
+      turnId: string;
+      mentionsUser: boolean;
+    }
+  >();
   private readonly appendSessionInput = new Map<
     string,
     (
@@ -895,6 +912,28 @@ export class SessionRuntimeService {
     return this.deps.getLiveSessionRun(sessionId);
   }
 
+  /** 現在実行中の自己 Turn にだけ宛先を反映し、会話に配信する。 */
+  setUserMention(
+    owner: SessionTurnQueueOwner,
+    turnId: string,
+    enabled: boolean,
+  ): boolean {
+    const audience = this.turnAudience.get(owner.sessionId);
+    const live = this.getLiveRequestRun(owner.sessionId);
+    if (
+      !live ||
+      live.sessionTurnId !== turnId ||
+      audience?.turnId !== turnId ||
+      audience.incarnationId !== owner.incarnationId
+    )
+      return false;
+    if (audience.mentionsUser !== enabled) {
+      audience.mentionsUser = enabled;
+      this.setRuntimeLiveState(owner.sessionId, live);
+    }
+    return true;
+  }
+
   /** 閉じる操作が後続実行へ作用しないよう、現在処理中の実行を識別するオブジェクトを返す。 */
   getCloseRunIdentity(sessionId: string): object | null {
     if (!this.isRunInFlight(sessionId)) return null;
@@ -933,6 +972,7 @@ export class SessionRuntimeService {
         ? live
         : null;
     const compatibleState = forCurrentRun(state);
+    const audience = this.turnAudience.get(sessionId);
     const nextState = compatibleState
       ? {
           ...compatibleState,
@@ -944,6 +984,15 @@ export class SessionRuntimeService {
             : {}),
         }
       : null;
+    if (nextState) {
+      if (
+        audience?.mentionsUser &&
+        audience.turnId === nextState.sessionTurnId &&
+        audience.incarnationId === nextState.sessionIncarnationId
+      )
+        nextState.mentionsUser = true;
+      else delete nextState.mentionsUser;
+    }
     this.deps.setLiveSessionRun(
       sessionId,
       cancellationState
@@ -1636,14 +1685,6 @@ export class SessionRuntimeService {
             : parent
               ? { origin: parent.origin, originalChanged: false }
               : undefined;
-          const messageIdentity =
-            replyTo && inputSeq !== undefined && !isAuxiliary
-              ? {
-                  sessionId,
-                  incarnationId: getSessionIncarnationId(session),
-                  seq: inputSeq,
-                }
-              : undefined;
           // Coordination は実行中の同じ Turn に配信する。キューの受付時にはその Turn のスレッドを記録するが、
           // 新しい保存済みメッセージの識別情報はまだない。
           const mainConversationFrame =
@@ -1657,7 +1698,6 @@ export class SessionRuntimeService {
               provenance || replyTo
                 ? composeProviderInput(inputText, provenance, !!queued, {
                     replyTo,
-                    messageIdentity,
                     mainConversationFrame,
                   })
                 : inputText,
@@ -2185,12 +2225,20 @@ export class SessionRuntimeService {
       (await this.deps.resolveSessionCharacter?.(session)) ?? null;
     throwIfRunCanceled(runAbortController.signal, queued);
     let isAuxiliary: boolean;
+    let managedCaller: SessionTarget | null | undefined;
+    let directUserRequest: boolean;
     try {
       // 実行用の Auxiliary 投影には親の Role が残るため、所有者の種別は保存側で確認する。
       isAuxiliary = Boolean(await this.deps.isAuxiliarySession?.(sessionId));
       const source = queued
         ? await this.readOrchestrationSource(queued.receipt, queued.input)
         : { kind: "direct" as const };
+      const origin = queued?.input.retrySource?.origin ?? queued?.input.origin;
+      directUserRequest =
+        source.kind === "direct" && (!queued || origin?.kind === "gui");
+      managedCaller = isAuxiliary
+        ? await this.deps.getManagedSubagentCaller?.(sessionId)
+        : undefined;
       const currentSettings = await this.deps.getAppSettings();
       assertModelEnabled(
         currentSettings.modelAvailability,
@@ -2242,6 +2290,10 @@ export class SessionRuntimeService {
     let runningSession: Session;
     let initialLiveState: LiveSessionRunState;
     let runningTurn!: SessionTurnRecord;
+    let audience: SessionTurnQueueOwner & {
+      turnId: string;
+      mentionsUser: boolean;
+    };
     let queueReceipt: LiveSessionRunState["queueReceipt"];
     let setupLiveRun = false;
     let setupRunningSessionSaved = false;
@@ -2253,7 +2305,14 @@ export class SessionRuntimeService {
         runState: "running",
         messages: [
           ...session.messages,
-          { role: "user", text: nextMessage, ...(replyTo ? { replyTo } : {}) },
+          {
+            role: "user",
+            text: nextMessage,
+            ...(replyTo ? { replyTo } : {}),
+            ...(queued?.input.coordination?.operation === "answer"
+              ? { isCoordinationAnswer: true }
+              : {}),
+          },
         ],
         ...(session.messageCount !== undefined
           ? { messageCount: session.messageCount + 1 }
@@ -2319,11 +2378,10 @@ export class SessionRuntimeService {
           this.deps.getLiveSessionRun(sessionId)?.backgroundTasks ?? [],
         reasoningText: "",
       };
-      this.setRuntimeLiveState(sessionId, initialLiveState);
-      setupLiveRun = true;
-
       const runningTurnCreateStartedAt = Date.now();
       if (!queued) {
+        this.setRuntimeLiveState(sessionId, initialLiveState);
+        setupLiveRun = true;
         runningTurn = await this.deps.createSessionTurn(
           buildRunningTurn({
             sessionId,
@@ -2337,8 +2395,19 @@ export class SessionRuntimeService {
           ...initialLiveState,
           sessionTurnId: String(runningTurn.id),
         };
-        this.setRuntimeLiveState(sessionId, initialLiveState);
       }
+      audience = {
+        sessionId,
+        incarnationId: getSessionIncarnationId(runningSession),
+        turnId: String(runningTurn.id),
+        mentionsUser:
+          directUserRequest &&
+          runningSession.sessionKind === "default" &&
+          !managedCaller,
+      };
+      this.turnAudience.set(sessionId, audience);
+      this.setRuntimeLiveState(sessionId, initialLiveState);
+      setupLiveRun = true;
       logSessionRunStuckInvestigation("runtime.running-turn-create.done", {
         sessionId,
         turnId: runningTurn!.id,
@@ -2347,6 +2416,7 @@ export class SessionRuntimeService {
       });
       this.startingSessionRuns.delete(sessionId);
     } catch (error) {
+      this.turnAudience.delete(sessionId);
       this.deps.resolvePendingApprovalRequest(sessionId, "deny");
       this.deps.resolvePendingElicitationRequest(sessionId, {
         action: "cancel",
@@ -2526,6 +2596,20 @@ export class SessionRuntimeService {
             throw queuedInputRecoveryError;
           }
         }
+        if (
+          (queuedInput?.dispatched ?? queuedInput?.captured)?.coordination
+            ?.operation === "answer"
+        ) {
+          const lastInput = activeRunningSession.messages.at(-1);
+          if (lastInput?.role === "user")
+            activeRunningSession = {
+              ...activeRunningSession,
+              messages: [
+                ...activeRunningSession.messages.slice(0, -1),
+                { ...lastInput, isCoordinationAnswer: true },
+              ],
+            };
+        }
         this.deps.broadcastLiveSessionRun(sessionId);
       },
     );
@@ -2565,19 +2649,12 @@ export class SessionRuntimeService {
           turnSession)),
         allowedAdditionalDirectories: [...capturedAdditionalDirectories],
       };
-      const mainIdentity =
+      let mainConversationFrame: MainSessionTarget | null | undefined;
+      if (
         !isAuxiliary &&
         session.sessionKind === "default" &&
         runningTurn.userMessageSeq != null
-          ? {
-              sessionId,
-              incarnationId: getSessionIncarnationId(turnSession),
-              seq: runningTurn.userMessageSeq,
-              finalAnswerTurnId: String(runningTurn.id),
-            }
-          : undefined;
-      let mainConversationFrame: MainSessionTarget | null | undefined;
-      if (mainIdentity) {
+      ) {
         mainConversationFrame = queued?.input.request.mainConversationFrame;
         if (mainConversationFrame === undefined) {
           // 従来の GUI 受付レコードにも保存済みの返信があり得る。エージェントからの通常入力では、
@@ -2590,9 +2667,9 @@ export class SessionRuntimeService {
                   {
                     kind: "main",
                     sessionId,
-                    incarnationId: mainIdentity.incarnationId,
+                    incarnationId: getSessionIncarnationId(turnSession),
                   },
-                  mainIdentity.seq,
+                  runningTurn.userMessageSeq,
                 )
               : null;
         }
@@ -2612,9 +2689,6 @@ export class SessionRuntimeService {
               String(runningTurn.id),
             )
           : undefined;
-      const managedCaller = isAuxiliary
-        ? await this.deps.getManagedSubagentCaller?.(sessionId)
-        : undefined;
       throwIfRunCanceled(runAbortController.signal);
       const providerPromise = providerAdapter.runSessionTurn(
         {
@@ -2627,9 +2701,7 @@ export class SessionRuntimeService {
           providerCatalog: provider,
           userMessage: nextMessage,
           ...(replyTo ? { replyTo } : {}),
-          ...(mainIdentity
-            ? { messageIdentity: mainIdentity, mainConversationFrame }
-            : {}),
+          mainConversationFrame,
           ...(queued
             ? {
                 inputProvenance: queuedInputProvenance(
@@ -2853,6 +2925,7 @@ export class SessionRuntimeService {
           {
             role: "assistant",
             text: result.assistantText,
+            ...(audience.mentionsUser ? { mentionsUser: true as const } : {}),
             artifact: result.artifact,
             output: result.output,
             ...this.terminalElicitationRecords(sessionId, result),
@@ -2882,6 +2955,7 @@ export class SessionRuntimeService {
         terminal,
         {
           confirmedFinalAssistantText: result.lastNonEmptyAssistantMessageText,
+          isManagedSubagent: Boolean(managedCaller),
         },
       );
       if (queued) queued.outcome = { state: "completed" };
@@ -2895,7 +2969,13 @@ export class SessionRuntimeService {
         storedStatus: storedCompletedSession.status,
       });
       activeRunningSession = storedCompletedSession;
-      if (!runAbortController.signal.aborted) {
+      const finalMessage = storedCompletedSession.messages.at(-1);
+      if (
+        !runAbortController.signal.aborted &&
+        finalMessage?.role === "assistant" &&
+        finalMessage.mentionsUser === true &&
+        finalMessage.text.trim()
+      ) {
         notifySessionTurnTerminalBestEffort(
           this.deps.notifySessionTurnTerminal,
           {
@@ -3039,6 +3119,7 @@ export class SessionRuntimeService {
       return storedFailedSession;
     } finally {
       releaseSourceDisplays?.();
+      this.turnAudience.delete(sessionId);
       this.appendSessionInput.delete(sessionId);
       this.directSessionInput.delete(sessionId);
       if (providerAgentRuntimeTurnHandle !== undefined) {

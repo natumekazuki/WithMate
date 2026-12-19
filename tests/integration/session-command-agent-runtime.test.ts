@@ -3606,7 +3606,6 @@ test(
       origin: firstCheckIn.captured.origin,
       originalChanged: false,
     });
-    assert.match(promptText, /Sender: WithMate Command/);
     assert.match(promptText, /# Command Check-In Input/);
 
     // Auxiliary を停止すると未配送の Aux check-in だけが取り消され、別実行元（Main）の実行・待機 FIFO・定期確認には一切干渉しない。

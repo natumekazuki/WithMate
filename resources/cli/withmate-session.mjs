@@ -15124,6 +15124,15 @@ var SESSION_SCHEDULE_AGENT_DESCRIPTIONS = {
 	schedule_retry: "Run the saved input once, leaving Pause and the next scheduled time unchanged. Supply expectedRevision to require the displayed version. Use a UUID requestId and reuse it to recover the same accepted run.",
 	schedule_delete: "Remove a schedule from the normal list, acknowledge its errors and stop future firings without stopping accepted runs. Its history remains readable."
 };
+// src-shared/window/withmate-open-link.ts
+var localPrPrefix = "withmate://open/local-pr/";
+/** 表示名をMarkdownの構文として解釈させず、アプリとツールで同じ文字列を渡す。 */
+function formatWithMateMarkdownLink(title, target) {
+	const label = title.replace(/[\r\n]+/g, " ").replace(/[\\\x60*_{}\[\]<>!&~$|]/g, "\\$&");
+	switch (target.kind) {
+		case "local-pr": return `[${label}](${localPrPrefix}${target.prId})`;
+	}
+}
 // src-shared/local-pr/local-pr-ci-contract.ts
 /** 提出コミットの定義と、検証に失敗した場合の理由。 */
 var localPrCiDefinitionSchema = strictObject({
@@ -15159,6 +15168,37 @@ var localPrCiRunSchema = strictObject({
 });
 /** 取得サイズの上限は GUI・CLI・MCP で共通。 */
 var localPrCiLogLimit = 16384;
+// src-shared/local-pr/local-pr-conditions.ts
+var tag = string().trim().min(1).max(100);
+/** 比較に使う条件本文も、保存する本文と同じ長さ・空白の規則に従う。 */
+var localPrConditionText = string().trim().min(1).max(4e3);
+/** 出所にかかわらず共通の条件本文とタグ。 */
+var localPrConditionContents = strictObject({
+	text: localPrConditionText,
+	tags: array(tag).optional()
+});
+/** リポジトリ共通観点のコピーと PR 固有条件を区別する。 */
+var localPrConditionOrigin = discriminatedUnion("kind", [strictObject({ kind: literal("pr") }), strictObject({
+	kind: literal("repository"),
+	repositoryConditionId: uuid$1()
+})]);
+/** OK・NG の根拠は、確認した内容を示す証跡として記録する。 */
+var localPrConditionOutcome = strictObject({
+	status: _enum(["OK", "NG"]),
+	evidence: string().trim().min(1).max(1e4)
+});
+/** 対象外では、確認の代わりに対象外とした理由を記録する。 */
+var localPrConditionOutOfScope = strictObject({
+	status: literal("OutOfScope"),
+	reason: string().trim().min(1).max(4e3)
+});
+/** 判定区分に応じた根拠を必須とし、別区分の欄は受け付けない。 */
+var localPrConditionJudgment = discriminatedUnion("status", [localPrConditionOutcome, localPrConditionOutOfScope]);
+/** 検索は本文・タグ、絞り込みは指定した全タグとの一致を見る。 */
+var localPrConditionFilter = strictObject({
+	query: string().trim().optional(),
+	tags: array(tag).optional()
+});
 // src-shared/local-pr/local-pr-contract.ts
 var id$2 = uuid$1();
 /** PRの名前や本文に許容長を設定し、空白だけの入力を拒否する。 */
@@ -15221,8 +15261,10 @@ var prSummary = strictObject({
 	targetBranch: branch,
 	sourceBranch: branch.nullable(),
 	title: string(),
+	markdownLink: string(),
 	description: string(),
 	createdBy: localPrActorSchema,
+	reviewContact: sessionTargetSchema.optional(),
 	createdAt: stamp,
 	updatedAt: stamp,
 	state: _enum([
@@ -15358,15 +15400,83 @@ var submitInput = {
 	headCommit: localPrCommitSchema,
 	expectedTargetCommit: localPrCommitSchema.optional()
 };
+var repositoryCondition = localPrConditionContents.extend({
+	id: id$2,
+	tags: localPrConditionContents.shape.tags.unwrap()
+});
+var judgmentAuthor = {
+	actor: localPrActorSchema,
+	actorTitle: string().nullable(),
+	judgedAt: stamp
+};
+var prCondition = repositoryCondition.extend({
+	origin: localPrConditionOrigin,
+	judgment: discriminatedUnion("status", [localPrConditionOutcome.extend(judgmentAuthor), localPrConditionOutOfScope.extend(judgmentAuthor)]).nullable()
+});
+var repositoryConditions = { repositoryId: path$1 };
+var conditionTarget = {
+	id: id$2,
+	expectedText: localPrConditionText
+};
+var removeCondition = strictObject({
+	action: literal("remove"),
+	...conditionTarget
+});
+var addCondition = localPrConditionContents.extend({ action: literal("put") });
+var editCondition = addCondition.extend(conditionTarget);
+var repositoryConditionsData = strictObject({
+	...repositoryConditions,
+	entries: array(repositoryCondition)
+});
+var prConditionsData = strictObject({
+	...prVersion,
+	editable: boolean(),
+	entries: array(prCondition)
+});
 /** Agent 向けの全操作。GUI 専用の操作には、意図的にここで公開スキーマを定義しない。 */
 var localPrAgentInput = {
+	pr_repository_conditions_list: strictObject({
+		...repositoryConditions,
+		...localPrConditionFilter.shape
+	}),
+	pr_repository_condition_update: strictObject({
+		...repositoryConditions,
+		change: union([
+			addCondition,
+			editCondition,
+			removeCondition
+		])
+	}),
+	pr_conditions_list: strictObject({
+		...prVersion,
+		...localPrConditionFilter.shape
+	}),
+	pr_condition_update: strictObject({
+		...prVersion,
+		change: union([
+			addCondition,
+			editCondition,
+			removeCondition,
+			strictObject({
+				action: literal("include"),
+				repositoryConditionId: id$2,
+				expectedText: localPrConditionText
+			}),
+			strictObject({
+				action: literal("judge"),
+				...conditionTarget,
+				judgment: localPrConditionJudgment
+			})
+		])
+	}),
 	pr_list: strictObject({
 		repositoryId: path$1.optional(),
+		state: prSummary.shape.state.optional(),
 		offset: number().int().nonnegative().optional(),
 		limit: number().int().min(1).max(100).optional()
 	}),
 	pr_branches: strictObject({ repositoryPath: path$1.optional() }),
-	pr_get: localPrWindowTargetSchema,
+	pr_get: localPrWindowTargetSchema.extend({ includeMergeAvailability: boolean().optional() }),
 	pr_create: strictObject({
 		...submitInput,
 		repositoryPath: path$1.optional(),
@@ -15383,7 +15493,14 @@ var localPrAgentInput = {
 		targetBranch: branch.optional(),
 		description: string().max(2e4).optional()
 	}),
-	pr_request_approval: strictObject(prVersion),
+	pr_request_approval: strictObject({
+		...prVersion,
+		expectedTargetCommit: localPrCommitSchema.optional()
+	}),
+	pr_set_review_contact: strictObject({
+		...prId,
+		contact: sessionTargetSchema.nullable()
+	}),
 	pr_update_description: strictObject({
 		...prId,
 		expectedVersion: version,
@@ -15403,7 +15520,8 @@ var localPrAgentInput = {
 	}),
 	pr_ci_status: strictObject({
 		...prVersion,
-		offset: number().int().nonnegative().optional()
+		offset: number().int().nonnegative().optional(),
+		runId: id$2.optional()
 	}),
 	pr_ci_run: strictObject(prVersion),
 	pr_ci_cancel: strictObject(ciRun),
@@ -15416,6 +15534,10 @@ var localPrAgentInput = {
 };
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 var localPrAgentData = {
+	pr_repository_conditions_list: repositoryConditionsData,
+	pr_repository_condition_update: repositoryConditionsData,
+	pr_conditions_list: prConditionsData,
+	pr_condition_update: prConditionsData,
 	pr_list: strictObject({
 		entries: array(localPrListEntrySchema),
 		hasMore: boolean()
@@ -15430,10 +15552,11 @@ var localPrAgentData = {
 		head: localPrCommitSchema.nullable(),
 		headBranch: branch.nullable()
 	}),
-	pr_get: localPrDetailSchema,
+	pr_get: localPrDetailSchema.extend({ mergeAvailability: localPrMergeAvailabilitySchema.pick({ state: true }).optional() }),
 	pr_create: localPrDetailSchema,
 	pr_submit: localPrDetailSchema,
 	pr_request_approval: localPrWindowTargetSchema.extend({ version }),
+	pr_set_review_contact: localPrAgentInput.pr_set_review_contact,
 	pr_update_description: localPrDetailSchema,
 	pr_close: localPrDetailSchema,
 	pr_reopen: localPrDetailSchema,
@@ -15445,7 +15568,8 @@ var localPrAgentData = {
 		headCommit: localPrCommitSchema,
 		definition: localPrCiDefinitionSchema,
 		runs: array(localPrCiRunSchema),
-		hasMore: boolean()
+		hasMore: boolean(),
+		selectedRun: localPrCiRunSchema.nullable().optional()
 	}),
 	pr_ci_run: localPrCiRunSchema,
 	pr_ci_cancel: localPrCiRunSchema,
@@ -15456,7 +15580,7 @@ var localPrAgentData = {
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrApprovalTargetSchema.extend({ expectedRepositoryPath: path$1.optional() }), strictObject(prVersion), strictObject({
+({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrApprovalTargetSchema.extend({ expectedRepositoryPath: path$1.optional() }), strictObject(prVersion), strictObject({
 	...prVersion,
 	headCommit: localPrCommitSchema,
 	blobId: localPrCommitSchema,
@@ -15483,7 +15607,6 @@ var localPrAgentData = {
 }), strictObject({}), strictObject({});
 ({ ...localPrAgentData }), localPrAgentData.pr_ci_status.extend({
 	activeRun: localPrCiRunSchema.nullable().optional(),
-	selectedRun: localPrCiRunSchema.nullable().optional(),
 	latestRun: localPrCiRunSchema.pick({
 		id: true,
 		state: true
@@ -15526,6 +15649,8 @@ var LOCAL_PR_AGENT_READS = [
 	"pr_branches",
 	"pr_get",
 	"pr_diff",
+	"pr_repository_conditions_list",
+	"pr_conditions_list",
 	"pr_ci_status",
 	"pr_ci_log"
 ];
@@ -15533,19 +15658,27 @@ var LOCAL_PR_AGENT_READS = [
 var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Keep PR descriptions as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment instead of replacing the description with per-version deltas or review-response notes. Review and accept PRs using pr_diff with mode:\"full\", treating \"previous\" only as a supplement to trace changes since the prior version. Submission alone does not notify the user. When ready for the user to review, call pr_request_approval for the latest version. Only the WithMate GUI user can allow host CI or approve or revoke approval. CI runs a submitted version with the user's OS permissions; it is not the provider shell. Use normal Session send for discussion outside the PR. Wait for GUI approval before merging through the Local PR. Do not substitute direct Git merge.";
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
-	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result. Open entries include approvalRequest and the current Git review state. Reading does not send notifications.",
+	pr_repository_conditions_list: "List the common conditions of a registered repository by repositoryId. Search with query (condition text or tag), or filter by all supplied tags, case-insensitively.",
+	pr_repository_condition_update: "Manage common conditions by repositoryId. change.action:\"put\" adds a condition with text and optional tags. To replace it with \"put\" or remove it with \"remove\", supply id and expectedText from the condition you reviewed. CONDITION_CHANGED means reread it before retrying. Existing PRs and version history are not changed.",
+	pr_conditions_list: "Read both PR-specific and copied repository conditions by prId and exact version, with their origins and judgments (null means unjudged). Use query or tags to search or filter.",
+	pr_condition_update: "Change conditions on the exact latest version of an open PR. change.action:\"put\" adds a PR-specific condition. Use \"include\" with repositoryConditionId and expectedText to explicitly copy a reviewed common condition. Replacing with \"put\", removing with \"remove\", and judging with \"judge\" require id and expectedText from the condition you reviewed; reread it on CONDITION_CHANGED. Editing text clears its judgment; editing only tags does not. A judgment requires evidence for OK or NG, and reason for OutOfScope. The authenticated caller is recorded as judge. Submission inherits conditions, not judgments; there is no approval or merge gate.",
+	pr_list: "Page through Local PRs from all repositories, or filter by repositoryId, saved state (open, closed, merged), or both before paging. Open entries include approvalRequest and the current Git review state, which is separate from the saved state filter. Reading does not send notifications.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
-	pr_get: "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest.",
+	pr_get: `Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest. Set includeMergeAvailability: true to also observe the target checkout for an open PR. mergeAvailability.state is a read-only snapshot, not approval or a mergeability guarantee; check review separately for commit comparison, approval and parent PR status. Paste the full markdownLink (for example, ${formatWithMateMarkdownLink("Review Changes", {
+		kind: "local-pr",
+		prId: "2fe8c774-7651-4f31-9bb7-f3db8bd0e65e"
+	})}) into Markdown in WithMate so a user can click it to view the latest PR submission without requesting approval.`,
 	pr_create: "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
 	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. Pass any existing local branch ref (refs/heads/...) as targetBranch to retarget the same PR (when pr_get reports review.state \"parent-merged\", review.parent.targetBranch is the merged parent's target); keep the latest submitted headCommit to retarget without advancing the head, and pass expectedTargetCommit to guard against target movement. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
-	pr_request_approval: "Request user approval for the latest submitted version of an open PR. The first request for that version can notify the user according to their notification setting. Repeating the request for the same version does not notify again. This neither grants approval nor changes Git, CI permissions, or merge requirements.",
+	pr_request_approval: "After technical acceptance, request user approval for the latest submitted version of an open PR. Pass expectedTargetCommit to reject movement from the target you reviewed. Only an explicit request can notify the user, subject to their settings, at most once for each submitted head and current target commit pair. This does not grant approval or change Git, CI permissions, or merge requirements.",
+	pr_set_review_contact: "Set the single Session that receives future actionable review notices for a saved PR. Only the Crew of the PR's creating Session (or the first Session submitter for a GUI-created PR) may set or clear it. Set contact to a current normal Session in that Crew, or null to restore default delivery. Read the override as reviewContact in pr_get. This does not replay notices or grant PR, approval, merge, or CI permissions.",
 	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_reopen: "Reopen a closed, unmerged PR at its expected latest version. Keep its ID, submissions, and comments, without restoring an approval or requesting approval.",
 	pr_diff: "Read a version's fixed diff by PR ID and version. Use mode:\"full\" (target merge base to head) as the primary basis for review and acceptance, and mode:\"previous\" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file's patch.",
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. An optional UUID requestId returns the same saved comment for the same request and author; reusing it for another comment is rejected. Without a key each call posts a new comment.",
 	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate rechecks the effective commits and requires GUI approval of those exact commits. Pass expectedTargetCommit to reject a change from the target you reviewed.",
-	pr_ci_status: "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
+	pr_ci_status: "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). With runId, selectedRun returns that run independently of the page, or null if it does not belong to this PR version or does not exist. A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
 	pr_ci_run: "Start a new host CI run only if the user allowed the submitted version's exact CI definition. CI_NOT_ALLOWED means wait for that user action in the Local PR window; do not automatically retry. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
 	pr_ci_cancel: "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
 	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, and run ID. Specify a byte offset to read forward; continue at nextOffset while hasMore is true. Use beforeOffset:null for the tail or beforeOffset:<byte offset> for the range ending before that position. beforeOffset takes precedence over offset. For earlier pages, pass the returned startOffset as beforeOffset until it is 0. hasMore only indicates later bytes."
@@ -15895,6 +16028,7 @@ var localPrReviewNoticeSchema = strictObject({
 	prId: uuid$1(),
 	title: string(),
 	version: number().int().positive(),
+	headCommit: localPrCommitSchema.optional(),
 	targetBranch: string(),
 	targetCommit: string().nullable(),
 	changes: array(reviewChange).min(1)
@@ -16405,7 +16539,7 @@ var sentInstructionBody = object({
 		main: string(),
 		sub: string()
 	}).nullable(),
-	coordination: coordinationDisplay.optional(),
+	coordination: coordinationDisplay.extend({ fileSessionId: id$1.optional() }).optional(),
 	receiptId: nullableId,
 	receiptState: nullableId,
 	turnId: nullableId,
@@ -16877,6 +17011,7 @@ var sessionOperationRequestSchemas = {
 	self: object({}).strict(),
 	get_instructions: object({}).strict(),
 	get_turn_context: object({}).strict(),
+	set_user_mention: object({ enabled: boolean() }).strict(),
 	collect_turn_input: object({
 		turnId: string().regex(/^[1-9]\d*$/),
 		receiptId: queueRequestId
@@ -17172,6 +17307,11 @@ var sessionOperationSuccessSchemas = {
 		turnId: id,
 		context: sessionTurnContextSchema
 	}).strict(),
+	set_user_mention: object({
+		ok: literal(true),
+		turnId: id,
+		enabled: boolean()
+	}).strict(),
 	collect_turn_input: object({
 		ok: literal(true),
 		input: collectedTurnInputSchema
@@ -17259,6 +17399,7 @@ var SESSION_OPERATION_DESCRIPTIONS = {
 	self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
 	get_instructions: "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
 	get_turn_context: "List pending inputs and unresolved Coordination answers not already in the queue or current Turn. Shows sender Character names and Session titles when available, without bodies or receipt/answer state changes. Use collect_turn_input for a ready receipt, or coordination_get by ID for an answer without a pending receipt.",
+	set_user_mention: "Address the current bound Main or normal Auxiliary Turn to the user with enabled=true, or clear it with enabled=false. Direct user requests start enabled; Session deliveries, automatic notifications, and scheduled Turns start disabled. The last value applies to the whole Turn. The display updates immediately and a successful final response retains the address in history. This does not send a notification now or request an answer or approval. No target or Turn ID is accepted.",
 	collect_turn_input: "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its saved text, message position and whether the input changed since acceptance. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
 	set_instructions: "Replace the bound Session's entire fixed instructions body (empty string clears it). Main and Auxiliary have independent bodies. No target is accepted. The limit is 8,192 UTF-8 bytes including whitespace and line breaks; oversized input is rejected without changing the saved body. Changes apply from the next Turn and do not change the running Turn. Success returns byteLength, not body. Update only when needed.",
 	list: "List saved Session metadata and public Character id/name/description across the current Crew by default. Session description describes the task; character.description is the public personality introduction. Search includes Character name/description. Explicit rootSessionId or allCrews can read other Crews. Descriptions are complete, not previews. Page with offset/limit (maximum 100). Listing grants no write permission.",
@@ -19296,7 +19437,7 @@ function createSessionTransportError(operation, body) {
 	return {
 		ok: false,
 		code: "SESSION_TRANSPORT_ERROR",
-		message: operation && isLocalPrAgentOperation(operation) ? "The local PR response was not confirmed. Read the PR or CI state before deciding whether to retry. Do not automatically resend a mutation." : operation && isSessionScheduleAgentOperation(operation) ? effect === "none" ? `The schedule response was not confirmed. Retry ${operation} with the same arguments.` : operation === "schedule_retry" ? "The retry response was not confirmed. Use schedule_list_runs to check its history, or retry with the same requestId." : "The schedule response was not confirmed. Use schedule_get with the same ID to check the saved state before retrying a change. Do not automatically resend a mutation." : operation === "set_instructions" ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement." : operation === "answer_live_request" ? "The answer was not confirmed. Do not resend it. Check list_live_requests and, for a Turn input, list_execution_inputs for the original Turn." : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
+		message: operation && isLocalPrAgentOperation(operation) ? "The local PR response was not confirmed. Read the PR or CI state before deciding whether to retry. Do not automatically resend a mutation." : operation && isSessionScheduleAgentOperation(operation) ? effect === "none" ? `The schedule response was not confirmed. Retry ${operation} with the same arguments.` : operation === "schedule_retry" ? "The retry response was not confirmed. Use schedule_list_runs to check its history, or retry with the same requestId." : "The schedule response was not confirmed. Use schedule_get with the same ID to check the saved state before retrying a change. Do not automatically resend a mutation." : operation === "set_instructions" ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement." : operation === "set_user_mention" ? "The user address was not confirmed. Set the intended value again only in the same Turn." : operation === "answer_live_request" ? "The answer was not confirmed. Do not resend it. Check list_live_requests and, for a Turn input, list_execution_inputs for the original Turn." : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
 		effect,
 		...request?.success ? { recovery: {
 			operation: "get_receipt",
@@ -19394,6 +19535,7 @@ Session self/list/get/create-child return saved public Character id/name/descrip
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
 get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}
 set-instructions (JSON input: {"body":"..."}): ${SESSION_OPERATION_DESCRIPTIONS.set_instructions}
+set-user-mention (JSON input: {"enabled":true}): ${SESSION_OPERATION_DESCRIPTIONS.set_user_mention}
 list-live-requests: ${SESSION_OPERATION_DESCRIPTIONS.list_live_requests}
 answer-live-request: ${SESSION_OPERATION_DESCRIPTIONS.answer_live_request}
 Normal messages enqueue only between actual direct parents and children, including mixed Providers. A receipt is not a completed Turn.
@@ -19422,9 +19564,16 @@ ${SESSION_OPERATING_POLICY_READ_NOTICE} CLI operation names use hyphens instead 
 For consultation, create then deliver to the saved actual caller; the authorized respondent may escalate the same record to the user. Agent answers return directly to the immutable initiator. Save+queue delivery is atomic; reading does not consume answers. Withdrawal retains valid answers and accepted deliveries; only trusted GUI creates real user answers.
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.
 ${LOCAL_PR_AGENT_WORKFLOW}
+pr-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_list}
+pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
+pr-set-review-contact: ${SESSION_OPERATION_DESCRIPTIONS.pr_set_review_contact}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
+pr-repository-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_conditions_list}
+pr-repository-condition-update: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_condition_update}
+pr-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_conditions_list}
+pr-condition-update: ${SESSION_OPERATION_DESCRIPTIONS.pr_condition_update}
 pr-ci-log: ${SESSION_OPERATION_DESCRIPTIONS.pr_ci_log}
 Use schema for exact shared input schemas and operation descriptions.
 `;

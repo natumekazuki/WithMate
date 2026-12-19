@@ -10,7 +10,7 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Homeの左ナビからキーボードで履歴へ移動でき、タブの移動で検索入力を失わない"
+// claim = "Homeの左ナビからキーボードでMentionsと履歴へ移動でき、タブの移動で検索入力を失わない"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
 // fault = "Recent Sessionsが矢印移動の対象外になるか、選択とfocusがずれる"
 // observable = "矢印移動後の選択、focus、検索入力値と消去操作"
@@ -21,7 +21,7 @@ import {
 // distinction = "レイアウトの撮影ではキーボード移動と入力保持を検出できない"
 // @end-test-value
 /** Homeのナビゲーションと検索欄をキーボードで連続操作する。 */
-test("Homeの左ナビは矢印でRecent Sessionsへ移り検索入力を保つ", async () => {
+test("Homeの左ナビは矢印でMentionsとRecent Sessionsへ移り検索入力を保つ", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
     url: "https://withmate.local/",
   });
@@ -78,19 +78,27 @@ test("Homeの左ナビは矢印でRecent Sessionsへ移り検索入力を保つ"
     const recent = element.querySelector<HTMLButtonElement>(
       '[role="tab"][aria-label="Recent Sessions"]',
     )!;
+    const mentions = element.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label="Mentions"]',
+    )!;
     monitor.focus();
-    await act(async () =>
-      monitor.dispatchEvent(
-        new dom.window.KeyboardEvent("keydown", {
-          key: "ArrowDown",
-          bubbles: true,
-          cancelable: true,
-        }),
-      ),
-    );
-    assert.equal(recent.getAttribute("aria-selected"), "true");
-    assert.equal(monitor.getAttribute("aria-selected"), "false");
-    assert.equal(dom.window.document.activeElement, recent);
+    for (const [from, to] of [
+      [monitor, mentions],
+      [mentions, recent],
+    ]) {
+      await act(async () =>
+        from.dispatchEvent(
+          new dom.window.KeyboardEvent("keydown", {
+            key: "ArrowDown",
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+      assert.equal(to.getAttribute("aria-selected"), "true");
+      assert.equal(from.getAttribute("aria-selected"), "false");
+      assert.equal(dom.window.document.activeElement, to);
+    }
     const input = element.querySelector<HTMLInputElement>(
       'input[type="search"]',
     )!;

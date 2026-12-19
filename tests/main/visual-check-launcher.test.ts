@@ -31,6 +31,7 @@ type LaunchReport = {
   result: { DataMode: string; Ready?: boolean; UserDataPath: string } | null;
   error: string | null;
   events: string[];
+  callerUserDataPath: string;
   launch: {
     arguments: string[];
     userDataPath: string;
@@ -85,6 +86,11 @@ async function createFixture() {
   const dataRoot = path.join(root, "appdata");
   const target = path.join(dataRoot, "WithMate-visual-check");
   const source = path.join(dataRoot, "WithMate");
+  const redirectedTarget = path.join(
+    root,
+    "redirected",
+    "WithMate-visual-check",
+  );
   const files: Record<string, string> = {
     "package.json": "{}",
     "package-lock.json": JSON.stringify({
@@ -98,6 +104,8 @@ async function createFixture() {
     files[`node_modules/.bin/${binary}.cmd`] = "";
   }
   await mkdir(dataRoot, { recursive: true });
+  await mkdir(redirectedTarget, { recursive: true });
+  await writeFile(path.join(redirectedTarget, "keep.txt"), "keep");
   for (const [relativePath, contents] of Object.entries(files)) {
     const filePath = path.join(repository, relativePath);
     await mkdir(path.dirname(filePath), { recursive: true });
@@ -109,6 +117,7 @@ async function createFixture() {
     dataRoot,
     target,
     source,
+    redirectedTarget,
     /** モードとオプションを非対話の PowerShell に渡し、ハーネスが出力した結果行を読む。 */
     async run(mode?: string, ...flags: string[]): Promise<LaunchReport> {
       const { stdout } = await execute(
@@ -194,17 +203,17 @@ test(
 
 // @test-value v2
 // kind = "contract"
-// claim = "Freshはコピー元なしで既存の検証データを破棄し、空の検証先で起動する"
+// claim = "Freshは環境変数とコピー元に依存せず、固定の検証先だけを空にして起動する"
 // oracle = { type = "contract", ref = "docs/runbooks/development-workflow.md#分離したvisual-check" }
-// fault = "Freshが非空の検証先を拒む、古いデータを残す、コピー元を要求する、または起動先を誤る"
-// observable = "作成されたdirectoryの内容とlaunch userData・結果mode"
+// fault = "Freshが固定の検証先を初期化しない、環境変数を保存先に使う、または起動先を誤る"
+// observable = "固定先と環境変数の指す先の内容、launch userData・結果mode"
 // observation_boundary = "public-boundary"
 // scope = "visual-check launcher Fresh"
 // lifecycle = "permanent"
 // @end-test-value
-/** 保存先にデータが残っていても、コピー元なしで初期状態から起動する。 */
+/** 環境変数のパスには触れず、固定の検証先だけを初期化して起動する。 */
 test(
-  "Fresh launches with a clean target and no source even if data exists",
+  "Fresh clears only the fixed target even when environment paths differ",
   windowsOnly,
   async () => {
     for (const existing of [false, true]) {
@@ -217,7 +226,16 @@ test(
         const report = await fixture.run("Fresh");
         assert.equal(report.error, null);
         assert.equal(report.result?.DataMode, "Fresh");
+        assert.equal(report.result?.UserDataPath, fixture.target);
         assert.equal(report.launch?.userDataPath, fixture.target);
+        assert.equal(report.callerUserDataPath, fixture.redirectedTarget);
+        assert.equal(
+          await readFile(
+            path.join(fixture.redirectedTarget, "keep.txt"),
+            "utf8",
+          ),
+          "keep",
+        );
         assert.deepEqual(await readdir(fixture.target), [
           "visual-check-process.json",
         ]);
@@ -225,6 +243,41 @@ test(
       } finally {
         await fixture.dispose();
       }
+    }
+  },
+);
+
+// @test-value v2
+// kind = "invariant"
+// claim = "WindowsのRoaming AppDataを取得できなければ、環境変数の保存先に退避せず起動を中止する"
+// oracle = { type = "contract", ref = "docs/runbooks/development-workflow.md#分離したvisual-check" }
+// fault = "OSのパスが空の場合にAPPDATAなどを利用する"
+// observable = "解決エラー、外部操作eventなし、代替パスの既存ファイルとロックなし"
+// observation_boundary = "public-boundary"
+// scope = "visual-check launcher path resolution failure"
+// lifecycle = "permanent"
+// @end-test-value
+/** OS の保存先が不明なら、代替パスに触れずビルドと起動を見送る。 */
+test(
+  "missing Roaming AppData stops before using any fallback",
+  windowsOnly,
+  async () => {
+    const fixture = await createFixture();
+    try {
+      const report = await fixture.run("Fresh", "-UnavailableAppData");
+      assert.match(report.error ?? "", /Unable to resolve.*Roaming AppData/);
+      assert.deepEqual(report.events, []);
+      assert.equal(report.launch, null);
+      assert.equal(
+        existsSync(`${fixture.redirectedTarget}.lifecycle.lock`),
+        false,
+      );
+      assert.equal(
+        await readFile(path.join(fixture.redirectedTarget, "keep.txt"), "utf8"),
+        "keep",
+      );
+    } finally {
+      await fixture.dispose();
     }
   },
 );

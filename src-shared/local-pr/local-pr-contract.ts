@@ -10,6 +10,15 @@ import {
   localPrCiLogLimit,
   localPrCiRunSchema,
 } from "./local-pr-ci-contract.js";
+import {
+  localPrConditionContents,
+  localPrConditionFilter,
+  localPrConditionJudgment,
+  localPrConditionOrigin,
+  localPrConditionOutcome,
+  localPrConditionOutOfScope,
+  localPrConditionText,
+} from "./local-pr-conditions.js";
 
 const id = z.uuid();
 /** PRの名前や本文に許容長を設定し、空白だけの入力を拒否する。 */
@@ -112,8 +121,10 @@ const prSummary = z.strictObject({
   targetBranch: branch,
   sourceBranch: branch.nullable(),
   title: z.string(),
+  markdownLink: z.string(),
   description: z.string(),
   createdBy: localPrActorSchema,
+  reviewContact: sessionTargetSchema.optional(),
   createdAt: stamp,
   updatedAt: stamp,
   state: z.enum(["open", "closed", "merged"]),
@@ -318,15 +329,91 @@ const submitInput = {
   expectedTargetCommit: localPrCommitSchema.optional(),
 };
 
+const repositoryCondition = localPrConditionContents.extend({
+  id,
+  tags: localPrConditionContents.shape.tags.unwrap(),
+});
+const judgmentAuthor = {
+  actor: localPrActorSchema,
+  actorTitle: z.string().nullable(),
+  judgedAt: stamp,
+};
+const prCondition = repositoryCondition.extend({
+  origin: localPrConditionOrigin,
+  judgment: z
+    .discriminatedUnion("status", [
+      localPrConditionOutcome.extend(judgmentAuthor),
+      localPrConditionOutOfScope.extend(judgmentAuthor),
+    ])
+    .nullable(),
+});
+const repositoryConditions = { repositoryId: path };
+const conditionTarget = { id, expectedText: localPrConditionText };
+const removeCondition = z.strictObject({
+  action: z.literal("remove"),
+  ...conditionTarget,
+});
+const addCondition = localPrConditionContents.extend({
+  action: z.literal("put"),
+});
+const editCondition = addCondition.extend(conditionTarget);
+const repositoryConditionsData = z.strictObject({
+  ...repositoryConditions,
+  entries: z.array(repositoryCondition),
+});
+const prConditionsData = z.strictObject({
+  ...prVersion,
+  editable: z.boolean(),
+  entries: z.array(prCondition),
+});
+
+/** 新規 PR にコピーするリポジトリ共通観点。 */
+export type LocalPrRepositoryCondition = z.infer<typeof repositoryCondition>;
+/** 一つの提出版で扱う条件と、その版の判定。 */
+export type LocalPrCondition = z.infer<typeof prCondition>;
+
 /** Agent 向けの全操作。GUI 専用の操作には、意図的にここで公開スキーマを定義しない。 */
 export const localPrAgentInput = {
+  pr_repository_conditions_list: z.strictObject({
+    ...repositoryConditions,
+    ...localPrConditionFilter.shape,
+  }),
+  pr_repository_condition_update: z.strictObject({
+    ...repositoryConditions,
+    change: z.union([addCondition, editCondition, removeCondition]),
+  }),
+  pr_conditions_list: z.strictObject({
+    ...prVersion,
+    ...localPrConditionFilter.shape,
+  }),
+  pr_condition_update: z.strictObject({
+    ...prVersion,
+    change: z.union([
+      addCondition,
+      editCondition,
+      removeCondition,
+      z.strictObject({
+        action: z.literal("include"),
+        repositoryConditionId: id,
+        expectedText: localPrConditionText,
+      }),
+      z.strictObject({
+        action: z.literal("judge"),
+        ...conditionTarget,
+        judgment: localPrConditionJudgment,
+      }),
+    ]),
+  }),
   pr_list: z.strictObject({
     repositoryId: path.optional(),
+    state: prSummary.shape.state.optional(),
     offset: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }),
   pr_branches: z.strictObject({ repositoryPath: path.optional() }),
-  pr_get: localPrWindowTargetSchema,
+  pr_get: localPrWindowTargetSchema.extend({
+    includeMergeAvailability: z.boolean().optional(),
+  }),
   pr_create: z.strictObject({
     ...submitInput,
     repositoryPath: path.optional(),
@@ -343,7 +430,14 @@ export const localPrAgentInput = {
     targetBranch: branch.optional(),
     description: z.string().max(20000).optional(),
   }),
-  pr_request_approval: z.strictObject(prVersion),
+  pr_request_approval: z.strictObject({
+    ...prVersion,
+    expectedTargetCommit: localPrCommitSchema.optional(),
+  }),
+  pr_set_review_contact: z.strictObject({
+    ...prId,
+    contact: sessionTargetSchema.nullable(),
+  }),
   pr_update_description: z.strictObject({
     ...prId,
     expectedVersion: version,
@@ -364,6 +458,7 @@ export const localPrAgentInput = {
   pr_ci_status: z.strictObject({
     ...prVersion,
     offset: z.number().int().nonnegative().optional(),
+    runId: id.optional(),
   }),
   pr_ci_run: z.strictObject(prVersion),
   pr_ci_cancel: z.strictObject(ciRun),
@@ -383,6 +478,10 @@ export const localPrAgentInput = {
 
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 export const localPrAgentData = {
+  pr_repository_conditions_list: repositoryConditionsData,
+  pr_repository_condition_update: repositoryConditionsData,
+  pr_conditions_list: prConditionsData,
+  pr_condition_update: prConditionsData,
   pr_list: z.strictObject({
     entries: z.array(localPrListEntrySchema),
     hasMore: z.boolean(),
@@ -396,10 +495,15 @@ export const localPrAgentData = {
     head: localPrCommitSchema.nullable(),
     headBranch: branch.nullable(),
   }),
-  pr_get: localPrDetailSchema,
+  pr_get: localPrDetailSchema.extend({
+    mergeAvailability: localPrMergeAvailabilitySchema
+      .pick({ state: true })
+      .optional(),
+  }),
   pr_create: localPrDetailSchema,
   pr_submit: localPrDetailSchema,
   pr_request_approval: localPrWindowTargetSchema.extend({ version }),
+  pr_set_review_contact: localPrAgentInput.pr_set_review_contact,
   pr_update_description: localPrDetailSchema,
   pr_close: localPrDetailSchema,
   pr_reopen: localPrDetailSchema,
@@ -412,6 +516,7 @@ export const localPrAgentData = {
     definition: localPrCiDefinitionSchema,
     runs: z.array(localPrCiRunSchema),
     hasMore: z.boolean(),
+    selectedRun: localPrCiRunSchema.nullable().optional(),
   }),
   pr_ci_run: localPrCiRunSchema,
   pr_ci_cancel: localPrCiRunSchema,
@@ -433,7 +538,6 @@ export const localPrGuiInput = {
     reviewMode: z.enum(["history", "display"]).optional(),
   }),
   review_prs: localPrReviewSelectionSchema,
-  pr_ci_status: localPrAgentInput.pr_ci_status.extend({ runId: id.optional() }),
   approve: localPrApprovalTargetSchema.extend({
     expectedRepositoryPath: path.optional(),
   }),
@@ -476,7 +580,6 @@ export const localPrGuiData = {
   ...localPrAgentData,
   pr_ci_status: localPrAgentData.pr_ci_status.extend({
     activeRun: localPrCiRunSchema.nullable().optional(),
-    selectedRun: localPrCiRunSchema.nullable().optional(),
     latestRun: localPrCiRunSchema
       .pick({ id: true, state: true })
       .nullable()

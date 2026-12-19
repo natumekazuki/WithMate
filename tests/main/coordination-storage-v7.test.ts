@@ -363,7 +363,7 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
         invalidateSessionThread: async () => {},
         /** 全スレッドの無効化には外部 I/O を発生させない。 */ invalidateAllSessionThreads:
           async () => {},
-        /** 呼び出し前に受領が確定し、自然文と最新の取り下げ情報が別経路で渡ることを検証する。 */
+        /** 呼び出し前に受領が確定し、通知時の回答と参照だけがProviderに渡ることを検証する。 */
         runSessionTurn: async (input) => {
           providerCalls++;
           assert.ok(
@@ -375,35 +375,29 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
             ).answers[0]?.acquiredAt,
           );
           assert.equal(input.userMessage, "A is correct");
-          assert.equal(
-            input.inputProvenance?.coordination?.withdrawalReason,
-            "New reason",
-          );
-          assert.equal(
-            input.inputProvenance?.coordination?.coordinationId,
-            original.id,
-          );
-          assert.equal(
-            input.inputProvenance?.coordination?.answer?.revision,
-            1,
-          );
-          assert.deepEqual(
-            input.inputProvenance?.coordination?.answer?.selectedChoices,
-            ["A"],
-          );
           const prompt = composeProviderInput(
             input.userMessage,
             input.inputProvenance,
           );
-          assert.equal(prompt.split("# User Input\n\n")[1], "A is correct");
-          assert.match(
-            prompt.split("# User Input")[0],
-            /"withdrawalReason": "New reason"/,
+          assert.equal(
+            prompt,
+            [
+              "# Input Provenance",
+              "",
+              "Sender: GUI user",
+              `Coordination ID: "${original.id}"`,
+              'Coordination operation: "answer"',
+              `Answer ID: "${answerId}"`,
+              "Answer revision: 1",
+              "",
+              "# User Input",
+              "",
+              "A is correct",
+            ].join("\n"),
           );
           assert.equal(input.inputProvenance?.originalChanged, false);
-          assert.equal(input.inputProvenance?.coordinationOperation, "answer");
           return {
-            assistantText: "received current withdrawal state",
+            assistantText: "received saved answer",
             threadId: "thread",
             usage: null,
           };
@@ -448,6 +442,11 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
       sessions.getSession(source.id)?.messages[0]?.text,
       "A is correct",
     );
+    assert.equal(
+      sessions.getConversationPage(source.id)?.messages[0]
+        ?.isCoordinationAnswer,
+      true,
+    );
     assert.deepEqual(finished.accepted, beforeRun.accepted);
     assert.deepEqual(finished.captured, beforeRun.captured);
     assert.deepEqual(finished.dispatched, beforeRun.dispatched);
@@ -487,8 +486,11 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
         finished.id,
       );
       db.prepare(
-        "UPDATE session_messages_v6 SET body=json_set(body,'$.text',?) WHERE session_id=? AND seq=0",
+        "UPDATE session_messages_v6 SET body=json_set(json_remove(body,'$.isCoordinationAnswer'),'$.text',?) WHERE session_id=? AND seq=0",
       ).run(legacy.request.userMessage, source.id);
+      const legacyPage = sessions.getConversationPage(source.id)!;
+      assert.equal(legacyPage.messages[0]?.isCoordinationAnswer, true);
+      assert.equal(legacyPage.messages[1]?.isCoordinationAnswer, undefined);
       assert.deepEqual(get().coordination, {
         id: original.id,
         text: "A is correct",
@@ -1622,6 +1624,11 @@ test("Managed child accepts a GUI Coordination answer and acquires it with the T
     assert.equal(
       auxiliaries.getAuxiliarySession(aux.id)?.messages[0]?.text,
       "Proceed",
+    );
+    assert.equal(
+      auxiliaries.getConversationPage(aux.id)?.messages[0]
+        ?.isCoordinationAnswer,
+      true,
     );
     assert.ok(
       record(

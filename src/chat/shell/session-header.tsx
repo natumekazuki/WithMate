@@ -401,6 +401,11 @@ export type SessionChatScreenProps = {
   isAuxiliaryVisible?: boolean;
   auxiliaryWidthRatio?: number;
   concurrentTarget?: "main" | "auxiliary";
+  onConcurrentLayoutModeChange?: (mode: "pending" | "split" | "single") => void;
+  onCentralCollapsedChange?: (state: {
+    collapsed: boolean;
+    causedByActionDock: boolean;
+  }) => void;
   mainContent?: ReactNode;
   workSurfaceOverlay?: ReactNode;
   supportingSurface?: ReactNode;
@@ -439,6 +444,8 @@ export function SessionChatScreen({
   isAuxiliaryVisible = false,
   auxiliaryWidthRatio = 0.5,
   concurrentTarget = "main",
+  onConcurrentLayoutModeChange,
+  onCentralCollapsedChange,
   mainContent,
   workSurfaceOverlay = null,
   supportingSurface = null,
@@ -468,7 +475,11 @@ export function SessionChatScreen({
   const previousActionDockExpandedRef = useRef(isActionDockExpanded);
   const [isActionDockTransitioning, setIsActionDockTransitioning] =
     useState(false);
-  const [isCentralCollapsed, setIsCentralCollapsed] = useState(false);
+  const [centralCollapseState, setCentralCollapseState] = useState({
+    collapsed: false,
+    causedByActionDock: false,
+  });
+  const isCentralCollapsed = centralCollapseState.collapsed;
   const setLayoutElementRefs = useCallback(
     (node: HTMLDivElement | null) => {
       ownLayoutRef.current = node;
@@ -584,23 +595,39 @@ export function SessionChatScreen({
           ? pixel(css.getPropertyValue("--session-left-pane-track-width")) +
             pixel(css.getPropertyValue("--session-right-pane-track-width"))
           : 0;
-      const remaining =
+      const actionDockExpandedHeight = pixel(
+        css.getPropertyValue("--session-action-dock-height"),
+      );
+      const actionDockCompactHeight = pixel(
+        css.getPropertyValue("--session-action-dock-compact-height"),
+      );
+      const baseRemaining =
         height -
         sideHeight -
         pixel(css.getPropertyValue("--session-header-dock-row-height")) -
         pixel(css.getPropertyValue("--session-dock-splitter-size")) *
-          (narrow ? 4 : 2) -
+          (narrow ? 4 : 2);
+      const remaining =
+        baseRemaining -
         (isActionDockExpanded
-          ? pixel(css.getPropertyValue("--session-action-dock-height"))
-          : pixel(
-              css.getPropertyValue("--session-action-dock-compact-height"),
-            ));
+          ? actionDockExpandedHeight
+          : actionDockCompactHeight);
       const minimum = pixel(
         view
           .getComputedStyle(central)
           .getPropertyValue("--session-region-min-height"),
       );
-      setIsCentralCollapsed(remaining < minimum);
+      const collapsed = remaining < minimum;
+      const causedByActionDock =
+        collapsed &&
+        isActionDockExpanded &&
+        baseRemaining - actionDockCompactHeight >= minimum;
+      setCentralCollapseState((current) =>
+        current.collapsed === collapsed &&
+        current.causedByActionDock === causedByActionDock
+          ? current
+          : { collapsed, causedByActionDock },
+      );
     };
     measure();
     const Observer = view.ResizeObserver;
@@ -628,18 +655,44 @@ export function SessionChatScreen({
     isRightPaneVisible,
     isSidePaneBudgetCollapsed,
   ]);
+  useLayoutEffect(() => {
+    onCentralCollapsedChange?.(centralCollapseState);
+  }, [centralCollapseState, onCentralCollapsedChange]);
   const columnsRef = useRef<HTMLDivElement | null>(null);
   const [columnSizes, setColumnSizes] = useState({
+    measured: false,
     width: 0,
     main: 0,
     auxiliary: 0,
     splitter: 0,
   });
   useLayoutEffect(() => {
+    /** 会話面が非表示または幅0の間は未測定へ戻し、幅0のまま split と誤認させない。 */
+    const resetColumnSizes = () => {
+      setColumnSizes((current) =>
+        !current.measured && current.width === 0
+          ? current
+          : {
+              measured: false,
+              width: 0,
+              main: 0,
+              auxiliary: 0,
+              splitter: 0,
+            },
+      );
+    };
     const columns = columnsRef.current;
-    if (!columns || !isAuxiliaryVisible) return;
+    if (!columns || !isAuxiliaryVisible || mainContent !== undefined) {
+      resetColumnSizes();
+      return;
+    }
     /** 二つの会話列と区切りの必要幅を測り、単独表示へ切り替える判定に使う。 */
     const measure = () => {
+      const width = columns.getBoundingClientRect().width;
+      if (width <= 0) {
+        resetColumnSizes();
+        return;
+      }
       /** 会話列ごとの CSS 最小幅を読み、列や有効な値がなければ制約なしとする。 */
       const minimum = (selector: string) => {
         const element = columns.querySelector<HTMLElement>(selector);
@@ -652,7 +705,8 @@ export function SessionChatScreen({
           : 0;
       };
       const next = {
-        width: columns.getBoundingClientRect().width,
+        measured: true,
+        width,
         main: minimum(".session-concurrent-chat-main"),
         auxiliary: minimum(".session-concurrent-chat-auxiliary"),
         splitter:
@@ -684,6 +738,19 @@ export function SessionChatScreen({
     columnSizes.width > 0 &&
     columnSizes.width <
       columnSizes.main + columnSizes.auxiliary + columnSizes.splitter;
+  const concurrentLayoutMode: "pending" | "split" | "single" =
+    isAuxiliaryVisible &&
+    (mainContent !== undefined ||
+      (auxiliaryWidthRatio > 0 &&
+        auxiliaryWidthRatio < 1 &&
+        (!columnSizes.measured || columnSizes.width <= 0)))
+      ? "pending"
+      : singleChat
+        ? "single"
+        : "split";
+  useLayoutEffect(() => {
+    onConcurrentLayoutModeChange?.(concurrentLayoutMode);
+  }, [concurrentLayoutMode, onConcurrentLayoutModeChange]);
   const contentWidth = columnSizes.width - columnSizes.splitter;
   const effectiveRatio =
     auxiliaryWidthRatio <= 0

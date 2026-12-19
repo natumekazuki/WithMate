@@ -100,6 +100,7 @@ import type {
   ManagedSubagentWindowSelection,
 } from "../../src-shared/window/withmate-window-types.js";
 import { useHomeSessionMonitor } from "./use-home-session-monitor.js";
+import { useHomeUserMentions } from "./use-home-user-mentions.js";
 import {
   type HomeLaunchFeedbackSource,
   type HomeLaunchIssue,
@@ -127,6 +128,7 @@ export default function HomeApp() {
     !isSettingsWindowMode,
     openSessionWindowIds,
   );
+  const userMentions = useHomeUserMentions(!isSettingsWindowMode);
   const homeViewRevisionRef = useRef(0);
   const markHomeViewInteraction = useCallback(() => {
     homeViewRevisionRef.current += 1;
@@ -1188,6 +1190,7 @@ export default function HomeApp() {
         providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
         runningEntries: runningMonitorEntries,
         nonRunningEntries: nonRunningMonitorEntries,
+        unreadMentionSessionIds: userMentions.unreadSessionIds,
         auxiliaryDataState:
           monitorSnapshot.status === "loaded"
             ? "ready"
@@ -1291,6 +1294,14 @@ export default function HomeApp() {
         /** Character 一覧の取得を取り直す。Mate の再取得は発火しない。 */
         onRetryCharacters: () => setCharacterRetry((current) => current + 1),
         localPrWindowOpen,
+        userMentions: {
+          ...userMentions,
+          /** 返信を開く操作も、保留中の Restore による自動タブ切替より優先する。 */
+          openMention: (item) => {
+            markHomeViewInteraction();
+            return userMentions.openMention(item);
+          },
+        },
       }),
       launchDialog: buildHomeLaunchDialogProps({
         draft: launchDraft,

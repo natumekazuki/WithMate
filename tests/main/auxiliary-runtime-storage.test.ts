@@ -139,7 +139,11 @@ test("Auxiliary runtime commandは履歴を保持しowner CASとterminal transac
         const terminal = {
           ...owner,
           expectedMessageCount: 3,
-          assistantMessage: { role: "assistant" as const, text: "done" },
+          assistantMessage: {
+            role: "assistant" as const,
+            text: "done",
+            mentionsUser: true as const,
+          },
           runState: "idle" as const,
           threadId: "thread",
           preview: "done",
@@ -175,6 +179,17 @@ test("Auxiliary runtime commandは履歴を保持しowner CASとterminal transac
         );
         assert.equal(turns.getLatestSessionTurn("aux")?.phase, "completed");
         assert.equal(storage.appendAuxiliaryTerminal(terminal), null);
+        const reopened = new AuxiliarySessionStorage(dbPath);
+        try {
+          assert.deepEqual(
+            reopened
+              .getConversationPage("aux")
+              ?.messages.map((message) => message.mentionsUser),
+            [undefined, undefined, undefined, true],
+          );
+        } finally {
+          reopened.close();
+        }
         assert.equal(
           storage.getAuxiliarySession("aux")?.messages[0]?.isBookmarked,
           true,

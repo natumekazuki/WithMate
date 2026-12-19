@@ -1343,7 +1343,10 @@ it("Claude codingは送信UUIDの結果まで入力を保持する", async (t) =
               assert.match(sent.uuid!, /^[0-9a-f-]{36}$/);
               assert.equal(sent.parent_tool_use_id, null);
               assert.deepEqual(sent.message.content, [
-                { type: "text", text: "# User Input\n\nhello" },
+                {
+                  type: "text",
+                  text: "# Session Context\n\nRole: standalone\n\n# User Input\n\nhello",
+                },
                 ...(withImage
                   ? [
                       {
@@ -2156,7 +2159,10 @@ it("resumes by explicit id with the current system prompt and deduplicates strea
       { type: "text", text: adapter.composePrompt(request).inputBodyText },
     ]);
     assert.deepEqual(sent.message.content, [
-      { type: "text", text: "# User Input\n\nhello" },
+      {
+        type: "text",
+        text: "# Session Context\n\nRole: standalone\n\n# User Input\n\nhello",
+      },
     ]);
     request.session.threadId = completed.threadId!;
     if (index < 2) assert.equal(completed.assistantText, "Hello");
