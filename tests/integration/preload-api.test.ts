@@ -1133,6 +1133,7 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "openPath",
     "openSession",
     "showSessionMonitorContextMenu",
+    "showScheduleShareMenu",
     "showSessionShareMenu",
     "openSessionFile",
     "getSessionFilePreviewWindowPayload",
