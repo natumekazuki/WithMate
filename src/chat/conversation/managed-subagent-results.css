@@ -42,11 +42,21 @@ span.related-session-route:hover .related-session-title {
 .managed-subagent-result-stack
   > .message-card-content
   > .message-text-wrapper.has-message-collapse-control {
+  --result-action-width: 28px;
+  --result-action-gap: 8px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 8px;
+  grid-template-columns: minmax(0, 1fr) var(--result-action-width) 54px;
+  column-gap: var(--result-action-gap);
 
-  /* 共通操作を結果のリンクに重ねず、ホバーやフォーカスでも結果の幅を変えない。 */
+  > [data-message-body] {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+
+  /* アイコンは通常の受信行と揃え、共通操作はカードとアイコンの間に置く。 */
+  > [data-message-body] > .managed-subagent-results > .message-row {
+    column-gap: calc(var(--result-action-width) + 2 * var(--result-action-gap));
+  }
+
   > .message-collapse-control {
     grid-area: 1 / 2;
     position: sticky;
