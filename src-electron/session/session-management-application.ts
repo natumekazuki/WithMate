@@ -879,17 +879,13 @@ export class SessionManagementApplication {
           request,
           context.assertCurrent,
         );
-        return "record" in result
+        return request.operation === "get" && "record" in result
           ? {
               ok: true,
               ...result,
               record: withCoordinationMarkdownLink(result.record),
             }
-          : {
-              ok: true,
-              ...result,
-              items: result.items.map(withCoordinationMarkdownLink),
-            };
+          : { ok: true, ...result };
       }
       case "list_issued_coordinations":
       case "list_sent_deliveries":
