@@ -20,7 +20,10 @@ import { HomePreviewsPanel } from "./HomePreviewsPanel.js";
 import { HomeLocalPrPanel } from "./HomeLocalPrPanel.js";
 import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 import type { HomeUserMentionsState } from "./use-home-user-mentions.js";
-import { HomeSchedulesPanel } from "./HomeSchedulesPanel.js";
+import {
+  HomeSchedulesPanel,
+  type HomeSchedulesPanelProps,
+} from "./HomeSchedulesPanel.js";
 
 /** 現在の右ペインに表示する検索・監視・Character の状態と、各操作の実行先。 */
 export type HomeRightPaneProps = {
@@ -48,6 +51,7 @@ export type HomeRightPaneProps = {
   scheduleTargetFilter?: SessionTarget | null;
   scheduleExecutionId?: string;
   scheduleNavigationToken?: number;
+  scheduleLink?: HomeSchedulesPanelProps["scheduleLink"];
   onScheduleViewInteraction?: () => void;
   onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
@@ -86,6 +90,7 @@ export function HomeRightPane({
   scheduleTargetFilter = null,
   scheduleExecutionId,
   scheduleNavigationToken = 0,
+  scheduleLink,
   onScheduleViewInteraction,
   onChangeScheduleTargetFilter,
   onShowSessionMonitorContextMenu,
@@ -143,6 +148,7 @@ export function HomeRightPane({
           selectedTarget={scheduleTargetFilter}
           executionId={scheduleExecutionId}
           navigationToken={scheduleNavigationToken}
+          scheduleLink={scheduleLink}
           onViewInteraction={onScheduleViewInteraction}
           onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
         />

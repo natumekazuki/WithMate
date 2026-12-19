@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSchedule } from "../../src-shared/session/session-schedule.js";
+import {
+  scheduleActionText,
+  scheduleLinkTitle,
+  schedulePromptSummary,
+} from "../../src-shared/session/session-schedule-label.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
+import { showOpenPathFeedback } from "../file-explorer/open-path-result.js";
+import { sessionContextMenuTrigger } from "../ui/session-context-menu-trigger.js";
 import { CommandRuns } from "../schedules/CommandRuns.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LoadError } from "../ui/load-error.js";
@@ -20,8 +27,6 @@ import {
   getActiveRetryAt,
   isSameSessionTarget,
   resolveEffectiveNextAt,
-  schedulePromptSummary,
-  scheduleActionText,
   sessionTargetKey,
   type ScheduleStatusFilter,
 } from "../schedules/schedule-projection.js";
@@ -49,6 +54,7 @@ export type HomeSchedulesPanelProps = {
   searchText: string;
   selectedTarget: SessionTarget | null;
   executionId?: string;
+  scheduleLink?: { schedule: SessionSchedule; consume: () => void };
   navigationToken?: number;
   onViewInteraction?: () => void;
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
@@ -105,6 +111,7 @@ export function HomeSchedulesPanel({
   searchText,
   selectedTarget,
   executionId,
+  scheduleLink,
   navigationToken = 0,
   onViewInteraction,
   onChangeSelectedTarget,
@@ -136,7 +143,7 @@ export function HomeSchedulesPanel({
     dialogMode?.kind ?? null,
   );
   dialogKindRef.current = dialogMode?.kind ?? null;
-  const lastNavigationTokenRef = useRef(navigationToken);
+  const lastNavigationTokenRef = useRef(scheduleLink ? -1 : navigationToken);
   const showDialog = Boolean(api && dialogMode);
 
   /** 一覧内から開く詳細やフォームも、ユーザーの新しい画面選択として通知する。 */
@@ -155,6 +162,19 @@ export function HomeSchedulesPanel({
     const keepDirtyDraft =
       (dialogKindRef.current === "new" || dialogKindRef.current === "edit") &&
       dialogDirtyRef.current;
+    if (scheduleLink) {
+      scheduleLink.consume();
+      if (keepDirtyDraft) {
+        showOpenPathFeedback(
+          "Save or discard the current edits before opening a Schedule link.",
+        );
+        return;
+      }
+      setShowCommands(false);
+      setDialogSessionKey((key) => key + 1);
+      setDialogMode({ kind: "detail", schedule: scheduleLink.schedule });
+      return;
+    }
     if (executionId && selectedTarget) {
       if (!keepDirtyDraft) {
         setShowCommands(true);
@@ -177,7 +197,7 @@ export function HomeSchedulesPanel({
     if (!keepDirtyDraft) {
       setDialogMode(null);
     }
-  }, [navigationToken, executionId, selectedTarget]);
+  }, [navigationToken, executionId, selectedTarget, scheduleLink]);
 
   const {
     schedules,
@@ -518,9 +538,26 @@ export function HomeSchedulesPanel({
                       allowRetrying: schedule.state === "active",
                     })
                   : null;
-                const promptLead = schedulePromptSummary(
-                  scheduleActionText(schedule.input),
-                );
+                const promptLead = scheduleLinkTitle(schedule);
+                const share = schedule.deleted
+                  ? {}
+                  : sessionContextMenuTrigger((point) => {
+                      const failure = "Schedule link could not be copied.";
+                      void api
+                        ?.showScheduleShareMenu?.({
+                          target: {
+                            kind: "schedule",
+                            id: schedule.id,
+                            target: schedule.target,
+                          },
+                          point,
+                        })
+                        .then((result) => {
+                          if (result.status === "failed")
+                            showOpenPathFeedback(result.message);
+                        })
+                        .catch(() => showOpenPathFeedback(failure));
+                    });
                 const windowMeta = formatCompactScheduleWindow(
                   schedule.startsAt,
                   schedule.endsAt,
@@ -532,6 +569,7 @@ export function HomeSchedulesPanel({
                     key={schedule.id}
                     className="home-schedule-row"
                     role="listitem"
+                    {...share}
                   >
                     <div className="home-schedule-main">
                       <button

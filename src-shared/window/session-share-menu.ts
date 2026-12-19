@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { coordinationIdentitySchema } from "../coordination/coordination-contract.js";
+import { scheduleOpenLinkTargetSchema } from "./withmate-open-link.js";
 
 const menuPoint = z.strictObject({
   x: z.number().int().nonnegative(),
@@ -44,3 +45,18 @@ export type CoordinationShareMenuRequest = z.infer<
 /** 保存済み相談の共有メニューを要求する。 */
 export const WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL =
   "withmate:show-coordination-share-menu";
+
+/** 予約の保存IDとその対象に紐づく共有操作。 */
+export const scheduleShareMenuRequestSchema = z.strictObject({
+  target: scheduleOpenLinkTargetSchema,
+  point: menuPoint,
+});
+
+/** Home の予約のコピー用メニュー要求。 */
+export type ScheduleShareMenuRequest = z.infer<
+  typeof scheduleShareMenuRequestSchema
+>;
+
+/** 保存済み予約の共有メニューを要求する。 */
+export const WITHMATE_SHOW_SCHEDULE_SHARE_MENU_CHANNEL =
+  "withmate:show-schedule-share-menu";

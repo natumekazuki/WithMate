@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
+import { schedulePromptSummary } from "../../src-shared/session/session-schedule-label.js";
 import type {
   SessionCommandWindowItem,
   SessionCommandWindowPage,
@@ -19,10 +20,7 @@ import {
   type CommandRunActionOperation,
 } from "./command-run-actions.js";
 import { formatLocalDateTime } from "./schedule-time.js";
-import {
-  formatCommandRunBadge,
-  schedulePromptSummary,
-} from "./schedule-projection.js";
+import { formatCommandRunBadge } from "./schedule-projection.js";
 import { ScheduleActionButton } from "./ScheduleControls.js";
 import type { HomeSchedulesApi } from "./use-home-schedules.js";
 

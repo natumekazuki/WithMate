@@ -1,12 +1,11 @@
 import type {
   SessionSchedule,
-  SessionScheduleAction,
   SessionScheduleActor,
   SessionScheduleRun,
   SessionScheduleRunStatus,
   SessionScheduleRequest,
-  StoredSessionScheduleAction,
 } from "../../src-shared/session/session-schedule.js";
+import { scheduleActionText } from "../../src-shared/session/session-schedule-label.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
   SessionCommandInput,
@@ -267,25 +266,4 @@ export function matchesScheduleSearch(
     .join("\n")
     .toLocaleLowerCase();
   return haystack.includes(query);
-}
-
-/** 通常入力とコマンドのどちらも一覧の主文に使う。 */
-export function scheduleActionText(
-  input: SessionScheduleAction | StoredSessionScheduleAction,
-): string {
-  return "command" in input ? input.command : input.userMessage;
-}
-
-const SCHEDULE_PROMPT_SUMMARY_MAX_CHARS = 200;
-
-/** 一覧・ツールチップ向けにプロンプトの改行と連続空白を1行へ畳み、長文を適度な長さへ収める。 */
-export function schedulePromptSummary(
-  userMessage: string,
-  maxLength = SCHEDULE_PROMPT_SUMMARY_MAX_CHARS,
-): string {
-  const normalized = userMessage.replace(/\s+/g, " ").trim();
-  if (normalized.length <= maxLength) {
-    return normalized;
-  }
-  return `${normalized.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
 }

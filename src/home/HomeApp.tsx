@@ -105,6 +105,7 @@ import {
 
 import type { HomeRightPaneView } from "./HomeHeader.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { HomeSchedulesPanelProps } from "./HomeSchedulesPanel.js";
 
 /** Home と設定に必要な購読と操作を各画面へ接続する。 */
 export default function HomeApp() {
@@ -167,12 +168,17 @@ export default function HomeApp() {
     useState<SessionTarget | null>(null);
   const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
+  const [scheduleLink, setScheduleLink] =
+    useState<HomeSchedulesPanelProps["scheduleLink"]>();
   /** タブの選び直しや、そのタブ内での後続の画面操作も優先する。 */
   const changeHomeView = useCallback(
     (view: HomeRightPaneView) => {
       markHomeViewInteraction();
       setRightPaneView(view);
-      if (view !== "schedules") setScheduleExecutionId(undefined);
+      if (view !== "schedules") {
+        setScheduleExecutionId(undefined);
+        setScheduleLink(undefined);
+      }
     },
     [markHomeViewInteraction],
   );
@@ -182,7 +188,20 @@ export default function HomeApp() {
     const api = getWithMateApi();
     if (!api?.subscribeOpenHomeSchedules) return;
     return api.subscribeOpenHomeSchedules((request) => {
-      setScheduleTargetFilter(request.target ?? null);
+      if ("schedule" in request) {
+        const link = {
+          schedule: request.schedule,
+          /** 消費時点で後から届いた別のリンクは消さない。 */
+          consume: () =>
+            setScheduleLink((current) =>
+              current === link ? undefined : current,
+            ),
+        };
+        setScheduleLink(link);
+      } else {
+        setScheduleLink(undefined);
+        setScheduleTargetFilter(request.target ?? null);
+      }
       setScheduleExecutionId(
         "executionId" in request ? request.executionId : undefined,
       );
@@ -1213,6 +1232,7 @@ export default function HomeApp() {
         scheduleTargetFilter,
         scheduleExecutionId,
         scheduleNavigationToken,
+        scheduleLink,
         approvalMonitorEntries,
         runningMonitorEntries,
         nonRunningMonitorEntries,

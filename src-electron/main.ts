@@ -11,6 +11,7 @@ import {
 import { CrewMaintenanceCoordinator } from "./session/crew-maintenance-coordinator.js";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -392,14 +393,21 @@ import {
 } from "./session/session-open-link.js";
 import {
   registerCoordinationShareMenuHandler,
+  registerScheduleShareMenuHandler,
   registerSessionShareMenuHandler,
 } from "./session/session-share-menu.js";
 import {
   formatSessionMarkdownLink,
   type CoordinationOpenLinkTarget,
+  type ScheduleOpenLinkTarget,
   type SessionOpenLinkTarget,
 } from "../src-shared/window/withmate-open-link.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
+import { scheduleLinkTitle } from "../src-shared/session/session-schedule-label.js";
+import {
+  isSessionScheduleRejection,
+  SESSION_SCHEDULE_NOT_FOUND_CODE,
+} from "./session/session-schedule-errors.js";
 import {
   registerHomeLocalPrHandlers,
   notifyHomeLocalPrChanged,
@@ -1614,6 +1622,41 @@ async function readCoordinationLink(target: CoordinationOpenLinkTarget) {
   return typeof destination === "string"
     ? destination
     : { ...destination, owner };
+}
+
+/** コピーと表示で、予約の保存先・対象・所属の同じ照合を通す。 */
+async function readScheduleLink(target: ScheduleOpenLinkTarget) {
+  const store = getSavedSessionLinkStore();
+  const schedules = store?.owner.storageWorker?.stores.schedule;
+  if (!store || !schedules) return "The Schedule store is unavailable.";
+  const { owner, lookup } = store;
+  try {
+    const schedule = await schedules.get({ kind: "user" }, { id: target.id });
+    assertPersistentStoreOwnerIsActive(owner, "Schedule link");
+    if (schedule.deleted) return "The linked Schedule was deleted.";
+    if (!isDeepStrictEqual(schedule.target, target.target))
+      return "The linked Schedule does not match its saved Session.";
+    const [display] = await resolveSessionScheduleTargetDisplays(
+      {
+        getSessionSummary: lookup.readMain,
+        getAuxiliarySessionMetadata: lookup.readAuxiliary,
+      },
+      [target.target],
+    );
+    assertPersistentStoreOwnerIsActive(owner, "Schedule link");
+    if (!display.exists)
+      return "The linked Schedule's Session no longer exists.";
+    if (!display.currentIncarnation)
+      return "The linked Schedule points to a different Session incarnation or parent.";
+    return { schedule, owner };
+  } catch (error) {
+    if (
+      isSessionScheduleRejection(error) &&
+      error.code === SESSION_SCHEDULE_NOT_FOUND_CODE
+    )
+      return "The linked Schedule could not be found.";
+    throw error;
+  }
 }
 
 /** 表示・コピーは、同じ保存世代と所有関係を照合する。 */
@@ -3196,6 +3239,27 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** 選んだ個体を Markdown 全文としてコピーする。 */
                 writeText: (value) => clipboard.writeText(value),
               });
+              registerScheduleShareMenuHandler(ipc, {
+                /** 予約を管理する Home 文書だけがコピーを要求できる。 */
+                authorizeWindow: (event) => {
+                  authorizeMarkdownOpenLink(event);
+                  const window = BrowserWindow.fromWebContents(event.sender)!;
+                  if (window !== requireAuxWindowService().getHomeWindow())
+                    throw new Error("Schedule links require the Home window.");
+                  return window;
+                },
+                /** 一覧の表示名ではなく、照合済みの保存値から組み立てる。 */
+                readTitle: async (_window, target) => {
+                  const result = await readScheduleLink(target);
+                  return typeof result === "string"
+                    ? null
+                    : scheduleLinkTitle(result.schedule);
+                },
+                /** 既存の共有操作と同じメニューとクリップボードを使う。 */
+                buildMenu: (template) => Menu.buildFromTemplate(template),
+                /** ネイティブメニューで選択した場合にだけコピーする。 */
+                writeText: (value) => clipboard.writeText(value),
+              });
               registerMarkdownOpenLinkHandler(
                 ipc,
                 authorizeMarkdownOpenLink,
@@ -3299,6 +3363,31 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     return {
                       status: "failed",
                       message: "The linked Consultation could not be opened.",
+                    };
+                  }
+                },
+                async (target, assertCurrent) => {
+                  try {
+                    const destination = await readScheduleLink(target);
+                    await assertCurrent();
+                    if (typeof destination === "string")
+                      return { status: "failed", message: destination };
+                    const home = await createHomeWindow();
+                    const latest = await readScheduleLink(target);
+                    await assertCurrent();
+                    if (typeof latest === "string")
+                      return { status: "failed", message: latest };
+                    if (latest.owner !== destination.owner)
+                      return {
+                        status: "failed",
+                        message: "The Schedule store changed.",
+                      };
+                    navigateSchedules(home, { schedule: latest.schedule });
+                    return { status: "opened" };
+                  } catch {
+                    return {
+                      status: "failed",
+                      message: "The linked Schedule could not be opened.",
                     };
                   }
                 },
@@ -3602,7 +3691,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return openSessionWindow(parent.id, auxiliary.id);
                 },
               });
-              registerSessionScheduleHandlers(ipc, {
+              const navigateSchedules = registerSessionScheduleHandlers(ipc, {
                 /** 現在のストレージ世代から、表示用の受付の位置だけを読む。 */
                 readCommandAcceptances: async (request) => {
                   const owner = requireActivePersistentStoreOwnerForFactory(
