@@ -11,12 +11,12 @@ import {
   WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL,
   WITHMATE_SHOW_SCHEDULE_SHARE_MENU_CHANNEL,
   WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL,
+  type SessionShareMenuTarget,
 } from "../../src-shared/window/session-share-menu.js";
 import {
   formatWithMateMarkdownLink,
   type CoordinationOpenLinkTarget,
   type ScheduleOpenLinkTarget,
-  type SessionOpenLinkTarget,
   type WithMateOpenLinkTarget,
 } from "../../src-shared/window/withmate-open-link.js";
 import type { SessionMonitorContextMenuResult } from "../../src-shared/window/withmate-window-types.js";
@@ -27,14 +27,14 @@ const sessionLabels = {
   main: "Main",
   auxiliary: "Auxiliary",
   managed: "Managed Subagent",
-} satisfies Record<SessionOpenLinkTarget["sessionKind"], string>;
+} satisfies Record<SessionShareMenuTarget["sessionKind"], string>;
 
 /** Session の個体を共有する項目は、どのネイティブメニューでも同じ名前にする。 */
 export const COPY_SESSION_MARKDOWN_LINK_LABEL = "Copy Markdown Link";
 
 /** ネイティブメニューの非操作項目で、同名の別種会話とも区別できる対象名を示す。 */
 export function sessionShareMenuHeading(
-  kind: SessionOpenLinkTarget["sessionKind"],
+  kind: SessionShareMenuTarget["sessionKind"],
   title: string,
   sessionId: string,
 ): MenuItemConstructorOptions {
@@ -130,7 +130,7 @@ type ShareMenuDeps<T> = {
 /** Session 名の共有操作を登録する。 */
 export function registerSessionShareMenuHandler(
   ipc: IpcHandleRegistrar,
-  deps: ShareMenuDeps<SessionOpenLinkTarget>,
+  deps: ShareMenuDeps<SessionShareMenuTarget>,
 ): void {
   registerSavedMarkdownShareMenu(
     ipc,

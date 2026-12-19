@@ -396,11 +396,11 @@ import {
   registerScheduleShareMenuHandler,
   registerSessionShareMenuHandler,
 } from "./session/session-share-menu.js";
+import type { SessionShareMenuTarget } from "../src-shared/window/session-share-menu.js";
 import {
   formatSessionMarkdownLink,
   type CoordinationOpenLinkTarget,
   type ScheduleOpenLinkTarget,
-  type SessionOpenLinkTarget,
 } from "../src-shared/window/withmate-open-link.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
 import { scheduleLinkTitle } from "../src-shared/session/session-schedule-label.js";
@@ -586,12 +586,7 @@ const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
     assertPersistentStoreOwnerIsActive(owner, "Session link");
     return summary &&
       matchesMonitorMarkdownLink(summary, sessionId, incarnationId)
-      ? formatSessionMarkdownLink(
-          summary.taskTitle,
-          "main",
-          summary.id,
-          incarnationId,
-        )
+      ? formatSessionMarkdownLink(summary.taskTitle, summary.id)
       : null;
   },
   /** 一覧のコピー操作で選んだ値をクリップボードへ書き込む。 */
@@ -1669,6 +1664,9 @@ function getSavedSessionLinkStore() {
     lookup: {
       /** 開窓できる準備済みの Main だけを対象にする。 */
       readMain: (id: string) => stores.session.getReadySessionSummary(id),
+      /** 利用できない Main も、Auxiliary と ID が重複していないか照合する。 */
+      hasSavedMain: async (id: string) =>
+        Boolean(await stores.session.getSessionSummary(id)),
       /** 補助会話の照合で本文や下書きは要求しない。 */
       readAuxiliary: async (id: string) =>
         owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(id),
@@ -1685,13 +1683,24 @@ function getSavedSessionLinkStore() {
 /** Home の一覧または実際の所有 Window で表示する対象に限り、保存名を返す。 */
 async function readSessionShareTitle(
   window: BrowserWindow,
-  target: SessionOpenLinkTarget,
+  target: SessionShareMenuTarget,
 ): Promise<string | null> {
   const store = getSavedSessionLinkStore();
   if (!store) return null;
   const { owner, lookup } = store;
-  const destination = await resolveSessionLinkDestination(lookup, target);
+  const destination = await resolveSessionLinkDestination(
+    lookup,
+    target.sessionId,
+  );
   if (typeof destination === "string") return null;
+  const { auxiliary, managedSubagent } = destination;
+  if (
+    target.sessionKind === "main"
+      ? auxiliary || destination.mainIncarnationId !== target.incarnationId
+      : auxiliary?.incarnationId !== target.incarnationId ||
+        Boolean(managedSubagent) !== (target.sessionKind === "managed")
+  )
+    return null;
   const bridge = requireSessionWindowBridge();
   /** 所有 Window は列の選択状態ではなく、保存済みの親とその世代で照合する。 */
   const isSource = () =>
@@ -1834,12 +1843,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
           mainIncarnationId: actor.mainIncarnationId,
         },
         title: child.title,
-        markdownLink: formatSessionMarkdownLink(
-          child.title,
-          "managed",
-          child.id,
-          child.createdAt,
-        ),
+        markdownLink: formatSessionMarkdownLink(child.title, child.id),
         provider: child.provider,
         runState: child.runState,
       });
@@ -3307,12 +3311,15 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       requireSessionWindowBridge().openSessionWindow(
                         destination.mainId,
                         {
-                          auxiliarySessionId: destination.auxiliaryId,
+                          auxiliarySessionId: destination.auxiliary?.id,
                           managedSubagent: destination.managedSubagent,
                           linkedSession: {
                             mainIncarnationId: destination.mainIncarnationId,
-                            ...(destination.auxiliaryId
-                              ? { auxiliaryIncarnationId: target.incarnationId }
+                            ...(destination.auxiliary
+                              ? {
+                                  auxiliaryIncarnationId:
+                                    destination.auxiliary.incarnationId,
+                                }
                               : {}),
                           },
                           assertLinkedTarget,

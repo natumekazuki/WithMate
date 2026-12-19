@@ -82,8 +82,7 @@ test("Markdown link context menuは選択時だけ解決したtargetをclipboard
 test("Copy Link preserves the original WithMate link", async () => {
   const copied: string[] = [];
   const harness = createHarness((target) => copied.push(target));
-  const target =
-    "withmate://open/session/main/Session%20A?incarnation=GEN%2B1#part";
+  const target = "withmate://open/session/Session%2BA";
   const result = harness.service.showContextMenu({} as never, {
     target,
     point: { x: 120, y: 240 },

@@ -90,7 +90,7 @@ test("Session share menu copies the named target only while it still matches", a
   chooseCopy();
   assert.deepEqual(await normal, { status: "copied" });
   assert.deepEqual(copied, [
-    "[\\[Review\\]](withmate://open/session/managed/exact-child?incarnation=2026%2F12%2F20%2003%3A34)",
+    "[\\[Review\\]](withmate://open/session/exact-child)",
   ]);
 
   const dismissed = invoke(event, request);

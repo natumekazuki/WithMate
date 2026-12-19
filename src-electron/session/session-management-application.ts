@@ -82,7 +82,7 @@ import {
 import { formatSessionMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
 import { withCoordinationMarkdownLink } from "../../src-shared/coordination/coordination-markdown-link.js";
 
-/** 既に照会できる Session の説明にだけ、同じ表示名と保存世代の共有リンクを加える。 */
+/** 既に照会できる通常会話の説明にだけ、表示名と保存 ID の共有リンクを加える。 */
 function describeSessionLink({
   characterAuthoring,
   ...session
@@ -90,12 +90,7 @@ function describeSessionLink({
   if (characterAuthoring) return session;
   return {
     ...session,
-    markdownLink: formatSessionMarkdownLink(
-      session.title,
-      session.managedCaller ? "managed" : session.kind,
-      session.id,
-      session.incarnationId,
-    ),
+    markdownLink: formatSessionMarkdownLink(session.title, session.id),
   };
 }
 

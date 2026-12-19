@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import {
   getSessionIncarnationId,
@@ -21,7 +22,7 @@ import {
 export type SessionLinkDestination = {
   mainId: string;
   mainIncarnationId: string;
-  auxiliaryId?: string;
+  auxiliary?: { id: string; incarnationId: string };
   managedSubagent?: ManagedSubagentWindowSelection;
 };
 
@@ -35,6 +36,8 @@ type SessionLinkLookup = {
     | null
     | undefined
   >;
+  /** 開窓できない Main も、ID の重複を判定するときは除外しない。 */
+  hasSavedMain(id: string): Promise<boolean>;
   /** 会話本文は取得せず、保存済みの補助会話の所属と世代を読む。 */
   readAuxiliary(
     id: string,
@@ -50,34 +53,36 @@ type SessionLinkLookup = {
 };
 
 const missing = "The linked Session could not be found.";
-const replaced = "The linked Session was replaced.";
 const mismatch = "The linked Session does not match its saved owner.";
 
-/** URLの種別と保存済み個体を照合し、親や管理子の呼出元をURLから推測しない。 */
+/** 同じ ID の保存個体が一意な場合だけ、その世代と所有 Window を確定する。 */
 export async function resolveSessionLinkDestination(
   lookup: SessionLinkLookup,
-  target: SessionOpenLinkTarget,
+  sessionId: string,
 ): Promise<SessionLinkDestination | string> {
-  if (target.sessionKind === "main") {
-    const main = await lookup.readMain(target.sessionId);
-    if (!main) return missing;
-    if (getSessionIncarnationId(main) !== target.incarnationId) return replaced;
-    if (main.sessionKind !== "default") return mismatch;
-    return { mainId: main.id, mainIncarnationId: target.incarnationId };
-  }
-  const [child, caller] = await Promise.all([
-    lookup.readAuxiliary(target.sessionId),
-    lookup.readManagedCaller(target.sessionId),
+  const [main, child] = await Promise.all([
+    lookup.readMain(sessionId),
+    lookup.readAuxiliary(sessionId),
   ]);
+  if (child && (main || (await lookup.hasSavedMain(sessionId))))
+    return "The linked Session ID matches more than one saved Session.";
+  if (main) {
+    if (main.sessionKind !== "default") return mismatch;
+    return {
+      mainId: main.id,
+      mainIncarnationId: getSessionIncarnationId(main),
+    };
+  }
   if (!child) return missing;
-  if (child.createdAt !== target.incarnationId) return replaced;
-  if (Boolean(caller) !== (target.sessionKind === "managed")) return mismatch;
-  const main = await lookup.readMain(child.parentSessionId);
-  if (!main || main.sessionKind !== "default") return mismatch;
-  const mainIncarnationId = getSessionIncarnationId(main);
+  const [owner, caller] = await Promise.all([
+    lookup.readMain(child.parentSessionId),
+    lookup.readManagedCaller(child.id),
+  ]);
+  if (!owner || owner.sessionKind !== "default") return mismatch;
+  const mainIncarnationId = getSessionIncarnationId(owner);
   if (caller) {
     if (
-      sessionTargetMainId(caller) !== main.id ||
+      sessionTargetMainId(caller) !== owner.id ||
       (caller.kind === "main"
         ? caller.incarnationId
         : caller.mainIncarnationId) !== mainIncarnationId
@@ -92,9 +97,9 @@ export async function resolveSessionLinkDestination(
       return mismatch;
   }
   return {
-    mainId: main.id,
+    mainId: owner.id,
     mainIncarnationId,
-    auxiliaryId: child.id,
+    auxiliary: { id: child.id, incarnationId: child.createdAt },
     ...(caller
       ? { managedSubagent: { caller, childIncarnationId: child.createdAt } }
       : {}),
@@ -112,14 +117,20 @@ export async function openSavedSessionLink(
   ) => Promise<unknown>,
 ): Promise<WithMateOpenLinkResult> {
   try {
-    const destination = await resolveSessionLinkDestination(lookup, target);
+    const destination = await resolveSessionLinkDestination(
+      lookup,
+      target.sessionId,
+    );
     await assertCurrent();
     if (typeof destination === "string")
       return { status: "failed", message: destination };
     await open(destination, async () => {
-      const latest = await resolveSessionLinkDestination(lookup, target);
+      const latest = await resolveSessionLinkDestination(
+        lookup,
+        target.sessionId,
+      );
       await assertCurrent();
-      if (JSON.stringify(latest) !== JSON.stringify(destination))
+      if (!isDeepStrictEqual(latest, destination))
         throw new Error("Saved Session link destination changed.");
     });
     return { status: "opened" };

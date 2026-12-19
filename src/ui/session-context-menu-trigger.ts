@@ -1,12 +1,12 @@
 import type { KeyboardEventHandler, MouseEventHandler } from "react";
 import type { SessionMonitorContextMenuPoint } from "../../src-shared/window/withmate-window-types.js";
-import type { SessionOpenLinkTarget } from "../../src-shared/window/withmate-open-link.js";
+import type { SessionShareMenuTarget } from "../../src-shared/window/session-share-menu.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
 import { showOpenPathFeedback } from "../file-explorer/open-path-result.js";
 
 /** 対象を変えず、指定された名前に紐付くメニューだけを開く。 */
 export type OpenSessionShareMenu = (
-  target: SessionOpenLinkTarget,
+  target: SessionShareMenuTarget,
   point: SessionMonitorContextMenuPoint,
 ) => void;
 

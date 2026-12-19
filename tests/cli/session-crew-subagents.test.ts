@@ -308,11 +308,11 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
       });
       return { exit, output };
     };
-    for (const [identity, kind, title] of [
-      [root, "main", "root"],
-      [reader, "main", "reader"],
-      [peerAux, "auxiliary", "private task title"],
-      [byAux, "managed", "private task title"],
+    for (const [identity, title] of [
+      [root, "root"],
+      [reader, "reader"],
+      [peerAux, "private task title"],
+      [byAux, "private task title"],
     ] as const) {
       const arguments_ = { target: identity };
       const command = await cli(["get", "--json", JSON.stringify(arguments_)]);
@@ -320,7 +320,7 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
       const data = JSON.parse(command.output);
       assert.equal(
         data.session.markdownLink,
-        `[${title}](withmate://open/session/${kind}/${identity.sessionId}?incarnation=${encodeURIComponent(identity.incarnationId)})`,
+        `[${title}](withmate://open/session/${identity.sessionId})`,
       );
       assert.deepEqual(
         (await client.callTool({ name: "session.get", arguments: arguments_ }))
