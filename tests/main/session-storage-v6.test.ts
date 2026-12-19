@@ -811,6 +811,7 @@ describe("SessionStorageV6", () => {
         "characterId",
         "characterThemeColors",
         "id",
+        "incarnationId",
         "isPinned",
         "runState",
         "sessionKind",

@@ -56,6 +56,7 @@ test("Instructions IPC accepts only the owning incarnation and main frame", asyn
     /** preload の invoke を登録済みハンドラーへ接続し、その時点の IPC event を渡す。 */
     invoke: (channel: string, ...args: unknown[]) =>
       handlers.get(channel)!(event, ...args),
+    on() {},
   } as never);
   const main = {
     kind: "main",
@@ -1404,6 +1405,7 @@ test("app version IPC returns the Main value to Settings", async () => {
     /** preload が選んだ実チャネルを、登録された Main ハンドラーへつなぐ。 */ invoke:
       (channel: string, ...args: unknown[]) =>
         handlers.get(channel)!({}, ...args),
+    on() {},
   } as never);
   assert.equal(await api.getAppVersion(), "7.0.1-preview.2");
   sender = otherWindow;
