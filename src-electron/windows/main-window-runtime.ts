@@ -1,4 +1,5 @@
 import { BrowserWindow, dialog } from "electron";
+import { randomUUID } from "node:crypto";
 import type {
   Session,
   SessionSummary,
@@ -8,12 +9,14 @@ import type { DraftFlushResult } from "../platform/draft-flush-coordinator.js";
 import type { SessionFilePreviewWindowPayload } from "../../src-shared/file-explorer/file-explorer-contract.js";
 import { WITHMATE_SESSION_FILE_PREVIEW_WINDOWS_CHANGED_EVENT } from "../../src-shared/ipc/withmate-ipc-channels.js";
 import {
+  WITHMATE_LINK_READ_PAUSE_ACK_CHANNEL,
   WITHMATE_OPEN_AUXILIARY_SESSION_EVENT,
   WITHMATE_SESSION_DRAFT_FLUSH_RELEASE_EVENT,
   WITHMATE_SESSION_DRAFT_FLUSH_REQUEST_EVENT,
   WITHMATE_SESSION_FILE_PREVIEW_NAVIGATION_EVENT,
 } from "../../src-shared/ipc/withmate-ipc-channels.js";
 import type { MainWindowComposition } from "./main-window-composition.js";
+import type { AuxiliarySessionNavigationPayload } from "../../src-shared/window/withmate-window-types.js";
 import { WindowBroadcastService } from "./window-broadcast-service.js";
 import { WindowDialogService } from "./window-dialog-service.js";
 import { WindowEntryLoader } from "./window-entry-loader.js";
@@ -25,6 +28,63 @@ import {
   HOME_WINDOW_DEFAULT_BOUNDS,
   SESSION_WINDOW_DEFAULT_BOUNDS,
 } from "./window-defaults.js";
+
+/** 既存窓では読み取り監視が先に停止したことを確かめる。応答がなければ前面化しない。 */
+function sendAuxiliarySessionNavigation(
+  window: BrowserWindow,
+  payload: AuxiliarySessionNavigationPayload,
+): void | Promise<void> {
+  const contents = window.webContents;
+  if (!payload.linkedSession?.preserveConversation) {
+    contents.send(WITHMATE_OPEN_AUXILIARY_SESSION_EVENT, payload);
+    return;
+  }
+  const receiver = contents.ipc;
+  const frame = contents.mainFrame;
+  const url = frame.url;
+  const requestId = randomUUID();
+  return new Promise((resolve, reject) => {
+    /** 別の文書や破棄済みの renderer から、停止確認を流用できないようにする。 */
+    const fail = () => {
+      cleanup();
+      reject(
+        new Error("The Session renderer did not confirm read suppression."),
+      );
+    };
+    /** 要求元のウィンドウ・メイン文書・要求 ID が一致した応答だけを受理する。 */
+    const acknowledge = (event: Electron.IpcMainEvent, id: unknown) => {
+      if (
+        id !== requestId ||
+        event.sender !== contents ||
+        event.senderFrame !== frame ||
+        contents.mainFrame !== frame ||
+        frame.url !== url
+      )
+        return;
+      cleanup();
+      resolve();
+    };
+    /** 成功・失敗のどちらでも、その要求専用の待機を解除する。 */
+    const cleanup = () => {
+      clearTimeout(timeout);
+      receiver.removeListener(
+        WITHMATE_LINK_READ_PAUSE_ACK_CHANNEL,
+        acknowledge,
+      );
+      contents.removeListener("destroyed", fail);
+      contents.removeListener("render-process-gone", fail);
+    };
+    const timeout = setTimeout(fail, 10_000);
+    receiver.on(WITHMATE_LINK_READ_PAUSE_ACK_CHANNEL, acknowledge);
+    contents.once("destroyed", fail);
+    contents.once("render-process-gone", fail);
+    try {
+      contents.send(WITHMATE_OPEN_AUXILIARY_SESSION_EVENT, payload, requestId);
+    } catch {
+      fail();
+    }
+  });
+}
 
 /** Electron のウィンドウを、Main の実行状態・永続データ・閉鎖確認に接続する入力。 */
 export type MainWindowRuntimeDeps = {
@@ -195,9 +255,7 @@ export class MainWindowRuntime {
       loadChatEntry: (window, mode) =>
         this.windowEntryLoader.loadChatEntry(window, mode),
       /** 開いている会話ウィンドウに、選択する Auxiliary の切り替えを要求する。 */
-      sendAuxiliarySessionNavigation: (window, payload) => {
-        window.webContents.send(WITHMATE_OPEN_AUXILIARY_SESSION_EVENT, payload);
-      },
+      sendAuxiliarySessionNavigation,
       /** 閉鎖前の下書き保存要求を対象の renderer に送る。 */
       sendDraftFlushRequest: (window, request) => {
         window.webContents.send(

@@ -1341,6 +1341,7 @@ describe("SessionWindowBridge", () => {
     const session = createSession();
     const window = new StubWindow();
     const navigationPayloads: unknown[] = [];
+    let readPauseAcknowledgement: Promise<void> | undefined;
     let createCount = 0;
     const bridge = new SessionWindowBridge({
       /** 既存窓を再利用したかを生成回数で確かめられるようにする。 */
@@ -1353,6 +1354,9 @@ describe("SessionWindowBridge", () => {
       /** 親と Auxiliary の識別子を含む移動通知を記録する。 */
       sendAuxiliarySessionNavigation(_window, payload) {
         navigationPayloads.push(payload);
+        return payload.linkedSession?.preserveConversation
+          ? readPauseAcknowledgement
+          : undefined;
       },
       /** 移動先の親 ID に一致する保存セッションを返す。 */
       getSession(sessionId) {
@@ -1392,6 +1396,37 @@ describe("SessionWindowBridge", () => {
       linkedSession,
     });
     assert.equal(createCount, 1);
+    window.resetActivation({ minimized: true, visible: false });
+    const consultationLink = {
+      ...linkedSession,
+      preserveConversation: true,
+    } as const;
+    const confirmed = Promise.withResolvers<void>();
+    readPauseAcknowledgement = confirmed.promise;
+    const opening = bridge.openSessionWindow(session.id, {
+      linkedSession: consultationLink,
+    });
+    assert.deepEqual(navigationPayloads.at(-1), {
+      parentSessionId: session.id,
+      auxiliarySessionId: null,
+      linkedSession: consultationLink,
+    });
+    assert.deepEqual(window.activationOperations, []);
+    confirmed.resolve();
+    assert.equal(await opening, window);
+    assert.deepEqual(window.activationOperations, ["restore", "show", "focus"]);
+
+    window.resetActivation({ minimized: true, visible: false });
+    const failed = Promise.withResolvers<void>();
+    readPauseAcknowledgement = failed.promise;
+    const aborted = bridge.openSessionWindow(session.id, {
+      linkedSession: consultationLink,
+    });
+    const failure = assert.rejects(aborted, /renderer unavailable/);
+    failed.reject(new Error("renderer unavailable"));
+    await failure;
+    assert.deepEqual(window.activationOperations, []);
+
     await assert.rejects(
       bridge.openSessionWindow(session.id, {
         linkedSession: { mainIncarnationId: "replaced" },
