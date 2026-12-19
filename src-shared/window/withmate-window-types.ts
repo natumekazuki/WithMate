@@ -275,6 +275,7 @@ export type OpenSessionWindowIdsChangedPayload =
 export type LinkedSessionNavigation = {
   mainIncarnationId: string;
   auxiliaryIncarnationId?: string;
+  preserveConversation?: true;
 };
 
 /** 所有 Window の中で表示する会話。Session リンクに限り Main への移動も扱う。 */
@@ -289,6 +290,7 @@ const linkedSessionNavigationSchema = z
   .object({
     mainIncarnationId: z.string().trim().min(1).max(256),
     auxiliaryIncarnationId: z.string().trim().min(1).max(256).optional(),
+    preserveConversation: z.literal(true).optional(),
   })
   .strict();
 

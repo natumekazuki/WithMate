@@ -1,4 +1,5 @@
 import type { CoordinationWindowApi } from "../../src-shared/coordination/coordination-window-contract.js";
+import { WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL } from "../../src-shared/window/session-share-menu.js";
 import type { IpcRendererLike } from "./ipc.js";
 import { subscribe } from "./ipc.js";
 
@@ -7,6 +8,9 @@ export function createCoordinationApi(
   ipc: IpcRendererLike,
 ): CoordinationWindowApi {
   return {
+    /** 保存済み相談の対象と座標を共有メニューへ渡す。 */
+    showCoordinationShareMenu: (request) =>
+      ipc.invoke(WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL, request),
     /** 保存された相談主体の識別情報を、表示用情報に解決する。 */
     getCoordinationIdentity: (identity) =>
       ipc.invoke("withmate:coordination:identity", identity),

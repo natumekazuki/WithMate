@@ -102,6 +102,9 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     }
   >();
   const markdownLinks: unknown[] = [];
+  const shareRequests: Array<
+    Parameters<WithMateWindowApi["showCoordinationShareMenu"]>[0]
+  > = [];
   const alerts: string[] = [];
   /** 別 Workspace の認可エラーを利用者向けの案内にしたことを確認する。 */
   dom.window.alert = (message) => alerts.push(String(message));
@@ -120,6 +123,11 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     subscribeSessionInvalidation: () => () => {},
     /** 保存済みの相談は固定し、別の相談更新は配信しない。 */
     subscribeCoordinationChanged: () => () => {},
+    /** 行のコピー対象を確認し、通常の相談を開かない。 */
+    showCoordinationShareMenu: async (request) => {
+      shareRequests.push(request);
+      return { status: "dismissed" };
+    },
     /** 相談と回答のリンクが各作成者のファイル文脈を渡すか記録する。 */
     async openSessionFilePreviewWindow(request) {
       markdownLinks.push(request);
@@ -139,6 +147,7 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     | "executeCoordination"
     | "subscribeSessionInvalidation"
     | "subscribeCoordinationChanged"
+    | "showCoordinationShareMenu"
     | "openSessionFilePreviewWindow"
   > as WithMateWindowApi;
   const originLabel = "Loading Originating Session";
@@ -177,6 +186,32 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     assert.match(row.textContent!, /Origin Task/);
     assert.equal(busy(originLabel), null);
     assert.equal(doc.activeElement, row);
+    await act(async () => {
+      row.dispatchEvent(
+        new dom.window.MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 12,
+          clientY: 34,
+        }),
+      );
+      row.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          key: "F10",
+          shiftKey: true,
+        }),
+      );
+    });
+    const expectedTarget = { kind: "coordination", id: summary.id, initiator };
+    assert.deepEqual(
+      shareRequests.map(({ target }) => target),
+      [expectedTarget, expectedTarget],
+    );
+    assert.deepEqual(shareRequests[0]?.point, { x: 12, y: 34 });
+    assert.equal(doc.querySelector(".coordination-answer-form"), null);
+    assert.equal(doc.querySelector(".coordination-list-row"), row);
     await act(async () =>
       root.render(
         createElement(CoordinationPane, {

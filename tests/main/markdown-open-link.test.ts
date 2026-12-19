@@ -39,6 +39,13 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
       );
       return { status: "opened" };
     },
+    async (coordination, assertCurrent) => {
+      await assertCurrent();
+      opened.push(
+        `consultation:${coordination.id}:${coordination.initiator.incarnationId}`,
+      );
+      return { status: "opened" };
+    },
   );
   const invoke = handlers.get(WITHMATE_OPEN_LINK_CHANNEL)!;
 
@@ -80,10 +87,22 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
       message: "This Session link is invalid.",
     });
   }
+  const consultation = `withmate://open/coordination/${prId}/auxiliary/child?incarnation=2026%2F12%2F20%2003%3A32%28saved%29`;
+  assert.deepEqual(await invoke(appEvent, consultation), { status: "opened" });
+  for (const suffix of ["&action=answer", "&revision=1", "#answer"]) {
+    assert.deepEqual(await invoke(appEvent, consultation + suffix), {
+      status: "failed",
+      message: "This Consultation link is invalid.",
+    });
+  }
   registerHtmlPreviewSession(sender.session);
   await assert.rejects(
     async () => invoke(appEvent, target),
     /HTML content cannot use WithMate IPC/,
   );
-  assert.deepEqual(opened, [prId, "auxiliary:child:2026/12/20 03:32"]);
+  assert.deepEqual(opened, [
+    prId,
+    "auxiliary:child:2026/12/20 03:32",
+    `consultation:${prId}:2026/12/20 03:32(saved)`,
+  ]);
 });

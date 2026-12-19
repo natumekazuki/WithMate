@@ -19,6 +19,7 @@ import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { coordinationFileSessionId } from "../../src-shared/coordination/coordination-delivery.js";
 import { CoordinationMarkdown } from "./CoordinationMarkdown.js";
+import { coordinationShareMenu } from "./coordination-share-menu.js";
 import { useCoordinationQuery } from "./use-coordination-query.js";
 import {
   CoordinationAnswerDelivery,
@@ -849,6 +850,7 @@ export function CoordinationPane({
                       : undefined
                   }
                   key={item.id}
+                  {...coordinationShareMenu(item.id, item.initiator)}
                   ref={(node) => {
                     if (node) listRowRefs.current.set(item.id, node);
                     else listRowRefs.current.delete(item.id);
