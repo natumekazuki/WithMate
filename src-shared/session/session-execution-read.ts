@@ -630,6 +630,17 @@ export const executionWindowResultSchemas = {
     ...ok,
     origin: z.union([origin, steerOrigin]).nullable(),
     managedCall: z.literal(true).optional(),
+    managedResultSenders: z
+      .array(
+        z.object({
+          childSessionId: id,
+          childIncarnationId: id,
+          name: z.string(),
+          iconPath: z.string(),
+          theme: z.object({ main: z.string(), sub: z.string() }).nullable(),
+        }),
+      )
+      .optional(),
     retrySource: description.shape.retrySource,
     retryInputUnchanged: z.boolean().nullable(),
     senderTheme: z.object({ main: z.string(), sub: z.string() }).nullable(),

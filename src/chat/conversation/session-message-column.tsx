@@ -2227,7 +2227,9 @@ export function SessionMessageColumn({
         for (const richText of (
           managedResults ?? body
         ).querySelectorAll<HTMLElement>(
-          managedResults ? ":scope > div > .rich-text" : ":scope > .rich-text",
+          managedResults
+            ? ":scope > div > .rich-text, :scope > .message-row > .message-card > .rich-text"
+            : ":scope > .rich-text",
         )) {
           const index = createRenderedTextSearchIndex(
             richText,
@@ -3143,9 +3145,12 @@ export function SessionMessageColumn({
                         const displayOrigin =
                           author?.kind === "session" ? author : undefined;
                         const isSessionOrigin = displayOrigin !== undefined;
-                        const senderTheme = displayOrigin
-                          ? read.senderTheme
-                          : null;
+                        const hasManagedResultGroup =
+                          (read.managedResults?.length ?? 0) > 1;
+                        const senderTheme =
+                          displayOrigin && !hasManagedResultGroup
+                            ? read.senderTheme
+                            : null;
                         const displayedText =
                           messageViewMode === "source"
                             ? read.text
@@ -3174,8 +3179,7 @@ export function SessionMessageColumn({
                           : message.role;
                         // 返信や折りたたみの対象は、保存された一つの入力のまま保つ。
                         const splitManagedResults =
-                          shouldRenderFullMessage &&
-                          (read.managedResults?.length ?? 0) > 1;
+                          shouldRenderFullMessage && hasManagedResultGroup;
                         const messageCardClassName = `message-card ${displayedRole}${senderTheme ? " has-sender-theme" : ""}${message.accent ? " accent" : ""}${artifact ? " has-artifact" : ""}${isMessageCollapsed ? " is-collapsed" : ""}${isMessageCollapsed && shouldRenderFullMessage ? " is-find-temporary-expanded" : ""}${replySelected ? " is-reply-selected" : ""}${messageJumpHighlight?.reply && messageJumpHighlight.reply.isCurrent() && !messageJumpHighlight.reply.sentKey && messageJumpHighlight.reply.seq === savedReplySourceIndexes?.[absoluteIndex] ? " is-reply-jump-target" : ""}`;
                         return (
                           <article
@@ -3228,7 +3232,7 @@ export function SessionMessageColumn({
                                 ) : null}
                               </div>
                             ) : null}
-                            {author ? (
+                            {author && !hasManagedResultGroup ? (
                               <TurnInputOriginAvatar
                                 read={read}
                                 origin={author}
@@ -3408,6 +3412,10 @@ export function SessionMessageColumn({
                                       displayOrigin && (
                                         <ManagedSubagentResultContent
                                           results={read.managedResults}
+                                          senders={
+                                            read.observed?.managedResultSenders
+                                          }
+                                          originTheme={read.senderTheme}
                                           resultCardClassName={
                                             splitManagedResults
                                               ? messageCardClassName

@@ -1237,9 +1237,11 @@
   grid-row: 1 / span 2;
 }
 .message-row.session-origin > .message-character-name,
-.message-row.session-origin > .message-card,
-.message-row.session-origin > .managed-subagent-result-stack {
+.message-row.session-origin > .message-card {
   grid-column: 1;
+}
+.message-row.session-origin > .managed-subagent-result-stack {
+  grid-column: 1 / -1;
 }
 .message-character-name {
   color: var(--muted);
