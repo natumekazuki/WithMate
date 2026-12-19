@@ -23,6 +23,9 @@ export type SessionShareMenuRequest = z.infer<
   typeof sessionShareMenuRequestSchema
 >;
 
+/** コピーを確定するまで、名前や行で選んだ保存世代を照合する。 */
+export type SessionShareMenuTarget = SessionShareMenuRequest["target"];
+
 /** 保存済み Session の共有メニューを、操作したアプリ文書から要求する。 */
 export const WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL =
   "withmate:show-session-share-menu";

@@ -963,7 +963,7 @@ test("Crew Copy uses the current saved incarnation and title, and single Close s
   assert.equal((await stale.choose("Copy Markdown Link")).status, "failed");
   assert.deepEqual(f.clipboard, [
     "Latest full title",
-    "[Latest \\[name\\]](withmate://open/session/main/parent?incarnation=parent-incarnation)",
+    "[Latest \\[name\\]](withmate://open/session/parent)",
   ]);
   const first = await f.bridge.openSessionWindow(f.first.id);
   await f.createTerminal(first, 1, "busy");

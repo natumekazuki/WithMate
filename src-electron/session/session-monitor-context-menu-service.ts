@@ -177,12 +177,7 @@ export class SessionMonitorContextMenuService {
         matchesMonitorMarkdownLink(displayedSession, sessionId, incarnationId)
       ) {
         const title = displayedSession.taskTitle;
-        const markdown = formatSessionMarkdownLink(
-          title,
-          "main",
-          sessionId,
-          incarnationId,
-        );
+        const markdown = formatSessionMarkdownLink(title, sessionId);
         template.unshift(sessionShareMenuHeading("main", title, sessionId), {
           type: "separator",
         });

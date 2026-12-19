@@ -206,12 +206,7 @@ export class HomeCrewContextMenuService<
                   click: copy((session) =>
                     session.sessionKind === "default" &&
                     session.taskTitle === selection.taskTitle
-                      ? formatSessionMarkdownLink(
-                          session.taskTitle,
-                          "main",
-                          session.id,
-                          getSessionIncarnationId(session),
-                        )
+                      ? formatSessionMarkdownLink(session.taskTitle, session.id)
                       : null,
                   ),
                 },

@@ -59,6 +59,60 @@ test("Markdown document identity follows the entry loaded into the owning window
   );
 });
 
+/** 初回情報を除いた Session も文書認可を維持し、別 URL や別 Window は認可しない。 */
+test("only a Session link entry authorizes its exact normal reload URL", async () => {
+  const { window } = createWindowStub();
+  const other = createWindowStub().window;
+  const loader = new WindowEntryLoader({ rendererDistPath: "F:/dist" });
+  const initial = {
+    kind: "agent",
+    sessionId: "session 1",
+    auxiliarySessionId: "aux 1",
+  } as const;
+  const linked = {
+    ...initial,
+    linkedSession: {
+      mainIncarnationId: "main-gen",
+      auxiliaryIncarnationId: "aux-gen",
+    },
+  };
+  const entry = "file:///F:/dist/session.html";
+  const reloaded = `${entry}?sessionId=session+1`;
+  await loader.loadChatEntry(window, linked);
+  assert.equal(
+    loader.isAppDocument(window, entry + buildChatEntrySearch(linked)),
+    true,
+  );
+  assert.equal(loader.isAppDocument(window, reloaded), true);
+  assert.equal(loader.isAppDocument(other, reloaded), false);
+  assert.equal(loader.isAppDocument(window, `${reloaded}&extra=1`), false);
+  assert.equal(
+    loader.isAppDocument(window, reloaded.replace("session+1", "different")),
+    false,
+  );
+  await loader.loadChatEntry(window, initial);
+  assert.equal(
+    loader.isAppDocument(window, entry + buildChatEntrySearch(initial)),
+    true,
+  );
+  assert.equal(loader.isAppDocument(window, reloaded), false);
+
+  const consultation = {
+    kind: "agent",
+    sessionId: "session 1",
+    linkedSession: {
+      mainIncarnationId: "main-gen",
+      preserveConversation: true,
+    },
+  } as const;
+  await loader.loadChatEntry(window, consultation);
+  assert.equal(
+    loader.isAppDocument(window, entry + buildChatEntrySearch(consultation)),
+    true,
+  );
+  assert.equal(loader.isAppDocument(window, reloaded), false);
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "WindowEntryLoader は dev server 使用時に loadURL する"
