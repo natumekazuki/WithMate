@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,6 +21,7 @@ import type {
 } from "../../src-shared/session/runtime-state.js";
 import { supportsSessionSteer } from "../../src-shared/session/runtime-state.js";
 import {
+  consumeSessionLinkFromLocation,
   getAuxiliarySessionIdFromLocation,
   getSessionNavigationFromLocation,
   getSessionIdFromLocation,
@@ -509,15 +511,18 @@ export default function AgentSessionWindowApp() {
     api: withmateApi,
     initialSelectedId: initialAuxiliarySessionId,
   });
-  const [sessionNavigation, setSessionNavigation] = useState(
-    getSessionNavigationFromLocation,
-  );
+  const [initialNavigation] = useState(getSessionNavigationFromLocation);
+  const [sessionNavigation, setSessionNavigation] = useState(initialNavigation);
   const [linkReadPause, setLinkReadPause] = useState<{
     consultation?: true;
   } | null>(() => {
-    const link = getSessionNavigationFromLocation()?.linkedSession;
+    const link = initialNavigation?.linkedSession;
     return link ? { consultation: link.preserveConversation } : null;
   });
+  useLayoutEffect(() => {
+    const link = initialNavigation?.linkedSession;
+    if (link && !link.preserveConversation) consumeSessionLinkFromLocation();
+  }, [initialNavigation]);
   const pendingReadPauseAcks = useRef<Array<() => void>>([]);
   /** 古い通知の描画が、新しく開いた Markdown リンクの未読保護を解除しない。 */
   const resumeReadAfterNavigation = useCallback(() => {

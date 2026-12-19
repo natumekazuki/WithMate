@@ -463,8 +463,7 @@ test("Session Monitorは選択時の更新済みタイトル全文を一度だ�
 /** メニューを開いた行の世代で読み、なくなった個体を別のリンクに置き換えないことを確かめる。 */
 test("Session Monitor copies a Markdown link for the saved row only", async () => {
   const harness = createMenuHarness();
-  const link =
-    "[Shared](withmate://open/session/main/shared?incarnation=original)";
+  const link = "[Shared](withmate://open/session/shared)";
   const copied: string[] = [];
   const displayed = {
     id: "shared",

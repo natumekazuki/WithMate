@@ -32,12 +32,10 @@ export type CoordinationOpenLinkTarget = {
   initiator: CoordinationIdentity;
 };
 
-/** 管理子を通常 Auxiliary と区別し、どの種別でも保存世代を指定する。 */
+/** 保存済み Session は共有 URL では種別や世代を指定しない。 */
 export type SessionOpenLinkTarget = {
   kind: "session";
-  sessionKind: "main" | "auxiliary" | "managed";
   sessionId: string;
-  incarnationId: string;
 };
 
 /** 表示できない理由のうち、利用者に提示できるものだけを返す。 */
@@ -113,22 +111,11 @@ export function parseWithMateOpenLink(
       : null;
   }
   if (!isWithMateSessionLink(value)) return null;
-  const match =
-    /^(main|auxiliary|managed)\/([^/?#\\\s]+)\?incarnation=([^&?#=\/\\\s]+)$/u.exec(
-      value.slice(sessionPrefix.length),
-    );
-  if (!match) return null;
-  const [, sessionKind, rawId, rawIncarnation] = match;
-  if (
-    sessionKind !== "main" &&
-    sessionKind !== "auxiliary" &&
-    sessionKind !== "managed"
-  )
-    return null;
+  const rawId = value.slice(sessionPrefix.length);
+  if (/[\s\\/?#]/u.test(rawId)) return null;
   const sessionId = decodeLinkValue(rawId);
-  const incarnationId = decodeLinkValue(rawIncarnation);
-  return sessionId && !/[\s\\/?#]/u.test(sessionId) && incarnationId
-    ? { kind: "session", sessionKind, sessionId, incarnationId }
+  return sessionId && !/[\s\\/?#]/u.test(sessionId)
+    ? { kind: "session", sessionId }
     : null;
 }
 
@@ -171,7 +158,7 @@ export function formatWithMateMarkdownLink(
     case "local-pr":
       return `[${label}](${localPrPrefix}${target.prId})`;
     case "session":
-      return `[${label}](${sessionPrefix}${target.sessionKind}/${encodeURIComponent(target.sessionId)}?incarnation=${encodeURIComponent(target.incarnationId)})`;
+      return `[${label}](${sessionPrefix}${encodeLinkValue(target.sessionId)})`;
     case "coordination": {
       const { kind, sessionId, incarnationId } = target.initiator;
       return `[${label}](${coordinationPrefix}${target.id}/${kind}/${encodeLinkValue(sessionId)}?incarnation=${encodeLinkValue(incarnationId)})`;
@@ -194,17 +181,10 @@ function encodeLinkValue(value: string): string {
   );
 }
 
-/** UI と公開ツールが、同じ保存ラベルと個体情報から Session の Markdown を作る。 */
+/** UI と公開ツールが、同じ保存名と Session ID で Markdown を作る。 */
 export function formatSessionMarkdownLink(
   title: string,
-  sessionKind: SessionOpenLinkTarget["sessionKind"],
   sessionId: string,
-  incarnationId: string,
 ): string {
-  return formatWithMateMarkdownLink(title, {
-    kind: "session",
-    sessionKind,
-    sessionId,
-    incarnationId,
-  });
+  return formatWithMateMarkdownLink(title, { kind: "session", sessionId });
 }

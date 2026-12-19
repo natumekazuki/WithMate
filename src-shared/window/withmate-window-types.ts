@@ -278,6 +278,15 @@ export type LinkedSessionNavigation = {
   preserveConversation?: true;
 };
 
+/** 初回の Session リンクにだけ使う情報を外し、通常の再読み込み先を組み立てる。 */
+export function getConsumedSessionLinkUrl(href: string): string {
+  const url = new URL(href);
+  url.searchParams.delete("linkedSession");
+  url.searchParams.delete("auxiliarySessionId");
+  url.searchParams.delete("managedSubagent");
+  return url.href;
+}
+
 /** 所有 Window の中で表示する会話。Session リンクに限り Main への移動も扱う。 */
 export type AuxiliarySessionNavigationPayload = {
   parentSessionId: string;

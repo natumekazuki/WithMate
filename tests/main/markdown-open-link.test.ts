@@ -34,9 +34,7 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
     },
     async (session, assertCurrent) => {
       await assertCurrent();
-      opened.push(
-        `${session.sessionKind}:${session.sessionId}:${session.incarnationId}`,
-      );
+      opened.push(session.sessionId);
       return { status: "opened" };
     },
     async (coordination, assertCurrent) => {
@@ -81,20 +79,23 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
     async () => invoke(subframe, target),
     /current app document/,
   );
-  const session =
-    "withmate://open/session/auxiliary/child?incarnation=2026%2F12%2F20%2003%3A32";
+  const session = "withmate://open/session/child%28A%29";
   assert.equal(
     formatWithMateMarkdownLink("[Child]", {
       kind: "session",
-      sessionKind: "auxiliary",
-      sessionId: "child",
-      incarnationId: "2026/12/20 03:32",
+      sessionId: "child(A)",
     }),
     `[\\[Child\\]](${session})`,
   );
   assert.deepEqual(await invoke(appEvent, session), { status: "opened" });
-  for (const suffix of ["&action=run", "&incarnation=other", "#message"]) {
-    assert.deepEqual(await invoke(appEvent, session + suffix), {
+  for (const invalid of [
+    session + "?action=run",
+    session + "#message",
+    "withmate://open/session/",
+    "withmate://open/session/child%2Fother",
+    "withmate://open/session/auxiliary/child?incarnation=old",
+  ]) {
+    assert.deepEqual(await invoke(appEvent, invalid), {
       status: "failed",
       message: "This Session link is invalid.",
     });
@@ -124,12 +125,12 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
   }
   registerHtmlPreviewSession(sender.session);
   await assert.rejects(
-    async () => invoke(appEvent, savedSchedule),
+    async () => invoke(appEvent, session),
     /HTML content cannot use WithMate IPC/,
   );
   assert.deepEqual(opened, [
     prId,
-    "auxiliary:child:2026/12/20 03:32",
+    "child(A)",
     `consultation:${prId}:2026/12/20 03:32(saved)`,
     scheduleId,
   ]);

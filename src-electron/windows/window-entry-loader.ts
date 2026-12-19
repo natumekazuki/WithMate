@@ -1,9 +1,10 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { LocalPrWindowMode } from "../../src-shared/local-pr/local-pr-ipc.js";
-import type {
-  LinkedSessionNavigation,
-  ManagedSubagentWindowSelection,
+import {
+  getConsumedSessionLinkUrl,
+  type LinkedSessionNavigation,
+  type ManagedSubagentWindowSelection,
 } from "../../src-shared/window/withmate-window-types.js";
 
 /** renderer を開くために必要な Electron ウィンドウの読み込み操作。 */
@@ -33,7 +34,7 @@ export type WindowEntryLoaderDeps = {
 
 /** 各ウィンドウで開く renderer 文書と、その初期表示を指定するクエリを組み立てる。 */
 export class WindowEntryLoader {
-  private readonly documents = new WeakMap<WindowLike, string>();
+  private readonly documents = new WeakMap<WindowLike, readonly string[]>();
 
   /** 読み込み先の設定を保持する。この時点では文書を開かない。 */
   constructor(private readonly deps: WindowEntryLoaderDeps) {}
@@ -79,7 +80,12 @@ export class WindowEntryLoader {
 
   /** Session ページを開き、指定された Main と Auxiliary の表示先をクエリで渡す。 */
   async loadChatEntry(window: WindowLike, mode: ChatEntryMode): Promise<void> {
-    await this.load(window, "session.html", buildChatEntrySearch(mode));
+    await this.load(
+      window,
+      "session.html",
+      buildChatEntrySearch(mode),
+      !!mode.linkedSession && !mode.linkedSession.preserveConversation,
+    );
   }
 
   /** Character エディターを開く。ID を指定した編集モードでだけクエリを付ける。 */
@@ -99,7 +105,7 @@ export class WindowEntryLoader {
     const actual = URL.parse(url);
     if (!actual) return false;
     actual.hash = "";
-    return this.documents.get(window) === actual.href;
+    return this.documents.get(window)?.includes(actual.href) ?? false;
   }
 
   /** 開発時はサーバーの URL、配布時はローカルファイルを使う。Windows の絶対パスは Windows の規則で解決する。 */
@@ -107,6 +113,7 @@ export class WindowEntryLoader {
     window: WindowLike,
     entryFileName: string,
     search: string,
+    consumesSessionLink = false,
   ): Promise<void> {
     const { devServerUrl } = this.deps;
     const rendererDistPath = this.deps.rendererDistPath.trim();
@@ -123,13 +130,17 @@ export class WindowEntryLoader {
       : pathToFileURL(filePath, { windows });
     if (!devServerUrl) url.search = search;
     const document = url.href;
-    this.documents.set(window, document);
+    // 初回の指定を除いた後も、同じ Window の正確な通常 URL にだけ権限を残す。
+    const documents = consumesSessionLink
+      ? [document, getConsumedSessionLinkUrl(document)]
+      : [document];
+    this.documents.set(window, documents);
     try {
       if (devServerUrl)
         await window.loadURL(`${devServerUrl}${entryPath}${search}`);
       else await window.loadFile(filePath, search ? { search } : undefined);
     } catch (error) {
-      if (this.documents.get(window) === document)
+      if (this.documents.get(window) === documents)
         this.documents.delete(window);
       throw error;
     }

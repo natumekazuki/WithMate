@@ -12,7 +12,7 @@ import {
   sessionContextMenuTrigger,
   type OpenSessionShareMenu,
 } from "../ui/session-context-menu-trigger.js";
-import type { SessionOpenLinkTarget } from "../../src-shared/window/withmate-open-link.js";
+import type { SessionShareMenuTarget } from "../../src-shared/window/session-share-menu.js";
 
 /** 切り替え候補の識別子と、表示・検索・処理中や未読の状態に使う情報。 */
 export type SessionSwitcherOption = {
@@ -26,7 +26,7 @@ export type SessionSwitcherOption = {
   hasUnreadResult?: boolean;
   trailing?: ReactNode;
   status?: string;
-  shareTarget?: SessionOpenLinkTarget;
+  shareTarget?: SessionShareMenuTarget;
 };
 
 /** 現在の候補と、一覧からの選択または前後への移動を呼び出し側と接続する。 */
