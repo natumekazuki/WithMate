@@ -1426,6 +1426,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       await act(async () =>
         homeRoot.render(
           React.createElement(HomeLocalPrPanel, {
+            searchText: "",
             windowOpen: {
               opening: false,
               error: false,
@@ -2248,6 +2249,7 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
     await act(async () =>
       root.render(
         React.createElement(HomeLocalPrPanel, {
+          searchText: "",
           api,
           windowOpen: {
             opening: false,
