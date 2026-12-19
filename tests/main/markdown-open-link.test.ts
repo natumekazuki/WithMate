@@ -63,13 +63,13 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
     /current app document/,
   );
   const session =
-    "withmate://open/session/auxiliary/child?incarnation=2026-01-01T00%3A00%3A00Z";
+    "withmate://open/session/auxiliary/child?incarnation=2026%2F12%2F20%2003%3A32";
   assert.equal(
     formatWithMateMarkdownLink("[Child]", {
       kind: "session",
       sessionKind: "auxiliary",
       sessionId: "child",
-      incarnationId: "2026-01-01T00:00:00Z",
+      incarnationId: "2026/12/20 03:32",
     }),
     `[\\[Child\\]](${session})`,
   );
@@ -85,5 +85,5 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
     async () => invoke(appEvent, target),
     /HTML content cannot use WithMate IPC/,
   );
-  assert.deepEqual(opened, [prId, "auxiliary:child:2026-01-01T00:00:00Z"]);
+  assert.deepEqual(opened, [prId, "auxiliary:child:2026/12/20 03:32"]);
 });

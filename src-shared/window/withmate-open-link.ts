@@ -25,12 +25,11 @@ export function isWithMateSessionLink(value: string): boolean {
   return value.toLowerCase().startsWith(sessionPrefix);
 }
 
-/** 区切りと空白はエンコードを解いた後でも ID に使わない。 */
-function decodeSessionLinkId(value: string): string | null {
+/** URLの区切りを読んだ後で復号する。Aux の保存世代には日時の空白やスラッシュが入る。 */
+function decodeSessionLinkValue(value: string): string | null {
   try {
     const id = decodeURIComponent(value);
-    return id.length <= 256 &&
-      !/[\s\\/?#]/u.test(id) &&
+    return id.trim() === id &&
       !Array.from(id).some(
         (character) => character < " " || character === "\x7f",
       )
@@ -54,7 +53,7 @@ export function parseWithMateOpenLink(
     return { kind: "local-pr", prId: value.slice(localPrPrefix.length) };
   if (!isWithMateSessionLink(value)) return null;
   const match =
-    /^(main|auxiliary|managed)\/([^/?#]+)\?incarnation=([^&?#=]+)$/u.exec(
+    /^(main|auxiliary|managed)\/([^/?#\\\s]+)\?incarnation=([^&?#=\/\\\s]+)$/u.exec(
       value.slice(sessionPrefix.length),
     );
   if (!match) return null;
@@ -65,9 +64,9 @@ export function parseWithMateOpenLink(
     sessionKind !== "managed"
   )
     return null;
-  const sessionId = decodeSessionLinkId(rawId);
-  const incarnationId = decodeSessionLinkId(rawIncarnation);
-  return sessionId && incarnationId
+  const sessionId = decodeSessionLinkValue(rawId);
+  const incarnationId = decodeSessionLinkValue(rawIncarnation);
+  return sessionId && !/[\s\\/?#]/u.test(sessionId) && incarnationId
     ? { kind: "session", sessionKind, sessionId, incarnationId }
     : null;
 }
