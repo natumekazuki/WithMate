@@ -1601,6 +1601,7 @@
 .home-page .home-session-card-buttons {
   display: flex;
   gap: 6px;
+  margin-top: auto;
 }
 
 .home-page .home-session-card-topline {
@@ -1623,7 +1624,6 @@
   width: 34px;
   min-width: 34px;
   height: 34px;
-  margin-top: auto;
   padding: 0;
   border: 1px solid
     color-mix(in srgb, var(--card-ink, var(--ink)) 22%, transparent);

@@ -307,7 +307,6 @@ export function SessionHeader({
                   {onPromoteToOverallCoordinator ||
                   roleChangeBlockedByOrchestration ? (
                     <button
-                      className="session-role-change-action"
                       type="button"
                       role="menuitem"
                       onClick={() => {
