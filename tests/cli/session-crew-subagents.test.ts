@@ -68,6 +68,7 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
     const main = async (
       id: string,
       parent?: MainSessionTarget,
+      sessionKind?: "character-authoring",
     ): Promise<MainSessionTarget> => {
       const saved = await session.insertSession(
         buildNewSession({
@@ -81,8 +82,13 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
           characterIconPath: "",
           characterThemeColors: { main: "#112233", sub: "#223344" },
           provider: "codex",
+          sessionKind,
           approvalMode: "on-request",
-          sessionRole: parent ? "executor" : "overall-coordinator",
+          sessionRole: sessionKind
+            ? undefined
+            : parent
+              ? "executor"
+              : "overall-coordinator",
           rootSessionId: parent?.sessionId ?? id,
           parentSessionId: parent?.sessionId,
           createdBySessionId: parent?.sessionId,
@@ -98,6 +104,7 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
     const reader = await main("reader", root);
     const peer = await main("peer", root);
     const other = await main("other");
+    const authoring = await main("authoring", undefined, "character-authoring");
     const db = new DatabaseSync(dbPath);
     /** 手動 Aux と管理子の双方で所属を含めて照合する。 */
     type AuxTarget = Extract<SessionTarget, { kind: "auxiliary" }>;
@@ -321,6 +328,25 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
         data,
       );
     }
+    const authoringArguments = { target: authoring };
+    const authoringResult = await cli([
+      "get",
+      "--json",
+      JSON.stringify(authoringArguments),
+    ]);
+    assert.equal(authoringResult.exit, 0, authoringResult.output);
+    const authoringData = JSON.parse(authoringResult.output);
+    assert.equal(authoringData.session.markdownLink, undefined);
+    assert.equal(authoringData.session.characterAuthoring, undefined);
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: "session.get",
+          arguments: authoringArguments,
+        })
+      ).structuredContent,
+      authoringData,
+    );
     const expected = {
       ok: true,
       children: [

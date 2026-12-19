@@ -80,7 +80,11 @@ import {
 import { formatSessionMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
 
 /** 既に照会できる Session の説明にだけ、同じ表示名と保存世代の共有リンクを加える。 */
-function describeSessionLink(session: RelatedSession) {
+function describeSessionLink({
+  characterAuthoring,
+  ...session
+}: RelatedSession) {
+  if (characterAuthoring) return session;
   return {
     ...session,
     markdownLink: formatSessionMarkdownLink(

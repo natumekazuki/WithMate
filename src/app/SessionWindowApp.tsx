@@ -538,13 +538,12 @@ export default function AgentSessionWindowApp() {
       if (payload.parentSessionId !== selectedId) {
         return;
       }
-      if (payload.linkedSession) setLinkReadPaused(true);
+      setLinkReadPaused(Boolean(payload.linkedSession));
       if (payload.managedSubagent || payload.linkedSession) {
         setSessionNavigation(payload);
         return;
       }
       setSessionNavigation(null);
-      setLinkReadPaused(false);
       auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
     });
   }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);

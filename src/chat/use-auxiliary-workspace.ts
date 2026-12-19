@@ -99,7 +99,7 @@ export type AuxiliaryWorkspace = {
   commitWidthRatio(): void;
   /** 表示する補助会話を選択し、null なら選択を解除する。 */
   selectSession(id: string | null): void;
-  /** 通知などから補助会話を選択する。入力の送信先は切り替えない。 */
+  /** 外部から指定された補助会話を、要約の取得前でも入力先として選択する。 */
   requestSessionSelection(id: string): void;
   /** 入力の送信先を親または補助会話に切り替える。 */
   setTarget(target: AuxiliaryWorkspaceTarget): void;

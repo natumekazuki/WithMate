@@ -1333,7 +1333,9 @@ test("Monitorは他Sessionの更新で操作中の行を再mountしない", asyn
       const list = card.querySelector<HTMLElement>(
         ".home-monitor-auxiliary-list",
       )!;
-      const child = list.querySelectorAll<HTMLButtonElement>("button")[11]!;
+      const child = list.querySelector<HTMLButtonElement>(
+        '[aria-label="Open Auxiliary: Child 11"]',
+      )!;
       const focused = focusTarget === "disclosure" ? disclosure : child;
       list.scrollTop = 80;
       focused.focus();
@@ -1416,6 +1418,7 @@ test("Monitorは分類更新を跨いでAuxiliary展開と移動先を維持す�
     mainState: { kind: "neutral", label: "Idle" },
     session: {
       id: "parent-1",
+      incarnationId: "parent-1-saved",
       taskTitle: "Task",
       status: "idle",
       runState: "idle",
@@ -1466,7 +1469,7 @@ test("Monitorは分類更新を跨いでAuxiliary展開と移動先を維持す�
         nonRunningEntries: [],
         /** 親と子を操作したときにそれぞれ渡る識別子を控える。 */
         onOpenSession: (...args) => opened.push(args),
-        /** キーボードで開いたメニューの種類・対象・位置を記録する。 */ onShowContextMenu:
+        /** キーボードで開いたメニューの種類・対象・位置・保存世代を記録する。 */ onShowContextMenu:
           (...args) => menus.push(args),
       }),
     );
@@ -1506,7 +1509,9 @@ test("Monitorは分類更新を跨いでAuxiliary展開と移動先を維持す�
         }),
       ),
     );
-    assert.deepEqual(menus, [["agent", "parent-1", { x: 0, y: 0 }]]);
+    assert.deepEqual(menus, [
+      ["agent", "parent-1", { x: 0, y: 0 }, "parent-1-saved"],
+    ]);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();
