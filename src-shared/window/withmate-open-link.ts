@@ -1,5 +1,6 @@
 import type { CoordinationIdentity } from "../coordination/coordination-contract.js";
 import { z } from "zod";
+import { sessionScheduleSchema } from "../session/session-schedule.js";
 import { sessionTargetSchema } from "../session/session-target.js";
 
 /** OSではなく、アプリ内の表示操作にだけ使う。 */
@@ -15,7 +16,7 @@ export type WithMateOpenLinkTarget =
 /** 予約IDだけでなく対象と所属 Main の保存個体を指定する。 */
 export const scheduleOpenLinkTargetSchema = z.strictObject({
   kind: z.literal("schedule"),
-  id: z.uuid(),
+  id: sessionScheduleSchema.shape.id,
   target: sessionTargetSchema,
 });
 

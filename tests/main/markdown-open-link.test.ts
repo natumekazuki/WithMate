@@ -108,11 +108,13 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
       message: "This Consultation link is invalid.",
     });
   }
-  const schedule = `withmate://open/schedule/${prId}/auxiliary/child?incarnation=2026%2F12%2F20%2003%3A32`;
+  const scheduleId = "11111111-1111-1111-1111-111111111111";
+  const schedule = `withmate://open/schedule/${scheduleId}/auxiliary/child?incarnation=2026%2F12%2F20%2003%3A32`;
   const savedSchedule = `${schedule}&main=parent&mainIncarnation=main%20%28saved%29`;
   assert.deepEqual(await invoke(appEvent, savedSchedule), { status: "opened" });
   for (const invalid of [
     schedule,
+    savedSchedule.replace(scheduleId, "not-a-schedule-id"),
     savedSchedule + "&action=run",
     savedSchedule + "#attempt",
   ]) {
@@ -130,6 +132,6 @@ test("the internal Markdown IPC opens saved PR and Session targets only from a c
     prId,
     "child(A)",
     `consultation:${prId}:2026/12/20 03:32(saved)`,
-    prId,
+    scheduleId,
   ]);
 });

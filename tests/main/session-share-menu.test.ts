@@ -9,9 +9,14 @@ import type {
   PopupOptions,
 } from "electron";
 import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
-import { registerSessionShareMenuHandler } from "../../src-electron/session/session-share-menu.js";
 import {
+  registerScheduleShareMenuHandler,
+  registerSessionShareMenuHandler,
+} from "../../src-electron/session/session-share-menu.js";
+import {
+  WITHMATE_SHOW_SCHEDULE_SHARE_MENU_CHANNEL,
   WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL,
+  type ScheduleShareMenuRequest,
   type SessionShareMenuRequest,
 } from "../../src-shared/window/session-share-menu.js";
 
@@ -103,4 +108,57 @@ test("Session share menu copies the named target only while it still matches", a
   chooseCopy();
   assert.equal((await replaced).status, "failed");
   assert.equal(copied.length, 1);
+});
+
+/** 保存済み予約では UUID の版・variant によって共有可否を変えない。 */
+test("Schedule row share menu copies a stored ID without an RFC UUID variant", async () => {
+  const id = "11111111-1111-1111-1111-111111111111";
+  const frame = { url: "file:///fixture/boot.html" };
+  const event = {
+    senderFrame: frame,
+    sender: { session: {}, mainFrame: frame },
+  } as unknown as IpcMainInvokeEvent;
+  const window = {} as BrowserWindow;
+  const handlers = new Map<
+    string,
+    Parameters<IpcHandleRegistrar["handle"]>[1]
+  >();
+  const copied: string[] = [];
+  const request = {
+    target: {
+      kind: "schedule",
+      id,
+      target: { kind: "main", sessionId: "main", incarnationId: "saved" },
+    },
+    point: { x: 140, y: 56 },
+  } satisfies ScheduleShareMenuRequest;
+  registerScheduleShareMenuHandler(
+    { handle: handlers.set.bind(handlers) },
+    {
+      /** 予約行を表示する Home 文書として扱う。 */
+      authorizeWindow: () => window,
+      /** 保存個体がそのまま照会されることを確かめる。 */
+      readTitle: async (_source, target) => {
+        assert.deepEqual(target, request.target);
+        return "[Stored schedule]";
+      },
+      /** ネイティブ項目の選択と閉鎖を、OS を操作せず返す。 */
+      buildMenu: (template) => ({
+        /** コピー項目が出た場合だけ選ぶ。 */
+        popup(options) {
+          template
+            .find(({ label }) => label === "Copy Markdown Link")
+            ?.click?.({} as MenuItem, window, {});
+          options?.callback?.();
+        },
+      }),
+      /** システムの代わりにコピーした Markdown 全文を記録する。 */
+      writeText: (text) => void copied.push(text),
+    },
+  );
+  const invoke = handlers.get(WITHMATE_SHOW_SCHEDULE_SHARE_MENU_CHANNEL)!;
+  assert.deepEqual(await invoke(event, request), { status: "copied" });
+  assert.deepEqual(copied, [
+    `[\\[Stored schedule\\]](withmate://open/schedule/${id}/main/main?incarnation=saved)`,
+  ]);
 });

@@ -15127,7 +15127,7 @@ var SESSION_SCHEDULE_AGENT_DESCRIPTIONS = {
 };
 strictObject({
 	kind: literal("schedule"),
-	id: uuid$1(),
+	id: sessionScheduleSchema.shape.id,
 	target: sessionTargetSchema
 });
 var localPrPrefix = "withmate://open/local-pr/";
