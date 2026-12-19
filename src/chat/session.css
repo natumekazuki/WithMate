@@ -1240,6 +1240,9 @@
 .message-row.session-origin > .message-card {
   grid-column: 1;
 }
+.message-row.session-origin > .managed-subagent-result-stack {
+  grid-column: 1 / -1;
+}
 .message-character-name {
   color: var(--muted);
   font-size: 0.82rem;

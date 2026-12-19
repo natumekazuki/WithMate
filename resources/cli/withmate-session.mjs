@@ -16533,6 +16533,16 @@ var sentInstructionBody = object({
 	...ok,
 	origin: union([origin, steerOrigin]).nullable(),
 	managedCall: literal(true).optional(),
+	managedResultSenders: array(object({
+		childSessionId: id$1,
+		childIncarnationId: id$1,
+		name: string(),
+		iconPath: string(),
+		theme: object({
+			main: string(),
+			sub: string()
+		}).nullable()
+	})).optional(),
 	retrySource: description.shape.retrySource,
 	retryInputUnchanged: boolean().nullable(),
 	senderTheme: object({

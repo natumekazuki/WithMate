@@ -664,6 +664,25 @@ test("managed results precede ordinary input without resending to the same live 
             caller,
             f.captured("ordinary"),
           );
+          /** 返却の先頭と末尾に同じ Character を使い、途中の別人を表示で取り違えないようにする。 */
+          const characterFor = (index: number) => {
+            const name = index === 1 ? "Juniper" : "Clover";
+            const characterId = name.toLowerCase();
+            return {
+              characterId,
+              name,
+              description: "",
+              iconFilePath: "",
+              theme: {
+                main: index === 1 ? "#445588" : "#775544",
+                sub: "#f6ebef",
+              },
+              definitionMarkdown: "definition",
+              definitionSha256: "",
+              definitionByteSize: 0,
+              snapshotAt: "now",
+            };
+          };
           const expected = [];
           for (const [i, phase] of (
             ["completed", "failed", "completed", "failed"] as const
@@ -671,6 +690,7 @@ test("managed results precede ordinary input without resending to the same live 
             const id = `subagent-${i}`;
             const input = f.captured(`Task ${i}`);
             if (i === 2) input.provider = "opencode";
+            const character = characterFor(i);
             const { child, receipt } = await auxiliary.startManagedSubagent(
               caller,
               {
@@ -683,8 +703,9 @@ test("managed results precede ordinary input without resending to the same live 
                 composerDraft: "",
                 messages: [],
                 displayAfterMessageIndex: null,
-                characterId: undefined,
-                characterRuntimeSnapshot: undefined,
+                characterId: character.characterId,
+                characterRuntimeSnapshot: character,
+                characterIconPath: `C:/fixtures/${character.characterId}.png`,
                 createdAt: id,
               },
               input,
@@ -715,6 +736,7 @@ test("managed results precede ordinary input without resending to the same live 
               ...target,
               expectedMessageCount: 0,
               updatedAt: "start",
+              characterRuntimeSnapshot: character,
               userMessage: { role: "user", text: input.request.userMessage },
               queuedTurn: {
                 queueId: receipt.id,
@@ -922,6 +944,30 @@ test("managed results precede ordinary input without resending to the same live 
               ],
             ),
             expected,
+          );
+          const display =
+            executionWindowResultSchemas.read_turn_input_display.parse(
+              await bundle.stores.execution.execute({
+                operation: "read_turn_input_display",
+                target: caller,
+                request: { target: caller, receiptId: delivery.id },
+              }),
+            );
+          assert.deepEqual(
+            display.managedResultSenders,
+            expected.map(([id]) => {
+              const childSessionId = String(id);
+              const { characterId, name, theme } = characterFor(
+                Number(childSessionId.at(-1)),
+              );
+              return {
+                childSessionId,
+                childIncarnationId: childSessionId,
+                name,
+                iconPath: `C:/fixtures/${characterId}.png`,
+                theme,
+              };
+            }),
           );
           assert.equal(results[0].response, "First answer");
           if (!steer) {

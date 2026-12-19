@@ -2,6 +2,7 @@ import {
   useEffect,
   useState,
   type ComponentProps,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
@@ -9,7 +10,10 @@ import {
   coordinationDeliveryFileSessionId,
 } from "../../../src-shared/coordination/coordination-delivery.js";
 import type { Message } from "../../../src-shared/session/session-state.js";
-import { conversationInputSpeaker } from "../../../src-shared/session/conversation-page.js";
+import {
+  conversationInputSpeaker,
+  type ConversationInputSpeaker,
+} from "../../../src-shared/session/conversation-page.js";
 import {
   isManagedSubagentDelivery,
   projectRetryInputAuthor,
@@ -352,7 +356,13 @@ export function useTurnInputRead(
         if (value?.key !== referenceIdentity)
           return { key: referenceIdentity, error };
         const display = value.display
-          ? { ...value.display, senderTheme: null }
+          ? {
+              ...value.display,
+              senderTheme: null,
+              managedResultSenders: value.display.managedResultSenders?.map(
+                (sender) => ({ ...sender, theme: null }),
+              ),
+            }
           : undefined;
         return { ...value, display, error };
       });
@@ -523,7 +533,15 @@ export function TurnInputOriginAvatar({
   read: ReturnType<typeof useTurnInputRead>;
   origin?: ReturnType<typeof useTurnInputRead>["displayOrigin"];
 }) {
-  const speaker = conversationInputSpeaker(origin);
+  return <InputSpeakerAvatar speaker={conversationInputSpeaker(origin)} />;
+}
+
+/** 通常入力と一括返却で同じ発話者の見出しを使い、システム通知に偽のアイコンを出さない。 */
+function InputSpeakerAvatar({
+  speaker,
+}: {
+  speaker: ConversationInputSpeaker;
+}) {
   if (speaker.kind === "app")
     return <div className="message-character-name">{speaker.name}</div>;
   if (speaker.kind !== "agent") return null;
@@ -781,6 +799,9 @@ export function ManagedSubagentResultContent({
   origin,
   context,
   onError,
+  senders,
+  originTheme,
+  resultCardClassName,
   displayMode,
   onFind,
   onCopyText,
@@ -794,33 +815,71 @@ export function ManagedSubagentResultContent({
   origin: SessionTurnQueueOrigin | SessionSteerOrigin;
   context?: TurnInputReadContext;
   onError?: (message: string) => void;
+  resultCardClassName?: string;
+  senders?: InputDisplay["managedResultSenders"];
+  originTheme?: InputDisplay["senderTheme"];
 }) {
   return (
     <div className="managed-subagent-results">
-      {results.map((result) => (
-        <div key={result.turnId ?? result.requestId}>
-          <SessionOriginRoute
-            origin={origin}
-            managedResult={result}
-            context={context}
-            onError={onError}
-          />
-          {result.response ? (
-            <MessageRichText
-              text={result.response}
-              displayMode={displayMode}
-              onFind={onFind}
-              onCopyText={onCopyText}
-              onQuoteText={onQuoteText}
-              responseProvider={result.provider}
-              onOpenPath={onOpenPath}
-              resolveImageSource={resolveImageSource}
-              markdownImageContext={markdownImageContext}
-              markdownLinkFileContext={markdownLinkFileContext}
+      {results.map((result) => {
+        const key = result.turnId ?? result.requestId;
+        const content = (
+          <>
+            <SessionOriginRoute
+              origin={origin}
+              managedResult={result}
+              context={context}
+              onError={onError}
             />
-          ) : null}
-        </div>
-      ))}
+            {result.response ? (
+              <MessageRichText
+                text={result.response}
+                displayMode={displayMode}
+                onFind={onFind}
+                onCopyText={onCopyText}
+                onQuoteText={onQuoteText}
+                responseProvider={result.provider}
+                onOpenPath={onOpenPath}
+                resolveImageSource={resolveImageSource}
+                markdownImageContext={markdownImageContext}
+                markdownLinkFileContext={markdownLinkFileContext}
+              />
+            ) : null}
+          </>
+        );
+        if (!resultCardClassName) return <div key={key}>{content}</div>;
+        const isOrigin =
+          origin.actorSessionId === result.childSessionId &&
+          origin.actorIncarnationId === result.childIncarnationId;
+        const sender = senders?.find(
+          ({ childSessionId, childIncarnationId }) =>
+            childSessionId === result.childSessionId &&
+            childIncarnationId === result.childIncarnationId,
+        );
+        const speaker = isOrigin
+          ? conversationInputSpeaker(origin)
+          : {
+              kind: "agent" as const,
+              name: sender?.name.trim() || "Unknown Sender",
+              iconPath: sender?.iconPath ?? "",
+            };
+        const theme = isOrigin ? originTheme : sender?.theme;
+        return (
+          <div className="message-row session-origin" key={key}>
+            <InputSpeakerAvatar speaker={speaker} />
+            <div
+              className={`${resultCardClassName}${theme ? " has-sender-theme" : ""}`}
+              style={
+                theme
+                  ? ({ "--sender-main": theme.main } as CSSProperties)
+                  : undefined
+              }
+            >
+              {content}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
