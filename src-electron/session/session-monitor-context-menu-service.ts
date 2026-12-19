@@ -16,6 +16,11 @@ export type SessionMonitorContextMenuServiceDeps = {
   setSessionPinned(sessionId: string, isPinned: boolean): Promise<unknown>;
   /** 選択した Session の最新の保存タイトルを返す。取得できなければ null。 */
   readSessionTitle(sessionId: string): Promise<string | null>;
+  /** 保存済みの世代が表示行と一致するときだけコピーする。 */
+  readSessionMarkdownLink?(
+    sessionId: string,
+    incarnationId: string,
+  ): Promise<string | null>;
   /** 選択された文字列をシステムのクリップボードへ書く。 */
   writeText(value: string): void;
   /** 操作に対応する項目からネイティブメニューを組み立てる。 */
@@ -133,6 +138,20 @@ export class SessionMonitorContextMenuService {
           },
         },
       ];
+      const { incarnationId, sessionId } = request;
+      const readLink = this.deps.readSessionMarkdownLink;
+      if (incarnationId && readLink) {
+        template.push({
+          label: "Copy Markdown Link",
+          /** メニューを出した行の世代にだけ対応するリンクをコピーする。 */
+          click: () => {
+            void copyText(
+              () => readLink(sessionId, incarnationId),
+              "Session link could not be copied.",
+            );
+          },
+        });
+      }
 
       try {
         const menu = this.deps.buildMenu(template);

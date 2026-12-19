@@ -8,6 +8,7 @@ import { MonitorStatusIcon } from "../home/HomeSessionCard.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
+import { SessionMarkdownLinkCopy } from "../ui/SessionMarkdownLinkCopy.js";
 import { ManagedSubagentIcon } from "./managed-subagent-icon.js";
 import {
   SessionSwitcher,
@@ -158,6 +159,14 @@ export function ManagedSubagentSwitcher({
           label="Back to Caller"
           title="Back to Caller"
           onClick={() => onSelect(null)}
+        />
+      ) : null}
+      {child ? (
+        <SessionMarkdownLinkCopy
+          title={child.title}
+          kind="managed"
+          id={child.id}
+          incarnationId={child.createdAt}
         />
       ) : null}
       <SessionSwitcher

@@ -699,6 +699,14 @@
   outline-offset: 2px;
 }
 
+.session-link-copy {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  padding: 0;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;

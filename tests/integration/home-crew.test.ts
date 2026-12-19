@@ -944,10 +944,18 @@ test("Crew Copy uses the current saved incarnation and title, and single Close s
   assert.deepEqual(await menu.choose("Copy Session Title"), {
     status: "copied",
   });
+  const linkMenu = await f.openMenu(f.parent);
+  f.sessions.set(f.parent.id, { ...f.parent, taskTitle: "Latest [name]" });
+  assert.deepEqual(await linkMenu.choose("Copy Markdown Link"), {
+    status: "copied",
+  });
   const stale = await f.openMenu(f.parent);
   f.sessions.set(f.parent.id, { ...f.parent, incarnationId: "recreated" });
-  assert.equal((await stale.choose("Copy Session ID")).status, "failed");
-  assert.deepEqual(f.clipboard, ["Latest full title"]);
+  assert.equal((await stale.choose("Copy Markdown Link")).status, "failed");
+  assert.deepEqual(f.clipboard, [
+    "Latest full title",
+    "[Latest \\[name\\]](withmate://open/session/main/parent?incarnation=parent-incarnation)",
+  ]);
   const first = await f.bridge.openSessionWindow(f.first.id);
   await f.createTerminal(first, 1, "busy");
   assert.deepEqual(await (await f.openMenu(f.first)).choose("Close"), {

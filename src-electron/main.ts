@@ -382,6 +382,8 @@ import type { HomeLocalPrChange } from "../src-shared/local-pr/local-pr-overview
 import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
 import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
 import { registerMarkdownOpenLinkHandler } from "./ipc/markdown-open-link.js";
+import { openSavedSessionLink } from "./session/session-open-link.js";
+import { formatSessionMarkdownLink } from "../src-shared/window/withmate-open-link.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
 import {
   registerHomeLocalPrHandlers,
@@ -551,6 +553,24 @@ const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
   /** 表示用の Session 概要からタイトルを取得し、見つからなければ null を返す。 */
   readSessionTitle: async (sessionId) =>
     (await getDisplaySessionSummary(sessionId))?.taskTitle ?? null,
+  /** Monitor の表示行を、現在の保存済み個体から別の Session に付け替えない。 */
+  readSessionMarkdownLink: async (sessionId, incarnationId) => {
+    const owner = requireActivePersistentStoreOwnerForFactory("Session link");
+    const summary =
+      await owner.storageWorker?.stores.session.getReadySessionSummary(
+        sessionId,
+      );
+    assertPersistentStoreOwnerIsActive(owner, "Session link");
+    return summary?.sessionKind === "default" &&
+      getSessionIncarnationId(summary) === incarnationId
+      ? formatSessionMarkdownLink(
+          summary.taskTitle,
+          "main",
+          summary.id,
+          incarnationId,
+        )
+      : null;
+  },
   /** 一覧のコピー操作で選んだ値をクリップボードへ書き込む。 */
   writeText: (value) => clipboard.writeText(value),
   /** Session 一覧のコンテキストメニューを組み立てる。 */
@@ -1673,6 +1693,12 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
           mainIncarnationId: actor.mainIncarnationId,
         },
         title: child.title,
+        markdownLink: formatSessionMarkdownLink(
+          child.title,
+          "managed",
+          child.id,
+          child.createdAt,
+        ),
         provider: child.provider,
         runState: child.runState,
       });
@@ -3064,6 +3090,58 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     };
                   await localPrWindowService.openFromApp(target);
                   return { status: "opened" };
+                },
+                async (target, assertCurrent) => {
+                  const owner = mainStoreContext.activePersistentStoreOwner;
+                  const stores = owner?.storageWorker?.stores;
+                  if (!owner || !stores || databaseMaintenanceRequested)
+                    return {
+                      status: "failed",
+                      message: "The Session store is unavailable.",
+                    };
+                  return openSavedSessionLink(
+                    {
+                      /** 開く対象には準備済みの保存済み Session だけを使う。 */
+                      readMain: (id) =>
+                        stores.session.getReadySessionSummary(id),
+                      /** 補助会話の照合で本文や下書きは要求しない。 */
+                      readAuxiliary: async (id) =>
+                        owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
+                          id,
+                        ),
+                      /** 管理の有無と、その実呼出元を保存記録から確定する。 */
+                      readManagedCaller: (id) =>
+                        stores.auxiliary.getManagedSubagentCaller(id),
+                      /** 管理子の呼出元が同じ世代で現存することを照合する。 */
+                      readCaller: async (caller) =>
+                        (
+                          await stores.session.readSessionManagementScope(
+                            caller,
+                            null,
+                          )
+                        ).actor,
+                    },
+                    target,
+                    async () => {
+                      await assertCurrent();
+                      assertPersistentStoreOwnerIsActive(owner, "Session link");
+                    },
+                    (destination, assertLinkedTarget) =>
+                      requireSessionWindowBridge().openSessionWindow(
+                        destination.mainId,
+                        {
+                          auxiliarySessionId: destination.auxiliaryId,
+                          managedSubagent: destination.managedSubagent,
+                          linkedSession: {
+                            mainIncarnationId: destination.mainIncarnationId,
+                            ...(destination.auxiliaryId
+                              ? { auxiliaryIncarnationId: target.incarnationId }
+                              : {}),
+                          },
+                          assertLinkedTarget,
+                        },
+                      ),
+                  );
                 },
               );
               registerHomeLocalPrHandlers(ipc, {

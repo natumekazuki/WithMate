@@ -1309,6 +1309,7 @@ export function useAuxiliaryWorkspace(input: {
         mainLiveRun: input.mainLiveRun,
         auxiliaryLiveRun: input.auxiliaryLiveRun,
         selectedAuxiliaryId: selectedId,
+        selectedAuxiliaryLink: selectedSession ?? undefined,
         auxiliaryItems,
         onAddAuxiliary: input.onAddAuxiliary,
         isAddAuxiliaryDisabled: input.isAddAuxiliaryDisabled,

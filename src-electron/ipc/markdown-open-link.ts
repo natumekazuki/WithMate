@@ -1,6 +1,8 @@
 import {
   WITHMATE_OPEN_LINK_CHANNEL,
+  isWithMateSessionLink,
   parseWithMateOpenLink,
+  type SessionOpenLinkTarget,
   type WithMateOpenLinkResult,
 } from "../../src-shared/window/withmate-open-link.js";
 import {
@@ -17,6 +19,10 @@ export function registerMarkdownOpenLinkHandler(
   authorize: (event: IpcMainInvokeEvent) => void | Promise<void>,
   openLocalPr: (
     target: LocalPrWindowTarget,
+    assertCurrent: () => void | Promise<void>,
+  ) => Promise<WithMateOpenLinkResult>,
+  openSession: (
+    target: SessionOpenLinkTarget,
     assertCurrent: () => void | Promise<void>,
   ) => Promise<WithMateOpenLinkResult>,
 ): void {
@@ -36,7 +42,10 @@ export function registerMarkdownOpenLinkHandler(
     if (!target)
       return {
         status: "failed",
-        message: "This WithMate link is not supported.",
+        message:
+          typeof value === "string" && isWithMateSessionLink(value)
+            ? "This Session link is invalid."
+            : "This WithMate link is not supported.",
       };
     switch (target.kind) {
       case "local-pr": {
@@ -50,6 +59,8 @@ export function registerMarkdownOpenLinkHandler(
           };
         return openLocalPr(parsed.data, assertCurrent);
       }
+      case "session":
+        return openSession(target, assertCurrent);
     }
   });
 }

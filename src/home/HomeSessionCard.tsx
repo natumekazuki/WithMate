@@ -14,6 +14,7 @@ import type {
 import { ManagedSubagentIcon } from "../chat/managed-subagent-icon.js";
 import { ComposerIcon } from "../chat/composer/composer-icon.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
+import { SessionMarkdownLinkCopy } from "../ui/SessionMarkdownLinkCopy.js";
 import {
   getHomeAuxiliarySessionState,
   HOME_SESSION_FAILURE_STATE,
@@ -296,29 +297,36 @@ export function HomeSessionCard({
             const hasAuxiliaryMention =
               unreadMentionAuxiliaryIds?.has(summary.id) === true;
             return (
-              <button
-                key={summary.id}
-                className={`home-monitor-auxiliary-row${summary.hasUnreadResult ? " has-unread-result" : ""}${hasAuxiliaryMention ? " has-unread-mention" : ""}`}
-                type="button"
-                onClick={() => onOpenAuxiliary(summary.id)}
-                aria-label={`${preview ? `Open Auxiliary: ${preview}` : `Open Auxiliary ${index + 1}`}${summary.hasUnreadResult ? "; Unread Result" : ""}${hasAuxiliaryMention ? "; Unread Mention" : ""}${windowState ? `; ${status.label}` : ""}`}
-              >
-                <CharacterAvatar
-                  character={{
-                    name: "",
-                    iconPath: summary.characterIconPath ?? "",
-                  }}
-                  size="tiny"
-                  className="home-monitor-auxiliary-avatar"
+              <div key={summary.id} className="home-monitor-related-row">
+                <button
+                  className={`home-monitor-auxiliary-row${summary.hasUnreadResult ? " has-unread-result" : ""}${hasAuxiliaryMention ? " has-unread-mention" : ""}`}
+                  type="button"
+                  onClick={() => onOpenAuxiliary(summary.id)}
+                  aria-label={`${preview ? `Open Auxiliary: ${preview}` : `Open Auxiliary ${index + 1}`}${summary.hasUnreadResult ? "; Unread Result" : ""}${hasAuxiliaryMention ? "; Unread Mention" : ""}${windowState ? `; ${status.label}` : ""}`}
+                >
+                  <CharacterAvatar
+                    character={{
+                      name: "",
+                      iconPath: summary.characterIconPath ?? "",
+                    }}
+                    size="tiny"
+                    className="home-monitor-auxiliary-avatar"
+                  />
+                  <span className="home-monitor-auxiliary-preview">
+                    {preview}
+                  </span>
+                  <MonitorStatusIcon
+                    kind={status.kind}
+                    label={`Auxiliary ${status.label}`}
+                  />
+                </button>
+                <SessionMarkdownLinkCopy
+                  title={summary.title}
+                  kind="auxiliary"
+                  id={summary.id}
+                  incarnationId={summary.createdAt}
                 />
-                <span className="home-monitor-auxiliary-preview">
-                  {preview}
-                </span>
-                <MonitorStatusIcon
-                  kind={status.kind}
-                  label={`Auxiliary ${status.label}`}
-                />
-              </button>
+              </div>
             );
           })}
         </div>
@@ -342,26 +350,33 @@ export function HomeSessionCard({
                   const { summary } = child;
                   const status = getHomeAuxiliarySessionState(summary);
                   return (
-                    <button
-                      key={summary.id}
-                      className="home-monitor-auxiliary-row"
-                      type="button"
-                      onClick={() => onOpenManaged?.(child)}
-                      aria-label={`Open Subagent: ${summary.title}; ${status.label}`}
-                    >
-                      <CharacterAvatar
-                        character={{
-                          name: summary.character ?? "",
-                          iconPath: summary.characterIconPath ?? "",
-                        }}
-                        size="tiny"
-                        className="home-monitor-auxiliary-avatar"
+                    <div key={summary.id} className="home-monitor-related-row">
+                      <button
+                        className="home-monitor-auxiliary-row"
+                        type="button"
+                        onClick={() => onOpenManaged?.(child)}
+                        aria-label={`Open Subagent: ${summary.title}; ${status.label}`}
+                      >
+                        <CharacterAvatar
+                          character={{
+                            name: summary.character ?? "",
+                            iconPath: summary.characterIconPath ?? "",
+                          }}
+                          size="tiny"
+                          className="home-monitor-auxiliary-avatar"
+                        />
+                        <span className="home-monitor-auxiliary-preview">
+                          {summary.title}
+                        </span>
+                        <MonitorStatusIcon {...status} />
+                      </button>
+                      <SessionMarkdownLinkCopy
+                        title={summary.title}
+                        kind="managed"
+                        id={summary.id}
+                        incarnationId={summary.createdAt}
                       />
-                      <span className="home-monitor-auxiliary-preview">
-                        {summary.title}
-                      </span>
-                      <MonitorStatusIcon {...status} />
-                    </button>
+                    </div>
                   );
                 })}
               </div>

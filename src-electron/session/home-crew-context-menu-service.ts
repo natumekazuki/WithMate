@@ -9,6 +9,7 @@ import {
   type SessionSummary,
 } from "../../src-shared/session/session-state.js";
 import type { HomeCrewContextMenuRequest } from "../../src-shared/window/home-crew-types.js";
+import { formatSessionMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
 import type { SessionMonitorContextMenuResult } from "../../src-shared/window/withmate-window-types.js";
 import type {
   SessionWindowBridge,
@@ -18,7 +19,12 @@ import type {
 /** メニューで Session の現在の表示名と保存済みの Crew・親・世代を照合するための最小要約。 */
 type CrewSession = Pick<
   SessionSummary,
-  "id" | "incarnationId" | "rootSessionId" | "parentSessionId" | "taskTitle"
+  | "id"
+  | "incarnationId"
+  | "rootSessionId"
+  | "parentSessionId"
+  | "taskTitle"
+  | "sessionKind"
 >;
 /** Window を閉じる時点の実行と端末の識別情報。確認の要否を端末ごとに保持する。 */
 type CloseEffects = {
@@ -176,6 +182,21 @@ export class HomeCrewContextMenuService<
             label: "Copy Session Title",
             click: copy(({ taskTitle }) => taskTitle),
           },
+          ...(selection.sessionKind === "default"
+            ? [
+                {
+                  label: "Copy Markdown Link",
+                  click: copy((session) =>
+                    formatSessionMarkdownLink(
+                      session.taskTitle,
+                      "main",
+                      session.id,
+                      getSessionIncarnationId(session),
+                    ),
+                  ),
+                },
+              ]
+            : []),
         ]);
         menu.popup({
           window: home,

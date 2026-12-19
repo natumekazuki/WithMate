@@ -55,6 +55,7 @@ export type SessionHeaderProps = {
   sessionFilesActions?: ReactNode;
   actions?: ReactNode;
   onTogglePin?: () => void;
+  onCopyMarkdownLink?: () => void;
   onOpenTerminal: () => void;
   onOpenExternalTerminal?: () => void;
   onTitleDraftChange: (value: string) => void;
@@ -87,6 +88,7 @@ export function SessionHeader({
   sessionFilesActions,
   actions,
   onTogglePin,
+  onCopyMarkdownLink,
   onOpenTerminal,
   onOpenExternalTerminal,
   onTitleDraftChange,
@@ -225,6 +227,7 @@ export function SessionHeader({
             ) : null}
             {actions}
             {onTogglePin ||
+            onCopyMarkdownLink ||
             showRenameButton ||
             showDeleteButton ||
             onPromoteToOverallCoordinator ||
@@ -257,6 +260,15 @@ export function SessionHeader({
                   ⋯
                 </summary>
                 <div className="session-header-more-menu" role="menu">
+                  {onCopyMarkdownLink ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => runSessionAction(onCopyMarkdownLink)}
+                    >
+                      Copy Markdown Link
+                    </button>
+                  ) : null}
                   {onTogglePin ? (
                     <button
                       className={`session-pin-toggle${isPinned ? " is-active" : ""}`}

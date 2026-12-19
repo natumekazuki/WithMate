@@ -18,6 +18,7 @@ import {
   readManagedSubagentForView,
 } from "./managed-subagent-switcher.js";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import { SessionMarkdownLinkCopy } from "../ui/SessionMarkdownLinkCopy.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import { useMessageViewTransition } from "./use-message-view-transition.js";
@@ -183,6 +184,7 @@ export type ChatWindowProps = Omit<
   ) => ReactNode;
   mainContent?: ChatScreenProps["mainContent"];
   concurrentChats?: ConcurrentChatWindowProps;
+  suppressConversationRead?: boolean;
   managedSubagents?: {
     api: WithMateWindowApi;
     mainCaller: SessionTarget;
@@ -227,6 +229,10 @@ export type ConcurrentChatWindowProps = {
     | import("../../src-shared/session/runtime-state.js").LiveSessionRunState
     | null;
   selectedAuxiliaryId: string | null;
+  selectedAuxiliaryLink?: Pick<
+    AuxiliarySessionSummary,
+    "id" | "createdAt" | "title"
+  >;
   auxiliaryItems: readonly SessionSwitcherOption[];
   target: "main" | "auxiliary";
   widthRatio: number;
@@ -698,6 +704,7 @@ export function ChatWindow({
   skillPickerProps,
   compactActionDockProps,
   concurrentChats,
+  suppressConversationRead,
   managedSubagents,
   renderRightPane,
   conversationAttention,
@@ -1394,6 +1401,7 @@ export function ChatWindow({
           }}
           messageSourceKind="auxiliary"
           enabled={isConversationVisible}
+          suppressReadObservation={suppressConversationRead}
           navigatorActive={
             messageNavigatorActive && screenProps.isRightPaneVisible !== false
           }
@@ -1455,6 +1463,7 @@ export function ChatWindow({
       detail,
       detailError,
       isConversationVisible,
+      suppressConversationRead,
       messageNavigatorActive,
       screenProps.isRightPaneVisible,
       managedColumnApi,
@@ -1838,6 +1847,7 @@ export function ChatWindow({
                   }
                 }
                 messageSourceKind="session"
+                suppressReadObservation={suppressConversationRead}
                 warningHeader={mainWarningHeader}
                 composerRegistry={composerProps.composerController?.registry}
                 baseProps={{
@@ -1925,6 +1935,17 @@ export function ChatWindow({
                   onSelect={concurrentChats.onSelectAuxiliary}
                 />
               ) : null}
+              {!viewingAuxiliaryChild &&
+              concurrentChats.selectedAuxiliaryLink ? (
+                <SessionMarkdownLinkCopy
+                  title={concurrentChats.selectedAuxiliaryLink.title}
+                  kind="auxiliary"
+                  id={concurrentChats.selectedAuxiliaryLink.id}
+                  incarnationId={
+                    concurrentChats.selectedAuxiliaryLink.createdAt
+                  }
+                />
+              ) : null}
               {managedSubagents?.auxiliaryCaller ? (
                 <ManagedSubagentSwitcher
                   key={conversationPeerKey(managedSubagents.auxiliaryCaller)}
@@ -1960,6 +1981,7 @@ export function ChatWindow({
               ) : concurrentChats.auxiliary ? (
                 <>
                   <ConversationMessageColumn
+                    suppressReadObservation={suppressConversationRead}
                     session={
                       concurrentChats.auxiliarySession ?? {
                         id: concurrentChats.auxiliary.sessionId,

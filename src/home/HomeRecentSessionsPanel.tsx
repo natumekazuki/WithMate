@@ -5,6 +5,7 @@ import type { HomeSessionSummary } from "../../src-shared/session/session-state.
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { ButtonContent } from "../ui/button-content.js";
+import { SessionMarkdownLinkCopy } from "../ui/SessionMarkdownLinkCopy.js";
 import type { SessionSummariesLoadStatus } from "../chat/runtime/session-summary-subscription.js";
 import type { HomeSessionState } from "./home-session-projection.js";
 import { buildCardThemeStyle, CharacterAvatar } from "../ui/ui-utils.js";
@@ -210,30 +211,41 @@ export function HomeRecentSessionsPanel({
                     ) : null}
                   </div>
                 ) : null}
-                <button
-                  className={`home-session-pin-button${session.isPinned ? " is-active" : ""}`}
-                  type="button"
-                  aria-pressed={session.isPinned}
-                  aria-label={
-                    isPinPending
-                      ? `Updating pin for ${session.taskTitle}`
-                      : `${session.isPinned ? "Unpin" : "Pin"} ${session.taskTitle}`
-                  }
-                  title={
-                    isPinPending
-                      ? `Updating pin for ${session.taskTitle}`
-                      : `${session.isPinned ? "Unpin" : "Pin"} ${session.taskTitle}`
-                  }
-                  aria-busy={isPinPending}
-                  disabled={isPinPending}
-                  onClick={() =>
-                    onSetSessionPinned(session.id, !session.isPinned)
-                  }
-                >
-                  <ButtonContent busy={isPinPending}>
-                    <PinIcon active={session.isPinned} />
-                  </ButtonContent>
-                </button>
+                <div className="home-session-card-buttons">
+                  {!isCharacterAuthoring ? (
+                    <SessionMarkdownLinkCopy
+                      className="home-session-pin-button"
+                      kind="main"
+                      id={session.id}
+                      title={session.taskTitle}
+                      incarnationId={session.incarnationId}
+                    />
+                  ) : null}
+                  <button
+                    className={`home-session-pin-button${session.isPinned ? " is-active" : ""}`}
+                    type="button"
+                    aria-pressed={session.isPinned}
+                    aria-label={
+                      isPinPending
+                        ? `Updating pin for ${session.taskTitle}`
+                        : `${session.isPinned ? "Unpin" : "Pin"} ${session.taskTitle}`
+                    }
+                    title={
+                      isPinPending
+                        ? `Updating pin for ${session.taskTitle}`
+                        : `${session.isPinned ? "Unpin" : "Pin"} ${session.taskTitle}`
+                    }
+                    aria-busy={isPinPending}
+                    disabled={isPinPending}
+                    onClick={() =>
+                      onSetSessionPinned(session.id, !session.isPinned)
+                    }
+                  >
+                    <ButtonContent busy={isPinPending}>
+                      <PinIcon active={session.isPinned} />
+                    </ButtonContent>
+                  </button>
+                </div>
               </div>
             </div>
           );

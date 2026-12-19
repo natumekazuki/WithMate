@@ -210,6 +210,7 @@ type RelatedAuxiliaryRow = AuxiliarySessionSummaryRow & {
 /** Home 一覧で使う表示属性を、会話本文を取得せずに投影した行。 */
 type HomeSessionSummaryV6Row = {
   id: string;
+  incarnation_id: string;
   task_title: string;
   status: string;
   updated_at: string;
@@ -374,6 +375,7 @@ export const MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS = `
 `;
 const HOME_SESSION_SUMMARY_SELECT_COLUMNS = `
   s.id,
+  s.incarnation_id,
   s.title AS task_title,
   CASE
     WHEN ${v6RuntimeJsonValue("$.appStatus")} IN ('running', 'idle', 'saved') THEN ${v6RuntimeJsonValue("$.appStatus")}
@@ -1033,7 +1035,7 @@ export class SessionStorageV6 {
     const rows = this.db
       .prepare(
         `
-      SELECT ${HOME_SESSION_SUMMARY_SELECT_COLUMNS}, s.incarnation_id, s.root_session_id, s.parent_session_id, s.created_at
+      SELECT ${HOME_SESSION_SUMMARY_SELECT_COLUMNS}, s.root_session_id, s.parent_session_id, s.created_at
       FROM sessions_v6 AS s
       WHERE s.id > ? AND ${readySessionClause("s.id")}
         AND s.root_session_id IN (
@@ -3451,6 +3453,7 @@ export class SessionStorageV6 {
   ): HomeSessionSummary | null {
     return normalizeHomeSessionSummary({
       id: row.id,
+      incarnationId: row.incarnation_id,
       taskTitle: row.task_title,
       status: row.status,
       updatedAt: row.updated_at,

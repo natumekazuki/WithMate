@@ -451,6 +451,63 @@ test("Session Monitorは選択時の更新済みタイトル全文を一度だ�
 
 // @test-value v2
 // kind = "contract"
+// claim = "Monitor のリンクコピーは表示行の保存世代で照会し、差し替わった行ではクリップボードを変更しない"
+// oracle = { type = "contract", ref = "src-electron/session/session-monitor-context-menu-service.ts" }
+// fault = "ID だけでコピーし、別世代に差し替わった Session も共有する"
+// observable = "メニュー選択時の照会先、クリップボード、操作結果"
+// observation_boundary = "public-boundary"
+// scope = "Monitor のネイティブメニューの選択からコピーまで"
+// lifecycle = "permanent"
+// @end-test-value
+/** メニューを開いた行の世代で読み、なくなった個体を別のリンクに置き換えないことを確かめる。 */
+test("Session Monitor copies a Markdown link for the saved row only", async () => {
+  const harness = createMenuHarness();
+  const link =
+    "[Shared](withmate://open/session/main/shared?incarnation=original)";
+  const copied: string[] = [];
+  let storedIncarnation = "original";
+  const service = new SessionMonitorContextMenuService({
+    /** コピーは開閉状態を変更しない。 */
+    closeMonitorSession: async () => false,
+    /** タイトルコピーとは異なる操作として扱う。 */
+    readSessionTitle: async () => "Shared",
+    /** 表示行と保存世代が一致するときだけ照会を成功させる。 */
+    readSessionMarkdownLink: async (id, incarnationId) =>
+      id === "shared" && incarnationId === storedIncarnation ? link : null,
+    /** 失敗時に従来のクリップボードを上書きしていないか確認する。 */
+    writeText: (value) => {
+      copied.push(value);
+    },
+    setSessionPinned: ignorePin,
+    buildMenu: harness.buildMenu,
+  });
+  /** 同じ世代の行を操作し、表示したメニューのリンクコピーを選ぶ。 */
+  const chooseCopy = () => {
+    const result = service.showContextMenu(
+      {} as BrowserWindow,
+      {
+        kind: "agent",
+        sessionId: "shared",
+        incarnationId: "original",
+        point: { x: 12, y: 34 },
+      },
+      false,
+    );
+    const item = harness
+      .getTemplate()
+      .find(({ label }) => label === "Copy Markdown Link");
+    assert.ok(item);
+    invokeMenuItem(item);
+    return result;
+  };
+  assert.deepEqual(await chooseCopy(), { status: "copied" });
+  storedIncarnation = "replacement";
+  assert.equal((await chooseCopy()).status, "failed");
+  assert.deepEqual(copied, [link]);
+});
+
+// @test-value v2
+// kind = "contract"
 // claim = "タイトルの取得不能・対象消失・clipboard書込失敗はcopiedではなくタイトルコピーの失敗になる"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
 // fault = "取得失敗時にIDや空文字を代用してclipboardを上書きする、または失敗をcopiedとして返す"

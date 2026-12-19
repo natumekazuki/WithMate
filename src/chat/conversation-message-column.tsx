@@ -255,6 +255,7 @@ export type UseConversationMessageColumnInput = {
   baseProps: SessionMessageColumnProps;
   messageSourceKind?: "session" | "auxiliary";
   enabled: boolean;
+  suppressReadObservation?: boolean;
   canObserveUserMentionRead?: boolean;
   navigatorActive?: boolean;
   api?: ConversationMessageColumnApi;
@@ -305,6 +306,7 @@ export function useConversationMessageColumn({
   baseProps,
   messageSourceKind = "session",
   enabled,
+  suppressReadObservation = false,
   canObserveUserMentionRead,
   navigatorActive = false,
   api,
@@ -2111,12 +2113,14 @@ export function useConversationMessageColumn({
     ],
   );
   const mentionReadObservationActive =
-    canObserveUserMentionRead ??
-    (enabled && baseProps.isContentActive !== false);
+    !suppressReadObservation &&
+    (canObserveUserMentionRead ??
+      (enabled && baseProps.isContentActive !== false));
   useEffect(() => {
     const list = following.messageListRef.current;
     if (
       !enabled ||
+      suppressReadObservation ||
       baseProps.isContentActive === false ||
       !list ||
       !api?.getUnreadSessionResult ||
@@ -2137,6 +2141,7 @@ export function useConversationMessageColumn({
   }, [
     api,
     enabled,
+    suppressReadObservation,
     baseProps.isContentActive,
     following.messageListRef,
     sessionId,

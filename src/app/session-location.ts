@@ -22,21 +22,23 @@ export function getSessionIdFromLocation(): string | null {
 /** 親 Session とは別に URL が指定した Auxiliary ID を返す。省略時は null。 */
 export function getAuxiliarySessionIdFromLocation(): string | null {
   const params = new URLSearchParams(getLocationSearch());
-  return params.has("managedSubagent")
+  return params.has("managedSubagent") || params.has("linkedSession")
     ? null
     : params.get("auxiliarySessionId");
 }
 
-/** 親 Window の初回表示では、管理子を手動 Auxiliary として選択しない。 */
-export function getManagedSubagentNavigationFromLocation() {
+/** 初回表示の Session リンクと管理子は、保存世代のある移動要求として処理する。 */
+export function getSessionNavigationFromLocation() {
   const params = new URLSearchParams(getLocationSearch());
   const value = params.get("managedSubagent");
-  if (!value) return null;
+  const linked = params.get("linkedSession");
+  if (!value && !linked) return null;
   try {
     return normalizeAuxiliarySessionNavigationPayload({
       parentSessionId: params.get("sessionId"),
       auxiliarySessionId: params.get("auxiliarySessionId"),
-      managedSubagent: JSON.parse(value),
+      ...(value ? { managedSubagent: JSON.parse(value) } : {}),
+      ...(linked ? { linkedSession: JSON.parse(linked) } : {}),
     });
   } catch {
     return null;

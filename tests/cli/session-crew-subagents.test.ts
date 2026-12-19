@@ -194,8 +194,13 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
       getInstructions: unused,
       setInstructions: unused,
       operatingPolicy: unused,
-      currentTurn: unused,
-      crewFolder: unused,
+      /** Session リンクの照会は保存メタデータだけで、実行中の Turn はない。 */
+      currentTurn: async () => ({ turnId: null, receipt: null, origin: null }),
+      /** 公開される保存先も一時 fixture の外へは出さない。 */
+      crewFolder: async (actor) => ({
+        rootSessionId: actor.rootSessionId,
+        path: directory,
+      }),
       directories: unused,
       updateMetadata: unused,
       enqueue: unused,
@@ -296,6 +301,26 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
       });
       return { exit, output };
     };
+    for (const [identity, kind, title] of [
+      [root, "main", "root"],
+      [reader, "main", "reader"],
+      [peerAux, "auxiliary", "private task title"],
+      [byAux, "managed", "private task title"],
+    ] as const) {
+      const arguments_ = { target: identity };
+      const command = await cli(["get", "--json", JSON.stringify(arguments_)]);
+      assert.equal(command.exit, 0, command.output);
+      const data = JSON.parse(command.output);
+      assert.equal(
+        data.session.markdownLink,
+        `[${title}](withmate://open/session/${kind}/${identity.sessionId}?incarnation=${encodeURIComponent(identity.incarnationId)})`,
+      );
+      assert.deepEqual(
+        (await client.callTool({ name: "session.get", arguments: arguments_ }))
+          .structuredContent,
+        data,
+      );
+    }
     const expected = {
       ok: true,
       children: [
