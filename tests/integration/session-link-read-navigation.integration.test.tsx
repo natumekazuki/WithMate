@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
+import type { CoordinationRecord } from "../../src-shared/coordination/coordination-contract.js";
 import { getSessionIncarnationId } from "../../src-shared/session/session-state.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type { UnreadSessionResult } from "../../src-shared/session/session-turn-state.js";
@@ -41,6 +42,7 @@ test("opening a Session Markdown link preserves unread until a normal Mentions n
   const readTurns: number[] = [];
   const readResults: number[] = [];
   let replyTop = 25;
+  let focused = true;
   const document = dom.window.document;
   const element = dom.window.HTMLElement.prototype;
   Object.defineProperty(dom.window, "ResizeObserver", {
@@ -48,7 +50,7 @@ test("opening a Session Markdown link preserves unread until a normal Mentions n
   });
   Object.defineProperty(document, "hasFocus", {
     /** 開かれた対象 Window が前面にある状態を再現する。 */
-    value: () => true,
+    value: () => focused,
   });
   Object.defineProperties(element, {
     offsetWidth: {
@@ -83,6 +85,47 @@ test("opening a Session Markdown link preserves unread until a normal Mentions n
   let openSchedule: Parameters<
     WithMateWindowApi["subscribeOpenScheduleRunConversation"]
   >[0];
+  let openCoordination: Parameters<
+    WithMateWindowApi["subscribeOpenCoordination"]
+  >[0];
+  const settings = await api.getAppSettings();
+  settings.chatLayoutPreference.sidePane = "files";
+  /** 他 Window が使う既定値は、明示したレイアウトの更新 IPC だけで保存する。 */
+  api.getAppSettings = async () => settings;
+  const paneWrites: string[] = [];
+  /** 一時表示と明示操作を、実 Window が発行する設定保存で区別する。 */
+  api.updateChatLayoutPreference = async (update) => {
+    if (update.target === "sidePane") paneWrites.push(update.value);
+  };
+  /** 相談リンクの初回到達を、通常の相談詳細を開く通知と同じ入口から渡す。 */
+  api.subscribeOpenCoordination = (listener) => {
+    openCoordination = listener;
+    return () => {};
+  };
+  const savedConsultation: CoordinationRecord = {
+    id: "visible-consultation",
+    crewRootSessionId: main.id,
+    initiator: target,
+    initiatorTurnId: "42",
+    originReceiptId: null,
+    caller: null,
+    kind: "decision",
+    state: "open",
+    respondent: { kind: "user" },
+    updatedAt: main.updatedAt,
+    createdAt: main.updatedAt,
+    body: "Saved consultation detail",
+    answerRevision: 0,
+    answers: [],
+    choices: [],
+  };
+  /** 実際の相談ペインには保存済み詳細を返し、一覧と区別する。 */
+  api.executeCoordination = async (query) =>
+    query.operation === "get"
+      ? { record: savedConsultation, initiatorTarget: target }
+      : { items: [], total: 0, nextOffset: null };
+  /** 起票者の表示照会は本文の到達と設定の永続化には影響させない。 */
+  api.getCoordinationIdentity = async () => null;
   /** 実 Session Window の Mentions 購読入口に要求を渡す。 */
   api.subscribeOpenUserMention = (listener) => {
     openMention = listener;
@@ -190,6 +233,70 @@ test("opening a Session Markdown link preserves unread until a normal Mentions n
       readResults,
       [40],
       "予約履歴の Session 名から開いた後は通常観測に戻る",
+    );
+
+    focused = false;
+    unreadResult = { turnId: 41, assistantMessageSeq: 1 };
+    let acknowledged = false;
+    await act(async () => {
+      openLink(
+        {
+          ...linkedNavigation,
+          linkedSession: {
+            ...linkedNavigation.linkedSession,
+            preserveConversation: true,
+          },
+        },
+        () => {
+          acknowledged = true;
+          focused = true;
+          dom.window.dispatchEvent(new dom.window.FocusEvent("focus"));
+        },
+      );
+      assert.equal(acknowledged, false, "受信しただけでは前面化を許可しない");
+    });
+    await settle();
+    assert.equal(acknowledged, true);
+    assert.deepEqual(readResults, [40], "確認直後のフォーカスは既読にしない");
+
+    await act(async () =>
+      openCoordination({ ...target, id: savedConsultation.id, fromLink: true }),
+    );
+    await settle();
+    assert.match(
+      document.querySelector(".coordination-pane:not([hidden])")?.textContent ??
+        "",
+      /Saved consultation detail/,
+    );
+    assert.deepEqual(
+      paneWrites,
+      [],
+      "リンクによるペイン表示は共通設定を保存しない",
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="Collapse right pane"]')!
+        .click(),
+    );
+    assert.deepEqual(
+      paneWrites,
+      ["none"],
+      "その後の明示操作では通常どおり保存する",
+    );
+    await act(async () =>
+      openCoordination({ ...target, id: savedConsultation.id }),
+    );
+    assert.deepEqual(
+      paneWrites,
+      ["none", "context"],
+      "通常の相談操作は既存の保存経路を使う",
+    );
+    await act(async () => openSchedule({ target, turnId: null }));
+    await settle();
+    assert.deepEqual(
+      readResults,
+      [40, 41],
+      "一時停止後の通常閲覧で未読を解消できる",
     );
   } finally {
     await act(async () => root.unmount());

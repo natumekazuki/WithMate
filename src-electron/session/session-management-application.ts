@@ -580,46 +580,32 @@ export class SessionManagementApplication {
           : parsed.data
       ) as SessionScheduleRequest<SessionScheduleOperation>;
       try {
-        /** 削除済みの履歴には開ける定義のリンクを付けない。 */
-        const withLink = (schedule: SessionScheduleResponse<"get">) =>
-          schedule.deleted
-            ? schedule
-            : {
-                ...schedule,
-                markdownLink: formatWithMateMarkdownLink(
-                  scheduleLinkTitle(schedule),
-                  {
-                    kind: "schedule",
-                    id: schedule.id,
-                    target: schedule.target,
-                  },
-                ),
-              };
         const scheduleActor = {
           ...context.actor,
           turnId: context.sessionTurnId,
         };
         if (operation === "schedule_get") {
-          return {
-            ok: true,
-            result: withLink(
-              await this.deps.schedule(
-                scheduleActor,
-                "get",
-                request as SessionScheduleRequest<"get">,
-              ),
-            ),
-          };
-        }
-        if (operation === "schedule_list") {
-          const page = await this.deps.schedule(
+          const schedule = await this.deps.schedule(
             scheduleActor,
-            "list",
-            request as SessionScheduleRequest<"list">,
+            "get",
+            request as SessionScheduleRequest<"get">,
           );
           return {
             ok: true,
-            result: { ...page, items: page.items.map(withLink) },
+            // 削除済みの履歴には開ける定義のリンクを付けない。
+            result: schedule.deleted
+              ? schedule
+              : {
+                  ...schedule,
+                  markdownLink: formatWithMateMarkdownLink(
+                    scheduleLinkTitle(schedule),
+                    {
+                      kind: "schedule",
+                      id: schedule.id,
+                      target: schedule.target,
+                    },
+                  ),
+                },
           };
         }
         return {
@@ -918,17 +904,13 @@ export class SessionManagementApplication {
           request,
           context.assertCurrent,
         );
-        return "record" in result
+        return request.operation === "get" && "record" in result
           ? {
               ok: true,
               ...result,
               record: withCoordinationMarkdownLink(result.record),
             }
-          : {
-              ok: true,
-              ...result,
-              items: result.items.map(withCoordinationMarkdownLink),
-            };
+          : { ok: true, ...result };
       }
       case "list_issued_coordinations":
       case "list_sent_deliveries":

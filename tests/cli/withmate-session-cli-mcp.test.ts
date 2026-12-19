@@ -1249,8 +1249,6 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       crewRootSessionId: "parent",
       state: "open",
       answerRevision: 0,
-      markdownLink:
-        "[Consultation](withmate://open/coordination/663ea880-6f29-4a2a-8eaa-0d3f93f904a8/main/parent?incarnation=parent-incarnation)",
     };
     const submission = {
       id: prId,
@@ -1604,7 +1602,14 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         index: 0,
       },
       coordination_list: { items: [record], total: 1, nextOffset: null },
-      coordination_get: { record, initiatorTarget: target },
+      coordination_get: {
+        record: {
+          ...record,
+          markdownLink:
+            "[Consultation](withmate://open/coordination/663ea880-6f29-4a2a-8eaa-0d3f93f904a8/main/parent?incarnation=parent-incarnation)",
+        },
+        initiatorTarget: target,
+      },
       coordination_create: { record },
       coordination_deliver: { record },
       coordination_escalate: { record },
@@ -2557,14 +2562,10 @@ test("saved Coordination details cross the real application and both public sche
       });
       assert.equal(listCli.exit, 0);
       assert.deepEqual(listCli.value, listMcp.structuredContent);
-      const items = listCli.value.items as Array<{
-        id: string;
-        markdownLink: string;
-      }>;
-      assert.equal(
-        items.find((item) => item.id === input.id)?.markdownLink,
-        expected,
-      );
+      const items = listCli.value.items as Array<{ id: string }>;
+      const summary = items.find((item) => item.id === input.id);
+      assert.ok(summary);
+      assert.equal("markdownLink" in summary, false);
       const before = store.execute({
         actor: { kind: "user" },
         request: { operation: "get", id: input.id },

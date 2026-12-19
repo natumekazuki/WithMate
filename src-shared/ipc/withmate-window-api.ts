@@ -862,7 +862,10 @@ export type WithMateWindowSubscriptionApi = {
   ): () => void;
   /** 親会話ウィンドウで指定の Auxiliary へ移動するため、親と対象を含む指示を受け取る。 */
   subscribeAuxiliarySessionNavigation(
-    listener: (payload: AuxiliarySessionNavigationPayload) => void,
+    listener: (
+      payload: AuxiliarySessionNavigationPayload,
+      acknowledgeReadPause?: () => void,
+    ) => void,
   ): () => void;
 };
 

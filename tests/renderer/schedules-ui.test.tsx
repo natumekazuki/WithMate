@@ -2724,7 +2724,19 @@ test("HomeSchedulesPanel handles external navigation dialog lifecycle, exact tar
       /prompt-a/,
     );
     assert.equal(consumed, 1);
-    await renderPanel(targetB, 3);
+    await renderPanel(targetB, 2);
+    const closeLinkedDetail =
+      dom.window.document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close Schedule Dialog"]',
+      );
+    assert.ok(closeLinkedDetail);
+    await act(async () => {
+      closeLinkedDetail.click();
+      invalidationListener?.({ scope: "all" });
+    });
+    await renderPanel(targetA, 2);
+    assert.equal(dom.window.document.querySelector('[role="dialog"]'), null);
+    assert.equal(consumed, 1);
 
     // 新規作成ダイアログで本文入力中（dirty）のときは外部遷移でも黙って破棄しない
     const newBtn = dom.window.document.querySelector<HTMLButtonElement>(

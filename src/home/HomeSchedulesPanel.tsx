@@ -577,7 +577,6 @@ export function HomeSchedulesPanel({
                         className="home-schedule-prompt-button"
                         title={promptLead}
                         onClick={() => openDialog({ kind: "detail", schedule })}
-                        {...share}
                       >
                         <span className="home-schedule-prompt-text">
                           {promptLead}

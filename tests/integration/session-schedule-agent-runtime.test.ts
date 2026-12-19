@@ -299,8 +299,34 @@ test(
     assert.equal(wrongTurn.exit, 1, wrongTurn.stdout);
     assert.equal(JSON.parse(wrongTurn.stdout).code, "SESSION_BINDING_INVALID");
     const ownList = await mainTurn.command("schedule_list");
-    assert.deepEqual(ownList.result.items, [readCron.result]);
+    assert.deepEqual(ownList.result.items, [madeCron.result]);
     assert.deepEqual(ownList, await mainTurn.tool("schedule_list"));
+
+    const commandId = randomUUID();
+    const madeCommand =
+      sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+        await auxTurn.tool("schedule_create", {
+          id: commandId,
+          trigger: { kind: "once", at: "2099-01-01T04:00:00Z" },
+          input: {
+            command: "echo [demo]  scheduled",
+            cwd: directory,
+            checkInMinutes: 5,
+          },
+        }),
+      );
+    const readCommand = await auxTurn.command("schedule_get", {
+      id: commandId,
+    });
+    assert.deepEqual(
+      readCommand,
+      await auxTurn.tool("schedule_get", { id: commandId }),
+    );
+    assert.deepEqual(readCommand.result, {
+      ...madeCommand.result,
+      markdownLink: `[echo \\[demo\\] scheduled](withmate://open/schedule/${commandId}/auxiliary/aux?incarnation=${encodeURIComponent(auxTarget.incarnationId)}&main=${main.id}&mainIncarnation=${mainTarget.incarnationId})`,
+    });
+    assert.equal(readCommand.result.latestRun, null);
 
     for (const operation of [
       "schedule_get",
@@ -367,7 +393,7 @@ test(
       limit: 1,
     });
     assert.deepEqual(pausedPage.result, {
-      items: [{ ...paused.result, markdownLink: cronLink }],
+      items: [paused.result],
       total: 1,
       nextOffset: null,
     });

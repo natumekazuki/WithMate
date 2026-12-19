@@ -1001,6 +1001,7 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "listHomeLocalPrRows",
     "openHomeLocalPr",
     "subscribeHomeLocalPrs",
+    "showCoordinationShareMenu",
     "showHomeCrewContextMenu",
     "changeSessionAdditionalDirectory",
     "getCoordinationIdentity",
@@ -1132,6 +1133,8 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "openPath",
     "openSession",
     "showSessionMonitorContextMenu",
+    "showScheduleShareMenu",
+    "showSessionShareMenu",
     "openSessionFile",
     "getSessionFilePreviewWindowPayload",
     "openSessionFilesDirectory",
@@ -1564,12 +1567,20 @@ test("createWithMateWindowApi はAuxiliary selection eventを検証してunwrap�
 // @end-test-value
 /** Auxiliary を開く通知が親と対象の両 ID を正規化し、不正な入力を転送せず、登録した IPC リスナーを解除することを確かめる。 */
 test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwrapする", () => {
-  const { ipcRenderer, listeners, removedListeners } = createIpcRendererStub();
+  const { ipcRenderer, listeners } = createIpcRendererStub();
+  const sent: unknown[][] = [];
+  ipcRenderer.send = (...args: unknown[]) => {
+    sent.push(args);
+  };
   const api = createWithMateWindowApi(ipcRenderer as never);
   const received: unknown[] = [];
-  const dispose = api.subscribeAuxiliarySessionNavigation((payload) => {
-    received.push(payload);
-  });
+  let confirmReadPause: (() => void) | undefined;
+  const dispose = api.subscribeAuxiliarySessionNavigation(
+    (payload, confirm) => {
+      received.push(payload);
+      confirmReadPause = confirm;
+    },
+  );
   const registeredListener = listeners.get("withmate:open-auxiliary-session");
   assert.ok(registeredListener);
 
@@ -1612,6 +1623,19 @@ test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwr
       auxiliarySessionId: {},
     },
   );
+  const consultation = {
+    parentSessionId: "parent-session",
+    auxiliarySessionId: null,
+    linkedSession: {
+      mainIncarnationId: "main-inc",
+      preserveConversation: true,
+    },
+  };
+  registeredListener({}, consultation, "read-pause-1");
+  assert.deepEqual(sent, []);
+  assert.ok(confirmReadPause);
+  confirmReadPause();
+  assert.deepEqual(sent, [["withmate:link-read-pause-ack", "read-pause-1"]]);
   dispose();
   listeners.get("withmate:open-auxiliary-session")?.(
     {},
@@ -1626,13 +1650,23 @@ test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwr
       parentSessionId: "parent-session",
       auxiliarySessionId: "auxiliary-1",
     },
+    consultation,
   ]);
   assert.equal(
-    removedListeners.at(-1)?.channel,
-    "withmate:open-auxiliary-session",
+    listeners.get("withmate:open-auxiliary-session"),
+    registeredListener,
   );
-  assert.equal(removedListeners.at(-1)?.listener, registeredListener);
-  assert.equal(listeners.has("withmate:open-auxiliary-session"), false);
+  const pending: unknown[] = [];
+  const unsubscribe = api.subscribeAuxiliarySessionNavigation((payload) => {
+    pending.push(payload);
+  });
+  assert.deepEqual(pending, [
+    {
+      parentSessionId: "parent-session-2",
+      auxiliarySessionId: "auxiliary-2",
+    },
+  ]);
+  unsubscribe();
 });
 
 // @test-value v2

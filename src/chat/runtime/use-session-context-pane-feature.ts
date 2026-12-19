@@ -52,7 +52,7 @@ export type SessionContextPaneFeatureInput = {
   availableReasoningEfforts: readonly string[];
   renderedIsRunning: boolean;
   glossaryPaneProps?: SessionGlossaryPaneProps;
-  onShowContextRail: () => void;
+  onShowContextRail: (mode?: "temporary") => void;
 };
 
 /** コンテキスト欄の描画設定、用語集への直接操作、実行中ステップの有無。 */
@@ -106,7 +106,7 @@ export function useSessionContextPaneFeature({
       getWithMateApi()?.subscribeOpenCoordination((request) => {
         setCoordinationNavigation(request);
         setActiveContextPaneTab("coordination");
-        onShowContextRail();
+        onShowContextRail(request.fromLink ? "temporary" : undefined);
       }),
     [onShowContextRail],
   );

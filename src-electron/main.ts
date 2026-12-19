@@ -3363,6 +3363,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     navigateCoordination(window, {
                       ...target.initiator,
                       id: target.id,
+                      fromLink: true,
                     });
                     return { status: "opened" };
                   } catch {

@@ -1355,14 +1355,16 @@ export function useSessionSidePanes({
   const activeSidePaneRef = useRef<SessionSidePane>(resolvedInitialSidePane);
   const isContextRailVisible = activeSidePane === "context";
   const isFilesPaneVisible = filesPaneEnabled && activeSidePane === "files";
-  const reportedSidePaneRef = useRef<SessionSidePane>(activeSidePane);
+  const reportedSidePaneRef = useRef<SessionSidePane | null>(
+    hasResolvedInitialSidePaneRef.current ? activeSidePane : null,
+  );
 
   const notifySidePaneVisibility = useCallback(
-    (context: boolean, files: boolean) => {
+    (context: boolean, files: boolean, remember = true) => {
       const nextSidePane = context ? "context" : files ? "files" : "none";
       activeSidePaneRef.current = nextSidePane;
       setActiveSidePane(nextSidePane);
-      if (reportedSidePaneRef.current === nextSidePane) {
+      if (!remember || reportedSidePaneRef.current === nextSidePane) {
         return;
       }
       reportedSidePaneRef.current = nextSidePane;
@@ -1385,14 +1387,15 @@ export function useSessionSidePanes({
     }
 
     hasResolvedInitialSidePaneRef.current = true;
-    if (hasInteractedWithSidePaneRef.current) {
-      return;
-    }
-
     const nextSidePane = resolveAvailableSidePane(
       normalizeSessionSidePane(initialSidePane),
       filesPaneEnabled,
     );
+    // 一時表示を先に開いた場合も、次の明示操作は保存済みの選択と比較する。
+    reportedSidePaneRef.current ??= nextSidePane;
+    if (hasInteractedWithSidePaneRef.current) {
+      return;
+    }
     const nextContextVisible = nextSidePane === "context";
     const nextFilesVisible = nextSidePane === "files";
     const nextContextWidth = nextContextVisible
@@ -1739,29 +1742,34 @@ export function useSessionSidePanes({
     notifySidePaneVisibility(true, false);
   }, [enabled, handleCollapseContextRail, notifySidePaneVisibility]);
 
-  const handleShowContextRail = useCallback(() => {
-    if (!enabled || isContextRailVisible) {
-      return;
-    }
-    setResizingSidePane(null);
-    hasInteractedWithSidePaneRef.current = true;
-    const workbenchElement = sessionWorkbenchRef.current;
-    if (!workbenchElement) return;
-    const workbenchWidth = measureSidePaneAvailableSize(workbenchElement);
-    const minimums = measureSidePaneMinimums(workbenchElement, "context");
-    const nextWidth = clampSidePaneWidth(
-      contextRailWidthRef.current || SESSION_CONTEXT_RAIL_DEFAULT_WIDTH,
-      workbenchWidth,
-      0,
-      minimums.paneMinimum,
-      minimums.centralMinimum,
-    );
-    contextRailWidthRef.current = nextWidth;
-    setContextRailWidth(nextWidth);
-    fileExplorerWidthRef.current = 0;
-    setFileExplorerWidth(0);
-    notifySidePaneVisibility(true, false);
-  }, [enabled, isContextRailVisible, notifySidePaneVisibility]);
+  const handleShowContextRail = useCallback(
+    (mode?: "temporary") => {
+      if (!enabled || isContextRailVisible) {
+        return;
+      }
+      setResizingSidePane(null);
+      hasInteractedWithSidePaneRef.current = true;
+      const workbenchElement = sessionWorkbenchRef.current;
+      if (!workbenchElement) return;
+      const workbenchWidth = measureSidePaneAvailableSize(workbenchElement);
+      const minimums = measureSidePaneMinimums(workbenchElement, "context");
+      const nextWidth = clampSidePaneWidth(
+        contextRailWidthRef.current || SESSION_CONTEXT_RAIL_DEFAULT_WIDTH,
+        workbenchWidth,
+        0,
+        minimums.paneMinimum,
+        minimums.centralMinimum,
+      );
+      contextRailWidthRef.current = nextWidth;
+      setContextRailWidth(nextWidth);
+      if (mode !== "temporary") {
+        fileExplorerWidthRef.current = 0;
+        setFileExplorerWidth(0);
+      }
+      notifySidePaneVisibility(true, false, mode !== "temporary");
+    },
+    [enabled, isContextRailVisible, notifySidePaneVisibility],
+  );
 
   const handleCollapseFilesPane = useCallback(() => {
     if (!enabled || !filesPaneEnabled) {
