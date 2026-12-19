@@ -10,7 +10,7 @@ type SessionMonitorContextMenu = Pick<Menu, "popup">;
 
 /** 現在の Window と保存タイトルの確認、閉じる操作、クリップボード、メニュー表示を担う依存。 */
 export type SessionMonitorContextMenuServiceDeps = {
-  /** Window を通常の手順で閉じるか、Window がなければ監視だけを解除する。 */
+  /** Window の通常閉鎖か、Window のない待機中 Session の監視解除を要求する。 */
   closeMonitorSession(sessionId: string): Promise<boolean>;
   /** 選択された Session のピン留め状態を保存する。 */
   setSessionPinned(sessionId: string, isPinned: boolean): Promise<unknown>;
