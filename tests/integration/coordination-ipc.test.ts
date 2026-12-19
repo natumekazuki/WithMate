@@ -5,9 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import type { BrowserWindow } from "electron";
+import type {
+  BrowserWindow,
+  MenuItem,
+  MenuItemConstructorOptions,
+} from "electron";
 import { CoordinationDeletedError } from "../../src-electron/coordination/coordination-errors.js";
 import { CoordinationApplicationService } from "../../src-electron/coordination/coordination-application-service.js";
+import { resolveCoordinationLink } from "../../src-electron/coordination/coordination-open-link.js";
+import { registerCoordinationShareMenuHandler } from "../../src-electron/session/session-share-menu.js";
 import { registerCoordinationHandlers } from "../../src-electron/ipc/coordination.js";
 import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
 import { createCoordinationApi } from "../../src-electron/preload/coordination-api.js";
@@ -151,8 +157,11 @@ test("Coordination status IPC projects the saved state without transferring or a
         },
     });
     const handlers = new Map<string, (...args: any[]) => any>();
-    const mainFrame = {};
-    const event = { sender: { mainFrame }, senderFrame: mainFrame };
+    const mainFrame = { url: "file:///fixture/session.html" };
+    const event = {
+      sender: { mainFrame, session: {} },
+      senderFrame: mainFrame,
+    };
     const window = {
       /** 読み取り元のウィンドウを未破棄として扱う。 */ isDestroyed: () =>
         false,
@@ -239,6 +248,72 @@ test("Coordination status IPC projects the saved state without transferring or a
     t.diagnostic(
       `8 long records, UTF-8 JSON at the IPC return boundary: detail=${detailBytes} B, status=${statusBytes} B`,
     );
+    const target = {
+      kind: "coordination" as const,
+      id,
+      initiator: {
+        kind: actor.kind,
+        sessionId: actor.sessionId,
+        incarnationId: actor.incarnationId,
+      },
+    };
+    /** Agent の get を通さず、GUI が実際に使う詳細参照と所有者照合を使う。 */
+    const resolveLink = (request: typeof target) =>
+      resolveCoordinationLink(
+        request,
+        (id) => service.executeUser({ operation: "get", id }, () => true),
+        (id) => bundle.stores.session.getReadySessionSummary(id),
+      );
+    let copied = "";
+    registerCoordinationShareMenuHandler(
+      { handle: handlers.set.bind(handlers) },
+      {
+        /** 実 Window の代わりに信頼済みのテスト Window を使う。 */
+        authorizeWindow: () => window,
+        /** 保存レコードと現在の起票元に一致する名前だけを共有できる。 */
+        readTitle: async (_window, request) => {
+          const destination = await resolveCoordinationLink(
+            request,
+            (id) => service.executeUser({ operation: "get", id }, () => true),
+            (id) => bundle.stores.session.getReadySessionSummary(id),
+          );
+          return typeof destination === "string" ? null : destination.title;
+        },
+        /** ネイティブメニューの選択を再現し、OS のクリップボードは変更しない。 */
+        buildMenu: (template: MenuItemConstructorOptions[]) => ({
+          /** 可視の Copy Markdown Link を選ぶ。 */
+          popup: () => {
+            template.find(({ label }) => label === "Copy Markdown Link")!
+              .click!({} as MenuItem, window, {});
+          },
+        }),
+        /** クリップボードへ渡した全文を観測する。 */
+        writeText: (value) => {
+          copied = value;
+        },
+      },
+    );
+    assert.deepEqual(
+      await api.showCoordinationShareMenu({ target, point: { x: 1, y: 1 } }),
+      { status: "copied" },
+    );
+    assert.equal(
+      copied,
+      `[${"q".repeat(180)}](withmate://open/coordination/${id}/main/${actor.sessionId}?incarnation=${actor.incarnationId})`,
+    );
+    const stale = {
+      ...target,
+      initiator: { ...target.initiator, incarnationId: "stale" },
+    };
+    assert.match((await resolveLink(stale)) as string, /does not match/);
+    assert.match(
+      (await resolveLink({ ...target, id: randomUUID() })) as string,
+      /deleted or could not be found/,
+    );
+    const afterCopy = await api.executeCoordination({ operation: "get", id });
+    assert.ok("record" in afterCopy);
+    assert.equal(afterCopy.record.state, "open");
+    assert.equal(afterCopy.record.answers[0]?.acquiredAt, undefined);
     await service.executeUser(
       { operation: "resolve", id, operationId: randomUUID() },
       () => true,

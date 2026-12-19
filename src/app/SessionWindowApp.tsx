@@ -512,15 +512,23 @@ export default function AgentSessionWindowApp() {
   const [sessionNavigation, setSessionNavigation] = useState(
     getSessionNavigationFromLocation,
   );
-  const [linkReadPause, setLinkReadPause] = useState<object | null>(() =>
-    getSessionNavigationFromLocation()?.linkedSession ? {} : null,
-  );
+  const [linkReadPause, setLinkReadPause] = useState<{
+    consultation?: true;
+  } | null>(() => {
+    const link = getSessionNavigationFromLocation()?.linkedSession;
+    return link ? { consultation: link.preserveConversation } : null;
+  });
+  const pendingReadPauseAcks = useRef<Array<() => void>>([]);
   /** 古い通知の描画が、新しく開いた Markdown リンクの未読保護を解除しない。 */
   const resumeReadAfterNavigation = useCallback(() => {
     setLinkReadPause((current) => (current === linkReadPause ? null : current));
   }, [linkReadPause]);
   useEffect(() => {
     if (!linkReadPause) return;
+    // 既読監視を持つ子の effect が停止した後にだけ、Main に前面化を許す。
+    if (linkReadPause.consultation)
+      for (const acknowledge of pendingReadPauseAcks.current.splice(0))
+        acknowledge();
     /** Windowを開くためのフォーカスではなく、閲覧者が操作してから既存の未読観測を再開する。 */
     const resume = (event: Event) => {
       if (event.isTrusted && !hasActiveWindowModal(document))
@@ -539,24 +547,35 @@ export default function AgentSessionWindowApp() {
     if (!withmateApi || !selectedId) {
       return;
     }
-    return withmateApi.subscribeAuxiliarySessionNavigation((payload) => {
-      if (payload.parentSessionId !== selectedId) {
-        return;
-      }
-      setLinkReadPause(payload.linkedSession ? {} : null);
-      if (payload.linkedSession) {
-        scheduleRunJumpSeqRef.current += 1;
-        setScheduleRunJump(null);
-        setUserMentionJump(null);
-        setPendingUserMentionNavigation(null);
-      }
-      if (payload.managedSubagent || payload.linkedSession) {
-        setSessionNavigation(payload);
-        return;
-      }
-      setSessionNavigation(null);
-      auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
-    });
+    return withmateApi.subscribeAuxiliarySessionNavigation(
+      (payload, acknowledgeReadPause) => {
+        if (payload.parentSessionId !== selectedId) {
+          return;
+        }
+        if (acknowledgeReadPause)
+          pendingReadPauseAcks.current.push(acknowledgeReadPause);
+        else if (!payload.linkedSession?.preserveConversation)
+          pendingReadPauseAcks.current.length = 0;
+        setLinkReadPause(
+          payload.linkedSession
+            ? { consultation: payload.linkedSession.preserveConversation }
+            : null,
+        );
+        if (payload.linkedSession?.preserveConversation) return;
+        if (payload.linkedSession) {
+          scheduleRunJumpSeqRef.current += 1;
+          setScheduleRunJump(null);
+          setUserMentionJump(null);
+          setPendingUserMentionNavigation(null);
+        }
+        if (payload.managedSubagent || payload.linkedSession) {
+          setSessionNavigation(payload);
+          return;
+        }
+        setSessionNavigation(null);
+        auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
+      },
+    );
   }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);
   const [scheduleRunJump, setScheduleRunJump] = useState<{
     column: "main" | "auxiliary";
@@ -728,6 +747,10 @@ export default function AgentSessionWindowApp() {
       managedSubagent: selection,
       auxiliarySessionId,
     } = sessionNavigation;
+    if (linkedSession?.preserveConversation) {
+      setSessionNavigation(null);
+      return;
+    }
     if (
       linkedSession &&
       (hasActiveWindowModalOpen || hasActiveWindowModal(document))
@@ -4260,11 +4283,13 @@ export default function AgentSessionWindowApp() {
               }
               suppressConversationRead={linkReadPause !== null}
               readNavigation={
-                userMentionJump
-                  ? { ...userMentionJump, kind: "mention" }
-                  : scheduleRunJump
-                    ? { ...scheduleRunJump, kind: "result" }
-                    : undefined
+                linkReadPause?.consultation
+                  ? undefined
+                  : userMentionJump
+                    ? { ...userMentionJump, kind: "mention" }
+                    : scheduleRunJump
+                      ? { ...scheduleRunJump, kind: "result" }
+                      : undefined
               }
               onReadNavigationVisible={resumeReadAfterNavigation}
               managedSubagents={

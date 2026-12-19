@@ -55,16 +55,32 @@ export function createSubscriptionApi(
     WithMateWindowSubscriptionApi["subscribeAuxiliarySessionNavigation"]
   >[0];
   const navigationListeners = new Set<NavigationListener>();
-  let pendingNavigation: Parameters<NavigationListener>[0] | null = null;
+  let pendingNavigation: ((listener: NavigationListener) => void) | null = null;
   // Window の起動中に同じ Window 宛ての要求が届いても、表示側の初回購読まで最後の要求を保持する。
   subscribe(
     ipcRenderer,
     channels.WITHMATE_OPEN_AUXILIARY_SESSION_EVENT,
-    (payload: unknown) => {
+    (payload: unknown, pauseRequestId: unknown) => {
       const navigation = normalizeAuxiliarySessionNavigationPayload(payload);
       if (!navigation) return;
-      if (!navigationListeners.size) pendingNavigation = navigation;
-      else for (const listener of navigationListeners) listener(navigation);
+      /** 応答先と ID は preload が保持し、画面には停止を確認する関数だけを渡す。 */
+      const deliver = (listener: NavigationListener) => {
+        if (
+          navigation.linkedSession?.preserveConversation &&
+          typeof pauseRequestId === "string"
+        ) {
+          listener(navigation, () =>
+            ipcRenderer.send(
+              channels.WITHMATE_LINK_READ_PAUSE_ACK_CHANNEL,
+              pauseRequestId,
+            ),
+          );
+        } else {
+          listener(navigation);
+        }
+      };
+      if (!navigationListeners.size) pendingNavigation = deliver;
+      else for (const listener of navigationListeners) deliver(listener);
     },
   );
   return {
@@ -154,7 +170,7 @@ export function createSubscriptionApi(
       navigationListeners.add(listener);
       const pending = pendingNavigation;
       pendingNavigation = null;
-      if (pending) listener(pending);
+      pending?.(listener);
       return () => {
         navigationListeners.delete(listener);
       };

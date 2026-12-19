@@ -72,7 +72,7 @@ export type SessionWindowBridgeDeps<TWindow extends SessionWindowLike> = {
   sendAuxiliarySessionNavigation?(
     window: TWindow,
     payload: AuxiliarySessionNavigationPayload,
-  ): void;
+  ): void | Promise<void>;
   /** 表示・再作成の対象となる現在の Session を取得する。 */
   getSession(sessionId: string): Session | null;
   /** ウィンドウ生成時点で所属するストレージ世代を識別できる値を取得する。 */
@@ -448,7 +448,8 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     const openingWindow = this.openingSessionWindows.get(sessionId);
     if (openingWindow) {
       const presentation = this.windowPresentations.get(sessionId);
-      if (foreground && presentation) {
+      const pauseBeforeFocus = options.linkedSession?.preserveConversation;
+      if (foreground && presentation && !pauseBeforeFocus) {
         presentation.foreground = true;
         if (
           presentation.presented &&
@@ -468,7 +469,17 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
         throw new Error(
           "The Session Window belongs to a different incarnation.",
         );
-      if (navigation) this.sendAuxiliarySessionNavigation(navigation, window);
+      if (navigation) {
+        const acknowledgement = this.sendAuxiliarySessionNavigation(
+          navigation,
+          window,
+        );
+        if (pauseBeforeFocus) await acknowledgement;
+      }
+      if (foreground && pauseBeforeFocus && presentation) {
+        presentation.foreground = true;
+        if (presentation.presented) this.activateWindow(window);
+      }
       return window;
     }
 
@@ -477,8 +488,13 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       existingWindow &&
       (!foreground || this.rendererState(existingWindow) === "responsive")
     ) {
-      if (navigation)
-        this.sendAuxiliarySessionNavigation(navigation, existingWindow);
+      if (navigation) {
+        const acknowledgement = this.sendAuxiliarySessionNavigation(
+          navigation,
+          existingWindow,
+        );
+        if (options.linkedSession?.preserveConversation) await acknowledgement;
+      }
       if (foreground) {
         const presentation = this.windowPresentations.get(sessionId);
         if (presentation) {
@@ -1179,11 +1195,21 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
   private sendAuxiliarySessionNavigation(
     navigation: AuxiliarySessionNavigationPayload,
     window: TWindow,
-  ): void {
+  ): void | Promise<void> {
     if (!this.deps.sendAuxiliarySessionNavigation) {
       throw new Error("Auxiliary Session navigation is not wired.");
     }
-    this.deps.sendAuxiliarySessionNavigation(window, navigation);
+    const acknowledgement = this.deps.sendAuxiliarySessionNavigation(
+      window,
+      navigation,
+    );
+    if (!navigation.linkedSession?.preserveConversation) return;
+    if (!acknowledgement)
+      throw new Error("Session read suppression is not wired.");
+    return acknowledgement.then(() => {
+      if (this.getWindow(navigation.parentSessionId) !== window)
+        throw new Error("The Session Window is no longer available.");
+    });
   }
 }
 

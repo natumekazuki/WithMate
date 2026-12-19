@@ -318,6 +318,7 @@ import {
   type AppSettings,
 } from "../src-shared/settings/provider-settings-state.js";
 import type { CoordinationIdentity } from "../src-shared/coordination/coordination-contract.js";
+import { resolveCoordinationLink } from "./coordination/coordination-open-link.js";
 import { assertProviderOrchestrationAllowed } from "./settings/provider-orchestration.js";
 import {
   markTurnContextOrchestrationAvailability,
@@ -389,9 +390,13 @@ import {
   openSavedSessionLink,
   resolveSessionLinkDestination,
 } from "./session/session-open-link.js";
-import { registerSessionShareMenuHandler } from "./session/session-share-menu.js";
+import {
+  registerCoordinationShareMenuHandler,
+  registerSessionShareMenuHandler,
+} from "./session/session-share-menu.js";
 import {
   formatSessionMarkdownLink,
+  type CoordinationOpenLinkTarget,
   type SessionOpenLinkTarget,
 } from "../src-shared/window/withmate-open-link.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
@@ -1589,6 +1594,26 @@ function authorizeMarkdownOpenLink(event: Electron.IpcMainInvokeEvent) {
   )
     return;
   throw new Error("WithMate links are only available in app documents.");
+}
+
+/** 相談 Window での参照と同じ非受領の操作を使い、保存先の切替をまたいで開かない。 */
+async function readCoordinationLink(target: CoordinationOpenLinkTarget) {
+  const store = getSavedSessionLinkStore();
+  if (!store) return "The Consultation store is unavailable.";
+  const { owner, lookup } = store;
+  const destination = await resolveCoordinationLink(
+    target,
+    (id) =>
+      coordinationApplicationService.executeUser(
+        { operation: "get", id },
+        () => owner === mainStoreContext.activePersistentStoreOwner,
+      ),
+    lookup.readMain,
+  );
+  assertPersistentStoreOwnerIsActive(owner, "Consultation link");
+  return typeof destination === "string"
+    ? destination
+    : { ...destination, owner };
 }
 
 /** 表示・コピーは、同じ保存世代と所有関係を照合する。 */
@@ -3148,6 +3173,29 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** 一覧と同じシステムクリップボードへ書く。 */
                 writeText: (value) => clipboard.writeText(value),
               });
+              registerCoordinationShareMenuHandler(ipc, {
+                /** 相談を表示できる登録済み Session のアプリ文書からだけ受け取る。 */
+                authorizeWindow: (event) => {
+                  authorizeMarkdownOpenLink(event);
+                  const window = BrowserWindow.fromWebContents(event.sender)!;
+                  if (
+                    !requireSessionWindowBridge().listWindows().includes(window)
+                  )
+                    throw new Error(
+                      "Consultation links require a Session window.",
+                    );
+                  return window;
+                },
+                /** renderer から受け取った名前を信用せず、同じ保存個体の相談名を返す。 */
+                readTitle: async (_window, target) => {
+                  const result = await readCoordinationLink(target);
+                  return typeof result === "string" ? null : result.title;
+                },
+                /** Session の個体と同じネイティブメニューを使う。 */
+                buildMenu: (template) => Menu.buildFromTemplate(template),
+                /** 選んだ個体を Markdown 全文としてコピーする。 */
+                writeText: (value) => clipboard.writeText(value),
+              });
               registerMarkdownOpenLinkHandler(
                 ipc,
                 authorizeMarkdownOpenLink,
@@ -3207,6 +3255,52 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                         },
                       ),
                   );
+                },
+                async (target, assertCurrent) => {
+                  try {
+                    const destination = await readCoordinationLink(target);
+                    await assertCurrent();
+                    if (typeof destination === "string")
+                      return { status: "failed", message: destination };
+                    const { mainId, mainIncarnationId, owner } = destination;
+                    /** 開窓待ち中に失効した個体を、別の相談や一覧に付け替えない。 */
+                    const assertLinkedTarget = async () => {
+                      const latest = await readCoordinationLink(target);
+                      await assertCurrent();
+                      if (
+                        typeof latest === "string" ||
+                        latest.owner !== owner ||
+                        latest.mainId !== mainId ||
+                        latest.mainIncarnationId !== mainIncarnationId
+                      )
+                        throw new Error(
+                          "The linked Consultation destination changed.",
+                        );
+                    };
+                    const window =
+                      await requireSessionWindowBridge().openSessionWindow(
+                        mainId,
+                        {
+                          linkedSession: {
+                            mainIncarnationId,
+                            preserveConversation: true,
+                          },
+                          assertLinkedTarget,
+                        },
+                      );
+                    await assertLinkedTarget();
+                    navigateCoordination(window, {
+                      ...target.initiator,
+                      id: target.id,
+                      fromLink: true,
+                    });
+                    return { status: "opened" };
+                  } catch {
+                    return {
+                      status: "failed",
+                      message: "The linked Consultation could not be opened.",
+                    };
+                  }
                 },
               );
               registerHomeLocalPrHandlers(ipc, {
@@ -3308,7 +3402,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return result;
                 },
               });
-              registerCoordinationHandlers(ipc, {
+              const navigateCoordination = registerCoordinationHandlers(ipc, {
                 service: coordinationApplicationService,
                 /** Coordination の状態を現在の Worker で問い合わせ、処理後の世代切替も検出する。 */
                 readStatus: async (id) => {
