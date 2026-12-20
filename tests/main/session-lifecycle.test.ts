@@ -164,6 +164,9 @@ function lifecycleFacade(
     dismissSessionTurnNotification: () => {},
     /** workspace検証を既定で通し、ライフサイクルに焦点を当てる。 */
     validateWorkspaceDirectory: async () => ({ valid: true }),
+    /** 子を作成するケースでは実ストアの Crew 照会を指定する。 */
+    listCrewCharacterUsage: () =>
+      assert.fail("Unexpected child Character draw"),
     ...overrides,
   });
 }
