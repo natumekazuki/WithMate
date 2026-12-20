@@ -48,8 +48,7 @@ import { ChildSessionCreationRejectedError } from "../session/session-storage-er
 import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
 import type { MainSessionTarget } from "../../src-shared/session/session-target.js";
 import {
-  drawCrewCharacter,
-  rankCrewCharacters,
+  resolveCrewCharacter,
   type CrewCharacterUsage,
 } from "../session/crew-character-selection.js";
 
@@ -267,29 +266,33 @@ export class MainSessionCommandFacade {
               !this.deps.createCharacterRuntimeSnapshot
             )
               throw new Error("Child Character selection is unavailable.");
-            const activeCharacters = await this.deps.listActiveCharacters();
+            const activeCharacters = (
+              await this.deps.listActiveCharacters()
+            ).filter((entry) => entry.state === "active");
+            if (!activeCharacters.length)
+              throw new Error(
+                "No active Character is available for the child Session.",
+              );
             const usage = await this.deps.listCrewCharacterUsage({
               kind: "main",
               sessionId: parent.id,
               incarnationId: actor.incarnationId,
             });
-            const character = drawCrewCharacter(
-              rankCrewCharacters(activeCharacters, usage, parent.id, [
-                parent.characterId,
-              ]),
+            const selected = await resolveCrewCharacter(
+              activeCharacters,
+              {
+                usage,
+                parentId: parent.id,
+                protectedCharacterIds: [parent.characterId],
+              },
+              this.deps.createCharacterRuntimeSnapshot,
               this.deps.randomCharacter,
             );
-            if (!character)
-              throw new Error(
-                "No active Character is available for the child Session.",
-              );
-            const snapshot = await this.deps.createCharacterRuntimeSnapshot(
-              character.id,
-            );
-            if (!snapshot)
+            if (!selected)
               throw new Error(
                 "The child Character snapshot could not be created.",
               );
+            const { snapshot } = selected;
             operation = await persistence.prepareSessionLifecycleCreation(
               operationId,
               {
@@ -311,7 +314,7 @@ export class MainSessionCommandFacade {
                 workspacePath: input.workspacePath,
                 workspaceLabel: input.workspacePath,
                 branch: "",
-                characterId: character.id,
+                characterId: snapshot.characterId,
                 character: snapshot.name,
                 characterIconPath: snapshot.iconFilePath ?? "",
                 characterThemeColors: snapshot.theme,

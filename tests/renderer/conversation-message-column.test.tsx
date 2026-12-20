@@ -72,6 +72,11 @@ function mentionedResponseRowKeys(column: SessionMessageColumnProps) {
   );
 }
 
+/** 操作の表示だけを検証する通常列に取消 API を持たせ、実行は受け付けない。 */
+async function unexpectedQueueCancellation(): Promise<never> {
+  assert.fail("This fixture does not exercise queued turn cancellation.");
+}
+
 /** 相手別の会話枠で、予約・ライブ実行・保存ページの到着順を個別に制御する。 */
 function peerColumnFixture() {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -143,6 +148,7 @@ function peerColumnFixture() {
   const heldPages: (() => void)[] = [];
   const heldQueues: (() => void)[] = [];
   const api: ConversationMessageColumnApi = {
+    cancelQueuedSessionTurn: unexpectedQueueCancellation,
     /** 外部ウィンドウの予約一覧を、保留解除後に未完了分だけ返す。 */
     listSessionTurnQueue: async () => {
       if (state.holdQueue)
@@ -939,6 +945,7 @@ test("conversation column keeps source-blocked deliveries queued until dispatch"
       };
       let active = [blocked];
       const api: ConversationMessageColumnApi = {
+        cancelQueuedSessionTurn: unexpectedQueueCancellation,
         /** 配送元の状態が変わるたびに現行の予約を返す。 */
         listSessionTurnQueue: async () => active,
         /** 配送状態の変更を通知する購読を一つ保持する。 */
@@ -3655,6 +3662,7 @@ test("queued images load through their Main or Auxiliary conversation context", 
       submissions.fail("request", "Workspace is no longer available.");
     }
     const api: ConversationMessageColumnApi = {
+      cancelQueuedSessionTurn: unexpectedQueueCancellation,
       /** 送信失敗のケースでは、予約一覧でなく送信ストアだけから本文を取得させる。 */ listSessionTurnQueue:
         async () => (source === "turn-queue" ? [queued] : []),
     };

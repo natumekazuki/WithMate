@@ -66,8 +66,9 @@ import type {
   CharacterRuntimeSnapshot,
 } from "../../src-shared/character/character-catalog.js";
 import {
-  drawCrewCharacter,
   rankCrewCharacters,
+  resolveCrewCharacter,
+  type CrewCharacterRanking,
 } from "../session/crew-character-selection.js";
 import type {
   Awaitable,
@@ -1295,11 +1296,17 @@ export class AuxiliarySessionService {
         "Auxiliary Session creation was canceled because its storage changed during creation.",
       );
     }
-    const best = await this.rankAuxiliaryCharacters(activeCharacters, storage, {
-      id: parent.id,
-      incarnationId: prepared.parentIncarnationId,
-      characterId: prepared.parentCharacterId,
-    });
+    const best = rankCrewCharacters(
+      activeCharacters.filter(
+        (entry) =>
+          !prepared.characterSelection.unavailableCharacterIds.has(entry.id),
+      ),
+      await this.readAuxiliaryCharacterRanking(storage, {
+        id: parent.id,
+        incarnationId: prepared.parentIncarnationId,
+        characterId: prepared.parentCharacterId,
+      }),
+    );
     if (this.deps.getStorage() !== storage) {
       throw new Error(
         "Auxiliary Session creation was canceled because its storage changed during creation.",
@@ -1438,43 +1445,55 @@ export class AuxiliarySessionService {
   ): Promise<{
     characterId: string;
     characterRuntimeSnapshot: CharacterRuntimeSnapshot;
+    unavailableCharacterIds: ReadonlySet<string>;
   }> {
-    const candidates = await this.rankAuxiliaryCharacters(
-      await this.deps.listActiveCharacters(),
-      storage,
-      parent,
-      callerCharacterId,
+    const active = (await this.deps.listActiveCharacters()).filter(
+      (entry) => entry.state === "active",
     );
-    const selected = drawCrewCharacter(candidates, this.deps.randomCharacter);
-    if (!selected) {
+    if (!active.length) {
       throw new Error("No Character is available for this Auxiliary Session.");
     }
-    const selectedId = selected.id;
-    const snapshot = await this.deps.createCharacterRuntimeSnapshot(selectedId);
-    if (!snapshot || snapshot.characterId !== selectedId) {
+    const selected = await resolveCrewCharacter(
+      active,
+      await this.readAuxiliaryCharacterRanking(
+        storage,
+        parent,
+        callerCharacterId,
+      ),
+      this.deps.createCharacterRuntimeSnapshot,
+      this.deps.randomCharacter,
+    );
+    if (!selected) {
       throw new Error(
         "The Auxiliary Session Character snapshot could not be created.",
       );
     }
-    return { characterId: selectedId, characterRuntimeSnapshot: snapshot };
+    return {
+      characterId: selected.snapshot.characterId,
+      characterRuntimeSnapshot: selected.snapshot,
+      unavailableCharacterIds: selected.unavailableCharacterIds,
+    };
   }
 
   /** 所属 Main と実呼出元の両方を優先的に避ける。 */
-  private async rankAuxiliaryCharacters(
-    entries: readonly CharacterCatalogEntry[],
+  private async readAuxiliaryCharacterRanking(
     storage: AuxiliarySessionStorageAccess,
     parent: AuxiliaryCharacterParent,
     callerCharacterId?: string,
-  ): Promise<CharacterCatalogEntry[]> {
+  ): Promise<CrewCharacterRanking> {
     const usage = await storage.listCrewCharacterUsage({
       kind: "main",
       sessionId: parent.id,
       incarnationId: getSessionIncarnationId(parent),
     });
-    return rankCrewCharacters(entries, usage, parent.id, [
-      parent.characterId,
-      ...(callerCharacterId ? [callerCharacterId] : []),
-    ]);
+    return {
+      usage,
+      parentId: parent.id,
+      protectedCharacterIds: [
+        parent.characterId,
+        ...(callerCharacterId ? [callerCharacterId] : []),
+      ],
+    };
   }
 
   /** Provider 操作の排他内で、Crew の重複を避けた空の独立会話を準備する。呼出側は排他内で保存まで行う。 */
@@ -1490,15 +1509,17 @@ export class AuxiliarySessionService {
     if (!parent) {
       throw new Error("The parent session could not be found.");
     }
-    const character = await this.resolveAuxiliaryCharacter(
-      this.deps.getStorage(),
-      { ...parent, characterId: resolveParentCharacterId(parent) },
-      resolveParentCharacterId(caller),
-    );
+    const { characterId, characterRuntimeSnapshot } =
+      await this.resolveAuxiliaryCharacter(
+        this.deps.getStorage(),
+        { ...parent, characterId: resolveParentCharacterId(parent) },
+        resolveParentCharacterId(caller),
+      );
     const now = currentTimestampLabel();
     const child: AuxiliarySession = {
       ...executionOptions,
-      ...character,
+      characterId,
+      characterRuntimeSnapshot,
       id: `aux-${randomUUID()}`,
       parentSessionId: mainSessionId,
       provider,
@@ -1510,7 +1531,7 @@ export class AuxiliarySessionService {
       messages: [],
       threadId: "",
       displayAfterMessageIndex: null,
-      characterIconPath: character.characterRuntimeSnapshot?.iconFilePath ?? "",
+      characterIconPath: characterRuntimeSnapshot.iconFilePath ?? "",
       createdAt: now,
       updatedAt: now,
     };

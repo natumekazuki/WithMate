@@ -189,6 +189,7 @@ async function childCharacterFixture(
   activeIds: string[],
   crewCharacterIds: string[],
   random = 0,
+  failFirstFilesPreparation = false,
 ) {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-child-character-"),
@@ -290,6 +291,14 @@ async function childCharacterFixture(
       listActiveCharacters,
       listCrewCharacterUsage: auxiliary.listCrewCharacterUsage.bind(auxiliary),
       createCharacterRuntimeSnapshot,
+      /** Character 固定後から Main 保存前までのフォルダー準備を一度だけ失敗させる。 */
+      prepareSessionLifecycleFiles: (config) => {
+        if (failFirstFilesPreparation) {
+          failFirstFilesPreparation = false;
+          throw new Error("Files failed after Character was prepared");
+        }
+        return prepareSessionLifecycleFiles(config);
+      },
       /** 保存後かつ公開前の子 Main に本番の初期 Auxiliary と同じ入力で作成する。 */
       initializeCreatedSession: async (session) => {
         await service.createAuxiliarySession({
@@ -309,6 +318,13 @@ async function childCharacterFixture(
   return {
     storage,
     auxiliary,
+    /** 子Mainを作成する親と同じ Crew に追加 Auxiliary を保存する。 */
+    createAuxiliary: () =>
+      service.createAuxiliarySession({
+        parentSessionId: parent.id,
+        provider: parent.provider,
+        runtimeSelection: "latest-session",
+      }),
     /** 同じ親と作成条件で子作成操作を呼ぶ。 */
     create: () =>
       facade.createChildSession(
@@ -379,6 +395,36 @@ it("creates and publishes the child and its initial Auxiliary with only two Crew
   assert.ok(
     fixture.storage.listSessionSummaries().some(({ id }) => id === child.id),
   );
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "子Mainのフォルダー準備に失敗しても、固定済みのCharacterを後続Auxが先取せず、再送では元のCharacterを保存する"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
+// fault = "Session行がない準備中の割当を集計から漏らし、再送と後続AuxのCharacterを重複させる"
+// observable = "子Main行の有無、後続Auxと再送後の子Mainの保存済みCharacter ID"
+// observation_boundary = "public-boundary"
+// scope = "crew-character-selection-retry"
+// lifecycle = "permanent"
+// @end-test-value
+/** 保存直前に失敗した割当を後続の抽選から保護し、再送で初回の結果を確定する。 */
+it("keeps a prepared child Character reserved across an Auxiliary creation and retry", async (t) => {
+  const fixture = await childCharacterFixture(
+    t,
+    ["azki", "sora", "unused-1", "unused-2"],
+    [],
+    0,
+    true,
+  );
+  await assert.rejects(
+    fixture.create(),
+    /Files failed after Character was prepared/,
+  );
+  assert.equal(fixture.storage.getSession("reserved-child"), null);
+  const auxiliary = await fixture.createAuxiliary();
+  assert.equal(auxiliary.characterId, "unused-2");
+  const child = await fixture.create();
+  assert.equal(child.characterId, "unused-1");
 });
 
 // @test-value v2
