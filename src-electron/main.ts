@@ -1903,21 +1903,17 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       if (existing) return accept(existing);
       const title = input.title ?? "Subagent";
       const description = input.description ?? "";
-      let prepared: Awaited<
-        ReturnType<AuxiliarySessionService["prepareManagedSubagent"]>
-      >;
-      let captured: SessionTurnQueueCapturedInput;
+      const executionOptions = {
+        approvalMode: input.approvalMode,
+        codexSandboxMode: input.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
+        codexReviewer: input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
+        model: input.model,
+        reasoningEffort: input.reasoningEffort,
+        codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
+        customAgentName: "",
+      };
+      let attachments: SessionTurnQueueCapturedInput["attachments"];
       try {
-        const executionOptions = {
-          approvalMode: input.approvalMode,
-          codexSandboxMode:
-            input.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
-          codexReviewer: input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
-          model: input.model,
-          reasoningEffort: input.reasoningEffort,
-          codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
-          customAgentName: "",
-        };
         await assertSessionQueueWorkspaceAvailable(sender);
         await requireSessionPersistenceService().validateChildSessionCreation(
           {
@@ -1929,55 +1925,80 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
           },
           actor.provider,
         );
-        const siblings = await store.listManagedSubagents(context.actor);
-        prepared =
-          await requireAuxiliarySessionService().prepareManagedSubagent(
-            sender,
-            actor.mainSessionId,
-            siblings,
-            input.provider,
-            title,
-            description,
-            executionOptions,
-          );
         const resolved = await resolveManagedProviderSession(
-          prepared.runtime,
+          sender,
           actor.mainSessionId,
         );
         const preview = await resolveComposerPreview(resolved, input.message);
         if (preview.errors.length) throw new Error(preview.errors[0]);
-        captured = {
-          request: {
-            clientRequestId: input.requestId,
-            userMessage: input.message,
-            executionOptions: captureSessionExecutionOptions(prepared.child),
-            submitSource: "composer",
-          },
-          provider: prepared.child.provider,
-          workspacePath: prepared.runtime.workspacePath,
-          attachments: preview.attachments,
-          origin: {
-            kind: "session",
-            operation: "send",
-            actorTurnId,
-            actorSnapshot: captureSessionTurnQueueDisplay(sender),
-            targetSessionId: prepared.child.id,
-            targetIncarnationId: prepared.child.createdAt,
-            targetSnapshot: captureSessionTurnQueueDisplay(prepared.runtime),
-          },
-        };
+        attachments = preview.attachments;
       } catch (error) {
         throw new SessionManagementError(
           "SESSION_REJECTED",
           error instanceof Error ? error.message : String(error),
         );
       }
-      assertStartAdmission();
-      return accept(
-        await store
-          .startManagedSubagent(context.actor, prepared.child, captured)
-          .catch(reportRejection),
+      // Main・Auxiliary と同じ排他で割当の読み取りから保存まで行い、並行作成で同じ未使用候補を取らない。
+      const result = await providerRuntimeOperationCoordinator.runExclusive(
+        async () => {
+          assertStartAdmission();
+          const existing = await store
+            .getManagedSubagentStart(context.actor, input)
+            .catch(reportRejection);
+          assertStartAdmission();
+          if (existing) return existing;
+          let prepared: Awaited<
+            ReturnType<AuxiliarySessionService["prepareManagedSubagent"]>
+          >;
+          let captured: SessionTurnQueueCapturedInput;
+          try {
+            prepared =
+              await requireAuxiliarySessionService().prepareManagedSubagent(
+                sender,
+                actor.mainSessionId,
+                input.provider,
+                title,
+                description,
+                executionOptions,
+              );
+            captured = {
+              request: {
+                clientRequestId: input.requestId,
+                userMessage: input.message,
+                executionOptions: captureSessionExecutionOptions(
+                  prepared.child,
+                ),
+                submitSource: "composer",
+              },
+              provider: prepared.child.provider,
+              workspacePath: prepared.runtime.workspacePath,
+              attachments,
+              origin: {
+                kind: "session",
+                operation: "send",
+                actorTurnId,
+                actorSnapshot: captureSessionTurnQueueDisplay(sender),
+                targetSessionId: prepared.child.id,
+                targetIncarnationId: prepared.child.createdAt,
+                targetSnapshot: captureSessionTurnQueueDisplay(
+                  prepared.runtime,
+                ),
+              },
+            };
+          } catch (error) {
+            throw new SessionManagementError(
+              "SESSION_REJECTED",
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+          assertStartAdmission();
+          return store
+            .startManagedSubagent(context.actor, prepared.child, captured)
+            .catch(reportRejection);
+        },
+        "managed-subagent-create",
       );
+      return accept(result);
     },
     /** 主体のワークスペース、設定、利用枠を使って Session の運用ポリシーを判定する。 */
     operatingPolicy: (actor, operation, request, assertCurrent) =>
@@ -5748,6 +5769,9 @@ function requireMainSessionCommandFacade(): MainSessionCommandFacade {
       /** 新規 Session の選択対象に、アーカイブされていない Character だけを渡す。 */
       listActiveCharacters: () =>
         requireCharacterService().listCharacters({ includeArchived: false }),
+      /** 初期化中の Main も含め、同じ Crew の保存済み割当を Worker から読む。 */
+      listCrewCharacterUsage: (parent) =>
+        requireAuxiliarySessionStorage().listCrewCharacterUsage(parent),
       /** 起動した Session が使う Character の実行スナップショットを作る。 */
       createCharacterRuntimeSnapshot: (characterId) =>
         requireCharacterService().createRuntimeSnapshot(characterId),

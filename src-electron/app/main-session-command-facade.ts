@@ -46,6 +46,12 @@ import {
 } from "../session/session-lifecycle-operation.js";
 import { ChildSessionCreationRejectedError } from "../session/session-storage-errors.js";
 import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
+import type { MainSessionTarget } from "../../src-shared/session/session-target.js";
+import {
+  drawCrewCharacter,
+  rankCrewCharacters,
+  type CrewCharacterUsage,
+} from "../session/crew-character-selection.js";
 
 /** Session の作成・更新・削除と実行委譲に必要な Main 側の依存。 */
 type MainSessionCommandFacadeDeps = {
@@ -100,11 +106,15 @@ type MainSessionCommandFacadeDeps = {
   ): Promise<WorkspaceDirectoryValidationResult>;
   /** 子 Session に割り当て可能な有効 Character の一覧を取得する。 */
   listActiveCharacters?(): Promise<readonly CharacterCatalogEntry[]>;
+  /** 同じ Crew に保存された通常・補助会話の割当を取得する。 */
+  listCrewCharacterUsage?(
+    parent: MainSessionTarget,
+  ): Promise<CrewCharacterUsage> | CrewCharacterUsage;
   /** 子 Session に保存する Character の実行時スナップショットを作成する。 */
   createCharacterRuntimeSnapshot?(
     characterId: string,
   ): Promise<CharacterRuntimeSnapshot | null>;
-  /** 子 Session の候補 Character が同数利用されている場合の抽選値を返す。 */
+  /** 同じ優先順位の候補から選ぶための抽選値を返す。 */
   randomCharacter?(): number;
   /** ファイル操作のため、指定 ID に対応する管理下の SessionFolder パスを解決する。 */
   resolveSessionFilesDirectory?(sessionId: string): string;
@@ -253,63 +263,26 @@ export class MainSessionCommandFacade {
           if (!operation.preparedSession) {
             if (
               !this.deps.listActiveCharacters ||
+              !this.deps.listCrewCharacterUsage ||
               !this.deps.createCharacterRuntimeSnapshot
             )
               throw new Error("Child Character selection is unavailable.");
             const activeCharacters = await this.deps.listActiveCharacters();
-            if (activeCharacters.length === 0)
+            const usage = await this.deps.listCrewCharacterUsage({
+              kind: "main",
+              sessionId: parent.id,
+              incarnationId: actor.incarnationId,
+            });
+            const character = drawCrewCharacter(
+              rankCrewCharacters(activeCharacters, usage, parent.id, [
+                parent.characterId,
+              ]),
+              this.deps.randomCharacter,
+            );
+            if (!character)
               throw new Error(
                 "No active Character is available for the child Session.",
               );
-            const alternatives = activeCharacters.filter(
-              (candidate) => candidate.id !== parent.characterId,
-            );
-            const candidates =
-              alternatives.length > 0 ? alternatives : activeCharacters;
-            const pending =
-              await persistence.listPendingSessionLifecycleOperations();
-            const pendingSessions = (
-              await Promise.all(
-                pending
-                  .filter((item) => item.kind === "create")
-                  .flatMap((item) => item.targets)
-                  .map((item) => persistence.readSessionForLifecycle(item.id)),
-              )
-            ).filter((item): item is Session => item !== null);
-            const crew = Array.from(
-              new Map(
-                [
-                  ...(await this.deps.getStoredSessionSummaries()),
-                  ...pendingSessions,
-                ].map((member) => [member.id, member]),
-              ).values(),
-            ).filter(
-              (member) =>
-                normalizeSessionRelationship(member).rootSessionId ===
-                  relationship.rootSessionId &&
-                member.sessionKind === "default",
-            );
-            const counts = new Map(
-              candidates.map((candidate) => [
-                candidate.id,
-                crew.filter((member) => member.characterId === candidate.id)
-                  .length,
-              ]),
-            );
-            const minimum = Math.min(...counts.values());
-            const leastUsed = candidates.filter(
-              (candidate) => counts.get(candidate.id) === minimum,
-            );
-            const character =
-              leastUsed[
-                Math.min(
-                  leastUsed.length - 1,
-                  Math.floor(
-                    (this.deps.randomCharacter?.() ?? Math.random()) *
-                      leastUsed.length,
-                  ),
-                )
-              ];
             const snapshot = await this.deps.createCharacterRuntimeSnapshot(
               character.id,
             );

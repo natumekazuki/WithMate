@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-import { buildNewSession } from "../../src-shared/session/session-state.js";
+import {
+  buildNewSession,
+  getSessionIncarnationId,
+  type Session,
+} from "../../src-shared/session/session-state.js";
+import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import { DEFAULT_CODEX_SANDBOX_MODE } from "../../src-shared/settings/codex-sandbox-mode.js";
 import type {
@@ -21,6 +28,7 @@ import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import { ProviderRuntimeOperationCoordinator } from "../../src-electron/providers/provider-runtime-operation-coordinator.js";
+import { openAuxiliaryCreationStorage } from "./fixtures/auxiliary-runtime.js";
 
 /** Codexのモデルと選択可能な推論レベルを持つ最小のカタログを作る。 */
 function catalog(): ModelCatalogSnapshot {
@@ -89,10 +97,7 @@ function parent(overrides: Partial<ReturnType<typeof buildNewSession>> = {}) {
 
 /** 実Auxiliaryサービスへ独立したストレージとCoordinatorを接続し、準備中の依存をケースごとに制御する。 */
 function createService(options: {
-  getParent: () =>
-    | ReturnType<typeof parent>
-    | null
-    | Promise<ReturnType<typeof parent> | null>;
+  getParent: (sessionId: string) => Session | null | Promise<Session | null>;
   getStorage: () => AuxiliarySessionStorage;
   resolveSelection: () => Promise<ReturnType<typeof selection>>;
   getCatalog?: () => ModelCatalogSnapshot | Promise<ModelCatalogSnapshot>;
@@ -133,7 +138,7 @@ function createService(options: {
   ];
   return new AuxiliarySessionService({
     /** 親の再取得をケースの依存へ転送し、準備中の親の交換を模擬できるようにする。 */
-    getParentSession: () => options.getParent(),
+    getParentSession: options.getParent,
     getStorage: options.getStorage,
     resolveSessionLaunchSelection: options.resolveSelection,
     getModelCatalogSnapshot: options.getCatalog,
@@ -483,11 +488,14 @@ test("Auxiliary並行作成は未使用Characterを確定し枯渇後も作成�
     const directory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-auxiliary-character-race-"),
     );
-    const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+    const storage = openAuxiliaryCreationStorage(
+      path.join(directory, "app.db"),
+    );
     const gate = Promise.withResolvers<void>();
     let initialSnapshots = 0;
     const service = createService({
-      getParent: parent,
+      /** 競合する作成要求に同じ親を返す。 */
+      getParent: () => parent(),
       /** 並行要求の使用状況を一つの永続ストレージへ集約する。 */
       getStorage: () => storage,
       /** 要求間でモデルや推論レベルを変えず、Character競合に絞る。 */
@@ -562,6 +570,208 @@ test("Auxiliary並行作成は未使用Characterを確定し枯渇後も作成�
 
 // @test-value v2
 // kind = "invariant"
+// claim = "別枝の管理Subagentが先に確定した候補をAuxiliaryが選び直し、枯渇時は補助、別枝、遠い祖先の順で譲る"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
+// fault = "補助利用を親ごとに分け、別枝の管理Subagentとの競合や祖先の距離を無視する"
+// observable = "競合作成の保存済みCharacter IDと、候補枯渇時の作成結果"
+// observation_boundary = "public-boundary"
+// scope = "crew-character-selection"
+// lifecycle = "permanent"
+// impact = "並行依頼や候補枯渇時に、より身近な会話のCharacterと重複する"
+// @end-test-value
+/** 保存直前に別枝が同じ候補を使ったときの選び直しと、保存された系譜に基づく緩和順を検証する。 */
+test("CrewのAuxiliaryと管理Subagentは別枝で競合を避け、枯渇時はより遠い会話を再利用する", async (t) => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "withmate-crew-characters-"),
+  );
+  const dbPath = path.join(directory, "app.db");
+  const mains = new SessionStorageV6(dbPath);
+  const storage = new AuxiliarySessionStorage(dbPath);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  /** 保存前の待機を解除し、ケース専用のDBとディレクトリを片付ける。 */
+  t.after(async () => {
+    release.resolve();
+    storage.close();
+    mains.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const setup = new DatabaseSync(dbPath);
+  try {
+    const insert = setup.prepare(
+      "INSERT INTO characters(id,name,created_at,updated_at) VALUES(?,?,'now','now')",
+    );
+    for (const id of [
+      "root",
+      "near",
+      "main-character",
+      "branch",
+      "free",
+      "next",
+      "caller",
+    ]) {
+      insert.run(id, id);
+    }
+  } finally {
+    setup.close();
+  }
+  const root = mains.insertSession(
+    parent({
+      id: "crew-root",
+      sessionRole: "overall-coordinator",
+      characterId: "root",
+      characterRuntimeSnapshot: null,
+    }),
+  );
+  const near = mains.insertSession(
+    parent({
+      id: "crew-near",
+      sessionRole: "task-coordinator",
+      characterId: "near",
+      rootSessionId: root.id,
+      parentSessionId: root.id,
+      createdBySessionId: root.id,
+      characterRuntimeSnapshot: null,
+    }),
+  );
+  const owner = mains.insertSession(
+    parent({
+      sessionRole: "executor",
+      rootSessionId: root.id,
+      parentSessionId: near.id,
+      createdBySessionId: near.id,
+    }),
+  );
+  const branch = mains.insertSession(
+    parent({
+      id: "crew-branch",
+      sessionRole: "executor",
+      characterId: "branch",
+      rootSessionId: root.id,
+      parentSessionId: root.id,
+      createdBySessionId: root.id,
+      characterRuntimeSnapshot: null,
+    }),
+  );
+  mains.insertSession(
+    parent({
+      id: "other-crew",
+      characterId: "free",
+      characterRuntimeSnapshot: null,
+    }),
+  );
+  let ids = ["caller"];
+  let blockNextFreeSnapshot = false;
+  const provider = new ProviderRuntimeOperationCoordinator();
+  const service = createService({
+    getParent: mains.getSession.bind(mains),
+    /** 別枝の通常Auxiliaryと管理Subagentの保存先を共有する。 */
+    getStorage: () => storage,
+    /** Character以外の選択条件を固定する。 */
+    resolveSelection: async () => selection(),
+    /** 各緩和段階で比較する候補だけを有効にする。 */
+    listActiveCharacters: () =>
+      ids.map((id) => ({ ...characterCandidates()[0]!, id, state: "active" })),
+    /** 先に選んだ候補を別枝が確定できるよう、最初のスナップショット生成を保留する。 */
+    createCharacterRuntimeSnapshot: async (id) => {
+      if (id === "free" && blockNextFreeSnapshot) {
+        blockNextFreeSnapshot = false;
+        entered.resolve();
+        await release.promise;
+      }
+      return character(id, id);
+    },
+    provider,
+  });
+  const caller = await service.createAuxiliarySession({
+    parentSessionId: branch.id,
+    provider: "codex",
+    runtimeSelection: "latest-session",
+  });
+  const runtimeCaller = await service.getAuxiliaryRuntimeSession(caller.id);
+  assert.ok(runtimeCaller);
+  /** 管理Subagentとは別枝で通常Auxiliaryを作成する。 */
+  const create = () =>
+    service.createAuxiliarySession({
+      parentSessionId: owner.id,
+      provider: "codex",
+      runtimeSelection: "latest-session",
+    });
+  ids = ["free", "next", "caller", "branch", "root", "near", "main-character"];
+  blockNextFreeSnapshot = true;
+  const pending = create();
+  try {
+    await Promise.race([
+      entered.promise,
+      pending.then(() => assert.fail("Auxiliary must wait before saving")),
+    ]);
+    await provider.runExclusive(async () => {
+      const { child, runtime } = await service.prepareManagedSubagent(
+        runtimeCaller,
+        branch.id,
+        "codex",
+        "Managed",
+        "",
+        selection(),
+      );
+      const initial: SessionTurnQueueCapturedInput = {
+        request: {
+          clientRequestId: randomUUID(),
+          userMessage: "test",
+          executionOptions: captureSessionExecutionOptions(child),
+          submitSource: "composer",
+        },
+        provider: child.provider,
+        workspacePath: runtime.workspacePath,
+        attachments: [],
+      };
+      assert.equal(
+        storage.startManagedSubagent(
+          {
+            kind: "auxiliary",
+            sessionId: caller.id,
+            incarnationId: caller.createdAt,
+            mainSessionId: branch.id,
+            mainIncarnationId: getSessionIncarnationId(branch),
+          },
+          child,
+          initial,
+        ).child.characterId,
+        "free",
+      );
+    });
+  } finally {
+    release.resolve();
+  }
+  assert.equal((await pending).characterId, "next");
+
+  // caller と branch が先頭にいても、管理Subagentでは実呼出元と所属Mainの両方を避ける。
+  ids = ["caller", "branch", "root"];
+  assert.equal(
+    (
+      await service.prepareManagedSubagent(
+        runtimeCaller,
+        branch.id,
+        "codex",
+        "Fallback",
+        "",
+        selection(),
+      )
+    ).child.characterId,
+    "root",
+  );
+  ids = ["main-character", "near", "root", "branch", "free"];
+  assert.equal((await create()).characterId, "free");
+  ids.pop();
+  assert.equal((await create()).characterId, "branch");
+  ids.pop();
+  assert.equal((await create()).characterId, "root");
+  ids.pop();
+  assert.equal((await create()).characterId, "near");
+});
+
+// @test-value v2
+// kind = "invariant"
 // claim = "未使用Characterへのsnapshot再準備は広域排他を塞がず、取消・snapshot失敗・親やstorageやCharacterの変更時は保存しない"
 // oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
 // fault = "再準備をcoordinator内で待つ、再試行が最終検証を省略する、または保存前失敗をunknownや成功にする"
@@ -585,8 +795,10 @@ test("Auxiliary Character再準備は排他を解放し取消と保存前の再�
     const directory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-auxiliary-character-reprepare-"),
     );
-    const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
-    const replacement = new AuxiliarySessionStorage(
+    const storage = openAuxiliaryCreationStorage(
+      path.join(directory, "app.db"),
+    );
+    const replacement = openAuxiliaryCreationStorage(
       path.join(directory, "replacement.db"),
     );
     let currentStorage = storage;
@@ -702,27 +914,28 @@ test("Auxiliary Character再準備は排他を解放し取消と保存前の再�
 
 // @test-value v2
 // kind = "invariant"
-// claim = "Main除外後にactive候補がない場合と不一致snapshotの場合はAuxiliary作成を失敗させる"
+// claim = "active Characterが親しかいなければ親を再利用し、active候補が0件またはsnapshot不一致の場合は失敗する"
 // oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "Mainやarchived Characterへ置換して成功にする、または別Characterのsnapshotを保存する"
-// observable = "作成拒否のエラーと保存行数0"
+// fault = "親だけのとき作成を拒否する、archived Characterを抽選する、または別Characterのsnapshotを保存する"
+// observable = "親Characterで作成成功、候補なしとsnapshot不一致のエラー、保存行数1"
 // observation_boundary = "public-boundary"
 // scope = "auxiliary-character-selection-failure"
 // lifecycle = "permanent"
 // impact = "意図しないCharacter identityで会話を開始することを防ぐ"
 // distinction = "既存のnull snapshot testにない候補0とidentity不一致を小さい実DBで検証する"
 // @end-test-value
-/** 親を除いた候補が空、または選択したIDとsnapshotが不一致なら保存しないことを確認する。 */
-test("AuxiliaryはMain以外の候補0とsnapshot identity不一致を成功扱いしない", async () => {
+/** 親しか使えない場合は作成を続け、候補なしとsnapshot不一致は保存しない。 */
+test("Auxiliaryは唯一のactiveな親を再利用するが候補なしとsnapshot不一致を拒否する", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-character-unavailable-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   let entries = characterCandidates().filter(
     (entry) => !entry.id.startsWith("aux-"),
   );
   const service = createService({
-    getParent: parent,
+    /** 唯一の候補となる親のCharacterを返す。 */
+    getParent: () => parent(),
     /** 失敗後に保存行が残っていないかを観測する実ストレージを渡す。 */
     getStorage: () => storage,
     /** 候補不在とsnapshot不一致を、同じ実行選択で比較する。 */
@@ -743,6 +956,12 @@ test("AuxiliaryはMain以外の候補0とsnapshot identity不一致を成功扱�
       runtimeSelection: "latest-session" as const,
       creationContext,
     };
+    const fallback = await service.createAuxiliarySession({
+      ...input,
+      clientRequestId: "parent-only",
+    });
+    assert.equal(fallback.characterId, "main-character");
+    entries = entries.filter((entry) => entry.state !== "active");
     await assert.rejects(
       service.createAuxiliarySession({
         ...input,
@@ -758,7 +977,7 @@ test("AuxiliaryはMain以外の候補0とsnapshot identity不一致を成功扱�
       }),
       /Character snapshot could not be created/,
     );
-    assert.equal(storage.listAuxiliarySessions(parent().id).length, 0);
+    assert.equal(storage.listAuxiliarySessions(parent().id).length, 1);
   } finally {
     storage.close();
     await rm(directory, { recursive: true, force: true });
@@ -782,7 +1001,7 @@ test("Auxiliary作成は準備中のprovider操作を塞がずcaptured選択を�
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-boundary-selection-"),
   );
-  const oldStorage = new AuxiliarySessionStorage(
+  const oldStorage = openAuxiliaryCreationStorage(
     path.join(directory, "app.db"),
   );
   let parentSession = parent();
@@ -884,7 +1103,7 @@ test("Auxiliary作成の保存前再検証失敗はfailedで終端する", async
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-precommit-failure-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   const currentParent = parent();
   let entries = characterCandidates();
   const stateChanges: string[] = [];
@@ -956,7 +1175,7 @@ test("Auxiliary作成成功後の遅延cancelはcommittedへ解決する", async
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-late-cancel-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   /** 最初の保留照会を作るまでは、安全に呼べる解放処理を置く。 */
   let releaseLookup = () => {};
   const stateChanges: string[] = [];
@@ -1096,7 +1315,7 @@ test("Auxiliary作成はcancelの永続化lookup中に割り込んだcreateと�
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-cancel-lookup-race-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   const currentParent = parent();
   let releaseLookup!: () => void;
   const lookupBarrier = new Promise<void>((resolve) => {
@@ -1212,7 +1431,7 @@ test("Auxiliary作成のcancel先着は未作成要求をtombstoneで拒否す�
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-cancel-first-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   const provider = new ProviderRuntimeOperationCoordinator();
   let releaseParent!: () => void;
   const parentBarrier = new Promise<void>((resolve) => {
@@ -1317,7 +1536,7 @@ test("Auxiliary作成はpersisted lookup中のcancelと並行createを安全に�
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-lookup-race-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   const currentParent = parent();
   const provider = new ProviderRuntimeOperationCoordinator();
   let releaseLookup!: () => void;
@@ -1395,7 +1614,7 @@ test("Auxiliary作成のunknownはDB未検出後も保持し、後発commitをqu
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-unknown-recovery-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   const currentParent = parent();
   const originalUpsert = storage.upsertAuxiliarySession.bind(storage);
   let captured: Parameters<typeof storage.upsertAuxiliarySession>[0] | null =
@@ -1475,7 +1694,7 @@ test("Auxiliary作成は同一request IDの異なる入力を拒否する", asyn
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-request-input-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   const currentParent = parent();
   const service = createService({
     /** 同じ要求IDの各試行で親を変えない。 */
@@ -1528,7 +1747,7 @@ test("Auxiliary作成のowner解放は旧generationを失効させる", async ()
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-generation-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   const currentParent = parent();
   let releaseSelection!: () => void;
   const selectionBarrier = new Promise<void>((resolve) => {
@@ -1611,7 +1830,7 @@ test("Auxiliary作成はService再生成後も保存済みclientRequestIdをquer
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-reconnect-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   const currentParent = parent();
   const options = {
     /** サービスを作り直した後も元の親identityを解決する。 */
@@ -1670,9 +1889,11 @@ test("Auxiliary作成はcommit前のstorage・親identity交換を拒否する",
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-boundary-storage-"),
   );
-  const first = new AuxiliarySessionStorage(path.join(directory, "first.db"));
-  const second = new AuxiliarySessionStorage(path.join(directory, "second.db"));
-  const third = new AuxiliarySessionStorage(path.join(directory, "third.db"));
+  const first = openAuxiliaryCreationStorage(path.join(directory, "first.db"));
+  const second = openAuxiliaryCreationStorage(
+    path.join(directory, "second.db"),
+  );
+  const third = openAuxiliaryCreationStorage(path.join(directory, "third.db"));
   let currentStorage = first;
   let currentParent = parent();
   const provider = new ProviderRuntimeOperationCoordinator();
@@ -1961,7 +2182,7 @@ test("Auxiliary作成commitは最新親設定を保存し同一clientRequestId�
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-boundary-idempotency-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   let currentParent = parent();
   const provider = new ProviderRuntimeOperationCoordinator();
   let resolverCalls = 0;
@@ -2036,7 +2257,7 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-cancel-retention-"),
   );
-  const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
+  const storage = openAuxiliaryCreationStorage(path.join(directory, "app.db"));
   const currentParent = parent();
   let blockNextParent = false;
   let releaseParent!: () => void;
