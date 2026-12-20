@@ -6,12 +6,10 @@ import {
   openAppDatabase,
   openAppDatabaseReadOnly,
 } from "../sqlite-connection.js";
-import { TextBlobStore } from "../text-blob-store.js";
 import { resolveSessionFilesDirectory } from "../../files/session-files.js";
 import {
   applyCompanionRemovalDatabaseTarget,
   collectCompanionRemovalDatabaseTarget,
-  collectCompanionRemovalFileReferences,
   type CompanionRemovalDatabaseTarget,
 } from "./companion-removal-database.js";
 import {
@@ -31,7 +29,6 @@ const COMPLETED_KEY = "companion_removal_completed_at";
 const PENDING_KEY = "companion_removal_pending";
 const DATABASE_NAME =
   /^(?:withmate-v6\.db)(?:\.migration-backup-\d+-\d+|\.migration-\d+-\d+\.tmp)?$/;
-const BLOB_ROOT_NAME = /^v3(?:\.migration-backup-\d+-\d+)?$/;
 
 /** デバイス番号・inode・生成時刻で、再開前後の対象ファイルを照合するための値。 */
 type FileIdentity = { device: number; inode: number; born: number };
@@ -299,25 +296,7 @@ async function listDatabasePaths(root: string): Promise<string[]> {
   );
 }
 
-/** 管理領域内のV3 blobルートと移行バックアップの所在を検査して列挙する。 */
-async function listBlobRoots(root: string): Promise<string[]> {
-  const blobParent = path.join(root, "blobs");
-  if (!(await statIfPresent(blobParent))) return [];
-  await assertManagedPath(root, blobParent);
-  const entries = await readdir(blobParent, { withFileTypes: true });
-  const roots: string[] = [];
-  for (const entry of entries) {
-    if (!BLOB_ROOT_NAME.test(entry.name)) continue;
-    const blobRoot = path.join(blobParent, entry.name);
-    await assertManagedPath(root, blobRoot);
-    if (!entry.isDirectory())
-      throw new Error("Managed blob root is not a directory.");
-    roots.push(blobRoot);
-  }
-  return roots;
-}
-
-/** 各DBの参照を突き合わせ、存続する会話や共有blobを保護した上で、退役専用ファイルの実体を捕捉する。 */
+/** 存続する V6 の参照を保護し、退役専用ファイルの実体だけを捕捉する。 */
 async function collectFileTargets(
   root: string,
   data: CompanionRemovalDatabaseTarget[],
@@ -331,61 +310,12 @@ async function collectFileTargets(
     .filter((value) => path.isAbsolute(value));
   for (const sessionId of preservedIds)
     protectedPaths.push(resolveSessionFilesDirectory(root, sessionId));
-  const blobRoots = await listBlobRoots(root);
-  const survivingBlobs = new Set(data.flatMap((item) => item.survivingBlobIds));
   const removedIds = new Set(
     data.flatMap((item) => [
       ...item.sessions.map((session) => session.id),
       ...item.auxiliarySessionIds,
     ]),
   );
-  const removalDirectories = [
-    ...[...removedIds].map((id) => resolveSessionFilesDirectory(root, id)),
-    ...data.flatMap((item) =>
-      item.sessions.map((session) => session.worktreePath),
-    ),
-  ];
-  let hasRemovalDirectory = false;
-  for (const directory of removalDirectories) {
-    if (await statIfPresent(directory)) {
-      hasRemovalDirectory = true;
-      break;
-    }
-  }
-  if (hasRemovalDirectory) {
-    // 旧メッセージのプレビューには、添付ファイルへの参照が含まれないことがある。
-    // 存続するメッセージと共有されるフォルダーを削除する前に、残存する完全な blob を検査する。
-    // 廃止対象のフォルダーがすべて既になければ、削除できる添付ファイルはない。
-    /** 本文と入れ子になったJSON文字列から、存続側が参照するパスを保護対象へ追加する。 */
-    const preserveReferences = (value: unknown): void => {
-      if (typeof value === "string") {
-        protectedPaths.push(...collectCompanionRemovalFileReferences(value));
-      } else if (Array.isArray(value)) value.forEach(preserveReferences);
-      else if (value && typeof value === "object")
-        Object.values(value).forEach(preserveReferences);
-    };
-    for (const blobId of survivingBlobs) {
-      for (const blobRoot of blobRoots) {
-        const blobPath = path.join(
-          blobRoot,
-          blobId.slice(0, 2),
-          blobId.slice(2, 4),
-          `${blobId}.br`,
-        );
-        await assertManagedPath(root, blobPath);
-        if (!(await statIfPresent(blobPath))) continue;
-        const content = await new TextBlobStore(blobRoot).getText(blobId);
-        preserveReferences(content);
-        let structured: unknown;
-        try {
-          structured = JSON.parse(content);
-        } catch {
-          continue;
-        }
-        preserveReferences(structured);
-      }
-    }
-  }
   for (const session of data.flatMap((item) => item.sessions)) {
     if (
       (await statIfPresent(session.worktreePath)) &&
@@ -438,23 +368,6 @@ async function collectFileTargets(
         "Companion removal cannot safely resolve a malformed Session ID.",
       );
     await add(candidate);
-  }
-  for (const blobId of new Set(data.flatMap((item) => item.ownedBlobIds))) {
-    if (survivingBlobs.has(blobId)) continue;
-    if (!/^[a-f0-9]{64}$/.test(blobId))
-      throw new Error("Companion removal found an invalid blob ID.");
-    for (const blobRoot of blobRoots) {
-      for (const extension of ["br", "json"]) {
-        await add(
-          path.join(
-            blobRoot,
-            blobId.slice(0, 2),
-            blobId.slice(2, 4),
-            `${blobId}.${extension}`,
-          ),
-        );
-      }
-    }
   }
   const survivingObjects = new Set(
     data.flatMap((item) => item.survivingProtectedObjectIds),
@@ -528,21 +441,13 @@ function parsePlan(value: string, root: string, paths: string[]): RemovalPlan {
   const objectPaths = inventories
     .flatMap((data) => data.ownedProtectedObjectIds)
     .map((id) => resolveLegacyMemoryObjectPath(root, id));
-  const blobIds = new Set(inventories.flatMap((data) => data.ownedBlobIds));
+  // 以前に保存された計画からも、参照・削除を終了した旧 Blob のパスを外す。
+  const retiredBlobRoot = path.join(root, "blobs");
+  plan.files = plan.files.filter(
+    (file) => !isWithin(retiredBlobRoot, file.path),
+  );
   for (const file of plan.files) {
-    const segments = path.relative(root, file.path).split(path.sep);
-    const blob =
-      segments.length === 5 &&
-      segments[0] === "blobs" &&
-      BLOB_ROOT_NAME.test(segments[1]) &&
-      /^([a-f0-9]{64})\.(?:br|json)$/.exec(segments[4]);
-    const ownedBlob =
-      blob &&
-      blobIds.has(blob[1]) &&
-      segments[2] === blob[1].slice(0, 2) &&
-      segments[3] === blob[1].slice(2, 4);
     if (
-      !ownedBlob &&
       !objectPaths.some((candidate) => samePath(candidate, file.path)) &&
       !sessionFolders.some(
         (folder) => samePath(folder, file.path) || isWithin(folder, file.path),
@@ -559,7 +464,13 @@ function parsePlan(value: string, root: string, paths: string[]): RemovalPlan {
 /** 初期化用のストレージ Worker で、ランタイムやストアが古いデータを再作成する前に実行する。 */
 export async function removeCompanionData(
   userDataPath: string,
-  onProgress?: (phase: CompanionRemovalPhase) => void,
+  {
+    preserveSharedFiles = false,
+    onProgress,
+  }: {
+    preserveSharedFiles?: boolean;
+    onProgress?: (phase: CompanionRemovalPhase) => void;
+  } = {},
 ): Promise<void> {
   const root = path.resolve(userDataPath);
   if (!(await statIfPresent(root))) return;
@@ -589,7 +500,7 @@ export async function removeCompanionData(
       if (!unfinished.length) return;
       onProgress?.("prepare");
       // 処理済みのデータベースも参照の確認に含める。残存する所有者が、
-      // 新たに見つかった移行バックアップとファイルや blob を共有している場合がある。
+      // 新たに見つかった V6 のバックアップと保存データを共有している場合がある。
       let inventories = databasePaths.map((databasePath) =>
         withDatabase(databasePath, (db) =>
           collectCompanionRemovalDatabaseTarget(db, {
@@ -600,11 +511,11 @@ export async function removeCompanionData(
       // 共有パスを確認する必要があるのは、いずれかの管理対象データベースに物理削除の候補がある場合だけ。
       // その場合は、削除候補を所有するものだけでなく、すべてのデータベースを含める。
       if (
+        !preserveSharedFiles &&
         inventories.some(
           (data) =>
             data.sessions.length ||
             data.auxiliarySessionIds.length ||
-            data.ownedBlobIds.length ||
             data.ownedProtectedObjectIds.length,
         )
       ) {
@@ -632,7 +543,9 @@ export async function removeCompanionData(
           },
         });
       }
-      const sessions = databases.flatMap((database) => database.data.sessions);
+      const sessions = preserveSharedFiles
+        ? []
+        : databases.flatMap((database) => database.data.sessions);
       const git: GitTarget[] = [];
       for (const session of sessions) {
         const duplicate = git.some(
@@ -662,12 +575,19 @@ export async function removeCompanionData(
         userDataPath: root,
         databasePaths,
         databases,
-        files: await collectFileTargets(root, inventories),
+        files: preserveSharedFiles
+          ? []
+          : await collectFileTargets(root, inventories),
         git,
       };
       withDatabase(anchor, (db) =>
         writeSetting(db, PENDING_KEY, JSON.stringify(plan)),
       );
+    }
+    // 旧DBが同居する場合、参照を照合できない既存の削除計画も実行しない。
+    if (preserveSharedFiles) {
+      plan.files = [];
+      plan.git = [];
     }
     /** 中断後に同じ計画を再開できるよう、最新の処理済み状態を基準DBへ保存する。 */
     const save = () =>

@@ -393,7 +393,13 @@ export class PersistentStoreLifecycleService {
   }
 
   /** WAL 保守に失敗しても Worker は閉じる。 */
-  async close(worker: V6StorageWorkerBundle | null): Promise<void> {
+  async close(
+    worker:
+      | (Pick<V6StorageWorkerBundle, "truncateWal"> & {
+          client: Pick<V6StorageWorkerBundle["client"], "close">;
+        })
+      | null,
+  ): Promise<void> {
     this.deps.onBeforeClose?.();
     if (!worker) return;
     try {

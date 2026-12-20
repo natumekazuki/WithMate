@@ -78,7 +78,9 @@ test("startup stops before initializing profiles that only have retired DBs", as
     await writeFile(legacyPath, "archived database");
     await assert.rejects(
       worker.prepare({ userDataPath, userDataPathOverrideApplied: false }),
-      /No database was initialized[\s\S]*WithMate v10\.0\.0[\s\S]*settings and Characters, not Session history from V5 or earlier/,
+      fileName === "withmate-v5.db"
+        ? /withmate-v5\.db is not a supported migration source[\s\S]*Restore a V1–V4 backup/
+        : /No database was initialized[\s\S]*WithMate v10\.0\.0[\s\S]*settings and Characters, not Session history from V5 or earlier/,
     );
     assert.deepEqual(await readdir(userDataPath), [fileName]);
     assert.equal(await readFile(legacyPath, "utf8"), "archived database");

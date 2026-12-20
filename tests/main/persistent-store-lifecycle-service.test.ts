@@ -7,6 +7,32 @@ import test from "node:test";
 import { prepareAppDatabase } from "../../src-electron/storage/app-database-path.js";
 import { PersistentStoreLifecycleService } from "../../src-electron/storage/persistent-store-lifecycle-service.js";
 
+/** DB リセットや終了で接続を閉じる前に、Worker が行う WAL 保守が完了することを確かめる。 */
+test("closing the storage worker waits for WAL maintenance", async () => {
+  const service = new PersistentStoreLifecycleService();
+  const checkpoint = Promise.withResolvers<boolean>();
+  let closed = false;
+  const worker = {
+    /** チェックポイントの完了をテストから制御する。 */
+    truncateWal: () => checkpoint.promise,
+    client: {
+      /** WAL 保守に先行して終了しないかを観察する。 */
+      async close() {
+        closed = true;
+      },
+    },
+  };
+
+  const closing = service.close(worker);
+  try {
+    assert.equal(closed, false);
+  } finally {
+    checkpoint.resolve(true);
+    await closing;
+  }
+  assert.equal(closed, true);
+});
+
 /** 実際の保存先を使い、旧世代のファイルに変更がないことを確かめる。 */
 test("database reset reopens V6 without removing the old DB or its files", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "withmate-v6-reset-"));

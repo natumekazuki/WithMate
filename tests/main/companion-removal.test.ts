@@ -3,12 +3,12 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   copyFile,
-  cp,
   mkdir,
   mkdtemp,
   readFile,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -21,7 +21,6 @@ import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js
 import { RELEASED_V6_SCHEMA_SQL } from "./fixtures/released-v6-schema.js";
 import { removeCompanionData } from "../../src-electron/storage/migrations/companion-removal.js";
 import { prepareAppDatabase } from "../../src-electron/storage/app-database-path.js";
-import { SyncTextBlobStore } from "../../src-electron/storage/text-blob-store.js";
 
 const execFileAsync = promisify(execFile);
 const sessionId = "companion-session-729";
@@ -34,7 +33,7 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return result.stdout.trim();
 }
 
-/** 現役 Main・Auxiliary と廃止 Companion の所有物を、共有 blob や管理 worktree とともに一時環境へ配置する。 */
+/** 現役 Main・Auxiliary と廃止 Companion の所有物を、管理 worktree とともに一時環境へ配置する。 */
 async function fixture(t: TestContext, sharedAttachment = false) {
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-removal-"));
   /** テスト後に一時 DB とリポジトリ一式を取り除く。 */
@@ -61,17 +60,6 @@ async function fixture(t: TestContext, sharedAttachment = false) {
     "owned unmerged work",
   );
   const dbPath = path.join(userData, "withmate-v6.db");
-  const blobStore = new SyncTextBlobStore(path.join(userData, "blobs", "v3"));
-  const ownedBlob = blobStore.putText({
-    contentType: "text/plain",
-    text: "owned message",
-  }).blobId;
-  const sharedBlob = blobStore.putText({
-    contentType: "text/plain",
-    text: sharedAttachment
-      ? `Shared attachment [file](<${path.join(userData, "session-files", sessionId, "shared.txt").replaceAll("\\", "/")}>)`
-      : "shared message",
-  }).blobId;
   const db = new DatabaseSync(dbPath);
   try {
     db.exec("PRAGMA foreign_keys = ON");
@@ -80,9 +68,6 @@ async function fixture(t: TestContext, sharedAttachment = false) {
     db.exec(`
       CREATE TABLE companion_groups (id TEXT PRIMARY KEY);
       CREATE TABLE companion_sessions (id TEXT PRIMARY KEY, group_id TEXT REFERENCES companion_groups(id), repo_root TEXT, target_branch TEXT, base_snapshot_ref TEXT, base_snapshot_commit TEXT, companion_branch TEXT, worktree_path TEXT);
-      CREATE TABLE companion_messages (id INTEGER PRIMARY KEY, session_id TEXT REFERENCES companion_sessions(id) ON DELETE CASCADE, text_blob_id TEXT);
-      CREATE TABLE blob_objects (blob_id TEXT PRIMARY KEY);
-      CREATE TABLE session_message_artifacts (id INTEGER PRIMARY KEY, artifact_blob_id TEXT);
       INSERT INTO companion_groups VALUES ('group-729');
       INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision, model_id, approval_mode, created_at, updated_at, last_active_at, thread_id)
         VALUES ('main-729', 'Main task', 'active', 'codex', 1, 'fixture', 'never', 'now', 'now', 'now', 'keep-thread');
@@ -93,16 +78,18 @@ async function fixture(t: TestContext, sharedAttachment = false) {
     db.prepare(
       "INSERT INTO companion_sessions VALUES (?, 'group-729', ?, 'main', ?, ?, ?, ?)",
     ).run(sessionId, repo, ref, base, branch, worktree);
-    db.prepare(
-      "INSERT INTO companion_messages VALUES (1, ?, ?), (2, ?, ?)",
-    ).run(sessionId, ownedBlob, sessionId, sharedBlob);
-    db.prepare("INSERT INTO blob_objects VALUES (?), (?)").run(
-      ownedBlob,
-      sharedBlob,
-    );
-    db.prepare("INSERT INTO session_message_artifacts VALUES (1, ?)").run(
-      sharedBlob,
-    );
+    if (sharedAttachment) {
+      const sharedPath = path
+        .join(userData, "session-files", sessionId, "shared.txt")
+        .replaceAll("\\", "/");
+      db.prepare(
+        "INSERT INTO session_messages_v6 (session_id, seq, role, body, created_at) VALUES ('main-729', 1, 'user', ?, 'now')",
+      ).run(
+        JSON.stringify({
+          text: "Shared attachment [file](<" + sharedPath + ">)",
+        }),
+      );
+    }
   } finally {
     db.close();
   }
@@ -130,8 +117,6 @@ async function fixture(t: TestContext, sharedAttachment = false) {
     dbPath,
     ref,
     branch,
-    ownedBlob,
-    sharedBlob,
   };
 }
 
@@ -164,59 +149,12 @@ function installReleasedLegacyAuxiliarySessionsTable(db: DatabaseSync): void {
   `);
 }
 
-const LEGACY_V3_COMPANION_TABLES = [
-  "companion_groups",
-  "companion_sessions",
-  "companion_messages",
-  "companion_message_artifacts",
-  "companion_merge_runs",
-  "companion_audit_logs",
-  "companion_audit_log_details",
-  "companion_audit_log_operations",
-] as const;
-
-/** Companion と完了マーカーを比較対象から外し、他のスキーマとデータがそのまま残るかを照合する。 */
-function databaseSnapshot(db: DatabaseSync): {
-  schema: Array<{
-    type: string;
-    name: string;
-    tbl_name: string;
-    sql: string | null;
-  }>;
-  rows: Record<string, Array<Record<string, unknown>>>;
-} {
-  const schema = db
-    .prepare(
-      "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE name != 'sqlite_sequence' AND tbl_name NOT LIKE 'companion_%' ORDER BY type, name",
-    )
-    .all() as Array<{
-    type: string;
-    name: string;
-    tbl_name: string;
-    sql: string | null;
-  }>;
-  const rows: Record<string, Array<Record<string, unknown>>> = {};
-  for (const table of schema.filter((entry) => entry.type === "table")) {
-    rows[table.name] = db
-      .prepare(
-        `SELECT * FROM "${table.name.replaceAll('"', '""')}" ORDER BY rowid`,
-      )
-      .all() as Array<Record<string, unknown>>;
-    if (table.name === "app_settings") {
-      rows[table.name] = rows[table.name].filter(
-        (row) => row.setting_key !== "companion_removal_completed_at",
-      );
-    }
-  }
-  return { schema, rows };
-}
-
 // @test-value v2
 // kind = "invariant"
-// claim = "起動前migrationは混在DBと保存領域から専有物を削除し、通常会話・共有blob・設定を維持する"
+// claim = "起動前migrationは複数のV6 DBと保存領域から専有物を削除し、通常会話・設定を維持する"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/729" }
-// fault = "単一DBだけを削除して旧DBから専有物を残す、または共有保存物を巻き込む"
-// observable = "実DBのschema/行、SessionFolder/blobの存在、Git refとWorkspace内容、更新後の再起動結果"
+// fault = "単一V6だけを整理してV6バックアップに専有物を残す、または共有保存物を巻き込む"
+// observable = "実DBのschema/行、SessionFolderの存在、Git refとWorkspace内容、更新後の再起動結果"
 // observation_boundary = "public-boundary"
 // scope = "bootstrap data removal"
 // lifecycle = "permanent"
@@ -224,7 +162,7 @@ function databaseSnapshot(db: DatabaseSync): {
 // distinction = "型・buildでは保証できない複数実SQLiteとfilesystem/Gitの更新境界を確認する"
 // risk_tags = ["irreversible-data-loss", "privacy"]
 // @end-test-value
-/** 起動時の削除は管理下の DB コピーを横断するが、現役 Session・他設定・共有 blob・普通の workspace は維持し、完了後の起動では繰り返さない。 */
+/** 起動時の削除は管理下の DB コピーを横断するが、現役 Session・他設定・普通の workspace は維持し、完了後の起動では繰り返さない。 */
 test("bootstrap removes owned data across managed database copies and preserves live owners", async (t) => {
   const f = await fixture(t);
   const backup = path.join(
@@ -279,32 +217,6 @@ test("bootstrap removes owned data across managed database copies and preserves 
       ),
       id,
     );
-  assert.equal(
-    existsSync(
-      path.join(
-        f.userData,
-        "blobs",
-        "v3",
-        f.ownedBlob.slice(0, 2),
-        f.ownedBlob.slice(2, 4),
-        `${f.ownedBlob}.br`,
-      ),
-    ),
-    false,
-  );
-  assert.equal(
-    existsSync(
-      path.join(
-        f.userData,
-        "blobs",
-        "v3",
-        f.sharedBlob.slice(0, 2),
-        f.sharedBlob.slice(2, 4),
-        `${f.sharedBlob}.br`,
-      ),
-    ),
-    true,
-  );
   assert.equal(existsSync(f.worktree), false);
   assert.equal(
     await readFile(path.join(f.repo, "keep.txt"), "utf8"),
@@ -430,14 +342,17 @@ test("bootstrap clears obsolete Companion paths without requiring the retired re
 // impact = "更新途中の中断で専有データが永久に残ることを防ぐ"
 // distinction = "実処理の段階間で停止し永続化された進捗を次の呼出しで利用する"
 // @end-test-value
-/** ファイル処理と DB 処理の両方で中断した場合、pending の記録を使ってやり直し、旧ファイル・参照・テーブルを最後まで除去する。 */
+/** ファイル処理と DB 処理の両方で中断した場合、pending の記録を使ってやり直し、専有ファイル・参照・テーブルを最後まで除去する。 */
 test("resumes after file and database phase interruptions", async (t) => {
   const f = await fixture(t);
   let files = 0;
   await assert.rejects(
-    removeCompanionData(f.userData, (phase) => {
-      if (phase === "files" && ++files === 2)
-        throw new Error("interrupt files");
+    removeCompanionData(f.userData, {
+      /** 指定のフェーズで中断し、再開時の動作を確かめる。 */
+      onProgress(phase) {
+        if (phase === "files" && ++files === 2)
+          throw new Error("interrupt files");
+      },
     }),
     /incomplete.*interrupt files/,
   );
@@ -453,29 +368,50 @@ test("resumes after file and database phase interruptions", async (t) => {
       "SELECT setting_value FROM app_settings WHERE setting_key='companion_removal_pending'",
     ),
   );
+  const oldBlobId = "a".repeat(64);
+  const oldBlob = path.join(
+    f.userData,
+    "blobs",
+    "v3",
+    "aa",
+    "aa",
+    oldBlobId + ".br",
+  );
+  await mkdir(path.dirname(oldBlob), { recursive: true });
+  await writeFile(oldBlob, "archived blob");
+  const { dev, ino, birthtimeMs } = await stat(oldBlob);
+  const pendingDb = new DatabaseSync(f.dbPath);
+  try {
+    // v10.0.0 が保存した計画には旧 Blob の物理削除先も含まれた。
+    pendingDb
+      .prepare(
+        "UPDATE app_settings SET setting_value = json_insert(setting_value, '$.files[#]', json(?), '$.databases[0].data.ownedBlobIds[#]', ?) WHERE setting_key = 'companion_removal_pending'",
+      )
+      .run(
+        JSON.stringify({
+          path: oldBlob,
+          identity: { device: dev, inode: ino, born: birthtimeMs },
+          done: false,
+        }),
+        oldBlobId,
+      );
+  } finally {
+    pendingDb.close();
+  }
   await assert.rejects(
-    removeCompanionData(f.userData, (phase) => {
-      if (phase === "database") throw new Error("interrupt database");
+    removeCompanionData(f.userData, {
+      /** 指定のフェーズで中断し、再開時の動作を確かめる。 */
+      onProgress(phase) {
+        if (phase === "database") throw new Error("interrupt database");
+      },
     }),
     /incomplete.*interrupt database/,
   );
   assert.equal(existsSync(f.worktree), false);
   await removeCompanionData(f.userData);
+  assert.equal(await readFile(oldBlob, "utf8"), "archived blob");
   assert.equal(
     existsSync(path.join(f.userData, "session-files", sessionId)),
-    false,
-  );
-  assert.equal(
-    existsSync(
-      path.join(
-        f.userData,
-        "blobs",
-        "v3",
-        f.ownedBlob.slice(0, 2),
-        f.ownedBlob.slice(2, 4),
-        `${f.ownedBlob}.br`,
-      ),
-    ),
     false,
   );
   assert.equal(
@@ -521,8 +457,11 @@ test("resumes after file and database phase interruptions", async (t) => {
 test("refuses replacement directories when replaying a pending removal", async (t) => {
   const f = await fixture(t);
   await assert.rejects(
-    removeCompanionData(f.userData, (phase) => {
-      if (phase === "files") throw new Error("interrupt");
+    removeCompanionData(f.userData, {
+      /** 指定のフェーズで中断し、再開時の動作を確かめる。 */
+      onProgress(phase) {
+        if (phase === "files") throw new Error("interrupt");
+      },
     }),
     /incomplete/,
   );
@@ -573,30 +512,14 @@ test("rejects a linked SessionFolder before deleting its target", async (t) => {
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "通常会話の全文blobが参照する共有添付を保持し、同じSessionFolder内の専有ファイルだけ削除する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/729" }
-// fault = "DB previewに現れない共有添付参照を見落としてdirectoryごと削除する"
-// observable = "共有添付の内容と専有ファイルの不在、管理blob backupの専有blob削除"
-// observation_boundary = "public-boundary"
-// scope = "shared attachment and blob backup preservation"
-// lifecycle = "permanent"
-// impact = "現役会話から参照できる添付の実データ損失を防ぐ"
-// distinction = "実blob復号とfile境界はtype/schemaだけでは保証できない"
-// @end-test-value
-/** 共有される本文 blob にある添付参照を辿って対象ファイルを保護し、所有専用の添付とバックアップ blob だけを取り除く。 */
-test("keeps attachment references from full shared blobs and cleans blob backups", async (t) => {
+/** 現用 V6 の共有添付を残し、旧Blobルートに触れず起動できる。 */
+test("V6 bootstrap keeps live attachments without inspecting archived blobs", async (t) => {
   const f = await fixture(t, true);
-  const backupRoot = path.join(
-    f.userData,
-    "blobs",
-    "v3.migration-backup-123-456",
-  );
-  await cp(path.join(f.userData, "blobs", "v3"), backupRoot, {
-    recursive: true,
-  });
-  await removeCompanionData(f.userData);
+  const retiredBlobPath = path.join(f.userData, "blobs", "v3");
+  await mkdir(path.dirname(retiredBlobPath));
+  await writeFile(retiredBlobPath, "old blob files are not inspected");
+
+  assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
   assert.equal(
     await readFile(
       path.join(f.userData, "session-files", sessionId, "shared.txt"),
@@ -609,22 +532,63 @@ test("keeps attachment references from full shared blobs and cleans blob backups
     false,
   );
   assert.equal(
-    existsSync(
-      path.join(
-        backupRoot,
-        f.ownedBlob.slice(0, 2),
-        f.ownedBlob.slice(2, 4),
-        `${f.ownedBlob}.br`,
+    await readFile(retiredBlobPath, "utf8"),
+    "old blob files are not inspected",
+  );
+});
+
+/** 旧DBの参照を照合しないため、通常起動・計画の再開の両方で共有され得る物理ファイルを保全する。 */
+test("retired databases prevent physical Companion cleanup even when resuming a V6 plan", async (t) => {
+  for (const resume of [false, true]) {
+    const f = await fixture(t);
+    if (resume) {
+      await assert.rejects(
+        removeCompanionData(f.userData, {
+          /** V6のみの状態で削除計画を保存し、物理削除の直前で中断する。 */
+          onProgress(phase) {
+            if (phase === "files")
+              throw new Error("interrupted before deletion");
+          },
+        }),
+        /interrupted before deletion/,
+      );
+    }
+    const attachment = path.join(
+      f.userData,
+      "session-files",
+      sessionId,
+      "file.txt",
+    );
+    const oldPath = path.join(f.userData, "withmate-v3.db");
+    const archive = new DatabaseSync(oldPath);
+    try {
+      archive.exec(
+        "PRAGMA user_version = 3; CREATE TABLE sessions (id TEXT, payload_json TEXT);",
+      );
+      archive
+        .prepare("INSERT INTO sessions VALUES (?, ?)")
+        .run("archived-session", JSON.stringify({ attachment }));
+    } finally {
+      archive.close();
+    }
+    const archivedBytes = await readFile(oldPath);
+
+    assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
+    assert.equal(await readFile(attachment, "utf8"), sessionId);
+    assert.equal(
+      await readFile(path.join(f.worktree, "uncommitted.txt"), "utf8"),
+      "owned unmerged work",
+    );
+    assert.ok(await git(f.repo, "rev-parse", f.ref));
+    assert.deepEqual(await readFile(oldPath), archivedBytes);
+    assert.equal(
+      query(
+        f.dbPath,
+        "SELECT name FROM sqlite_schema WHERE name = 'companion_sessions'",
       ),
-    ),
-    false,
-  );
-  assert.equal(
-    new SyncTextBlobStore(backupRoot)
-      .getText(f.sharedBlob)
-      .includes("Shared attachment"),
-    true,
-  );
+      undefined,
+    );
+  }
 });
 
 // @test-value v2
@@ -707,19 +671,7 @@ test("resumes branch and base ref failures across differing database snapshots",
     );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "旧V3管理DBでも共有schema/設定を保持して専有dataを除去し、現役Sessionが使うworktreeは保全する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/729" }
-// fault = "V6だけを清掃して旧DBを残す、または通常Workspaceとしても使われるworktreeを削除する"
-// observable = "初回拒否時のWorkspace保全と、専有関係解決後のV3専用schema除去/通常設定保持"
-// observation_boundary = "public-boundary"
-// scope = "legacy database and shared workspace removal boundary"
-// lifecycle = "permanent"
-// impact = "移行対象世代の取り残しと現役Workspaceのデータ損失を防ぐ"
-// distinction = "現行schemaのみのtestでは旧DBの保存形態と世代横断参照を検証できない"
-// @end-test-value
-/** 現役 workspace と共有する worktree は削除せず、参照を外したあとは実 V3 DB の旧専用データだけを除去し、他スキーマ・行・外部キーを保つ。 */
+/** 再開時に再作成された worktree と branch の実体を保全する。 */
 test("keeps recreated worktree paths and branches when resuming a base ref failure", async (t) => {
   const f = await fixture(t);
   const mainOid = await git(f.repo, "rev-parse", "main");
@@ -796,8 +748,11 @@ test("keeps recreated worktree paths and branches when resuming a base ref failu
 test("refuses a worktree replaced after the removal plan was saved", async (t) => {
   const f = await fixture(t);
   await assert.rejects(
-    removeCompanionData(f.userData, (phase) => {
-      if (phase === "git") throw new Error("interrupt before Git");
+    removeCompanionData(f.userData, {
+      /** 指定のフェーズで中断し、再開時の動作を確かめる。 */
+      onProgress(phase) {
+        if (phase === "git") throw new Error("interrupt before Git");
+      },
     }),
     /interrupt before Git/,
   );
@@ -841,8 +796,11 @@ test("refuses replaced branch and base refs before continuing pending deletion",
   const f = await fixture(t);
   const originalOid = await git(f.repo, "rev-parse", "main");
   await assert.rejects(
-    removeCompanionData(f.userData, (phase) => {
-      if (phase === "git") throw new Error("interrupt before Git");
+    removeCompanionData(f.userData, {
+      /** 指定のフェーズで中断し、再開時の動作を確かめる。 */
+      onProgress(phase) {
+        if (phase === "git") throw new Error("interrupt before Git");
+      },
     }),
     /interrupt before Git/,
   );
