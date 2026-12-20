@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 
 /** SQLite が自動チェックポイントを試みる WAL のページ数。 */
 export const SQLITE_WAL_AUTOCHECKPOINT_PAGES = 256;
@@ -44,6 +45,61 @@ export function openAppDatabase(dbPath: string): DatabaseSync {
 export function openAppDatabaseReadOnly(dbPath: string): DatabaseSync {
   assertStorageOwner();
   return new DatabaseSync(dbPath, { readOnly: true });
+}
+
+/** 他の接続がなく、移行元が実在する場合だけ WAL を含むスナップショットを作る。 */
+export async function backupInactiveAppDatabase<T>(
+  sourcePath: string,
+  snapshotPath: string,
+  verify: (snapshot: DatabaseSync) => void,
+  publish: () => T,
+): Promise<T> {
+  assertStorageOwner();
+  const sourceUrl = pathToFileURL(sourcePath);
+  sourceUrl.searchParams.set("mode", "rw");
+  const source = new DatabaseSync(sourceUrl);
+  try {
+    // WAL へ最初にアクセスする前に排他モードを指定する。COMMIT 後も接続を閉じるまで排他ロックを保持する。
+    try {
+      source.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;");
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "errcode" in error &&
+        (error.errcode === 5 || error.errcode === 6)
+      ) {
+        throw new Error(
+          "The previous WithMate database is still in use. Close WithMate and retry.",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+    await backup(source, snapshotPath);
+    const snapshot = new DatabaseSync(snapshotPath);
+    try {
+      verify(snapshot);
+    } finally {
+      snapshot.close();
+    }
+    return publish();
+  } finally {
+    source.close();
+  }
+}
+
+/** 書込み前に管理下の通常ファイルであることを確認し、DB 自体や祖先のリンクを拒否する。 */
+export function assertManagedDatabaseFile(dbPath: string): void {
+  const absolute = path.resolve(dbPath);
+  /** Windows の表示上の大小文字差をリンクと誤認しない。 */
+  const normalize = (value: string) =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+  if (
+    !fs.lstatSync(absolute).isFile() ||
+    normalize(fs.realpathSync(absolute)) !== normalize(absolute)
+  ) {
+    throw new Error("Expected an unlinked managed database file.");
+  }
 }
 
 /** ロック待ち時間、WAL とその管理設定、外部キー制約を接続に適用する。 */

@@ -110,6 +110,7 @@
     "files": [
       "dist/**",
       "dist-electron/**",
+      "!dist-electron/installer/**",
       "!dist-electron/src-electron/session-graph/**",
       "!dist-electron/src-shared/session-graph/**",
       "!dist-electron/src-electron/ipc/session-graph-window.js{,.map}",
@@ -155,6 +156,12 @@
     "win": {
       "icon": "build/icon.ico",
       "artifactName": "${productName} Setup ${version}.${ext}",
+      "extraResources": [
+        {
+          "from": "dist-electron/installer/withmate-db-handoff.mjs",
+          "to": "withmate-db-handoff.mjs"
+        }
+      ],
       "target": [
         "nsis"
       ]

@@ -340,6 +340,9 @@ function Recreate-VisualCheckUserData {
     "withmate.sqlite3",
     "withmate.sqlite3-wal",
     "withmate.sqlite3-shm",
+    "withmate.sqlite",
+    "withmate.sqlite-wal",
+    "withmate.sqlite-shm",
     "lockfile",
     "DevToolsActivePort",
     "SingletonCookie",
@@ -353,7 +356,7 @@ function Recreate-VisualCheckUserData {
   }
 
   $databaseFiles = Get-ChildItem -LiteralPath $SourcePath -File | Where-Object {
-    $_.Name -match '^withmate(?:-v\d+)?\.(?:db|sqlite3)$'
+    $_.Name -eq 'withmate.sqlite' -or $_.Name -match '^withmate(?:-v\d+)?\.(?:db|sqlite3)$'
   }
   foreach ($databaseFile in $databaseFiles) {
     Write-Host "Creating consistent SQLite snapshot: $($databaseFile.Name)"

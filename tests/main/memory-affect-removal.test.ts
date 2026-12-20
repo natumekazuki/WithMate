@@ -50,7 +50,7 @@ async function fixture(t: TestContext) {
   t.after(() => rm(root, { recursive: true, force: true }));
   const userData = path.join(root, "data");
   await mkdir(userData);
-  const dbPath = path.join(userData, "withmate-v6.db");
+  const dbPath = path.join(userData, "withmate.sqlite");
   const db = new DatabaseSync(dbPath);
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec(RELEASED_V6_SCHEMA_SQL);

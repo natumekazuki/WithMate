@@ -11,7 +11,8 @@ test("diagnostics reports invalid V6 without inspecting the retired database", a
   const root = await mkdtemp(join(tmpdir(), "withmate-db-diagnostics-"));
   /** 検証用データだけを後片付けする。 */
   t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, "withmate-v6.db"), "invalid V6");
+  await writeFile(join(root, "withmate.sqlite"), "invalid runtime V6");
+  await writeFile(join(root, "withmate-v6.db"), "previous V6");
   await writeFile(join(root, "withmate-v4.db"), "retired data");
 
   const diagnostics = inspectAppDatabase(root, true);
@@ -19,10 +20,11 @@ test("diagnostics reports invalid V6 without inspecting the retired database", a
   assert.equal(diagnostics.runtimeCompatible, false);
   assert.deepEqual(
     diagnostics.files.map(({ fileName, status }) => ({ fileName, status })),
-    [{ fileName: "withmate-v6.db", status: "invalid" }],
+    [{ fileName: "withmate.sqlite", status: "invalid" }],
   );
   assert.deepEqual((await readdir(root)).sort(), [
     "withmate-v4.db",
     "withmate-v6.db",
+    "withmate.sqlite",
   ]);
 });

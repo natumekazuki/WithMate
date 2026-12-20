@@ -59,7 +59,7 @@ async function fixture(t: TestContext, sharedAttachment = false) {
     path.join(worktree, "uncommitted.txt"),
     "owned unmerged work",
   );
-  const dbPath = path.join(userData, "withmate-v6.db");
+  const dbPath = path.join(userData, "withmate.sqlite");
   const db = new DatabaseSync(dbPath);
   try {
     db.exec("PRAGMA foreign_keys = ON");
@@ -170,7 +170,10 @@ test("bootstrap removes owned data across managed database copies and preserves 
     "withmate-v6.db.migration-backup-123-456",
   );
   await copyFile(f.dbPath, backup);
-  await removeCompanionData(f.userData);
+  const previousPath = path.join(f.userData, "withmate-v6.db");
+  await rename(f.dbPath, previousPath);
+  const previous = await readFile(previousPath);
+  assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
   for (const dbPath of [f.dbPath, backup]) {
     assert.equal(
       query(
@@ -240,6 +243,7 @@ test("bootstrap removes owned data across managed database copies and preserves 
     undefined,
   );
   assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
+  assert.deepEqual(await readFile(previousPath), previous);
 });
 
 // @test-value v2
@@ -572,6 +576,8 @@ test("retired databases prevent physical Companion cleanup even when resuming a 
       archive.close();
     }
     const archivedBytes = await readFile(oldPath);
+    const previous = path.join(f.userData, "withmate-v6.db");
+    if (!resume) await rename(f.dbPath, previous);
 
     assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
     assert.equal(await readFile(attachment, "utf8"), sessionId);
@@ -581,6 +587,11 @@ test("retired databases prevent physical Companion cleanup even when resuming a 
     );
     assert.ok(await git(f.repo, "rev-parse", f.ref));
     assert.deepEqual(await readFile(oldPath), archivedBytes);
+    if (!resume) {
+      assert.ok(query(previous, "SELECT id FROM companion_sessions"));
+      assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
+      assert.equal(await readFile(attachment, "utf8"), sessionId);
+    }
     assert.equal(
       query(
         f.dbPath,
@@ -866,7 +877,7 @@ test("boots without parsing live reference JSON when there are no removal target
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-removal-empty-"));
   /** 削除対象なしを再現する一時 DB をテスト終了時に片付ける。 */
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
-  const dbPath = path.join(root, "withmate-v6.db");
+  const dbPath = path.join(root, "withmate.sqlite");
   const db = new DatabaseSync(dbPath);
   try {
     ensureV6Schema(db);

@@ -1,6 +1,10 @@
 import { lstat, readdir, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import {
+  APP_DATABASE_V6_FILENAME,
+  LEGACY_V6_DATABASE_FILENAME,
+} from "../database-schema-v6.js";
 
 import {
   openAppDatabase,
@@ -26,9 +30,10 @@ function resolveLegacyMemoryObjectPath(root: string, id: string): string {
 }
 
 const COMPLETED_KEY = "companion_removal_completed_at";
-const PENDING_KEY = "companion_removal_pending";
+/** 進捗には元ファイルのパスと同一性を記録するため、処理中の DB を別名に引き継げない。 */
+export const COMPANION_REMOVAL_PENDING_KEY = "companion_removal_pending";
 const DATABASE_NAME =
-  /^(?:withmate-v6\.db)(?:\.migration-backup-\d+-\d+|\.migration-\d+-\d+\.tmp)?$/;
+  /^withmate-v6\.db(?:\.migration-backup-\d+-\d+|\.migration-\d+-\d+\.tmp)$/;
 
 /** デバイス番号・inode・生成時刻で、再開前後の対象ファイルを照合するための値。 */
 type FileIdentity = { device: number; inode: number; born: number };
@@ -222,7 +227,10 @@ async function listDatabasePaths(root: string): Promise<string[]> {
   const entries = await readdir(root, { withFileTypes: true });
   const result: string[] = [];
   for (const entry of entries) {
-    if (DATABASE_NAME.test(entry.name)) {
+    if (
+      entry.name === APP_DATABASE_V6_FILENAME ||
+      DATABASE_NAME.test(entry.name)
+    ) {
       const databasePath = path.join(root, entry.name);
       await assertManagedPath(root, databasePath);
       if (!entry.isFile())
@@ -231,7 +239,10 @@ async function listDatabasePaths(root: string): Promise<string[]> {
     } else if (/^\.withmate-v6-bootstrap-[A-Za-z0-9_-]+$/.test(entry.name)) {
       const bootstrapPath = path.join(root, entry.name);
       await assertManagedPath(root, bootstrapPath);
-      const databasePath = path.join(bootstrapPath, "withmate-v6.db");
+      const databasePath = path.join(
+        bootstrapPath,
+        LEGACY_V6_DATABASE_FILENAME,
+      );
       if (await statIfPresent(databasePath)) {
         await assertManagedPath(root, databasePath);
         result.push(databasePath);
@@ -290,8 +301,8 @@ async function listDatabasePaths(root: string): Promise<string[]> {
   }
   return result.sort(
     (left, right) =>
-      Number(path.basename(right) === "withmate-v6.db") -
-        Number(path.basename(left) === "withmate-v6.db") ||
+      Number(path.basename(right) === APP_DATABASE_V6_FILENAME) -
+        Number(path.basename(left) === APP_DATABASE_V6_FILENAME) ||
       left.localeCompare(right),
   );
 }
@@ -479,7 +490,7 @@ export async function removeCompanionData(
     if (!databasePaths.length) return;
     const pending = databasePaths.flatMap((databasePath) => {
       const saved = withDatabase(databasePath, (db) =>
-        readSetting(db, PENDING_KEY),
+        readSetting(db, COMPANION_REMOVAL_PENDING_KEY),
       );
       return saved ? [{ databasePath, saved }] : [];
     });
@@ -581,7 +592,7 @@ export async function removeCompanionData(
         git,
       };
       withDatabase(anchor, (db) =>
-        writeSetting(db, PENDING_KEY, JSON.stringify(plan)),
+        writeSetting(db, COMPANION_REMOVAL_PENDING_KEY, JSON.stringify(plan)),
       );
     }
     // 旧DBが同居する場合、参照を照合できない既存の削除計画も実行しない。
@@ -592,7 +603,7 @@ export async function removeCompanionData(
     /** 中断後に同じ計画を再開できるよう、最新の処理済み状態を基準DBへ保存する。 */
     const save = () =>
       withDatabase(anchor, (db) =>
-        writeSetting(db, PENDING_KEY, JSON.stringify(plan)),
+        writeSetting(db, COMPANION_REMOVAL_PENDING_KEY, JSON.stringify(plan)),
       );
     for (const database of plan.databases)
       await assertSameFile(root, database, false);
@@ -654,7 +665,7 @@ export async function removeCompanionData(
     }
     withDatabase(anchor, (db) => {
       db.prepare("DELETE FROM app_settings WHERE setting_key = ?").run(
-        PENDING_KEY,
+        COMPANION_REMOVAL_PENDING_KEY,
       );
     });
   } catch (error) {

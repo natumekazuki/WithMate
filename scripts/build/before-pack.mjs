@@ -7,4 +7,11 @@ export default async function beforePack(context) {
     import.meta.url,
   );
   await prepareNativePackaging(context);
+  if (context.electronPlatformName === "win32") {
+    const { buildWindowsDatabaseHandoff } = await tsImport(
+      "./build-managed-cli.ts",
+      import.meta.url,
+    );
+    await buildWindowsDatabaseHandoff();
+  }
 }

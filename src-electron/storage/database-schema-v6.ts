@@ -21,7 +21,9 @@ import {
 import { CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL } from "../provider-usage/provider-quota-history-schema.js";
 
 /** 通常起動で使用するV6 DBのファイル名。 */
-export const APP_DATABASE_V6_FILENAME = "withmate-v6.db";
+export const APP_DATABASE_V6_FILENAME = "withmate.sqlite";
+/** ファイル名の引継ぎ元。稼働用としては開かない。 */
+export const LEGACY_V6_DATABASE_FILENAME = "withmate-v6.db";
 /** 新規作成と既存ファイル判定に使うSQLiteユーザー版番号。 */
 export const APP_DATABASE_V6_SCHEMA_VERSION = 6;
 
@@ -274,49 +276,47 @@ export function isValidV6Database(dbPath: string): boolean {
   let db: DatabaseSync | null = null;
   try {
     db = openAppDatabaseReadOnly(dbPath);
-    const row = db.prepare("PRAGMA user_version").get() as
-      { user_version?: number } | undefined;
-    if (row?.user_version !== APP_DATABASE_V6_SCHEMA_VERSION) {
-      return false;
-    }
-
-    const existingTables = new Set(
-      (
-        db
-          .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
-          .all() as Array<{ name?: unknown }>
-      )
-        .map((table) => table.name)
-        .filter((name): name is string => typeof name === "string"),
-    );
-    if (
-      !REQUIRED_V6_TABLES.every((tableName) => existingTables.has(tableName))
-    ) {
-      return false;
-    }
-    if (
-      FORBIDDEN_V6_TABLES.some((tableName) => existingTables.has(tableName))
-    ) {
-      return false;
-    }
-    if (!hasRequiredColumns(db)) {
-      return false;
-    }
-    if (!hasRequiredIndexes(db)) {
-      return false;
-    }
-    if (!hasRequiredForeignKeys(db)) {
-      return false;
-    }
-    if (!hasRequiredCheckConstraints(db)) {
-      return false;
-    }
-    return hasNoForeignKeyViolations(db);
+    return hasValidV6DatabaseSchema(db);
   } catch {
     return false;
   } finally {
     db?.close();
   }
+}
+
+/** 同じ接続で、まだコミットしていない V6 の更新結果も検証できる。 */
+export function hasValidV6DatabaseSchema(db: DatabaseSync): boolean {
+  const row = db.prepare("PRAGMA user_version").get();
+  if (row?.user_version !== APP_DATABASE_V6_SCHEMA_VERSION) return false;
+
+  const existingTables = new Set(
+    (
+      db
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .all() as Array<{ name?: unknown }>
+    )
+      .map((table) => table.name)
+      .filter((name): name is string => typeof name === "string"),
+  );
+  if (!REQUIRED_V6_TABLES.every((tableName) => existingTables.has(tableName))) {
+    return false;
+  }
+  if (FORBIDDEN_V6_TABLES.some((tableName) => existingTables.has(tableName))) {
+    return false;
+  }
+  if (!hasRequiredColumns(db)) {
+    return false;
+  }
+  if (!hasRequiredIndexes(db)) {
+    return false;
+  }
+  if (!hasRequiredForeignKeys(db)) {
+    return false;
+  }
+  if (!hasRequiredCheckConstraints(db)) {
+    return false;
+  }
+  return hasNoForeignKeyViolations(db);
 }
 
 /** V6のファイル名と版番号、必須・禁止テーブルだけを調べる簡易判定。列・索引・格納行の整合性は検証しない。 */

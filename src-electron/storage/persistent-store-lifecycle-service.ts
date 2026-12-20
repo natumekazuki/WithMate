@@ -432,6 +432,6 @@ export class PersistentStoreLifecycleService {
 /** 初期化と Reset が旧 DB を開いたり削除したりするのを防ぐ。 */
 function assertV6Path(dbPath: string): void {
   if (basename(dbPath) !== APP_DATABASE_V6_FILENAME) {
-    throw new Error("Persistent storage requires withmate-v6.db.");
+    throw new Error(`Persistent storage requires ${APP_DATABASE_V6_FILENAME}.`);
   }
 }
