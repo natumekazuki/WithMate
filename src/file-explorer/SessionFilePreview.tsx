@@ -14,7 +14,11 @@ import {
 } from "react";
 
 import { MessageRichText } from "../ui/markdown/MessageRichText.js";
-import { PdfFilePreview, type PdfFilePreviewHandle } from "./PdfFilePreview.js";
+import {
+  PdfFilePreview,
+  PdfPreviewSelectionActions,
+  type PdfFilePreviewHandle,
+} from "./PdfFilePreview.js";
 import { MermaidDiagram } from "../ui/markdown/markdown-code.js";
 import { openMarkdownPathTarget } from "../ui/markdown/markdown-links.js";
 import { HtmlPreview } from "../ui/html-preview/HtmlPreview.js";
@@ -1690,7 +1694,14 @@ export function SessionFilePreview({
               className="session-pdf-selection-actions"
               role="group"
               aria-label="Selected PDF Text"
-            />
+            >
+              {reloadPending ? (
+                <PdfPreviewSelectionActions
+                  disabled
+                  showQuote={Boolean(onQuoteText)}
+                />
+              ) : null}
+            </span>
           ) : null}
           {toolbarKind === "text" || toolbarDocument ? (
             <select
@@ -2085,7 +2096,10 @@ export function SessionFilePreview({
         </div>
       ) : null}
 
-      {loadState.status === "ready" && loaded && previewKind === "pdf" ? (
+      {!reloadPending &&
+      loadState.status === "ready" &&
+      loaded &&
+      previewKind === "pdf" ? (
         <PdfFilePreview
           ref={pdfPreviewRef}
           key={`${loadRevisionRef.current}:${descriptor?.revision}`}

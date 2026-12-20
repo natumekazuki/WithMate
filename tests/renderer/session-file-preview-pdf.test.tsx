@@ -14,7 +14,7 @@ import {
 // kind = "contract"
 // claim = "Central and detached PDF previews keep header text controls with the correct Quote capability and scope current selections to each reader across reload and file switches"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: PDF header actions and File Preview Window; docs/design/window-architecture.md#pdf-readerの隔離境界" }
-// fault = "Header controls disappear on selection clear, Quote appears in detached preview, or a stale or foreign-source response is used for text actions"
+// fault = "Header controls disappear on selection clear or inspection during Reload, Quote appears in detached preview, or a stale or foreign-source response is used for text actions"
 // observable = "Header buttons and disabled state, frame replacement, and Copy/Quote callback text"
 // observation_boundary = "consumer"
 // scope = "SessionFilePreview central/detached PDF host integration"
@@ -49,23 +49,27 @@ test("PDF file headers scope text actions to central and detached reader lifetim
   const copied: string[] = [],
     quoted: string[] = [];
   const bytes = Uint8Array.of(37, 80, 68, 70, 45);
+  let inspection: Promise<void> | undefined;
   /** ファイルプレビューが要求する境界 API にテスト用の応答を適合させる。 */
   type Api = NonNullable<
     React.ComponentProps<typeof SessionFilePreview>["api"]
   >;
   const api: Api = {
     /** リクエストに対し、PDF の内容種別と読取りに必要な長さ・改訂を返す。 */
-    inspectSessionFile: async (request) => ({
-      ...request,
-      absoluteFilePath: "C:/fixtures/report.pdf",
-      name: "report.pdf",
-      kind: "pdf",
-      mimeType: "application/pdf",
-      suggestedEncoding: "utf-8",
-      byteLength: bytes.length,
-      modifiedAt: "now",
-      revision: "r1",
-    }),
+    inspectSessionFile: async (request) => {
+      await inspection;
+      return {
+        ...request,
+        absoluteFilePath: "C:/fixtures/report.pdf",
+        name: "report.pdf",
+        kind: "pdf",
+        mimeType: "application/pdf",
+        suggestedEncoding: "utf-8",
+        byteLength: bytes.length,
+        modifiedAt: "now",
+        revision: "r1",
+      };
+    },
     /** 同じ改訂の PDF バイト列が一回で読み終わる応答を返す。 */
     readSessionFileChunk: async () => ({
       data: bytes.slice().buffer,
@@ -171,6 +175,26 @@ test("PDF file headers scope text actions to central and detached reader lifetim
         "header .session-pdf-selection-actions button",
       ),
     ];
+    /** 検査中は実フレームの操作を呼べず、同じラベルと順でヘッダーに並ぶ。 */
+    const assertReloadControls = (labels: string[]) => {
+      assert.equal(central.querySelector("iframe"), null);
+      assert.deepEqual(
+        buttons(central).map((button) => [button.textContent, button.disabled]),
+        labels.map((label) => [label, true]),
+      );
+      assert.equal(
+        central.querySelector('button[aria-label="Dark Preview"]'),
+        toggle,
+      );
+      assert.equal(toggle.disabled, true);
+    };
+    /** 実際のヘッダーの再読込をクリックする。 */
+    const reloadHeader = () =>
+      click(
+        [...central.querySelectorAll<HTMLButtonElement>("header button")].find(
+          (button) => button.textContent === "Reload",
+        )!,
+      );
     const centralButtons = buttons(central);
     assert.deepEqual(
       centralButtons.map((button) => [button.textContent, button.disabled]),
@@ -218,13 +242,15 @@ test("PDF file headers scope text actions to central and detached reader lifetim
     await emit(first, "selection", { text: "before reload" });
     await click(centralButtons[1]!);
     const obsoleteRequest = requestId;
-    await click(
-      [...central!.querySelectorAll<HTMLButtonElement>("header button")].find(
-        (button) => button.textContent === "Reload",
-      )!,
-    );
+    const centralReload = Promise.withResolvers<void>();
+    inspection = centralReload.promise;
+    await reloadHeader();
+    assertReloadControls(["Copy Text", "Quote"]);
+    assert.equal(toggle.getAttribute("aria-pressed"), "true");
+    await act(async () => centralReload.resolve());
     assert.notEqual(central!.querySelector("iframe"), first.frame);
     assert.equal(toggle.getAttribute("aria-pressed"), "true");
+    assert.equal(toggle.disabled, false);
     await emit(first, "selection", {
       text: "obsolete",
       requestId: obsoleteRequest,
@@ -261,6 +287,13 @@ test("PDF file headers scope text actions to central and detached reader lifetim
     });
     assert.deepEqual(copied, ["live text", "detached live text"]);
     assert.deepEqual(quoted, []);
+    const detachedReload = Promise.withResolvers<void>();
+    inspection = detachedReload.promise;
+    await reloadHeader();
+    assertReloadControls(["Copy Text"]);
+    await act(async () => detachedReload.resolve());
+    assert.notEqual(central.querySelector("iframe"), detached.frame);
+    assert.equal(toggle.disabled, false);
   } finally {
     await act(async () => root.unmount());
     for (const [key, value] of previous) {
