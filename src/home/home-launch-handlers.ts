@@ -100,6 +100,8 @@ export type HomeLaunchHandlers = {
   onSelectRandomLaunchCharacter: () => void;
   onChangeTitle: (value: string) => void;
   onChangeWorkspacePath: (value: string) => void;
+  onAddAdditionalDirectory: () => void;
+  onBrowseAdditionalDirectory: () => Promise<void>;
   onEditAdditionalDirectory: (id: number, value: string | null) => void;
   onStartSession: () => void;
 };
@@ -152,6 +154,31 @@ export function buildHomeLaunchHandlers({
 
     clearLaunchFeedbackOnEdit();
     scheduleWorkspaceValidation(selectedPath);
+  };
+
+  /** 手入力と参照のどちらも同じ下書きに追加する。 */
+  const appendAdditionalDirectory = (path: string) => {
+    clearLaunchFeedbackOnEdit();
+    setLaunchDraft((current) => ({
+      ...current,
+      additionalDirectories: [
+        ...current.additionalDirectories,
+        { id: (current.additionalDirectories.at(-1)?.id ?? -1) + 1, path },
+      ],
+    }));
+  };
+
+  /** OS の選択中に閉じた起動欄や、開始済みの試行へ結果を混ぜない。 */
+  const onBrowseAdditionalDirectory = async () => {
+    const lifetime = launchLifetimeRef.current;
+    try {
+      const path = await pickWorkspaceDirectory();
+      if (path && lifetime === launchLifetimeRef.current && !lifetime.starting)
+        appendAdditionalDirectory(path);
+    } catch {
+      if (lifetime === launchLifetimeRef.current && !lifetime.starting)
+        setLaunchFeedback("Could not open the directory picker.");
+    }
   };
 
   /** Character の再取得でフォームや作成要求を作り直さない。 */
@@ -322,6 +349,9 @@ export function buildHomeLaunchHandlers({
       clearLaunchFeedbackOnEdit();
       scheduleWorkspaceValidation(value);
     },
+    /** パスを入力するための空行を追加する。 */
+    onAddAdditionalDirectory: () => appendAdditionalDirectory(""),
+    onBrowseAdditionalDirectory,
     /** パスを編集するか、削除操作で対象の登録を下書きから除外する。 */
     onEditAdditionalDirectory: (id, value) => {
       clearLaunchFeedbackOnEdit();

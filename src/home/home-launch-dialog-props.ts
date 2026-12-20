@@ -19,6 +19,8 @@ type HomeLaunchDialogPropsInput = {
   onChangeWorkspacePath: (value: string) => void;
   onBrowseWorkspace: () => void;
   onSelectSessionFolder: () => void;
+  onAddAdditionalDirectory?: HomeLaunchDialogProps["onAddAdditionalDirectory"];
+  onBrowseAdditionalDirectory?: HomeLaunchDialogProps["onBrowseAdditionalDirectory"];
   onEditAdditionalDirectory?: HomeLaunchDialogProps["onEditAdditionalDirectory"];
   onSelectProvider: (providerId: string) => void;
   onSelectCharacter: (characterId: string) => void;
@@ -43,6 +45,8 @@ export function buildHomeLaunchDialogProps({
   onChangeWorkspacePath,
   onBrowseWorkspace,
   onSelectSessionFolder,
+  onAddAdditionalDirectory,
+  onBrowseAdditionalDirectory,
   onEditAdditionalDirectory,
   onSelectProvider,
   onSelectCharacter,
@@ -83,6 +87,8 @@ export function buildHomeLaunchDialogProps({
     onChangeWorkspacePath,
     onBrowseWorkspace,
     onSelectSessionFolder,
+    onAddAdditionalDirectory,
+    onBrowseAdditionalDirectory,
     onEditAdditionalDirectory,
     onSelectProvider,
     onSelectCharacter,
