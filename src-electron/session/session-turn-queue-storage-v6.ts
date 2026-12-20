@@ -1077,11 +1077,36 @@ export class SessionTurnQueueStorageV6 {
   ): SessionTurnQueueReceipt | null {
     const row = this.db
       .prepare(
-        "SELECT * FROM session_turn_queue_v6 WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ? AND request_id = ?",
+        `SELECT * FROM session_turn_queue_v6
+        WHERE incarnation_id = :incarnationId AND request_id = :requestId
+          AND (auxiliary_session_id = :sessionId
+            OR (auxiliary_session_id IS NULL AND session_id = :sessionId))`,
       )
-      .get(owner.sessionId, owner.incarnationId, requestId) as
-      QueueRow | undefined;
+      .get({
+        sessionId: owner.sessionId,
+        incarnationId: owner.incarnationId,
+        requestId,
+      }) as QueueRow | undefined;
     return row ? this.toReceipt(row) : null;
+  }
+
+  /** 照合済みの親と Auxiliary ID を直接指定し、所有者・世代の既存索引を使う。 */
+  private readActiveRows(
+    owner: SessionTurnQueueOwner,
+    parentSessionId: string | null,
+  ): QueueRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM session_turn_queue_v6
+        WHERE session_id = ? AND auxiliary_session_id IS ? AND incarnation_id = ?
+          AND state IN ('queued', 'starting', 'running', 'failed', 'interrupted')
+        ORDER BY queue_position, sequence`,
+      )
+      .all(
+        parentSessionId ?? owner.sessionId,
+        parentSessionId === null ? null : owner.sessionId,
+        owner.incarnationId,
+      ) as QueueRow[];
   }
 
   /** 進行中・再確認対象の受付をキュー順で返し、Main の必要な項目には元の会話フレームを補う。 */
@@ -1093,15 +1118,8 @@ export class SessionTurnQueueStorageV6 {
         ...owner,
         kind: "main",
       }));
-    return this.withOwner(owner, () =>
-      (
-        this.db
-          .prepare(
-            `SELECT * FROM session_turn_queue_v6
-      WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ? AND state IN ('queued', 'starting', 'running', 'failed', 'interrupted') ORDER BY queue_position, sequence`,
-          )
-          .all(owner.sessionId, owner.incarnationId) as QueueRow[]
-      ).map((row) => {
+    return this.withOwner(owner, (parentSessionId) =>
+      this.readActiveRows(owner, parentSessionId).map((row) => {
         const receipt = this.toReceipt(row);
         if (isPreStartTurnFailure(receipt)) {
           const auxiliary = row.auxiliary_session_id !== null;
@@ -1885,18 +1903,12 @@ export class SessionTurnQueueStorageV6 {
       throw new Error(
         "The queued order must contain the same unique identities.",
       );
-    return this.withOwner(owner, () => {
+    return this.withOwner(owner, (parentSessionId) => {
       /** 保存操作の前後に現行の表示順を取得し、競合または操作結果として返せるようにする。 */
       const read = () =>
-        (
-          this.db
-            .prepare(
-              `SELECT * FROM session_turn_queue_v6
-        WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?
-          AND state IN ('queued', 'starting', 'running', 'failed', 'interrupted') ORDER BY queue_position, sequence`,
-            )
-            .all(owner.sessionId, owner.incarnationId) as QueueRow[]
-        ).map((row) => this.toReceipt(row));
+        this.readActiveRows(owner, parentSessionId).map((row) =>
+          this.toReceipt(row),
+        );
       const receipts = read();
       const queued = receipts.filter((receipt) => receipt.state === "queued");
       if (
@@ -1967,7 +1979,10 @@ export class SessionTurnQueueStorageV6 {
   }
 
   /** 同じ世代の Main または Auxiliary と書き込み可能な所属を確認し、同じトランザクションで処理する。 */
-  private withOwner<T>(owner: SessionTurnQueueOwner, run: () => T): T {
+  private withOwner<T>(
+    owner: SessionTurnQueueOwner,
+    run: (parentSessionId: string | null) => T,
+  ): T {
     return this.transaction(() => {
       const main = this.db
         .prepare(
@@ -1980,17 +1995,15 @@ export class SessionTurnQueueStorageV6 {
         )
         .get(owner.sessionId, owner.incarnationId) as
         { parent_session_id: string } | undefined;
+      const parentSessionId = auxiliary?.parent_session_id ?? null;
       if (
         !owner.sessionId ||
         !owner.incarnationId ||
         (!main && !auxiliary) ||
-        !hasWritableAuxiliaryParent(
-          this.db,
-          auxiliary?.parent_session_id ?? owner.sessionId,
-        )
+        !hasWritableAuxiliaryParent(this.db, parentSessionId ?? owner.sessionId)
       )
         throw new Error("Queue session not found or incarnation mismatch.");
-      return run();
+      return run(parentSessionId);
     });
   }
 
