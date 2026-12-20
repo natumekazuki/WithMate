@@ -1,6 +1,9 @@
 import type { KeyboardEventHandler, MouseEventHandler } from "react";
 import type { SessionMonitorContextMenuPoint } from "../../src-shared/window/withmate-window-types.js";
-import type { SessionShareMenuTarget } from "../../src-shared/window/session-share-menu.js";
+import type {
+  SessionShareMenuTarget,
+  SessionWorkLocation,
+} from "../../src-shared/window/session-share-menu.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
 import { showOpenPathFeedback } from "../file-explorer/open-path-result.js";
 
@@ -8,14 +11,21 @@ import { showOpenPathFeedback } from "../file-explorer/open-path-result.js";
 export type OpenSessionShareMenu = (
   target: SessionShareMenuTarget,
   point: SessionMonitorContextMenuPoint,
+  onUseWorkLocation?: (location: SessionWorkLocation) => void,
 ) => void;
 
 /** 会話の選択や既読を操作せず、ネイティブメニューの失敗だけを表示する。 */
-export const openSessionShareMenu: OpenSessionShareMenu = (target, point) => {
+export const openSessionShareMenu: OpenSessionShareMenu = (
+  target,
+  point,
+  onUseWorkLocation,
+) => {
   void getWithMateApi()
     ?.showSessionShareMenu?.({ target, point })
     .then((result) => {
       if (result.status === "failed") showOpenPathFeedback(result.message);
+      if (result.status === "use-work-location")
+        onUseWorkLocation?.(result.location);
     })
     .catch(() => showOpenPathFeedback("Session link could not be copied."));
 };

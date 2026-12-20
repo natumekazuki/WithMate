@@ -185,6 +185,13 @@ test("PDF file headers scope text actions to central and detached reader lifetim
       ),
     );
     const first = reader(central.querySelector("iframe")!);
+    const toggle = central.querySelector<HTMLButtonElement>(
+      'button[aria-label="Dark Preview"]',
+    )!;
+    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    await click(toggle);
+    assert.equal(toggle.getAttribute("aria-pressed"), "true");
+    assert.equal(central.querySelector("iframe"), first.frame);
     let requestId = "";
     first.source!.postMessage = (message: {
       type: string;
@@ -217,6 +224,7 @@ test("PDF file headers scope text actions to central and detached reader lifetim
       )!,
     );
     assert.notEqual(central!.querySelector("iframe"), first.frame);
+    assert.equal(toggle.getAttribute("aria-pressed"), "true");
     await emit(first, "selection", {
       text: "obsolete",
       requestId: obsoleteRequest,
@@ -229,6 +237,7 @@ test("PDF file headers scope text actions to central and detached reader lifetim
     await render("C:/fixtures/other.pdf");
     await emit(reloaded, "selection", { text: "obsolete selection" });
     assert.notEqual(central!.querySelector("iframe"), reloaded.frame);
+    assert.equal(toggle.getAttribute("aria-pressed"), "false");
     assert.ok(buttons(central!).every((button) => button.disabled));
     assert.deepEqual(copied, ["live text"]);
     await render("C:/fixtures/detached.pdf", true);

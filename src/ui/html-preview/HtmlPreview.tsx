@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -15,6 +16,8 @@ import type {
   HtmlPreviewPrompt,
   HtmlPreviewSource,
 } from "../../../src-shared/window/html-preview.js";
+import type { PreviewColorMode } from "../../../src-shared/window/preview-color-mode.js";
+import { PreviewColorContext } from "../preview-color-mode.js";
 
 /** ビューポートと交差している間だけ、HTMLのプレビュー用 webview をマウントする。
  * プレビュー固有のイベントを受け取り、読み込み状態、確認操作、フォーカスをホスト画面につなぐ。
@@ -25,13 +28,17 @@ export function HtmlPreview({
   title,
   className = "",
   onFind,
+  colorMode: requestedColorMode,
 }: {
   html: string;
   source: HtmlPreviewSource;
   title: string;
   className?: string;
   onFind?: () => void;
+  colorMode?: PreviewColorMode;
 }) {
+  const inheritedColorMode = useContext(PreviewColorContext);
+  const colorMode = requestedColorMode ?? inheritedColorMode ?? "light";
   const root = useRef<HTMLSpanElement>(null);
   const viewport = useRef<HTMLSpanElement>(null);
   const guestHost = useRef<HTMLSpanElement>(null);
@@ -200,6 +207,16 @@ export function HtmlPreview({
       });
     };
   }, [html, stableSource, intersects, reload]);
+
+  useEffect(() => {
+    const id = previewId.current;
+    if (!id || !state.mount) return;
+    void getWithMateApi()
+      ?.setHtmlPreviewColorMode(id, colorMode)
+      .catch(() => {
+        /* 所有元の遷移と競合した場合は旧マウントへ適用しない。 */
+      });
+  }, [colorMode, state.mount]);
 
   const loading = intersects && state.loading && !state.prompt;
   return (

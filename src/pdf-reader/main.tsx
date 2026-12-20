@@ -9,6 +9,7 @@ import {
 import { PdfReaderApp } from "./PdfReaderApp.js";
 import { readPdfSelection } from "./pdf-reader-selection.js";
 import "./pdf-reader.css";
+import "./pdf-reader-preview-surface.css";
 
 const parameters = new URLSearchParams(location.hash.slice(1));
 const instanceId = parameters.get("instanceId") ?? "";

@@ -1257,16 +1257,14 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
   }
   migrateRepositoryIdentities(db);
   migrateLegacySessionCommandCheckInMinutes(db);
-  const addScheduleAcknowledgements = !tableColumnNames(
-    db,
-    "session_schedule_runs_v9",
-  ).has("error_acknowledged");
+  const runColumns = tableColumnNames(db, "session_schedule_runs_v9");
   for (const [table, columns] of [
     ["session_schedules_v9", { deleted: "INTEGER NOT NULL DEFAULT 0" }],
     [
       "session_schedule_runs_v9",
       {
         error_acknowledged: "INTEGER NOT NULL DEFAULT 0",
+        command_rejected: "INTEGER NOT NULL DEFAULT 0",
         manual_request_id: "TEXT",
         manual_error_attempts_json: "TEXT",
       },
@@ -1286,8 +1284,18 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
         db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
     }
   }
-  if (addScheduleAcknowledgements)
+  if (!runColumns.has("error_acknowledged"))
     migrateStartedScheduleRetryAcknowledgements(db);
+  if (!runColumns.has("command_rejected")) {
+    // 旧版の受付前拒否は種別を持たない。初版か自動休止だけで、定義の変更がないと分かる場合に限る。
+    db.exec(`UPDATE session_schedule_runs_v9 SET command_rejected = 1
+      WHERE execution_id IS NULL AND receipt_id IS NULL AND reason IS NOT NULL
+        AND schedule_id IN (
+          SELECT id FROM session_schedules_v9
+          WHERE json_type(definition_json, '$.input.command') = 'text'
+            AND (revision = 1 OR (revision = 2 AND json_type(definition_json, '$.pauseReason') = 'text'))
+        )`);
+  }
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_session_schedule_manual_request
     ON session_schedule_runs_v9(schedule_id, manual_request_id) WHERE manual_request_id IS NOT NULL`);
   // 実行を許した定義を証明できない旧パス単位の許可は、新しい許可へ引き継がない。

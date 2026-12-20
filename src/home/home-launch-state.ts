@@ -20,6 +20,7 @@ import {
   type LaunchWorkspaceSelection,
 } from "./home-launch-workspace.js";
 import { LAUNCH_NO_PROVIDER_SELECTED_MESSAGE } from "../launch/launch-feedback.js";
+import type { SessionWorkLocation } from "../../src-shared/window/session-share-menu.js";
 import type { DirectoryPathValidationState } from "../launch/directory-path-validation.js";
 import type {
   MateProfile,
@@ -61,6 +62,7 @@ export type HomeLaunchDraft = {
   workspaceValidation: DirectoryPathValidationState;
   workspaceValidationMessage: string;
   workspace: LaunchWorkspaceSelection | null;
+  additionalDirectories: Array<{ id: number; path: string }>;
   providerId: string;
   characterSelectionMode: LaunchCharacterSelectionMode;
   characterId: string;
@@ -76,6 +78,7 @@ export function createClosedLaunchDraft(): HomeLaunchDraft {
     workspaceValidation: "idle",
     workspaceValidationMessage: "",
     workspace: null,
+    additionalDirectories: [],
     providerId: "",
     characterSelectionMode: "random",
     characterId: "",
@@ -87,6 +90,7 @@ export function createClosedLaunchDraft(): HomeLaunchDraft {
 export function openLaunchDraft(
   draft: HomeLaunchDraft,
   defaultProviderId: string,
+  location?: SessionWorkLocation,
 ): HomeLaunchDraft {
   return {
     ...draft,
@@ -95,7 +99,12 @@ export function openLaunchDraft(
     workspacePathInput: "",
     workspaceValidation: "idle",
     workspaceValidationMessage: "",
-    workspace: null,
+    workspace:
+      location?.workspace.kind === "session-folder"
+        ? { kind: "session-folder" }
+        : null,
+    additionalDirectories:
+      location?.additionalDirectories.map((path, id) => ({ id, path })) ?? [],
     providerId: defaultProviderId,
     characterSelectionMode: "random",
     characterId: "",
@@ -113,6 +122,7 @@ export function closeLaunchDraft(draft: HomeLaunchDraft): HomeLaunchDraft {
     workspaceValidation: "idle",
     workspaceValidationMessage: "",
     workspace: null,
+    additionalDirectories: [],
     providerId: "",
     characterSelectionMode: "random",
     characterId: "",
@@ -260,10 +270,14 @@ export function resolveLaunchValidationMessage({
 function resolveHomeLaunchRequestFields(draft: HomeLaunchDraft): {
   taskTitle: string;
   workspace: CreateSessionWorkspaceRequest | null;
+  additionalDirectories: string[];
 } {
   const workspace = draft.workspace;
   return {
     taskTitle: draft.title.trim(),
+    additionalDirectories: draft.additionalDirectories
+      .map(({ path }) => path.trim())
+      .filter(Boolean),
     workspace: !workspace
       ? null
       : isSessionFolderLaunchWorkspace(workspace)
@@ -294,9 +308,15 @@ export function matchesHomeLaunchRequest(
   ) {
     return false;
   }
-  const { taskTitle, workspace } = resolveHomeLaunchRequestFields(draft);
+  const { taskTitle, workspace, additionalDirectories } =
+    resolveHomeLaunchRequestFields(draft);
+  const submittedDirectories = request.allowedAdditionalDirectories ?? [];
   return (
     taskTitle === request.taskTitle &&
+    additionalDirectories.length === submittedDirectories.length &&
+    additionalDirectories.every(
+      (directory, index) => directory === submittedDirectories[index],
+    ) &&
     workspace !== null &&
     workspace.kind === request.workspace.kind &&
     (workspace.kind === "session-folder" ||
@@ -325,7 +345,8 @@ export function buildCreateSessionRequestFromLaunchDraft({
   openSessionCharacterIds?: readonly string[];
   random?: () => number;
 }): CreateSessionRequest | null {
-  const { taskTitle, workspace } = resolveHomeLaunchRequestFields(draft);
+  const { taskTitle, workspace, additionalDirectories } =
+    resolveHomeLaunchRequestFields(draft);
   if (!taskTitle || !workspace || !selectedProviderId) {
     return null;
   }
@@ -344,6 +365,9 @@ export function buildCreateSessionRequestFromLaunchDraft({
     sessionRole: draft.sessionRole,
     taskTitle,
     workspace,
+    ...(additionalDirectories.length
+      ? { allowedAdditionalDirectories: additionalDirectories }
+      : {}),
     characterId: characterSnapshot.characterId,
     character: characterSnapshot.character,
     characterIconPath: characterSnapshot.characterIconPath,
