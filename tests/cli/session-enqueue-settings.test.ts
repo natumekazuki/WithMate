@@ -305,6 +305,7 @@ async function fixture(provider = "codex", childProvider = provider) {
     validateWorkspaceDirectory: async () => ({ valid: true }),
     /** 子の選択に使える Character をストアから取得する。 */
     listActiveCharacters: () => bundle.stores.character.listCharacters(),
+    listCrewCharacterUsage: bundle.stores.auxiliary.listCrewCharacterUsage,
     /** 選択した Character の実行用スナップショットを作る。 */
     createCharacterRuntimeSnapshot: (id) =>
       bundle.stores.character.createRuntimeSnapshot(id),
