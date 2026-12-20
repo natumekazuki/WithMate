@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { SessionRole } from "../../src-shared/session/session-role.js";
 import {
   coordinationDeliveryDisplay,
   coordinationDeliveryFileSessionId,
@@ -546,17 +547,34 @@ function readTurnInputDisplay(
     (receipt?.origin_json
       ? (JSON.parse(receipt.origin_json) as SessionTurnQueueOrigin)
       : null);
+  const retrySource = receipt?.retry_source_json
+    ? (JSON.parse(
+        receipt.retry_source_json,
+      ) as SessionTurnQueueCapturedInput["retrySource"])
+    : null;
+  // 保存した配送情報や公開 API には役割を足さず、同じ個体の表示だけを補う。
+  for (const sender of [origin, retrySource?.origin]) {
+    if (
+      sender?.actorKind !== "main" ||
+      !sender.actorSnapshot ||
+      !sender.actorSessionId ||
+      !sender.actorIncarnationId
+    )
+      continue;
+    const actor = db
+      .prepare(
+        "SELECT session_role FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
+      )
+      .get(sender.actorSessionId, sender.actorIncarnationId) as
+      { session_role: SessionRole } | undefined;
+    if (actor) sender.actorSnapshot.sessionRole = actor.session_role;
+  }
   const themeOrigin =
     directOrigin ??
     (receipt?.theme_origin_json
       ? (JSON.parse(receipt.theme_origin_json) as SessionTurnQueueOrigin)
       : null);
   const coordinationInput = captured(receipt?.coordination_input_json ?? null);
-  const retrySource = receipt?.retry_source_json
-    ? (JSON.parse(
-        receipt.retry_source_json,
-      ) as SessionTurnQueueCapturedInput["retrySource"])
-    : null;
   // 比較用の完全なスナップショットが必要なのは、この解決済みの再試行の受領記録だけ。
   // 受領記録とスナップショットは同じトランザクションで読む。
   const retryInput =

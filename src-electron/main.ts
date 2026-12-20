@@ -235,7 +235,10 @@ import {
   matchesMonitorMarkdownLink,
   SessionMonitorContextMenuService,
 } from "./session/session-monitor-context-menu-service.js";
-import { readSessionMonitorPage } from "./session/session-monitor-query.js";
+import {
+  readSessionMonitorPage,
+  clearStoppedSessions,
+} from "./session/session-monitor-query.js";
 import { readHomeCrewPage } from "./session/home-crew-query.js";
 import { HomeCrewContextMenuService } from "./session/home-crew-context-menu-service.js";
 import { readHomeCrewCloseRunIdentities } from "./session/home-crew-close-runs.js";
@@ -562,6 +565,34 @@ const sessionFileTreeContextMenuService = new SessionFileTreeContextMenuService(
     buildMenu: (template) => Menu.buildFromTemplate(template),
   },
 );
+/** 表示と一括解除の直前確認で同じ監視対象と実行状況を参照する。 */
+const monitorQuery: Parameters<typeof readSessionMonitorPage>[0] = {
+  /** Window ブリッジが現在追跡しているモニター対象の Session ID を返す。 */
+  listMonitorSessionIds: () =>
+    requireSessionWindowBridge().listMonitorSessionIds(),
+  /** モニター対象 ID に限定して通常 Session の概要を取得する。 */
+  readSummaries: async (sessionIds) =>
+    (
+      await requireMainQueryService().listSessionSummaryPage({
+        scope: "open",
+        sessionIds,
+      })
+    ).entries,
+  /** モニター対象の親 ID 群に属する Auxiliary の概要を取得する。 */
+  readAuxiliarySummaries: (sessionIds) =>
+    requireAuxiliarySessionService().listAuxiliarySessionSummaries(sessionIds),
+  /** 手動 Auxiliary の一覧とは分け、呼出元を含む管理子の要約を取得する。 */
+  readManagedSubagents: (sessionIds) =>
+    requireActivePersistentStoreOwnerForFactory(
+      "Monitor managed Subagents",
+    ).storageWorker!.stores.auxiliary.listMonitorManagedSubagents(
+      sessionIds,
+      requireSessionWindowBridge().listActiveMonitorRunIds(),
+    ),
+  getLiveSessionRun,
+  /** モニター作成後に初期化される未読サービスを参照する。 */
+  hasUnreadResult: (id) => hasUnreadResult(id),
+};
 const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
   /** Window の閉鎖を伴わず監視を解除したときは、Monitor に再取得を通知する。 */
   closeMonitorSession: async (sessionId) => {
@@ -4397,6 +4428,29 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** Home の Crew 項目に対する操作メニューを要求元 Window で開く。 */
                 showHomeCrewContextMenu: (home, request) =>
                   createHomeCrewContextMenuService().show(home, request),
+                /** 解除後の再取得は要求元の Home にまとめ、監視だけの変更で未読一覧まで失効させない。 */
+                clearStoppedSessions: (targets) =>
+                  clearStoppedSessions(
+                    monitorQuery,
+                    targets,
+                    async ({ sessionId, incarnationId }, validate) => {
+                      const bridge = requireSessionWindowBridge();
+                      const window = bridge.getWindow(sessionId);
+                      if (
+                        window &&
+                        (bridge.getWindowIncarnation(window) !==
+                          incarnationId ||
+                          bridge.getWindowStorageGeneration(window) !==
+                            mainStoreContext.storageWorker)
+                      )
+                        return false;
+                      const result = await bridge.closeSessionFromMonitor(
+                        sessionId,
+                        validate,
+                      );
+                      return result !== "dismissed";
+                    },
+                  ),
                 /** 送信元 Window を解決して Session モニターの右クリック操作を表示する。 */
                 showSessionMonitorContextMenu: async (event, request) => {
                   const session = await getDisplaySessionSummary(
@@ -4698,36 +4752,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
               sessionQuery: {
                 /** モニター対象の通常・Auxiliary の概要に実行中状態と未読結果を重ね、ページとして返す。 */
                 listSessionMonitorPage: (request) =>
-                  readSessionMonitorPage(
-                    {
-                      /** Window ブリッジが現在追跡しているモニター対象の Session ID を返す。 */
-                      listMonitorSessionIds: () =>
-                        requireSessionWindowBridge().listMonitorSessionIds(),
-                      /** モニター対象 ID に限定して通常 Session の概要を取得する。 */
-                      readSummaries: async (sessionIds) =>
-                        (
-                          await requireMainQueryService().listSessionSummaryPage(
-                            { scope: "open", sessionIds },
-                          )
-                        ).entries,
-                      /** モニター対象の親 ID 群に属する Auxiliary の概要を取得する。 */
-                      readAuxiliarySummaries: (sessionIds) =>
-                        requireAuxiliarySessionService().listAuxiliarySessionSummaries(
-                          sessionIds,
-                        ),
-                      /** 手動 Auxiliary の一覧とは分け、呼出元を含む管理子の要約を取得する。 */
-                      readManagedSubagents: (sessionIds) =>
-                        requireActivePersistentStoreOwnerForFactory(
-                          "Monitor managed Subagents",
-                        ).storageWorker!.stores.auxiliary.listMonitorManagedSubagents(
-                          sessionIds,
-                          requireSessionWindowBridge().listActiveMonitorRunIds(),
-                        ),
-                      getLiveSessionRun,
-                      hasUnreadResult,
-                    },
-                    request,
-                  ),
+                  readSessionMonitorPage(monitorQuery, request),
                 /** Home の条件に合う保存済み Session 一覧に実行状態を重ねて返す。 */
                 listSessionSummaryPage: (request) =>
                   listSessionSummaryPage(request),

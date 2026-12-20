@@ -58,6 +58,7 @@ export type UnreadSessionUserMention = {
 
 /** Home の Mentions タブと Monitor 強調で使う、表示メタデータ付きの未読メンション情報。 */
 export type HomeUnreadUserMentionItem = {
+  mainRole?: import("./session-role.js").SessionRole;
   target: SessionTarget;
   turnId: number;
   assistantMessageSeq: number;

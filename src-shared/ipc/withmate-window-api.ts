@@ -222,6 +222,10 @@ export type WithMateWindowNavigationApi = HomeLocalPrApi & {
   showSessionMonitorContextMenu(
     request: SessionMonitorContextMenuRequest,
   ): Promise<SessionMonitorContextMenuResult>;
+  /** 表示時の個体に限定し、解除できなかった件数を返す。 */
+  clearStoppedSessions(
+    targets: import("../session/session-target.js").MainSessionTarget[],
+  ): Promise<number>;
   /** Home で前回の会話ウィンドウからまだ復元されていない Session の ID を取得する。 */
   getSessionWindowRestoreSet(): Promise<string[]>;
   /** Home から保存された会話ウィンドウの復元を試み、復元できなかった対象も判別できる結果を得る。 */

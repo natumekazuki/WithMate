@@ -6,7 +6,7 @@ import type {
   SessionMonitorContextMenuPoint,
   SessionMonitorManagedSubagent,
 } from "../../src-shared/window/withmate-window-types.js";
-import { ManagedSubagentIcon } from "../chat/managed-subagent-icon.js";
+import { SessionRoleIcon } from "../ui/session-role-icon.js";
 import { ComposerIcon } from "../chat/composer/composer-icon.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import {
@@ -50,6 +50,7 @@ export function MonitorStatusIcon({
 
 /** 一つの Main と関連 Auxiliary の表示状態、および Main・Auxiliary を別々に開く操作。 */
 type HomeSessionCardProps = {
+  monitor?: boolean;
   session: HomeSessionSummary;
   mainState: HomeSessionState;
   auxiliarySessions: readonly AuxiliarySessionSummary[];
@@ -73,6 +74,7 @@ type HomeSessionCardProps = {
 export function HomeSessionCard({
   session,
   mainState,
+  monitor = false,
   auxiliarySessions,
   auxiliaryExpanded,
   onToggleAuxiliary,
@@ -179,7 +181,11 @@ export function HomeSessionCard({
         "Auxiliary",
         auxiliarySessions,
         auxiliaryExpanded,
-        <ComposerIcon name="auxiliary" />,
+        monitor ? (
+          <SessionRoleIcon role="auxiliary" />
+        ) : (
+          <ComposerIcon name="auxiliary" />
+        ),
         onToggleAuxiliary,
         !!windowState,
         auxiliaryUnread,
@@ -192,9 +198,10 @@ export function HomeSessionCard({
         "Subagent",
         managedSubagents.map(({ summary }) => summary),
         managedExpanded,
-        <ManagedSubagentIcon />,
+        <SessionRoleIcon role="subagent" />,
         onToggleManaged,
         true,
+        managedSubagents.some(({ summary }) => summary.hasUnreadResult),
       )
     : null;
   const groups = new Map<string, SessionMonitorManagedSubagent[]>();
@@ -260,7 +267,10 @@ export function HomeSessionCard({
               size="tiny"
               className="home-monitor-avatar"
             />
-            <strong className="home-monitor-parent-title">{title}</strong>
+            <strong className="home-monitor-parent-title">
+              {monitor && <SessionRoleIcon role={session.sessionRole} inline />}
+              {title}
+            </strong>
           </button>
         </div>
         {managedDisclosure ? (
@@ -306,6 +316,7 @@ export function HomeSessionCard({
                   className="home-monitor-auxiliary-avatar"
                 />
                 <span className="home-monitor-auxiliary-preview">
+                  {monitor && <SessionRoleIcon role="auxiliary" inline />}
                   {preview}
                 </span>
                 <MonitorStatusIcon
@@ -339,10 +350,10 @@ export function HomeSessionCard({
                     <button
                       key={summary.id}
                       {...shareMenuFor(summary, "managed")}
-                      className="home-monitor-auxiliary-row"
+                      className={`home-monitor-auxiliary-row${summary.hasUnreadResult ? " has-unread-result" : ""}`}
                       type="button"
                       onClick={() => onOpenManaged?.(child)}
-                      aria-label={`Open Subagent: ${summary.title}; ${status.label}`}
+                      aria-label={`Open Subagent: ${summary.title}; ${status.label}${summary.hasUnreadResult ? "; Unread Result" : ""}`}
                     >
                       <CharacterAvatar
                         character={{
@@ -353,6 +364,7 @@ export function HomeSessionCard({
                         className="home-monitor-auxiliary-avatar"
                       />
                       <span className="home-monitor-auxiliary-preview">
+                        <SessionRoleIcon role="subagent" inline />
                         {summary.title}
                       </span>
                       <MonitorStatusIcon {...status} />

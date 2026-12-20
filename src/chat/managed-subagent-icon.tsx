@@ -1,4 +1,4 @@
-/** 管理下の子への入口と、管理配送の来歴で同じ分岐を示す。 */
+/** 管理下の子への入口と管理配送の来歴をロボットで示す。 */
 export function ManagedSubagentIcon({ size = 16 }: { size?: number }) {
   return (
     <svg
@@ -9,10 +9,10 @@ export function ManagedSubagentIcon({ size = 16 }: { size?: number }) {
       stroke="currentColor"
       aria-hidden="true"
     >
-      <path d="M4 4.5v7m0-3.5h4.5l2.5-3.5" />
-      <circle cx="4" cy="3" r="1.5" />
-      <circle cx="4" cy="13" r="1.5" />
-      <circle cx="12" cy="3" r="1.5" />
+      <g strokeWidth="1.4" strokeLinecap="round">
+        <rect x="2.5" y="4.5" width="11" height="9" rx="2" />
+        <path d="M6 1.5h2v3M1 8v2m14-2v2M6 8v1m4-1v1m-3 2h2" />
+      </g>
     </svg>
   );
 }

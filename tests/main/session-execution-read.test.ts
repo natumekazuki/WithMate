@@ -1518,6 +1518,7 @@ test("Main conversation frames keep only created children and preserve unattribu
     assert.deepEqual(untouched, {
       target: select(c),
       title: "Child C",
+      sessionRole: "executor",
       messageIndexes: [],
       inboundTurnIds: [],
       sentMessageIndexes: [],
@@ -2747,6 +2748,7 @@ test("saved sender display survives edits and completion without adopting curren
       ...session(),
       id: "sender",
       taskTitle: "Original Sender",
+      sessionRole: "overall-coordinator",
       character: "Sender",
       characterIconPath: "C:/sender.png",
     });
@@ -2822,6 +2824,21 @@ test("saved sender display survives edits and completion without adopting curren
     );
     assert.deepEqual(result.origin, origin);
     assert.equal(result.origin?.actorSnapshot?.sessionTitle, "Original Sender");
+    const display = executionWindowResultSchemas.read_turn_input_display.parse(
+      read.execute({
+        target,
+        operation: "read_turn_input_display",
+        request: { target, messageSeq: 0 },
+      }),
+    );
+    assert.equal(
+      display.origin?.actorSnapshot?.sessionRole,
+      "overall-coordinator",
+    );
+    assert.equal(
+      display.origin?.actorSnapshot?.sessionTitle,
+      "Original Sender",
+    );
   });
 });
 

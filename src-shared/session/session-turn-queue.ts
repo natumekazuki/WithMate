@@ -39,6 +39,8 @@ export type SessionMessageSourceTurnPhase =
   "running" | "completed" | "failed" | "canceled" | "unknown";
 /** 配送来歴の表示に使う、その時点の Session タイトルと Character 情報。 */
 export type SessionTurnQueueDisplaySnapshot = {
+  /** 同一世代の Main を照合できた画面用の読み取りだけで補う。 */
+  sessionRole?: Session["sessionRole"];
   sessionTitle: string;
   character: {
     id: string;

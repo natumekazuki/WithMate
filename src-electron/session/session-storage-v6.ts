@@ -210,6 +210,12 @@ type RelatedAuxiliaryRow = AuxiliarySessionSummaryRow & {
 /** Home 一覧で使う表示属性を、会話本文を取得せずに投影した行。 */
 type HomeSessionSummaryV6Row = {
   id: string;
+  session_role: string;
+  root_session_id: string;
+  root_title?: string;
+  root_character_name?: string | null;
+  root_character_icon_path?: string | null;
+  coordination_pending?: number;
   incarnation_id: string;
   task_title: string;
   status: string;
@@ -375,6 +381,8 @@ export const MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS = `
 `;
 const HOME_SESSION_SUMMARY_SELECT_COLUMNS = `
   s.id,
+  s.session_role,
+  s.root_session_id,
   s.incarnation_id,
   s.title AS task_title,
   CASE
@@ -990,11 +998,31 @@ export class SessionStorageV6 {
       params.push(...search.params);
     }
 
+    // 監視外の全体統括も同じ一覧クエリで識別し、手動・管理を問わず配下の相談を解除判定に含める。
+    const monitorJoin = isOpenScope
+      ? `LEFT JOIN (SELECT s.id, s.title, ${MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS}
+          FROM sessions_v6 AS s) AS root
+        ON root.id=s.root_session_id AND s.session_role <> 'standalone'`
+      : "";
+    const monitorColumns = isOpenScope
+      ? `, root.title AS root_title,
+        root.character_name AS root_character_name,
+        root.character_icon_path AS root_character_icon_path,
+        EXISTS (SELECT 1 FROM coordination_records_v7 c
+          WHERE c.crew_root_session_id=s.root_session_id AND c.state='open' AND (
+            (c.initiator_kind='main' AND c.initiator_session_id=s.id)
+            OR (c.respondent_kind='main' AND c.respondent_session_id=s.id)
+            OR EXISTS (SELECT 1 FROM auxiliary_sessions a WHERE a.parent_session_id=s.id AND
+              ((c.initiator_kind='auxiliary' AND c.initiator_session_id=a.id)
+              OR (c.respondent_kind='auxiliary' AND c.respondent_session_id=a.id)))
+          )) AS coordination_pending`
+      : "";
     const rows = this.db
       .prepare(
         `
-      SELECT ${HOME_SESSION_SUMMARY_SELECT_COLUMNS}
+      SELECT ${HOME_SESSION_SUMMARY_SELECT_COLUMNS}${monitorColumns}
       FROM sessions_v6 AS s
+      ${monitorJoin}
       ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY s.last_active_at DESC, s.id DESC
       LIMIT ?
@@ -1035,7 +1063,7 @@ export class SessionStorageV6 {
     const rows = this.db
       .prepare(
         `
-      SELECT ${HOME_SESSION_SUMMARY_SELECT_COLUMNS}, s.root_session_id, s.parent_session_id, s.created_at
+      SELECT ${HOME_SESSION_SUMMARY_SELECT_COLUMNS}, s.parent_session_id, s.created_at
       FROM sessions_v6 AS s
       WHERE s.id > ? AND ${readySessionClause("s.id")}
         AND s.root_session_id IN (
@@ -3451,8 +3479,19 @@ export class SessionStorageV6 {
   private rowToHomeSessionSummary(
     row: HomeSessionSummaryV6Row,
   ): HomeSessionSummary | null {
+    assertSessionRole(row.session_role);
     return normalizeHomeSessionSummary({
       id: row.id,
+      sessionRole: row.session_role,
+      rootSessionId: row.root_session_id,
+      rootSessionTitle: row.root_title,
+      rootSessionCharacter: row.root_title
+        ? {
+            name: row.root_character_name ?? "",
+            iconPath: row.root_character_icon_path ?? "",
+          }
+        : undefined,
+      coordinationPending: row.coordination_pending === 1,
       incarnationId: row.incarnation_id,
       taskTitle: row.task_title,
       status: row.status,

@@ -1232,6 +1232,10 @@ export default function HomeApp() {
         searchInputText,
         canCreateSession: canUsePrimaryFeatures,
         providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
+        monitorControls: {
+          ...monitorSnapshot,
+          searchPending: searchInputText !== sessionSearchText,
+        },
         rightPaneView,
         scheduleTargetFilter,
         scheduleExecutionId,

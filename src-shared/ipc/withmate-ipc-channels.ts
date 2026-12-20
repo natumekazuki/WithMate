@@ -3,6 +3,9 @@ export const WITHMATE_OPEN_SESSION_CHANNEL = "withmate:open-session";
 /** Session Monitor の行に対するネイティブメニューを Main に表示させる。 */
 export const WITHMATE_SHOW_SESSION_MONITOR_CONTEXT_MENU_CHANNEL =
   "withmate:show-session-monitor-context-menu";
+/** Home で選んだ停止済みの監視対象を解除する。 */
+export const WITHMATE_CLEAR_STOPPED_SESSIONS_CHANNEL =
+  "withmate:clear-stopped-sessions";
 /** Home の復元操作に表示する、まだ開き直していない Session ウィンドウの候補を取得する。 */
 export const WITHMATE_GET_SESSION_WINDOW_RESTORE_SET_CHANNEL =
   "withmate:get-session-window-restore-set";

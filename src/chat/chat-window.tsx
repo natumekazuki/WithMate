@@ -800,6 +800,7 @@ export function ChatWindow({
     {
       id: "",
       label: headerProps.taskTitle,
+      sessionRole: mainSession?.sessionRole,
       icon: (
         <CharacterAvatar
           key={mainCharacter.iconPath}
@@ -812,6 +813,7 @@ export function ChatWindow({
     ...mainThreads.children.map((thread) => ({
       id: conversationPeerKey(thread.target),
       label: thread.title,
+      sessionRole: thread.sessionRole,
       icon: (
         <CharacterAvatar
           key={thread.character?.iconPath}

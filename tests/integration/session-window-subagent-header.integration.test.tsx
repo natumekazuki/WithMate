@@ -592,9 +592,10 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         );
       } else {
         assert.equal(
-          find('[role="option"] [role="img"]', header).getAttribute(
-            "aria-label",
-          ),
+          find(
+            '[role="option"] .home-monitor-status-icon',
+            header,
+          ).getAttribute("aria-label"),
           "Running",
         );
         await act(async () => {
@@ -603,9 +604,10 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
           }
         });
         assert.equal(
-          find('[role="option"] [role="img"]', header).getAttribute(
-            "aria-label",
-          ),
+          find(
+            '[role="option"] .home-monitor-status-icon',
+            header,
+          ).getAttribute("aria-label"),
           "Attention",
         );
       }
@@ -766,9 +768,10 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       `[aria-label="Open Recipient: ${mainChild.title}"]`,
     );
     assert.equal(link.getAttribute("aria-description"), "Subagent Delivery");
-    assert.equal(
-      link.querySelectorAll(".session-delivery-symbol circle").length,
-      3,
+    assert.ok(
+      link.querySelector(
+        '.session-delivery-symbol [aria-label="Managed Subagent"]',
+      ),
     );
     assert.equal(link.textContent, `→${mainChild.title}`);
     await click(link);

@@ -266,6 +266,10 @@ export type MainIpcWindowDeps = MainIpcEventWindowDeps &
       event: IpcSenderEvent,
       request: SessionMonitorContextMenuRequest,
     ): Awaitable<SessionMonitorContextMenuResult>;
+    /** 表示された停止済み Main を再検査して解除する。 */
+    clearStoppedSessions(
+      targets: import("../../src-shared/session/session-target.js").MainSessionTarget[],
+    ): Promise<number>;
     /** Homeが一括復元の候補として表示するSession IDの保存済み集合を読む。 */
     getSessionWindowRestoreSet(): Promise<string[]>;
     /** 保存したSnapshotからSessionウィンドウを開き、復元結果を返す。 */

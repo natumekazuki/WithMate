@@ -110,6 +110,13 @@ export function createWindowApi(
         request,
       );
     },
+    /** 表示中の停止済み Main の解除を依頼する。 */
+    clearStoppedSessions(targets) {
+      return ipcRenderer.invoke(
+        channels.WITHMATE_CLEAR_STOPPED_SESSIONS_CHANNEL,
+        targets,
+      );
+    },
     /** 未復元の Session ID を取得し、不正な IPC 応答を空集合として扱わない。 */
     async getSessionWindowRestoreSet() {
       const sessionIds = normalizeSessionWindowRestoreIds(

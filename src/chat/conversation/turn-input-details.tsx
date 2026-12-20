@@ -39,7 +39,7 @@ import { reasoningEffortLabel } from "../../../src-shared/settings/model-catalog
 import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provider-runtime-options.js";
 import { codexSandboxModeOptions } from "../../../src-shared/settings/codex-sandbox-mode.js";
 import { getQueuedSourceWaitState } from "./queued-source-wait.js";
-import { ManagedSubagentIcon } from "../managed-subagent-icon.js";
+import { SessionRoleIcon } from "../../ui/session-role-icon.js";
 import { SessionHeaderIcon } from "../shell/session-header-icon.js";
 import { ComposerIcon } from "../composer/composer-icon.js";
 import { MonitorStatusIcon } from "../../home/HomeSessionCard.js";
@@ -264,9 +264,17 @@ export function useTurnInputRead(
   const execution = currentRead?.execution ?? null;
   const captured = receipt?.dispatched ?? receipt?.captured;
   // 直接送った追加入力は、Turn の開始入力でなく、その追加入力自体の送信者に属する。
+  const direct = input?.origin;
+  const saved = observed?.origin;
   const origin =
     input && !receiptId
-      ? input.origin
+      ? direct &&
+        saved?.operation === "steer" &&
+        saved.actorSessionId === direct.actorSessionId &&
+        saved.actorIncarnationId === direct.actorIncarnationId &&
+        saved.actorTurnId === direct.actorTurnId
+        ? saved
+        : direct
       : (observed?.origin ??
         execution?.origin ??
         receipt?.accepted?.origin ??
@@ -692,11 +700,16 @@ export function SessionOriginRoute({
       : origin.actorSessionId
         ? ([origin.actorSessionId] as const)
         : null;
+  const role = managed
+    ? "subagent"
+    : (target?.kind ?? origin.actorKind) === "auxiliary"
+      ? "auxiliary"
+      : snapshot?.sessionRole;
   const routeLabel = (
     <>
       <span className="session-delivery-symbol" aria-hidden="true">
-        {managed ? (
-          <ManagedSubagentIcon size={20} />
+        {role && role !== "standalone" ? (
+          <SessionRoleIcon role={role} size={20} />
         ) : (
           <SessionHeaderIcon name="external-window" />
         )}

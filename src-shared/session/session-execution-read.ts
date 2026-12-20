@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SESSION_ROLE_VALUES } from "./session-role.js";
 import {
   sessionCommandCheckInSchema,
   sessionCommandCompletionSchema,
@@ -287,18 +288,16 @@ const origin = z.object({
   targetIncarnationId: id,
   targetSnapshot: displaySnapshot.optional(),
 });
+const retrySource = z.object({
+  receiptId: id,
+  turnId: nullableId,
+  origin,
+  changedSinceAcceptance: z.boolean(),
+  userEdited: z.literal(true).optional(),
+});
 const description = z.object({
   origin: origin.nullable(),
-  retrySource: z
-    .object({
-      receiptId: id,
-      turnId: nullableId,
-      origin,
-      changedSinceAcceptance: z.boolean(),
-      userEdited: z.literal(true).optional(),
-    })
-    .nullable()
-    .optional(),
+  retrySource: retrySource.nullable().optional(),
   receiptId: nullableId,
   receiptState: nullableId,
   turnId: nullableId,
@@ -601,16 +600,29 @@ export const executionOperationResultSchemas = {
       .passthrough(),
   ]),
 } as const;
+// 役割は会話画面の識別にだけ使い、公開の実行照会には追加しない。
+const windowSnapshot = displaySnapshot
+  .extend({ sessionRole: z.enum(SESSION_ROLE_VALUES).optional() })
+  .optional();
+const windowSnapshots = {
+  actorSnapshot: windowSnapshot,
+  targetSnapshot: windowSnapshot,
+};
+const windowOrigin = origin.extend(windowSnapshots);
+const windowSteerOrigin = steerOrigin.extend(windowSnapshots);
 const sentInstructionCard = z.union([
   executionOperationResultSchemas.list_sent_deliveries.shape.items.element
     .omit({ text: true, coordination: true })
     .extend({
+      origin: windowOrigin,
       coordination: coordinationDisplay.pick({ id: true }).optional(),
       managedCall: z.literal(true).optional(),
     }),
-  executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({
-    text: true,
-  }),
+  executionOperationResultSchemas.list_sent_steers.shape.items.element
+    .omit({
+      text: true,
+    })
+    .extend({ origin: windowSteerOrigin }),
 ]);
 const sentInstructionBody = z.object({
   sequence: sentCardCursor.shape.sequence,
@@ -628,7 +640,7 @@ export const executionWindowResultSchemas = {
   read_conversation_threads: conversationThreadsResultSchema,
   read_turn_input_display: z.object({
     ...ok,
-    origin: z.union([origin, steerOrigin]).nullable(),
+    origin: z.union([windowOrigin, windowSteerOrigin]).nullable(),
     managedCall: z.literal(true).optional(),
     managedResultSenders: z
       .array(
@@ -641,7 +653,10 @@ export const executionWindowResultSchemas = {
         }),
       )
       .optional(),
-    retrySource: description.shape.retrySource,
+    retrySource: retrySource
+      .extend({ origin: windowOrigin })
+      .nullable()
+      .optional(),
     retryInputUnchanged: z.boolean().nullable(),
     senderTheme: z.object({ main: z.string(), sub: z.string() }).nullable(),
     coordination: coordinationDisplay

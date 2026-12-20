@@ -15800,6 +15800,7 @@ object({
 	children: array(object({
 		target: sessionTargetSchema,
 		title: string(),
+		sessionRole: _enum(["task-coordinator", "executor"]).optional(),
 		character: object({
 			name: string(),
 			iconPath: string()
@@ -15906,6 +15907,14 @@ var collectedTurnInputSchema = queuedMessage.extend({
 		displayPath: string()
 	}))
 });
+// src-shared/session/session-role.ts
+/** 保存する Main の役割として認める値。Auxiliary と Subagent は Main の役割ではない。 */
+var SESSION_ROLE_VALUES = [
+	"standalone",
+	"overall-coordinator",
+	"task-coordinator",
+	"executor"
+];
 // src-shared/session-history/session-history-contract.ts
 var seq$1 = number().int().nonnegative();
 var offset = number().int().nonnegative().optional();
@@ -16222,15 +16231,16 @@ var origin = object({
 	targetIncarnationId: id$1,
 	targetSnapshot: displaySnapshot.optional()
 });
+var retrySource = object({
+	receiptId: id$1,
+	turnId: nullableId,
+	origin,
+	changedSinceAcceptance: boolean(),
+	userEdited: literal(true).optional()
+});
 var description = object({
 	origin: origin.nullable(),
-	retrySource: object({
-		receiptId: id$1,
-		turnId: nullableId,
-		origin,
-		changedSinceAcceptance: boolean(),
-		userEdited: literal(true).optional()
-	}).nullable().optional(),
+	retrySource: retrySource.nullable().optional(),
 	receiptId: nullableId,
 	receiptState: nullableId,
 	turnId: nullableId,
@@ -16505,13 +16515,21 @@ var executionOperationResultSchemas = {
 		totalRows: number()
 	}).passthrough()])
 };
+var windowSnapshot = displaySnapshot.extend({ sessionRole: _enum(SESSION_ROLE_VALUES).optional() }).optional();
+var windowSnapshots = {
+	actorSnapshot: windowSnapshot,
+	targetSnapshot: windowSnapshot
+};
+var windowOrigin = origin.extend(windowSnapshots);
+var windowSteerOrigin = steerOrigin.extend(windowSnapshots);
 var sentInstructionCard = union([executionOperationResultSchemas.list_sent_deliveries.shape.items.element.omit({
 	text: true,
 	coordination: true
 }).extend({
+	origin: windowOrigin,
 	coordination: coordinationDisplay.pick({ id: true }).optional(),
 	managedCall: literal(true).optional()
-}), executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({ text: true })]);
+}), executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({ text: true }).extend({ origin: windowSteerOrigin })]);
 var sentInstructionBody = object({
 	sequence: sentCardCursor.shape.sequence,
 	kind: _enum(["receipt", "steer"]),
@@ -16520,7 +16538,7 @@ var sentInstructionBody = object({
 });
 ({ ...executionOperationResultSchemas }), object({
 	...ok,
-	origin: union([origin, steerOrigin]).nullable(),
+	origin: union([windowOrigin, windowSteerOrigin]).nullable(),
 	managedCall: literal(true).optional(),
 	managedResultSenders: array(object({
 		childSessionId: id$1,
@@ -16532,7 +16550,7 @@ var sentInstructionBody = object({
 			sub: string()
 		}).nullable()
 	})).optional(),
-	retrySource: description.shape.retrySource,
+	retrySource: retrySource.extend({ origin: windowOrigin }).nullable().optional(),
 	retryInputUnchanged: boolean().nullable(),
 	senderTheme: object({
 		main: string(),

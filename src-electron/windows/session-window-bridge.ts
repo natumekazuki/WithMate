@@ -142,6 +142,10 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
   private readonly retainedMonitorSessions = new Map<string, boolean>();
   private readonly activeMonitorRunIds = new Set<string>();
   private readonly retainMonitorOnClose = new Map<TWindow, boolean>();
+  private readonly stoppedCloseChecks = new Map<
+    TWindow,
+    () => Promise<boolean>
+  >();
   private readonly openingSessionWindows = new Map<string, Promise<TWindow>>();
   private readonly windowPresentations = new Map<
     string,
@@ -281,14 +285,38 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
   /** Window があれば通常の閉鎖を行い、なければ待機中の Session だけ監視から外す。 */
   async closeSessionFromMonitor(
     sessionId: string,
+    stillStopped?: () => Promise<boolean>,
   ): Promise<"closed" | "hidden" | "dismissed"> {
+    const window = this.getWindow(sessionId);
+    if (
+      stillStopped &&
+      ((!window && !this.retainedMonitorSessions.has(sessionId)) ||
+        !(await stillStopped()) ||
+        this.deps.isRunInFlight(sessionId) ||
+        this.getWindow(sessionId) !== window)
+    )
+      return "dismissed";
     if (this.draftFlushGateActive || this.snapshotUpdatesSuspended) {
       return "dismissed";
     }
-    if (this.getWindow(sessionId))
-      return (await this.requestCloseSessionWindow(sessionId))
-        ? "closed"
-        : "dismissed";
+    if (window) {
+      if (stillStopped) {
+        if (
+          this.pendingCloseRequests.has(window) ||
+          this.pendingCloseConfirmations.has(window) ||
+          this.pendingDraftFlushWindows.has(window)
+        )
+          return "dismissed";
+        this.stoppedCloseChecks.set(window, stillStopped);
+      }
+      try {
+        return (await this.requestCloseSessionWindow(sessionId))
+          ? "closed"
+          : "dismissed";
+      } finally {
+        if (stillStopped) this.stoppedCloseChecks.delete(window);
+      }
+    }
     if (this.deps.isRunInFlight(sessionId)) return "dismissed";
     const wasRestorable = this.retainedMonitorSessions.get(sessionId) === true;
     if (!this.retainedMonitorSessions.delete(sessionId)) {
@@ -915,6 +943,13 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       this.draftFlushGateActive
     )
       return;
+    if (
+      approved &&
+      !this.deps.sendDraftFlushRequest &&
+      this.stoppedCloseChecks.has(window)
+    ) {
+      approved = await this.canFinishStoppedClose(sessionId, window);
+    }
     if (!approved) {
       this.retainMonitorOnClose.delete(window);
       this.resolveCloseRequest(window, false);
@@ -935,12 +970,34 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     this.startCloseDraftFlush(sessionId, window);
   }
 
+  /** 確認中や下書き保存中の再実行・相談開始を、通常の Close And Continue に変えない。 */
+  private async canFinishStoppedClose(
+    sessionId: string,
+    window: TWindow,
+  ): Promise<boolean> {
+    const check = this.stoppedCloseChecks.get(window);
+    return (
+      !!check &&
+      (await check().catch(() => false)) &&
+      this.sessionWindows.get(sessionId) === window &&
+      !this.draftFlushGateActive &&
+      !this.snapshotUpdatesSuspended &&
+      !this.deps.isRunInFlight(sessionId) &&
+      !this.retainMonitorOnClose.get(window)
+    );
+  }
+
   /** 個別ウィンドウの下書き保存応答を待つ。より優先される終了処理や一括閉鎖条件の変化があれば、古い応答では閉じない。 */
   private startCloseDraftFlush(sessionId: string, window: TWindow): void {
     const crewClose = this.homeCrewCloseAttempts.get(window);
     this.pendingDraftFlushWindows.add(window);
     const closeFlush = this.flushDrafts(window, sessionId, "close");
-    void closeFlush.then((flushed) => {
+    void closeFlush.then(async (flushed) => {
+      const canClear =
+        !this.stoppedCloseChecks.has(window) ||
+        (flushed &&
+          this.rendererState(window) === "responsive" &&
+          (await this.canFinishStoppedClose(sessionId, window)));
       if (this.draftFlushes.get(window)?.promise !== closeFlush) {
         // より優先度の高いアプリ終了要求が、このウィンドウ終了要求に取って代わった。
         // 遅れて届く ACK でウィンドウを閉じたり、後続の再試行に影響を与えたりしてはならない。
@@ -959,7 +1016,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
         return;
       }
       try {
-        if (crewClose && !crewClose.validate()) {
+        if (!canClear || (crewClose && !crewClose.validate())) {
           this.retainMonitorOnClose.delete(window);
           this.releaseDraftFlush(window, false);
           this.resolveCloseRequest(window, false);

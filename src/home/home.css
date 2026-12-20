@@ -493,7 +493,96 @@
 .home-page .home-monitor-quota {
   --session-dock-splitter-size: 20px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 0 0 auto;
+}
+
+.home-page .home-monitor-toolbar,
+.home-page .home-monitor-clear {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.home-page .home-monitor-toolbar > div {
+  min-width: 0;
+}
+
+.home-page .home-monitor-clear,
+.home-page .home-monitor-toolbar select {
+  margin-left: auto;
+}
+
+.home-page .home-monitor-toolbar select {
+  appearance: base-select;
+  flex: 0 0 auto;
+  width: min(24%, 15rem);
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  color-scheme: dark;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.home-monitor-toolbar .avatar-fallback {
+  color: #202437;
+}
+
+.home-monitor-toolbar select > button,
+.home-monitor-toolbar option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.home-monitor-toolbar button .home-monitor-crew-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-monitor-toolbar select::picker(select) {
+  appearance: base-select;
+  inset-inline: auto anchor(right);
+  width: max-content;
+  min-width: anchor-size(width);
+  max-width: min(30rem, calc(100vw - 24px));
+  max-height: min(360px, calc(100dvh - 24px));
+  margin-block: 6px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-deep);
+  color: var(--ink);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32);
+  overflow: auto;
+}
+
+.home-monitor-toolbar option {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.home-monitor-toolbar option:checked {
+  background: color-mix(in srgb, var(--character-main) 18%, transparent);
+}
+
+.home-monitor-toolbar option:is(:hover, :focus-visible) {
+  background: color-mix(
+    in srgb,
+    var(--character-main) 28%,
+    var(--surface-deep)
+  );
 }
 
 .home-page .home-monitor-quota .provider-quota-overview {
@@ -1062,6 +1151,7 @@
 .home-page .has-unread-result .home-monitor-parent-title,
 .home-page .has-unread-result .home-monitor-auxiliary-preview,
 .home-page .home-monitor-disclosure.has-unread-result > .composer-icon,
+.home-page .home-monitor-disclosure.has-unread-result > .session-role-icon,
 .home-page
   .home-monitor-disclosure.has-unread-result
   .home-monitor-status-icon-count {
@@ -1150,17 +1240,9 @@
   color: #aab6c8;
 }
 
-.home-page .home-mentions-aux-icon {
-  display: inline-flex;
+.home-page .home-mentions-aux-head .session-role-icon {
   flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
   color: var(--muted);
-}
-
-.home-page .home-mentions-aux-icon .composer-icon {
-  width: 15px;
-  height: 15px;
 }
 
 .home-page .home-mentions-aux-title {
