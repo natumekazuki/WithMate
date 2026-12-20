@@ -1,5 +1,28 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+/** Main と Worker で共有する 1 要素の失効フラグを未失効（0）で作成する。 */
+export function createRevocationState(): SharedArrayBuffer {
+  return new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
+}
+
+/** Worker の境界で受け取った失効フラグが共有 32 ビット整数 1 要素か検証する。 */
+export function isRevocationState(value: unknown): value is SharedArrayBuffer {
+  return (
+    value instanceof SharedArrayBuffer &&
+    value.byteLength === Int32Array.BYTES_PER_ELEMENT
+  );
+}
+
+/** 共有失効フラグに失効済み（1）を原子的に書き込む。 */
+export function markRevocationStateRevoked(state: SharedArrayBuffer): void {
+  Atomics.store(new Int32Array(state), 0, 1);
+}
+
+/** 共有失効フラグが失効済み（0 以外）かを原子的に読み取る。 */
+export function isRevocationStateRevoked(state: SharedArrayBuffer): boolean {
+  return Atomics.load(new Int32Array(state), 0) !== 0;
+}
+
 /** Main と Worker の境界を越える処理のための、シリアライズ可能な権限情報。 */
 export type WorkerRuntimeTurnAdmission = {
   state: SharedArrayBuffer;
@@ -43,9 +66,9 @@ export function assertRuntimeTurnAdmission(): void {
   if (
     context &&
     (context.isCurrent?.() === false ||
-      Atomics.load(new Int32Array(context.state), 0) !== 0 ||
+      isRevocationStateRevoked(context.state) ||
       (context.binding &&
-        (Atomics.load(new Int32Array(context.binding.state), 0) !== 0 ||
+        (isRevocationStateRevoked(context.binding.state) ||
           (context.binding.expiresAtMs !== null &&
             Date.now() >= context.binding.expiresAtMs))))
   ) {

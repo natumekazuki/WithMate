@@ -327,6 +327,27 @@
 .local-pr-pr-meta code {
   min-width: 0;
 }
+.local-pr-review-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.local-pr-review-status > .local-pr-status::before {
+  content: none;
+}
+.local-pr-review-status > .error-details-trigger {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+.local-pr-review-status > .error-details-trigger[data-neutral="true"] {
+  color: var(--muted);
+}
+.local-pr-review-status > .error-details-trigger > svg {
+  width: 16px;
+  height: 16px;
+}
 .local-pr-repo {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -334,6 +355,14 @@
 }
 .local-pr-review-bar {
   position: relative;
+}
+.local-pr-review-action {
+  min-width: 5.5rem;
+}
+.local-pr-app .local-pr-review-action:disabled:not([aria-busy="true"]) {
+  border-color: var(--line);
+  background: var(--surface-deep);
+  color: var(--muted);
 }
 .local-pr-review-details {
   margin-inline-start: auto;
@@ -413,6 +442,89 @@
 }
 .local-pr-tabs .local-pr-status {
   margin-inline-start: 6px;
+}
+.local-pr-conditions-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.local-pr-condition {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-block-start: 1px solid var(--line);
+}
+.local-pr-condition-heading,
+.local-pr-condition-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.local-pr-condition-source,
+.local-pr-condition-evidence dt,
+.local-pr-condition-picker small {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.local-pr-condition-text,
+.local-pr-condition-evidence dd,
+.local-pr-condition-picker span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.local-pr-app .local-pr-condition-tag {
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+}
+.local-pr-app .local-pr-condition-tag[aria-pressed="true"] {
+  border-color: var(--local-pr-focus);
+}
+.local-pr-condition-evidence {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.local-pr-condition-evidence dd {
+  margin: 0;
+}
+.local-pr-condition-form,
+.local-pr-condition-form > label {
+  display: grid;
+  gap: 8px;
+}
+.local-pr-condition-fields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.local-pr-condition-form textarea {
+  resize: vertical;
+}
+.local-pr-condition-actions {
+  margin-block-start: 8px;
+}
+.local-pr-condition-picker {
+  display: grid;
+  gap: 6px;
+  max-height: 30vh;
+  min-width: 0;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+}
+.local-pr-condition-picker label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.local-pr-condition-picker small {
+  display: block;
 }
 .local-pr-ci,
 .local-pr-ci-log {
@@ -603,6 +715,10 @@
   justify-self: start;
 }
 
+.local-pr-create-actions {
+  justify-content: space-between;
+}
+
 .local-pr-section-heading,
 .local-pr-description-toolbar,
 .local-pr-file-toolbar {
@@ -663,22 +779,47 @@
 .local-pr-dialog h3 {
   margin-block: 0 12px;
 }
+.local-pr-target-current {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.local-pr-target-picker {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.local-pr-target-picker > label {
+  flex: 1 1 auto;
+}
 .local-pr-dialog .local-pr-actions {
   justify-content: flex-end;
   margin-top: 12px;
 }
 .local-pr-ci-permissions-dialog {
-  width: min(26rem, calc(100% - 2rem));
+  width: min(52rem, calc(100% - 2rem));
   overflow-wrap: anywhere;
 }
-.local-pr-ci-permissions-dialog > label {
-  display: grid;
-  gap: 8px;
+.local-pr-ci-permission-target {
+  margin-block-end: 12px;
 }
-.local-pr-ci-permissions-dialog > label > span {
-  display: flex;
+.local-pr-ci-permission-source {
+  max-height: 45vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+}
+.local-pr-ci-permission-diff {
+  height: min(45vh, 27rem);
+  border: 1px solid var(--line);
+  margin-block-start: 8px;
+}
+.local-pr-app .local-pr-ci-permission-toggle {
+  flex-direction: row;
   align-items: center;
   gap: 8px;
+  margin-inline-end: auto;
 }
 .local-pr-draft {
   margin-top: 16px;

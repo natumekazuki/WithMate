@@ -196,6 +196,10 @@ export type WithMateWindowNavigationApi = HomeLocalPrApi & {
   showHomeCrewContextMenu(
     request: HomeCrewContextMenuRequest,
   ): Promise<SessionMonitorContextMenuResult>;
+  /** 会話名や行で指定した保存済み Session のコピー用メニューを開く。 */
+  showSessionShareMenu(
+    request: SessionShareMenuRequest,
+  ): Promise<SessionMonitorContextMenuResult>;
   /** Home からプレビュー単体または所有 Session 全体を閉じるメニューを開き、選択と取り消しを区別して返す。 */
   showSessionFilePreviewContextMenu(
     request: SessionFilePreviewContextMenuRequest,
@@ -224,8 +228,6 @@ export type WithMateWindowNavigationApi = HomeLocalPrApi & {
   restoreSessionWindows(): Promise<SessionWindowRestoreResult>;
   /** 会話などの別ウィンドウからアプリの主画面を表示する。 */
   openHomeWindow(): Promise<void>;
-  /** 会話ウィンドウとは別に、Session の稼働状況を確認する監視画面を表示する。 */
-  openSessionMonitorWindow(): Promise<void>;
   /** アプリ共通の設定を確認・編集する専用ウィンドウを表示する。 */
   openSettingsWindow(): Promise<void>;
   /** 指定 Character の編集画面を開く。ID の省略または null は新規作成用の画面を指す。 */
@@ -860,7 +862,10 @@ export type WithMateWindowSubscriptionApi = {
   ): () => void;
   /** 親会話ウィンドウで指定の Auxiliary へ移動するため、親と対象を含む指示を受け取る。 */
   subscribeAuxiliarySessionNavigation(
-    listener: (payload: AuxiliarySessionNavigationPayload) => void,
+    listener: (
+      payload: AuxiliarySessionNavigationPayload,
+      acknowledgeReadPause?: () => void,
+    ) => void,
   ): () => void;
 };
 
@@ -918,6 +923,8 @@ export type WithMateWindowApi = {
   import("../coordination/coordination-window-contract.js").CoordinationWindowApi &
   import("../session/session-execution-window-contract.js").SessionExecutionWindowApi &
   import("../session/session-schedule-window-contract.js").SessionScheduleWindowApi &
+  import("../session/session-user-mention.js").SessionUserMentionWindowApi &
+  import("../session/session-command-chat.js").SessionCommandChatApi &
   import("../local-pr/local-pr-chat.js").LocalPrChatApi &
   WithMateWindowNavigationApi &
   WithMateWindowCatalogApi &
@@ -949,3 +956,4 @@ export type WithMateWindowTerminalApi = {
   /** ウィンドウが所有する端末の出力、状態、終了や操作エラーを、端末 ID 付きで受け取る。 */
   subscribeTerminalEvents(listener: (event: TerminalEvent) => void): () => void;
 };
+import type { SessionShareMenuRequest } from "../window/session-share-menu.js";

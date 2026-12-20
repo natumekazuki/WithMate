@@ -10,6 +10,15 @@ import {
   localPrCiLogLimit,
   localPrCiRunSchema,
 } from "./local-pr-ci-contract.js";
+import {
+  localPrConditionContents,
+  localPrConditionFilter,
+  localPrConditionJudgment,
+  localPrConditionOrigin,
+  localPrConditionOutcome,
+  localPrConditionOutOfScope,
+  localPrConditionText,
+} from "./local-pr-conditions.js";
 
 const id = z.uuid();
 /** PRの名前や本文に許容長を設定し、空白だけの入力を拒否する。 */
@@ -55,6 +64,9 @@ export const localPrVersionSchema = z.strictObject({
   headCommit: localPrCommitSchema,
   targetCommit: localPrCommitSchema,
   mergeBaseCommit: localPrCommitSchema,
+  targetBranch: branch.optional(),
+  sourceCommit: localPrCommitSchema.optional(),
+  parentPrId: id.optional(),
   submittedAt: stamp,
   submittedBy: localPrActorSchema,
 });
@@ -105,11 +117,14 @@ export const localPrCommentSchema = z.strictObject({
 const prSummary = z.strictObject({
   id,
   repositoryId: path,
+  repositoryPath: path,
   targetBranch: branch,
   sourceBranch: branch.nullable(),
   title: z.string(),
+  markdownLink: z.string(),
   description: z.string(),
   createdBy: localPrActorSchema,
+  reviewContact: sessionTargetSchema.optional(),
   createdAt: stamp,
   updatedAt: stamp,
   state: z.enum(["open", "closed", "merged"]),
@@ -124,14 +139,109 @@ export const localPrApprovalTargetSchema = z.strictObject({
   targetCommit: localPrCommitSchema,
 });
 
+/** 提出版を変更せずに、現在レビューできる組と次の操作を共有する。 */
+export const localPrReviewSchema = z.strictObject({
+  state: z.enum([
+    "reviewable",
+    "target-advanced",
+    "source-changed",
+    "source-missing",
+    "target-missing",
+    "history-changed",
+    "review-required",
+    "merge-conflict",
+    "prediction-unavailable",
+    "already-included",
+    "parent-pending",
+    "parent-merged",
+    "parent-ambiguous",
+    "unavailable",
+  ]),
+  approvalTarget: localPrApprovalTargetSchema.nullable(),
+  approved: z.boolean(),
+  sourceCommit: localPrCommitSchema.optional(),
+  parent: z
+    .strictObject({
+      prId: id,
+      targetBranch: branch,
+      targetCommit: localPrCommitSchema.optional(),
+    })
+    .optional(),
+});
+
+/** Local PR 操作で観測した、提出履歴とは独立したレビュー状態。 */
+export type LocalPrReview = z.infer<typeof localPrReviewSchema>;
+
+const localPrReviewEntrySchema = z.strictObject({
+  ...prId,
+  repositoryId: path,
+  latestVersion: version,
+  targetBranch: branch,
+  review: localPrReviewSchema,
+});
+
+/** 一覧の保存行と照合結果を同じ提出・統合先に結び付ける。 */
+export type LocalPrReviewEntry = z.infer<typeof localPrReviewEntrySchema>;
+
+/** 異なる提出の承認や Git 状態を、古い一覧の行に載せない。 */
+function matchesLocalPrReview(
+  row: Pick<LocalPrDetail, "id" | "state" | "latestVersion" | "targetBranch">,
+  entry: LocalPrReviewEntry,
+): boolean {
+  return (
+    row.state === "open" &&
+    row.id === entry.prId &&
+    row.latestVersion === entry.latestVersion &&
+    row.targetBranch === entry.targetBranch
+  );
+}
+
+/** 既存の一覧の順序を保ち、同じ版と統合先の行だけを更新する。 */
+export function applyLocalPrReviews<
+  Row extends Pick<
+    LocalPrDetail,
+    "id" | "state" | "latestVersion" | "targetBranch" | "review"
+  > & { repositoryId?: string },
+>(rows: Row[], entries: LocalPrReviewEntry[], repositoryId?: string): Row[] {
+  if (!entries.length) return rows;
+  const reviews = new Map(
+    entries.map((entry) => [
+      JSON.stringify([entry.repositoryId, entry.prId]),
+      entry,
+    ]),
+  );
+  return rows.map((row) => {
+    const entry = reviews.get(
+      JSON.stringify([row.repositoryId ?? repositoryId, row.id]),
+    );
+    return entry && matchesLocalPrReview(row, entry)
+      ? { ...row, review: entry.review }
+      : row;
+  });
+}
+
+const approvalRequest = z.enum(["preparing", "awaiting-approval"]).nullable();
+
+const localPrListEntrySchema = prSummary.extend({
+  approvalRequest,
+  review: localPrReviewSchema.optional(),
+});
+
+/** GUI の一覧が現在表示している、保存済みの repo と PR の組。 */
+export const localPrReviewSelectionSchema = z.strictObject({
+  entries: z.array(z.strictObject({ ...prId, repositoryId: path })),
+});
+
 /** PRの概要に、提出版・コメント・記録された承認と現在のマージ先を加える。 */
 export const localPrDetailSchema = prSummary.extend({
+  approvalRequest,
   versions: z.array(localPrVersionSchema),
   comments: z.array(localPrCommentSchema),
   approval: localPrApprovalTargetSchema
     .extend({ approvedAt: stamp })
     .nullable(),
   currentTargetCommit: localPrCommitSchema.nullable(),
+  review: localPrReviewSchema.optional(),
 });
 
 /** 保存時と同じ Session が現在も開ける場合に使う、GUI 専用の表示情報。 */
@@ -219,15 +329,91 @@ const submitInput = {
   expectedTargetCommit: localPrCommitSchema.optional(),
 };
 
+const repositoryCondition = localPrConditionContents.extend({
+  id,
+  tags: localPrConditionContents.shape.tags.unwrap(),
+});
+const judgmentAuthor = {
+  actor: localPrActorSchema,
+  actorTitle: z.string().nullable(),
+  judgedAt: stamp,
+};
+const prCondition = repositoryCondition.extend({
+  origin: localPrConditionOrigin,
+  judgment: z
+    .discriminatedUnion("status", [
+      localPrConditionOutcome.extend(judgmentAuthor),
+      localPrConditionOutOfScope.extend(judgmentAuthor),
+    ])
+    .nullable(),
+});
+const repositoryConditions = { repositoryId: path };
+const conditionTarget = { id, expectedText: localPrConditionText };
+const removeCondition = z.strictObject({
+  action: z.literal("remove"),
+  ...conditionTarget,
+});
+const addCondition = localPrConditionContents.extend({
+  action: z.literal("put"),
+});
+const editCondition = addCondition.extend(conditionTarget);
+const repositoryConditionsData = z.strictObject({
+  ...repositoryConditions,
+  entries: z.array(repositoryCondition),
+});
+const prConditionsData = z.strictObject({
+  ...prVersion,
+  editable: z.boolean(),
+  entries: z.array(prCondition),
+});
+
+/** 新規 PR にコピーするリポジトリ共通観点。 */
+export type LocalPrRepositoryCondition = z.infer<typeof repositoryCondition>;
+/** 一つの提出版で扱う条件と、その版の判定。 */
+export type LocalPrCondition = z.infer<typeof prCondition>;
+
 /** Agent 向けの全操作。GUI 専用の操作には、意図的にここで公開スキーマを定義しない。 */
 export const localPrAgentInput = {
+  pr_repository_conditions_list: z.strictObject({
+    ...repositoryConditions,
+    ...localPrConditionFilter.shape,
+  }),
+  pr_repository_condition_update: z.strictObject({
+    ...repositoryConditions,
+    change: z.union([addCondition, editCondition, removeCondition]),
+  }),
+  pr_conditions_list: z.strictObject({
+    ...prVersion,
+    ...localPrConditionFilter.shape,
+  }),
+  pr_condition_update: z.strictObject({
+    ...prVersion,
+    change: z.union([
+      addCondition,
+      editCondition,
+      removeCondition,
+      z.strictObject({
+        action: z.literal("include"),
+        repositoryConditionId: id,
+        expectedText: localPrConditionText,
+      }),
+      z.strictObject({
+        action: z.literal("judge"),
+        ...conditionTarget,
+        judgment: localPrConditionJudgment,
+      }),
+    ]),
+  }),
   pr_list: z.strictObject({
     repositoryId: path.optional(),
+    state: prSummary.shape.state.optional(),
     offset: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }),
   pr_branches: z.strictObject({ repositoryPath: path.optional() }),
-  pr_get: localPrWindowTargetSchema,
+  pr_get: localPrWindowTargetSchema.extend({
+    includeMergeAvailability: z.boolean().optional(),
+  }),
   pr_create: z.strictObject({
     ...submitInput,
     repositoryPath: path.optional(),
@@ -241,7 +427,16 @@ export const localPrAgentInput = {
     ...prId,
     ...submitInput,
     expectedVersion: version,
+    targetBranch: branch.optional(),
     description: z.string().max(20000).optional(),
+  }),
+  pr_request_approval: z.strictObject({
+    ...prVersion,
+    expectedTargetCommit: localPrCommitSchema.optional(),
+  }),
+  pr_set_review_contact: z.strictObject({
+    ...prId,
+    contact: sessionTargetSchema.nullable(),
   }),
   pr_update_description: z.strictObject({
     ...prId,
@@ -249,45 +444,69 @@ export const localPrAgentInput = {
     description: z.string().max(20000),
   }),
   pr_close: z.strictObject({ ...prVersion }),
+  pr_reopen: z.strictObject(prVersion),
   pr_diff: z.strictObject({
     ...prVersion,
     mode: z.enum(["full", "previous"]),
     path: path.optional(),
   }),
-  pr_comment: commentInput,
-  pr_merge: z.strictObject(prVersion),
+  pr_comment: commentInput.extend({ requestId: id.optional() }),
+  pr_merge: z.strictObject({
+    ...prVersion,
+    expectedTargetCommit: localPrCommitSchema.optional(),
+  }),
   pr_ci_status: z.strictObject({
     ...prVersion,
     offset: z.number().int().nonnegative().optional(),
+    runId: id.optional(),
   }),
   pr_ci_run: z.strictObject(prVersion),
   pr_ci_cancel: z.strictObject(ciRun),
-  pr_ci_log: z.strictObject({
-    ...ciRun,
-    offset: z.number().int().nonnegative(),
-    limit: z.number().int().min(4).max(localPrCiLogLimit).optional(),
-  }),
+  pr_ci_log: z
+    .strictObject({
+      ...ciRun,
+      offset: z.number().int().nonnegative().optional(),
+      beforeOffset: z.number().int().nonnegative().nullable().optional(),
+      limit: z.number().int().min(4).max(localPrCiLogLimit).optional(),
+    })
+    .refine(
+      ({ offset, beforeOffset }) =>
+        offset !== undefined || beforeOffset !== undefined,
+      { message: "Specify offset or beforeOffset." },
+    ),
 } as const;
 
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 export const localPrAgentData = {
+  pr_repository_conditions_list: repositoryConditionsData,
+  pr_repository_condition_update: repositoryConditionsData,
+  pr_conditions_list: prConditionsData,
+  pr_condition_update: prConditionsData,
   pr_list: z.strictObject({
-    entries: z.array(prSummary),
+    entries: z.array(localPrListEntrySchema),
     hasMore: z.boolean(),
   }),
   pr_branches: z.strictObject({
-    repositoryId: path,
+    repositoryId: path.nullable(),
+    repositoryPath: path,
     branches: z.array(
       z.strictObject({ ref: branch, commit: localPrCommitSchema }),
     ),
     head: localPrCommitSchema.nullable(),
     headBranch: branch.nullable(),
   }),
-  pr_get: localPrDetailSchema,
+  pr_get: localPrDetailSchema.extend({
+    mergeAvailability: localPrMergeAvailabilitySchema
+      .pick({ state: true })
+      .optional(),
+  }),
   pr_create: localPrDetailSchema,
   pr_submit: localPrDetailSchema,
+  pr_request_approval: localPrWindowTargetSchema.extend({ version }),
+  pr_set_review_contact: localPrAgentInput.pr_set_review_contact,
   pr_update_description: localPrDetailSchema,
   pr_close: localPrDetailSchema,
+  pr_reopen: localPrDetailSchema,
   pr_diff: localPrDiffSchema.extend({ repositoryId: path }),
   pr_comment: localPrCommentSchema,
   pr_merge: localPrDetailSchema,
@@ -297,11 +516,13 @@ export const localPrAgentData = {
     definition: localPrCiDefinitionSchema,
     runs: z.array(localPrCiRunSchema),
     hasMore: z.boolean(),
+    selectedRun: localPrCiRunSchema.nullable().optional(),
   }),
   pr_ci_run: localPrCiRunSchema,
   pr_ci_cancel: localPrCiRunSchema,
   pr_ci_log: z.strictObject({
     text: z.string(),
+    startOffset: z.number().int().nonnegative().optional(),
     nextOffset: z.number().int().nonnegative(),
     hasMore: z.boolean(),
   }),
@@ -310,13 +531,25 @@ export const localPrAgentData = {
 /** 信頼済みのメインフレーム IPC 専用。これらの操作を Agent ツールに展開しない。 */
 export const localPrGuiInput = {
   ...localPrAgentInput,
-  pr_ci_status: localPrAgentInput.pr_ci_status.extend({ runId: id.optional() }),
-  pr_ci_log: localPrAgentInput.pr_ci_log.extend({
-    beforeOffset: z.number().int().nonnegative().nullable().optional(),
+  pr_submit: localPrAgentInput.pr_submit.extend({
+    expectedSourceCommit: localPrCommitSchema.optional(),
   }),
-  approve: localPrApprovalTargetSchema,
+  pr_get: localPrAgentInput.pr_get.extend({
+    reviewMode: z.enum(["history", "display"]).optional(),
+  }),
+  review_prs: localPrReviewSelectionSchema,
+  approve: localPrApprovalTargetSchema.extend({
+    expectedRepositoryPath: path.optional(),
+  }),
   revoke: localPrApprovalTargetSchema,
-  pr_ci_set_permission: z.strictObject({ ...prId, allowed: z.boolean() }),
+  pr_ci_permission_review: z.strictObject(prVersion),
+  pr_ci_set_permission: z.strictObject({
+    ...prVersion,
+    headCommit: localPrCommitSchema,
+    blobId: localPrCommitSchema,
+    previousBlobId: localPrCommitSchema.nullable(),
+    allowed: z.boolean(),
+  }),
   save_draft: commentInput.extend({ commentId: id.optional() }),
   discard_draft: z.strictObject({ ...prId, commentId: id }),
   publish_drafts: z.strictObject({
@@ -347,23 +580,39 @@ export const localPrGuiData = {
   ...localPrAgentData,
   pr_ci_status: localPrAgentData.pr_ci_status.extend({
     activeRun: localPrCiRunSchema.nullable().optional(),
-    selectedRun: localPrCiRunSchema.nullable().optional(),
     latestRun: localPrCiRunSchema
       .pick({ id: true, state: true })
       .nullable()
       .optional(),
   }),
-  pr_ci_log: localPrAgentData.pr_ci_log.extend({
-    startOffset: z.number().int().nonnegative().optional(),
-  }),
   pr_get: guiLocalPrDetailSchema,
+  review_prs: z.strictObject({
+    entries: z.array(localPrReviewEntrySchema),
+  }),
   pr_create: guiLocalPrDetailSchema,
   pr_submit: guiLocalPrDetailSchema,
   pr_update_description: guiLocalPrDetailSchema,
   pr_close: guiLocalPrDetailSchema,
+  pr_reopen: guiLocalPrDetailSchema,
   pr_merge: guiLocalPrDetailSchema,
   approve: guiLocalPrDetailSchema,
   revoke: guiLocalPrDetailSchema,
+  pr_ci_permission_review: z.strictObject({
+    headCommit: localPrCommitSchema,
+    definition: localPrCiDefinitionSchema,
+    permission: z
+      .strictObject({
+        blobId: localPrCommitSchema,
+        allowed: z.boolean(),
+        previous: z
+          .strictObject({
+            blobId: localPrCommitSchema,
+            source: z.string(),
+          })
+          .nullable(),
+      })
+      .nullable(),
+  }),
   pr_ci_set_permission: z.strictObject({ allowed: z.boolean() }),
   save_draft: localPrCommentSchema,
   discard_draft: z.strictObject({ commentId: id }),
@@ -412,7 +661,19 @@ export type LocalPrComment = z.infer<typeof routedCommentSchema>;
 /** 版の履歴、レビューコメント、承認と現在のマージ先を含むPR詳細。 */
 export type LocalPrDetail = z.infer<typeof guiLocalPrDetailSchema>;
 
-/** 専用 PR ウィンドウから実行する GUI 操作。 */
+/** 一覧の再取得が必要な変更と、対象の行だけを更新する照合結果。 */
+export type LocalPrWindowChange =
+  | { kind: "metadata"; prId?: string }
+  | LocalPrRepositoryMoved
+  | { kind: "reviews"; entries: LocalPrReviewEntry[] };
+
+/** 台帳の現在地が変わり、同じ ID の Git 状態を読み直す契機。 */
+export type LocalPrRepositoryMoved = {
+  kind: "repository-moved";
+  repositoryId: string;
+};
+
+/** PR Window 専用の操作・通知・添付 API。 */
 export type LocalPrWindowApi = {
   /** PR に対して操作名に応じた入力を処理する。 */
   execute<T extends LocalPrOperation>(
@@ -445,8 +706,8 @@ export type LocalPrWindowApi = {
       commentId?: string;
     },
   ): Promise<SessionFileChunkResult>;
-  /** 変更されたPRを購読する。影響がそのPRに限られない場合はIDを渡さない。 */
-  subscribeChanged(listener: (prId?: string) => void): () => void;
+  /** 保存行またはそのレビュー状態の変更を購読する。 */
+  subscribeChanged(listener: (change: LocalPrWindowChange) => void): () => void;
   /** 開いている CI の状態を読み直す。 */
   subscribeCiChanged(listener: () => void): () => void;
   /** Home や通知が既存の Window に開く PR を購読する。 */

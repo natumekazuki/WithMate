@@ -169,8 +169,6 @@ export type SessionTurnNotificationServiceDeps<TIcon> = {
   isApprovalNotificationEnabled(): Awaitable<boolean>;
   /** 成功通知に回答の一部を表示してよいかを取得する。 */
   isResponsePreviewEnabled(): Awaitable<boolean>;
-  /** 指定の親または Main Window が存在し、承認を確認しに戻れるかを判定する。 */
-  isSessionWindowOpen(sessionId: string): boolean;
   /** 既に対象 Window を見ている場合の通知を抑止するため、フォーカスを確認する。 */
   isSessionWindowFocused(sessionId: string): boolean;
   /** 指定されたキャラクター画像を通知に使える形式で読み、使用できなければ null を返す。 */
@@ -219,7 +217,7 @@ export class SessionTurnNotificationService<TIcon> {
     private readonly deps: SessionTurnNotificationServiceDeps<TIcon>,
   ) {}
 
-  /** 要求 ID ごとに重複を除き、開いているがフォーカス外の Window にだけ承認待ちを知らせる。 */
+  /** 要求 ID ごとに重複を除き、対象の会話を見ていないときに承認待ちを知らせる。 */
   async notifyApproval(
     session: Session,
     requestId: string,
@@ -267,7 +265,6 @@ export class SessionTurnNotificationService<TIcon> {
       const focusSessionId = this.getFocusSessionId(target);
       if (
         request.controller.signal.aborted ||
-        !this.deps.isSessionWindowOpen(focusSessionId) ||
         !this.isEligibleSync(focusSessionId, notificationKey, enabled)
       ) {
         return false;

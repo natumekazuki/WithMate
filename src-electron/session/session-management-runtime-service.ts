@@ -22,6 +22,7 @@ import {
 import { capturePersistentStoreOwner } from "../storage/persistent-store-owner-guard.js";
 import { isSessionOperatingPolicyOperation } from "../../src-shared/session/session-operating-policy.js";
 import { isSessionScheduleAgentOperation } from "../../src-shared/session/session-schedule-agent-operations.js";
+import { isSessionCommandOperation } from "../../src-shared/session/session-command.js";
 import { isLocalPrAgentOperation } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import {
   executeLocalPrAgentOperation,
@@ -125,6 +126,8 @@ export class SessionManagementRuntimeService {
       );
     const binding = resolved.binding;
     const isSchedule = isSessionScheduleAgentOperation(operation);
+    const isCommand = isSessionCommandOperation(operation);
+    const isUserMention = operation === "set_user_mention";
     const actor = sessionTargetSchema.safeParse(
       binding.authoritySnapshot.sessionIdentity,
     );
@@ -145,11 +148,18 @@ export class SessionManagementRuntimeService {
         "SESSION_BINDING_INVALID",
         "The captured provider Turn is inactive.",
       );
-    if (isSchedule && binding.authoritySnapshot.sessionKind !== "default")
+    if (
+      (isSchedule || isCommand || isUserMention) &&
+      binding.authoritySnapshot.sessionKind !== "default"
+    )
       return failure(
         403,
         "SESSION_FORBIDDEN",
-        "Schedules require a normal Main or Auxiliary Session.",
+        isCommand
+          ? "Commands require a normal Main or Auxiliary Session."
+          : isSchedule
+            ? "Schedules require a normal Main or Auxiliary Session."
+            : "User mentions require a normal Main or Auxiliary Session.",
       );
     /** 最初と同じバインディング世代・Turn ハンドルが有効かを確認し、異なれば操作の続行を拒否する。 */
     const assertCurrent = () => {
@@ -173,9 +183,16 @@ export class SessionManagementRuntimeService {
     };
     const requiresBoundAdmission =
       isSchedule ||
+      isCommand ||
+      operation === "repository_register" ||
+      operation === "repository_move" ||
+      operation === "set_worktree_repository" ||
       operation === "get_instructions" ||
       operation === "set_instructions" ||
       operation === "get_turn_context" ||
+      isUserMention ||
+      operation === "list_logs" ||
+      operation === "list_crew_subagents" ||
       operation === "list_live_requests" ||
       operation === "answer_live_request" ||
       operation === "start_subagent" ||

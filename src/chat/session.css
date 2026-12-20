@@ -1141,8 +1141,11 @@
   row-gap: 6px;
 }
 
+.message-row.assistant:has(> .message-character-name),
 .message-row.session-outbound {
   row-gap: 6px;
+}
+.message-row.session-outbound {
   margin-block: 10px;
 }
 .session-outbound-inline {
@@ -1218,10 +1221,13 @@
   background: rgb(255 255 255 / 12%);
   pointer-events: none;
 }
+.message-row.assistant:has(> .message-character-name) > .message-avatar-stack,
 .message-row.session-outbound > .message-avatar-stack {
   grid-column: 1;
   grid-row: 1 / span 2;
 }
+.message-row.assistant:has(> .message-character-name) > .message-card,
+.message-row.assistant > .message-character-name,
 .message-row.session-outbound > .message-character-name,
 .message-row.session-outbound > .message-card {
   grid-column: 2;
@@ -1234,14 +1240,19 @@
 .message-row.session-origin > .message-card {
   grid-column: 1;
 }
+.message-row.session-origin > .managed-subagent-result-stack {
+  grid-column: 1 / -1;
+}
 .message-character-name {
   color: var(--muted);
   font-size: 0.82rem;
   font-weight: 700;
 }
-.message-row.session-origin > .message-character-name {
+.message-row.session-origin > .message-character-name,
+.message-row.user > .message-character-name {
   text-align: right;
 }
+.message-row.assistant > .message-character-name,
 .message-row.session-outbound > .message-character-name,
 .message-row.session-origin > .message-character-name {
   min-width: 0;
@@ -4315,26 +4326,6 @@ button.session-message-mention:focus-visible {
   box-shadow: none;
 }
 
-.home-page.home-page-monitor-window .home-monitor-card {
-  border-radius: 10px;
-}
-
-.home-page.home-page-monitor-window .home-monitor-parent-title {
-  font-size: 0.86rem;
-}
-
-.home-page.home-page-monitor-window .home-monitor-summary-row {
-  padding-left: 40px;
-}
-
-.home-page.home-page-monitor-window .home-monitor-auxiliary-list {
-  padding-left: 40px;
-}
-
-.home-page.home-page-monitor-window .home-monitor-auxiliary-preview {
-  font-size: 0.72rem;
-}
-
 .chat-additional-directory-remove:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.18);
 }
@@ -4913,6 +4904,21 @@ button.session-message-mention:focus-visible {
 .session-turn-queue-status .drawer-toggle {
   width: auto;
   min-height: 28px;
+}
+
+.queue-operation-warning-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  height: 28px;
+  margin-inline-end: auto;
+}
+
+.queue-operation-warning-slot .error-details-trigger {
+  flex-basis: 28px;
+  width: 28px;
+  height: 28px;
 }
 
 .session-turn-queue-move {

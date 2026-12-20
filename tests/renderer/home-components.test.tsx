@@ -43,6 +43,14 @@ import { formatTimestampLabel } from "../../src-shared/time-state.js";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+/** 未操作状態の Pull Requests ウィンドウ共有状態を静的描画テストへ渡す。 */
+const idleLocalPrWindowOpen = {
+  opening: false,
+  error: false,
+  /** 静的描画テストではウィンドウを開かない。 */
+  open: async () => {},
+};
+
 /** Home 設定の下書き、保存、取得状態と各操作の表示・アクセシビリティを検査する。 */
 describe("HomeSettingsContent", () => {
   const modelCatalog: ModelCatalogSnapshot = {
@@ -1838,30 +1846,40 @@ describe("HomeLaunchDialog", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "Homeの新規SessionダイアログはCharacter候補・ランダム選択・workspace選択を同じ導線で表示する"
+  // claim = "Homeの新規Sessionダイアログは1行のCharacterトリガーとworkspace選択を同じ導線で表示する"
   // oracle = { type = "contract", ref = "docs/design/desktop-ui.md" }
-  // fault = "Character selectorまたはworkspace選択肢が欠落し、候補選択やSession Folderへの切り替えを利用者が識別できない"
-  // observable = "Character section、Mia候補、Random候補、BrowseとSession Folderのmarkup順序"
+  // fault = "Characterトリガーまたはworkspace選択肢が欠落し、候補選択やSession Folderへの切り替えを利用者が識別できない"
+  // observable = "Character section、選択中Characterのトリガー表示、BrowseとSession Folderのmarkup順序"
   // observation_boundary = "component-behavior"
   // scope = "HomeLaunchDialog Character and workspace selectors"
   // lifecycle = "permanent"
   // impact = "新規Session作成時のCharacter選択とworkspace選択を同じ画面で完了できる"
-  // distinction = "開始CTAだけでなく、候補の内容・順序とworkspace切り替え導線を静的描画から確認する"
+  // distinction = "開始CTAだけでなく、トリガー表示とworkspace切り替え導線を静的描画から確認する"
   // @end-test-value
-  /** 個別 Character と説明、先頭の Random を表示し、Workspace の Browse を Session Folder より先に置く。 */
+  /** 指名中の Character を1行トリガーに表示し、Workspace の Browse を Session Folder より先に置く。 */
   it("ダイアログに Character selector が含まれる", () => {
     const html = renderHomeLaunchDialog();
-
-    assert.ok(
-      html.includes("launch-section minimal home-launch-character-section"),
-    );
-    assert.ok(html.includes("Character"));
-    assert.ok(html.includes("Mia"));
-    assert.ok(!html.includes(">Default</span>"));
-    assert.ok(html.includes("Character description"));
-    assert.ok(html.includes("Random"));
-    assert.ok(html.indexOf("Random") < html.indexOf("Mia"));
-    assert.ok(html.indexOf("Browse") < html.indexOf("Session Folder"));
+    const dom = new JSDOM(html);
+    try {
+      const trigger = dom.window.document.getElementById(
+        "launch-character-trigger",
+      );
+      assert.ok(
+        html.includes("launch-section minimal home-launch-character-section"),
+      );
+      assert.ok(html.includes("Character"));
+      assert.ok(trigger);
+      assert.equal(trigger.getAttribute("aria-haspopup"), "listbox");
+      assert.equal(trigger.getAttribute("aria-expanded"), "false");
+      assert.equal(
+        trigger.querySelector(".home-launch-character-value-text")?.textContent,
+        "Mia",
+      );
+      assert.ok(!html.includes(">Default</span>"));
+      assert.ok(html.indexOf("Browse") < html.indexOf("Session Folder"));
+    } finally {
+      dom.window.close();
+    }
   });
 
   // @test-value v2
@@ -1953,28 +1971,30 @@ describe("HomeLaunchDialog", () => {
 
   // @test-value v2
   // kind = "invariant"
-  // claim = "Homeのrandom Character選択はRandom cardだけを選択状態として公開する"
+  // claim = "Homeのrandom Character選択はトリガーにRandomだけを表示し、指名Characterを出さない"
   // oracle = { type = "contract", ref = "Issue #731 Home/New session Character selection" }
-  // fault = "specific Characterにもselected状態を残し、random選択の対象またはaria-checkedを誤って伝える"
-  // observable = "Random/Mia各buttonのselected classとaria-checked markup"
+  // fault = "random選択時に指名Characterをトリガーへ表示し、開始時の選択状態を誤って伝える"
+  // observable = "Characterトリガーのダイスアイコン・表示名と指名Character名の不在"
   // observation_boundary = "component-behavior"
   // scope = "HomeLaunchDialog random character selection"
   // lifecycle = "permanent"
   // impact = "開始時に選択されるCharacterの意味を視覚表示と支援技術へ一貫して伝える"
-  // distinction = "選択IDの内部値ではなく、利用者が操作するcardの公開選択状態を確認する"
+  // distinction = "選択IDの内部値ではなく、利用者が操作するトリガーの公開表示を確認する"
   // @end-test-value
-  /** Random を選んだときは、個別カードへ選択表示を残さず Random だけを選択済みとして公開する。 */
+  /** Random を選んだときは、トリガーにダイスアイコンと Random だけを表示する。 */
   it("random選択時は一覧先頭のランダムcardだけを選択状態にする", () => {
-    const html = renderHomeLaunchDialog(characterOptions, true, true);
-
-    assert.match(
-      html,
-      /<button class="launch-character-option selected"[^>]*aria-checked="true"[^>]*>(?:(?!<\/button>).)*Random/s,
-    );
-    assert.doesNotMatch(
-      html,
-      /<button class="launch-character-option selected"[^>]*>(?:(?!<\/button>).)*Mia/s,
-    );
+    const dom = new JSDOM(renderHomeLaunchDialog(characterOptions, true, true));
+    try {
+      const trigger = dom.window.document.getElementById(
+        "launch-character-trigger",
+      );
+      assert.ok(trigger);
+      assert.ok(trigger.querySelector(".home-launch-character-dice"));
+      assert.equal(trigger.textContent?.trim(), "Random");
+      assert.equal(trigger.textContent?.includes("Mia"), false);
+    } finally {
+      dom.window.close();
+    }
   });
 
   /** 取得済みの Character がゼロ件なら、実際の起動対象の WithMate を表示する。 */
@@ -2247,8 +2267,7 @@ describe("HomeRecentSessionsPanel", () => {
         canCreateSession={false}
         rightPaneView="monitor"
         onChangeRightPaneView={noOp}
-        monitorWindowIcon={null}
-        onOpenSessionMonitorWindow={noOp}
+        localPrWindowOpen={idleLocalPrWindowOpen}
         onOpenSettingsWindow={noOp}
         onRestoreSessionWindows={noOp}
       />,
@@ -2443,6 +2462,7 @@ describe("HomeRecentSessionsPanel", () => {
           session: createSessionSummary({
             id: "recent",
             taskTitle: "Recent task",
+            incarnationId: "gen-recent",
             updatedAt: "2026-08-09T05:00:00.000Z",
           }),
           state: { kind: "neutral", label: "待機" },
@@ -2451,6 +2471,7 @@ describe("HomeRecentSessionsPanel", () => {
           session: createSessionSummary({
             id: "pinned",
             taskTitle: "Pinned task",
+            incarnationId: "gen-pinned",
             isPinned: true,
             updatedAt: "2026-08-08T05:00:00.000Z",
           }),
@@ -2467,6 +2488,11 @@ describe("HomeRecentSessionsPanel", () => {
     assert.match(html, /class="home-session-card-open"/);
     assert.match(html, /aria-pressed="true"/);
     assert.match(html, /aria-label="Unpin Pinned task"/);
+    assert.match(
+      html,
+      /class="home-session-card-open"[^>]*aria-keyshortcuts="Shift\+F10"/,
+    );
+    assert.doesNotMatch(html, /Copy Markdown Link/);
 
     const openButtonMarkup = html.match(
       /<button class="home-session-card-open"[^>]*>([\s\S]*?)<\/button>/,
@@ -2577,7 +2603,7 @@ describe("HomeMonitorContent", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Home Monitorの親行はavatar、titleとaccessible nameを持つMain状態iconを同じまとまりに表示し、Auxiliaryの状態別件数を配下一覧の展開操作へまとめる"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window" }
+  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
   // fault = "Main状態iconのaccessible nameを表示しない、Main状態を親名と分離する、Auxiliaryの集約と展開操作を分離する、Main/Aux状態を混同する、状態別件数を1件だけ省略する、またはavatar/titleが欠落する"
   // observable = "Main session group内の状態iconとaccessible name、親を開くbutton、Auxiliary展開button内の状態別件数とicon、aria-expanded、avatarとtitle"
   // observation_boundary = "component-behavior"
@@ -2865,7 +2891,7 @@ describe("HomeMonitorContent", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "閉じたHome MonitorカードはAuxiliaryの実行中と待機の件数を1件から表示し、両方を同時に読み取れる"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window" }
+  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
   // fault = "count=1のAuxiliary状態から件数表示とaccessible nameを省略し、3件と1件の組合せで非実行中の存在を判別できない"
   // observable = "閉じた親cardのAuxiliary status iconに描画された可視件数、aria-label、Auxiliary一覧の不在"
   // observation_boundary = "component-behavior"
@@ -3242,7 +3268,7 @@ describe("HomeMonitorContent", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Monitorでは親行だけが右クリックとContextMenu/Shift+F10を対象Sessionと座標へ変換する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window" }
+  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
   // fault = "Auxiliaryの右クリックで親メニューが開くか、親行から別Sessionまたは原点へメニューを要求する"
   // observable = "callbackへ渡されたkind、sessionId、point、aria-haspopup、およびcontext menu eventのdefaultPrevented"
   // observation_boundary = "component-behavior"
@@ -3491,9 +3517,8 @@ describe("HomeRightPane", () => {
           onOpenLaunchDialog={noOp}
           canCreateSession
           rightPaneView={rightPaneView}
-          monitorWindowIcon={<span>Monitor</span>}
           onChangeRightPaneView={noOp}
-          onOpenSessionMonitorWindow={noOp}
+          localPrWindowOpen={idleLocalPrWindowOpen}
           onOpenSettingsWindow={noOp}
           onRestoreSessionWindows={noOp}
           sessionWindowRestoreIds={sessionWindowRestoreIds}
@@ -3515,6 +3540,7 @@ describe("HomeRightPane", () => {
           onOpenSession={noOp}
           onShowSessionMonitorContextMenu={noOp}
           sessionMonitorFeedback={sessionMonitorFeedback}
+          localPrWindowOpen={idleLocalPrWindowOpen}
         />
       </>,
     );
@@ -3556,7 +3582,7 @@ describe("HomeRightPane", () => {
     assert.ok(html.includes("説明文"));
     assert.ok(html.includes("home-create-icon"));
     assert.ok(!html.includes("<h3>Characters</h3>"));
-    assert.ok(html.includes('aria-label="Search Sessions And Characters"'));
+    assert.ok(html.includes('aria-label="Search Home"'));
     assert.ok(!html.includes(">Default</span>"));
     assert.match(html, /<button class="home-character-card"/);
     assert.ok(!html.includes("home-character-card-edit"));
@@ -3691,7 +3717,7 @@ describe("HomeRightPane", () => {
     const monitorHtml = renderHomeRightPane("monitor");
     const characterHtml = renderHomeRightPane("characters");
     const tablistMatch = monitorHtml.match(
-      /<div class="home-pane-toggle" role="tablist" aria-label="Home right pane"[^>]*>[\s\S]*?<\/div>/,
+      /<div class="home-pane-toggle" role="tablist" aria-label="Home Views"[^>]*>[\s\S]*?<\/div>/,
     );
 
     assert.ok(tablistMatch);

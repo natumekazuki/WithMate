@@ -58,4 +58,4 @@ catalogへの掲載、名前の`Free`表記、別経路の残量だけから、�
 
 この例で `feat/issue-938` の新規候補は `C:/user/GitWorktree/Electron/WithMate/feat/issue-938` です。
 
-repository本体を移動してcommon directoryが変わった場合は、新しい場所に対してルールを設定してください。
+リポジトリを移動した後は、`session.repository_move` または `withmate-session repository-move` で既存IDの登録先を変更できます。配置ルールは同じIDに残るため、設定し直す必要はありません。この操作はファイルを移動しません。

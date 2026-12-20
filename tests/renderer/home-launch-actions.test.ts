@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
-import { startHomeLaunch } from "../../src/home/home-launch-actions.js";
+import {
+  startHomeLaunch,
+  type HomeLaunchCreationAttempt,
+  type HomeLaunchIssue,
+} from "../../src/home/home-launch-actions.js";
 import { buildHomeLaunchProjection } from "../../src/home/home-launch-projection.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import {
@@ -13,6 +17,7 @@ import {
 } from "../../src/home/home-launch-state.js";
 import type { MateProfile } from "../../src-shared/mate/mate-state.js";
 import type {
+  CreateSessionRequest,
   HomeSessionSummary,
   SessionSummary,
 } from "../../src-shared/session/session-state.js";
@@ -144,7 +149,9 @@ function createStartHomeLaunchHarness(
       /** 既定ケースの作成は、結果が届く時点でも現行ダイアログに属するものとする。 */
       isCurrentAttempt: () => true,
       /** 既定ケースは現行試行を扱うため、閉じた試行の通知は記録しない。 */
-      onDetachedResult: () => {},
+      onLaunchIssue: () => {},
+      /** 既定ケースは閉じた試行の復旧行を持たない。 */
+      onLaunchIssueResolved: () => {},
       mateState: "active" as const,
       mateProfile: createMateProfile(),
       characterEntries: createCharacterEntries(),
@@ -203,12 +210,14 @@ describe("home-launch-actions", () => {
     let current = true;
     let resolve!: (value: null) => void;
     let createCount = 0;
-    const results: Array<{ title: string; message: string }> = [];
+    const results: HomeLaunchIssue[] = [];
+    const attempt: HomeLaunchCreationAttempt = {};
     const harness = createStartHomeLaunchHarness({
+      creationAttempt: attempt,
       /** 開始時と結果取得時で所有状態を切り替えられるよう、その時点の値を返す。 */
       isCurrentAttempt: () => current,
       /** 閉じた試行の結果を、現在のダイアログ向けフィードバックと分けて保存する。 */
-      onDetachedResult: (result) => results.push(result),
+      onLaunchIssue: (result) => results.push(result),
       /** 作成呼出を数え、閉じた後に null を返せるよう完了を保留する。 */
       createSession: () => {
         createCount += 1;
@@ -224,9 +233,10 @@ describe("home-launch-actions", () => {
     assert.equal(createCount, 1);
     assert.deepEqual(results, [
       {
+        requestId: attempt.request?.clientRequestId,
         title: "Task",
-        message:
-          "Could not confirm session creation. Check Recent Sessions before trying again.",
+        kind: "unconfirmed",
+        detail: "",
       },
     ]);
     assert.deepEqual(harness.feedback, [""]);
@@ -339,6 +349,58 @@ describe("home-launch-actions", () => {
         );
       }
     }
+  });
+
+  // @test-value v2
+  // kind = "contract"
+  // claim = "元Providerと有効なWorkspaceで、抽選済みの未確認要求だけを元の内容・IDで再送できる"
+  // oracle = { type = "contract", ref = "ISSUE-658 A v7 技術判定" }
+  // fault = "結果未確認でない要求やProvider・Workspaceが無効な要求を送るか、元の抽選済み要求のRetryを妨げる"
+  // observable = "履歴・使用中Windowの両取得失敗時の作成呼び出し、送信内容・ID、再抽選の有無"
+  // observation_boundary = "public-boundary"
+  // scope = "Homeの抽選済み作成要求を再送する実行ガード"
+  // lifecycle = "permanent"
+  // @end-test-value
+  /** 実際に保持した未確認の要求だけを、抽選データを読み直せない状態でも再送する。 */
+  it("未確認の同一要求だけが抽選準備を省略できる", async () => {
+    const creationAttempt: HomeLaunchCreationAttempt = {};
+    const sent: CreateSessionRequest[] = [];
+    const harness = createStartHomeLaunchHarness({
+      creationAttempt,
+      draft: { ...createReadyDraft(), characterSelectionMode: "random" },
+      /** 最初の抽選で先頭の候補を確定する。 */
+      random: () => 0,
+      /** 実行ごとのpayloadを記録し、作成は成否未確認とする。 */
+      createSession: async (request) => {
+        sent.push(structuredClone(request));
+        return null;
+      },
+    });
+    await startHomeLaunch(harness.input);
+    const unconfirmedRequest = creationAttempt.request;
+    assert.ok(unconfirmedRequest?.clientRequestId);
+    assert.equal(sent[0]?.characterId, "mia");
+
+    const retry = {
+      ...harness.input,
+      sessionCharacterUsageLoadStatus: "error" as const,
+      openSessionWindowIdsLoadStatus: "error" as const,
+      /** 失敗した取得情報から再抽選してはいけない。 */
+      random: () =>
+        assert.fail("An existing request must not draw a Character again."),
+    };
+    for (const blocked of [
+      { creationAttempt: { request: unconfirmedRequest } },
+      { creationAttempt: {} },
+      { selectedProviderId: null },
+      { selectedProviderId: "copilot" },
+      { draft: { ...retry.draft, workspace: null } },
+    ]) {
+      await startHomeLaunch({ ...retry, ...blocked });
+      assert.equal(sent.length, 1);
+    }
+    await startHomeLaunch(retry);
+    assert.deepEqual(sent, [sent[0], sent[0]]);
   });
 
   /** すでに起動中ならフィードバックや開始中フラグを再通知せず、ダイアログを閉じないことを確認する。 */

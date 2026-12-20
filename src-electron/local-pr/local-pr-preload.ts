@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { LocalPrWindowApi } from "../../src-shared/local-pr/local-pr-contract.js";
+import { exposeMarkdownOpenLink } from "../preload/markdown-open-link-api.js";
+import type {
+  LocalPrWindowApi,
+  LocalPrWindowChange,
+} from "../../src-shared/local-pr/local-pr-contract.js";
 import {
   LOCAL_PR_CHANGED,
   LOCAL_PR_CI_CHANGED,
@@ -69,6 +73,7 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
     cancel: () => sendDecision(false),
   } satisfies LocalPrApprovalWindowApi);
 } else {
+  exposeMarkdownOpenLink(LOCAL_PR_OPEN_ATTACHMENT);
   let pendingPrId: string | undefined;
   let openListener: ((prId: string) => void) | undefined;
   ipcRenderer.on(LOCAL_PR_OPEN, (_event, prId: string) => {
@@ -99,7 +104,8 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
     /** PR の再取得通知を購読する。指定した購読だけを解除する関数を返す。 */
     subscribeChanged(listener) {
       /** 生の IPC イベントや送信元を renderer の購読側へ公開せず、変更だけを通知する。 */
-      const onChanged = (_event: unknown, prId?: string) => listener(prId);
+      const onChanged = (_event: unknown, change: LocalPrWindowChange) =>
+        listener(change);
       ipcRenderer.on(LOCAL_PR_CHANGED, onChanged);
       return () => ipcRenderer.removeListener(LOCAL_PR_CHANGED, onChanged);
     },

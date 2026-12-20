@@ -8,7 +8,7 @@ MainとAuxiliaryの末尾へ個別に移動したい場合は、Settingsの `Key
 
 ## Windows Session Notifications
 
-通知から承認を直接操作することはできません。Windowが閉じている場合は、Homeや独立Monitorの `Attention` から会話を開いて要求を確認します。
+通知から承認を直接操作することはできません。Windowが閉じていても、承認通知またはHomeのMonitorにある `Attention` から会話を開いて要求を確認できます。
 
 ## Question Forms
 
@@ -24,17 +24,17 @@ Providerの質問には会話に出るフォームで回答します。通常の
 ## Home Window
 
 - Home左端のナビゲーションから `Monitor` や `Schedules` などの一覧を切り替えます。
-- 一覧の絞り込みを解除するには `Clear Search` を使います。片側を閉じたペインはsplitterをクリックして戻します。
+- 一覧の絞り込みを解除するには `Clear Search` を使います。
 - `New Session` のWorkspaceは、既存フォルダーを使う `Browse` と新しい管理フォルダーを使う `Session Folder` から選べます。入力途中の意図しない閉鎖を避けるため、閉じるときは `Cancel` を使います。
-- 作成結果が分からないときは、再試行する前に `Recent Sessions` を見て対象を探します。結果通知の `Dismiss` は通知だけを消します。
+- ダイアログを閉じた後も、Home の下部から復旧できます。作成されたか分からないときは再試行の前に `Recent Sessions` を確認し、作成済みでウィンドウを開けなかったときは `Open Session` で既存の Session を開きます。
+
+### Monitor
+
+履歴から作業を探して開くときはRecent Sessionsを、実行や対応待ちを追うときはMonitorを使います。Windowが閉じていてもMonitorから対象を開けます。実行中にWindowを閉じたりMonitorで `Close` を選んだりしても、Sessionは実行終了後も監視一覧に残ります。待機中に閉じると一覧から外れます。子孫Windowをまとめて閉じる場合は、Mainのメニューで `Close Descendant Windows` を選びます。
 
 ## Character Editor Window
 
 `Preview` で編集中の定義を送信せずに確認できます。修復や改善を頼む手順は[Character Authoring And Improvement](character-authoring-growth.md#product-flow)を参照してください。
-
-## Session Monitor Window
-
-履歴から作業を探して開くときはRecent Sessionsを、実行や対応待ちを追うときはMonitorを使います。Windowが閉じていてもMonitorから対象を開けます。WindowがないSessionをMonitorで `Close` すると監視一覧から外れますが、実行は止まりません。子孫Windowをまとめて閉じる場合は、Mainのメニューで `Close Descendant Windows` を選びます。
 
 ## Session Window
 

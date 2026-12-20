@@ -3,6 +3,7 @@ import type {
   RunSessionTurnRequest,
 } from "./runtime-state.js";
 import type { Session } from "./session-state.js";
+import type { LocalPrReviewNotice } from "../local-pr/local-pr-review-notice.js";
 import type { SessionReply } from "./session-reply.js";
 import type { captureRetryExecutionOptions } from "./session-execution-options.js";
 import {
@@ -65,7 +66,14 @@ export function captureSessionTurnQueueDisplay(
 }
 /** キューに送った入力の来歴。GUI 操作と Session からの配送を区別し、送信先の世代と必要に応じて送信元を記録する。 */
 export type SessionTurnQueueOrigin = {
-  kind: "gui" | "session" | "local-pr-ci" | "schedule";
+  kind:
+    | "gui"
+    | "session"
+    | "local-pr-ci"
+    | "local-pr-review"
+    | "schedule"
+    | "command"
+    | "command-check-in";
   actorSessionId?: string;
   actorKind?: "main" | "auxiliary";
   actorIncarnationId?: string;
@@ -88,6 +96,8 @@ export type SessionTurnQueueOrigin = {
   }>;
   /** 子の質問や承認への通知は、回答そのものとは別の関連入力。 */
   subagentRequest?: { requestId: string };
+  /** 通知の本文とは別に、Agent が照会する PR と承認の組を保つ。 */
+  localPrReview?: LocalPrReviewNotice;
   /** アプリが予約から起動した一回分の試行。登録した主体は来歴であり、この入力の送信者ではない。 */
   schedule?: {
     id: string;
@@ -96,6 +106,8 @@ export type SessionTurnQueueOrigin = {
     registrar: import("./session-schedule.js").SessionScheduleActor;
     previousReceiptId?: string;
   };
+  command?: import("./session-command.js").SessionCommandCompletion;
+  commandCheckIn?: import("./session-command.js").SessionCommandCheckIn;
   actorSnapshot?: SessionTurnQueueDisplaySnapshot;
   operation: "send";
   targetSessionId: string;
@@ -183,6 +195,22 @@ export type SessionSteerResult = {
   reason?: string;
 };
 
+/** Local PR の通常 Turn 通知は、利用者発言や Session 間送信とは区別する。 */
+export function localPrNotificationName(
+  kind: string | undefined,
+): string | undefined {
+  if (kind === "local-pr-ci") return "WithMate CI";
+  if (kind === "local-pr-review") return "WithMate Local PR";
+  return undefined;
+}
+
+/** コマンド完了または実行中の定期確認による通常 Turn 通知かを判定する。 */
+export function isCommandNotificationOriginKind(
+  kind: string | undefined,
+): boolean {
+  return kind === "command" || kind === "command-check-in";
+}
+
 /** 送信者の帰属はアプリケーションが付与し、メッセージ本文中の自己申告は使わない。 */
 export function projectSessionInputSender(
   origin: SessionTurnQueueOrigin | SessionSteerOrigin | null | undefined,
@@ -192,7 +220,12 @@ export function projectSessionInputSender(
   session?: { id: string; incarnationId?: string; kind?: "main" | "auxiliary" };
   character?: { id: string; name: string; description?: string };
 } {
-  if (!origin || origin.kind === "local-pr-ci" || origin.kind === "schedule")
+  if (
+    !origin ||
+    localPrNotificationName(origin.kind) ||
+    origin.kind === "schedule" ||
+    isCommandNotificationOriginKind(origin.kind)
+  )
     return { kind: "unknown", participant: null };
   if (origin.kind === "gui")
     return { kind: "user", participant: { type: "user", id: LOCAL_USER_ID } };
@@ -272,16 +305,20 @@ export function isPreStartTurnFailure(receipt: SessionTurnQueueReceipt) {
   );
 }
 
-/** 開始前は保存済みの現在の入力、開始後は実際に固定した入力を再送元にする。 */
+/** 開始前は保存済みの現在の入力、開始後は実際に固定した入力を再送元にする。時限通知のコマンド定期確認は再送対象外。 */
 export function failedTurnRetryInput(receipt: SessionTurnQueueReceipt) {
   if (!receipt.accepted || receipt.inputTurnId) return null;
-  if (isPreStartTurnFailure(receipt))
-    return receipt.dispatched ?? receipt.captured;
-  return receipt.state === "failed" &&
-    receipt.turnId &&
-    receipt.userMessageSeq !== null
-    ? (receipt.dispatched ?? null)
-    : null;
+  const input = isPreStartTurnFailure(receipt)
+    ? (receipt.dispatched ?? receipt.captured)
+    : receipt.state === "failed" &&
+        receipt.turnId &&
+        receipt.userMessageSeq !== null
+      ? (receipt.dispatched ?? null)
+      : null;
+  if (!input) return null;
+  const origin = input.retrySource?.origin ?? input.origin;
+  if (origin?.kind === "command-check-in") return null;
+  return input;
 }
 /** 受付履歴の1ページ。受付の連番を基準に読み進め、続きがなければ nextCursor は null。 */
 export type SessionTurnQueueReceiptPage = {
@@ -362,6 +399,7 @@ export type SessionTurnQueueStore = {
     id: string,
     expectedTurnId: string,
     unreleasedSourceTurnIds?: readonly string[],
+    expectedSavedTurn?: { kind: "collection" | "command"; turnId: string },
   ): Promise<SessionTurnQueueReceipt>;
   /** 追加入力用に取得した受付を、対応するユーザーメッセージが保存されていない場合に限り待機状態へ戻す。 */
   restoreQueuedInput(

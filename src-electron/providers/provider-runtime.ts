@@ -21,7 +21,10 @@ import type { ModelCatalogProvider } from "../../src-shared/settings/model-catal
 import type { ProviderAgentRuntimeBindingProjection } from "./agent-runtime-binding.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import type { ProviderOutput } from "../../src-shared/session/provider-output.js";
-import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
+import type {
+  SessionTurnQueueCapturedInput,
+  SessionTurnQueueOrigin,
+} from "../../src-shared/session/session-turn-queue.js";
 import type { AuxiliarySessionRole } from "../../src-shared/session/session-role.js";
 import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-observation.js";
 
@@ -51,13 +54,7 @@ export type RunSessionTurnInput = {
   providerCatalog: ModelCatalogProvider;
   userMessage: string;
   replyTo?: import("../../src-shared/session/session-reply.js").SessionReply;
-  messageIdentity?: {
-    sessionId: string;
-    incarnationId: string;
-    seq?: number;
-    finalAnswerTurnId?: string;
-  };
-  /** この入力を Main に表示するためのスレッド。履歴の厳密な所有者は Message Identity で識別する。 */
+  /** 保存された Main の入力が属する会話枠。 */
   mainConversationFrame?:
     | import("../../src-shared/session/session-target.js").MainSessionTarget
     | null;
@@ -67,9 +64,14 @@ export type RunSessionTurnInput = {
       | import("../../src-shared/session/session-turn-queue.js").SessionSteerOrigin
       | null;
     originalChanged: boolean | null;
-    retrySource?: import("../../src-shared/session/session-turn-queue.js").SessionTurnQueueCapturedInput["retrySource"];
-    coordinationOperation?: string;
-    coordination?: import("../../src-shared/coordination/coordination-delivery.js").CoordinationNotification;
+    receiptId?: string;
+    retrySource?: SessionTurnQueueCapturedInput["retrySource"];
+    coordination?: Pick<
+      NonNullable<SessionTurnQueueCapturedInput["coordination"]>,
+      "id" | "operation" | "answerId" | "answerRevision"
+    > & {
+      actorKind: import("../../src-shared/coordination/coordination-contract.js").CoordinationActor["kind"];
+    };
   };
   appSettings: AppSettings;
   attachments: ComposerAttachment[];

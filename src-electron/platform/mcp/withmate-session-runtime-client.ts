@@ -10,6 +10,10 @@ import { WITHMATE_AGENT_RUNTIME_EXTENSION_EXCHANGE_PATH } from "../agent-runtime
 import { isLocalPrAgentOperation } from "../../../src-shared/local-pr/local-pr-agent-operations.js";
 import { isSessionScheduleAgentOperation } from "../../../src-shared/session/session-schedule-agent-operations.js";
 import {
+  isSessionCommandOperation,
+  sessionCommandRequestSchemas,
+} from "../../../src-shared/session/session-command.js";
+import {
   callAgentRuntime,
   mapAgentRuntimeDiscoveryCode,
   resolveAgentRuntimeApi,
@@ -39,6 +43,35 @@ export function createSessionTransportError(
     operation && !SESSION_READ_OPERATIONS.includes(operation)
       ? "unknown"
       : "none";
+  if (operation && isSessionCommandOperation(operation)) {
+    if (operation === "command_list")
+      return {
+        ok: false,
+        code: "SESSION_TRANSPORT_ERROR",
+        message:
+          "The command list response was not confirmed. Retry command_list with the same arguments.",
+        effect,
+      };
+    const execution = sessionCommandRequestSchemas[operation].safeParse(body);
+    const executionId = execution.success
+      ? "requestId" in execution.data
+        ? execution.data.requestId
+        : execution.data.executionId
+      : null;
+    const statusOnly =
+      operation === "command_get" &&
+      execution.success &&
+      "statusOnly" in execution.data &&
+      execution.data.statusOnly === true;
+    return {
+      ok: false,
+      code: "SESSION_TRANSPORT_ERROR",
+      message: statusOnly
+        ? `The command status response was not confirmed. Retry command_get${executionId ? ` with executionId ${executionId} and statusOnly: true` : " with statusOnly: true"}.`
+        : `The command response was not confirmed. Check command_get${executionId ? ` with executionId ${executionId}` : ""}. Do not automatically resend a mutation or use a new ID.`,
+      effect,
+    };
+  }
   return {
     ok: false,
     code: "SESSION_TRANSPORT_ERROR",
@@ -48,12 +81,16 @@ export function createSessionTransportError(
         : operation && isSessionScheduleAgentOperation(operation)
           ? effect === "none"
             ? `The schedule response was not confirmed. Retry ${operation} with the same arguments.`
-            : "The schedule response was not confirmed. Use schedule_get with the same ID to check the saved state before retrying a change. Do not automatically resend a mutation."
+            : operation === "schedule_retry"
+              ? "The retry response was not confirmed. Use schedule_list_runs to check its history, or retry with the same requestId."
+              : "The schedule response was not confirmed. Use schedule_get with the same ID to check the saved state before retrying a change. Do not automatically resend a mutation."
           : operation === "set_instructions"
             ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement."
-            : operation === "answer_live_request"
-              ? "The answer was not confirmed. Do not resend it. Check list_live_requests and, for a Turn input, list_execution_inputs for the original Turn."
-              : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
+            : operation === "set_user_mention"
+              ? "The user address was not confirmed. Set the intended value again only in the same Turn."
+              : operation === "answer_live_request"
+                ? "The answer was not confirmed. Do not resend it. Check list_live_requests and, for a Turn input, list_execution_inputs for the original Turn."
+                : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
     effect,
     ...(request?.success
       ? {

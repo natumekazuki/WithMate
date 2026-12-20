@@ -6,6 +6,7 @@ import { finished } from "node:stream/promises";
 import {
   localPrCiLogLimit,
   type LocalPrCiCompletion,
+  type LocalPrCiDefinition,
   type LocalPrCiRun,
 } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import type {
@@ -13,7 +14,15 @@ import type {
   LocalPrInput,
   LocalPrOperation,
 } from "../../src-shared/local-pr/local-pr-contract.js";
-import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import {
+  RuntimeTurnInactiveError,
+  runWithoutRuntimeTurnAdmission,
+} from "../platform/agent-runtime/runtime-turn-admission.js";
+import {
+  StorageWorkerGenerationError,
+  StorageWorkerRemoteError,
+} from "../storage/storage-worker-client.js";
+import { resolveSavedGitDirectory } from "../repository/git-repository.js";
 import { readLocalPrCiDefinition } from "./local-pr-ci-definition.js";
 import {
   runLocalPrCiProcess,
@@ -21,12 +30,7 @@ import {
   type LocalPrCiStop,
 } from "./local-pr-ci-process.js";
 import { localPrVersion } from "./local-pr-diff.js";
-import {
-  LocalPrError,
-  localPrGit,
-  localPrGitLaunch,
-  resolveSavedLocalPrGitDirectory,
-} from "./local-pr-git.js";
+import { LocalPrError, localPrGit, localPrGitLaunch } from "./local-pr-git.js";
 import type { LocalPrRecord, LocalPrStore } from "./local-pr-store.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 
@@ -41,9 +45,50 @@ export type LocalPrCiRequest = {
 /** 実行の受付から結果の保存まで Main が所有する。 */
 type ActiveRun = {
   id: string;
+  repositoryId: string;
   controller: AbortController;
   done: Promise<void>;
 };
+
+/** 実行拒否は、確認できない定義と、ユーザーの許可を待つ有効な定義を区別する。 */
+function unavailableDefinition(definition: LocalPrCiDefinition): LocalPrError {
+  const code =
+    definition.state === "unconfigured"
+      ? "CI_DEFINITION_UNCONFIGURED"
+      : definition.state === "invalid"
+        ? "CI_DEFINITION_INVALID"
+        : "CI_DEFINITION_UNAVAILABLE";
+  return new LocalPrError(
+    code,
+    definition.error ??
+      "No .withmate/ci.yml is configured at the submitted head.",
+  );
+}
+
+/** 書込が拒否された場合と、応答を失って状態が確定しない場合を分ける。 */
+function ciWriteError(
+  error: unknown,
+  operation: "PERMISSION" | "ACCEPTANCE",
+): Error {
+  if (error instanceof RuntimeTurnInactiveError) return error;
+  if (
+    error instanceof StorageWorkerRemoteError &&
+    error.code === "RUNTIME_TURN_INACTIVE"
+  )
+    return new RuntimeTurnInactiveError();
+  const rejected =
+    error instanceof StorageWorkerGenerationError ||
+    (error instanceof StorageWorkerRemoteError && error.outcome !== "unknown");
+  return new LocalPrError(
+    `CI_${operation}_${rejected ? "REJECTED" : "UNKNOWN"}`,
+    rejected
+      ? "The CI change was not saved."
+      : operation === "PERMISSION"
+        ? "The permission change could not be confirmed. Reload the definition before acting again."
+        : "The run was not started. Reload CI history to see whether its record was saved.",
+    rejected ? "none" : "unknown",
+  );
+}
 
 /** 通常の子プロセスの停止とログの締めを終えるまで、実行枠を明けない。 */
 export class LocalPrCiService {
@@ -67,6 +112,11 @@ export class LocalPrCiService {
     await this.active?.done;
   }
 
+  /** 実行が終了しても既存の片付けを終えるまでは現在地の移動を許さない。 */
+  usesRepository(repositoryId: string): boolean {
+    return this.active?.repositoryId === repositoryId;
+  }
+
   /** リポジトリIDと版は保存済みPRに固定し、開始時の許可と実行後の寿命を分離する。 */
   async execute(
     request: LocalPrCiRequest,
@@ -77,14 +127,8 @@ export class LocalPrCiService {
     gui: boolean,
   ): Promise<LocalPrData<LocalPrCiRequest["operation"]>> {
     const { operation, input } = request;
-    const { repositoryId } = record;
+    const { repositoryId, repositoryPath } = record;
     const { prId } = input;
-    if (operation === "pr_ci_set_permission") {
-      await guard();
-      await store.setCiPermission(repositoryId, input.allowed);
-      this.changed();
-      return { allowed: input.allowed };
-    }
     const { version, headCommit } = localPrVersion(
       record.versions,
       input.version,
@@ -106,12 +150,7 @@ export class LocalPrCiService {
         );
       await guard();
       if (operation === "pr_ci_log") {
-        const result = await this.readLog(
-          stored.id,
-          input.offset,
-          input.limit ?? localPrCiLogLimit,
-          gui ? input.beforeOffset : undefined,
-        );
+        const result = await this.readLog(stored.id, input);
         await guard();
         return result;
       }
@@ -121,36 +160,83 @@ export class LocalPrCiService {
       }
       return this.project(stored, active);
     }
-    const allowed = await store.readCiPermission(repositoryId);
-    if (operation === "pr_ci_run" && !allowed)
-      throw new LocalPrError(
-        "CI_NOT_ALLOWED",
-        "This repository is not allowed to run host CI.",
-      );
+    const resolved = await resolveSavedGitDirectory(repositoryPath)
+      .then(async (root) => ({
+        root,
+        ...(await readLocalPrCiDefinition(root, headCommit)),
+      }))
+      .catch((error: unknown) => ({
+        root: null,
+        blobId: undefined,
+        config: undefined,
+        definition: {
+          state: "unavailable" as const,
+          source: null,
+          error: String(error),
+        },
+      }));
+    const { definition, blobId, config, root } = resolved;
+    const permission =
+      blobId && definition.source !== null
+        ? { blobId, source: definition.source }
+        : null;
+    const allowed = permission
+      ? await store.readCiPermission(repositoryId, permission.blobId)
+      : false;
+    if (operation === "pr_ci_permission_review") {
+      const previous =
+        permission && !allowed
+          ? await store.readLatestCiPermission(repositoryId)
+          : null;
+      await guard();
+      return {
+        headCommit,
+        definition,
+        permission: permission
+          ? { blobId: permission.blobId, allowed, previous }
+          : null,
+      };
+    }
+    if (operation === "pr_ci_set_permission") {
+      if (!permission) throw unavailableDefinition(definition);
+      if (input.headCommit !== headCommit || input.blobId !== permission.blobId)
+        throw new LocalPrError(
+          "CI_PERMISSION_TARGET_CHANGED",
+          "The submitted version or CI definition no longer matches the review.",
+        );
+      if (input.allowed && !allowed) {
+        const latest = await store.readLatestCiPermission(repositoryId);
+        if (input.previousBlobId !== (latest?.blobId ?? null))
+          throw new LocalPrError(
+            "CI_PERMISSION_REVIEW_CHANGED",
+            "The comparison definition changed. Review it again before granting permission.",
+          );
+      }
+      await guard();
+      try {
+        await store.setCiPermission(repositoryId, permission, input.allowed);
+      } catch (error) {
+        this.changed();
+        throw ciWriteError(error, "PERMISSION");
+      }
+      this.changed();
+      return { allowed: input.allowed };
+    }
     if (operation === "pr_ci_status") {
       // 完了保存と並行する読み取りでは、取得を始めた時点の所有者を使う。
       const active = this.active;
-      const [runs, definition, activeRuns, selectedRuns, newest] =
-        await Promise.all([
-          store.readCiRuns(repositoryId, prId, version, input.offset ?? 0, 21),
-          resolveSavedLocalPrGitDirectory(repositoryId)
-            .then((root) => readLocalPrCiDefinition(root, headCommit))
-            .then((result) => result.definition)
-            .catch((error: unknown) => ({
-              state: "unavailable" as const,
-              source: null,
-              error: String(error),
-            })),
-          gui && active
-            ? store.readCiRuns(repositoryId, prId, version, 0, 1, active.id)
-            : [],
-          gui && input.runId
-            ? store.readCiRuns(repositoryId, prId, version, 0, 1, input.runId)
-            : [],
-          gui && input.offset
-            ? store.readCiRuns(repositoryId, prId, version, 0, 1)
-            : [],
-        ]);
+      const [runs, activeRuns, [selectedRun], newest] = await Promise.all([
+        store.readCiRuns(repositoryId, prId, version, input.offset ?? 0, 21),
+        gui && active
+          ? store.readCiRuns(repositoryId, prId, version, 0, 1, active.id)
+          : [],
+        input.runId
+          ? store.readCiRuns(repositoryId, prId, version, 0, 1, input.runId)
+          : [],
+        gui && input.offset
+          ? store.readCiRuns(repositoryId, prId, version, 0, 1)
+          : [],
+      ]);
       await guard();
       const latest = input.offset ? newest[0] : runs[0];
       return {
@@ -159,15 +245,19 @@ export class LocalPrCiService {
         definition,
         runs: runs.slice(0, 20).map((run) => this.project(run, active)),
         hasMore: runs.length > 20,
+        ...(gui || input.runId
+          ? {
+              selectedRun: selectedRun
+                ? this.project(selectedRun, active)
+                : null,
+            }
+          : {}),
         ...(gui
           ? {
               activeRun:
                 activeRuns[0]?.state === "running"
                   ? this.project(activeRuns[0], active)
                   : null,
-              selectedRun: selectedRuns[0]
-                ? this.project(selectedRuns[0], active)
-                : null,
               latestRun: latest
                 ? { id: latest.id, state: this.project(latest, active).state }
                 : null,
@@ -175,16 +265,12 @@ export class LocalPrCiService {
           : {}),
       };
     }
-    const root = await resolveSavedLocalPrGitDirectory(repositoryId);
-    const { definition, config } = await readLocalPrCiDefinition(
-      root,
-      headCommit,
-    );
-    if (definition.source === null || !config)
+    if (!permission || !config || !root)
+      throw unavailableDefinition(definition);
+    if (!allowed)
       throw new LocalPrError(
-        "CI_DEFINITION_UNAVAILABLE",
-        definition.error ??
-          "No .withmate/ci.yml is configured at the submitted head.",
+        "CI_NOT_ALLOWED",
+        "CI is waiting for the user to allow this exact definition in the Local PR window.",
       );
     await guard();
     if (this.closing || this.active)
@@ -198,7 +284,7 @@ export class LocalPrCiService {
       state: "running",
       startedAt: new Date().toISOString(),
       endedAt: null,
-      source: definition.source,
+      source: permission.source,
       shell: process.platform === "win32" ? "cmd" : "sh",
       timeoutSeconds: config.timeoutSeconds,
       exitCode: null,
@@ -206,7 +292,29 @@ export class LocalPrCiService {
     };
     const controller = new AbortController();
     const accepted = store.saveCiRun(repositoryId, prId, version, run);
-    const done = accepted
+    const ready = accepted.then(async () => {
+      try {
+        await guard();
+      } catch (cause) {
+        // 永続化の待機中に要求元が失効した場合は、履歴を閉じるだけで実行しない。
+        await runWithoutRuntimeTurnAdmission(async () => {
+          assertOwner();
+          await store.saveCiRun(repositoryId, prId, version, {
+            ...run,
+            state: "interrupted",
+            endedAt: new Date().toISOString(),
+            error: "The CI request expired before execution.",
+          });
+        }).catch((error: unknown) =>
+          console.warn(
+            "Local PR CI could not record interrupted acceptance",
+            error,
+          ),
+        );
+        throw cause;
+      }
+    });
+    const done = ready
       .then(() =>
         runWithoutRuntimeTurnAdmission(async () => {
           this.changed();
@@ -239,16 +347,13 @@ export class LocalPrCiService {
         this.active = undefined;
         this.changed();
       });
-    this.active = { id: run.id, controller, done };
+    this.active = { id: run.id, repositoryId, controller, done };
     try {
       await accepted;
     } catch (error) {
-      throw new LocalPrError(
-        "CI_ACCEPTANCE_UNKNOWN",
-        "The CI run was not started, but its acceptance could not be confirmed in the store.",
-        "unknown",
-      );
+      throw ciWriteError(error, "ACCEPTANCE");
     }
+    await ready;
     return run;
   }
 
@@ -400,9 +505,11 @@ export class LocalPrCiService {
   /** ログ全体は読み込まず、UTF-8 文字の途中を次のページへ残す。 */
   private async readLog(
     id: string,
-    offset: number,
-    limit: number,
-    beforeOffset: number | null | undefined,
+    {
+      offset = 0,
+      limit = localPrCiLogLimit,
+      beforeOffset,
+    }: LocalPrInput<"pr_ci_log">,
   ): Promise<LocalPrData<"pr_ci_log">> {
     const file = await open(this.logPath(id), "r").catch(
       (error: NodeJS.ErrnoException) => {

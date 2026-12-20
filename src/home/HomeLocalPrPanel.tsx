@@ -1,7 +1,9 @@
 import { useId, useState, type ReactNode } from "react";
 import type { LocalPrWindowTarget } from "../../src-shared/local-pr/local-pr-contract.js";
+import { repositoryDisplayLabels } from "../../src-shared/local-pr/repository-labels.js";
 import type {
   HomeLocalPrApi,
+  HomeLocalPrRowsInput,
   LocalPrOverviewItem,
 } from "../../src-shared/local-pr/local-pr-overview.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
@@ -9,8 +11,14 @@ import { ButtonContent } from "../ui/button-content.js";
 import { BackNavigationButton } from "../ui/back-navigation-button.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
-import { renderHomeMonitorWindowIcon } from "./home-icons.js";
-import { useHomeLocalPr } from "./use-home-local-pr.js";
+import { renderHomeLocalPrWindowIcon } from "./home-icons.js";
+import {
+  useHomeLocalPr,
+  useHomeLocalPrOpen,
+  useHomeLocalPrRows,
+  type HomeLocalPrOpenState,
+} from "./use-home-local-pr.js";
+import { localPrOpenRowStatusLabel } from "../local-pr/local-pr-review.js";
 
 const states = ["open", "merged", "closed"] as const;
 const stateLabels = {
@@ -19,55 +27,28 @@ const stateLabels = {
   closed: "Closed",
 } as const;
 
-/** 同名リポジトリだけを親フォルダーで識別し、必要な分だけ上位へたどる。 */
-function repositoryLabels(
-  groups: NonNullable<ReturnType<typeof useHomeLocalPr>["data"]>,
-) {
-  const result = new Map<string, string>();
-  for (const repo of groups) {
-    const matches = groups.filter((other) => other.label === repo.label);
-    if (matches.length === 1) {
-      result.set(repo.repositoryId, repo.label);
-      continue;
-    }
-    /** 表示名から除いた上位パスを返す。 */
-    const parents = (id: string) => {
-      const segments = id.split(/[\\/]+/u).filter(Boolean);
-      if (segments.at(-1)?.toLowerCase() === ".git") segments.pop();
-      segments.pop();
-      return segments;
-    };
-    const parts = parents(repo.repositoryId);
-    let depth = 1;
-    while (
-      depth < parts.length &&
-      matches.some(
-        (other) =>
-          other.repositoryId !== repo.repositoryId &&
-          parents(other.repositoryId).slice(-depth).join("/") ===
-            parts.slice(-depth).join("/"),
-      )
-    )
-      depth++;
-    result.set(
-      repo.repositoryId,
-      `${repo.label} · ${parts.slice(-depth).join("/")}`,
-    );
-  }
-  return result;
-}
-
 /** 保存済みの PR の状態別件数と、各 PR を開く操作をリポジトリ単位で描画する。 */
 export function HomeLocalPrPanel({
   api = getWithMateApi(),
+  searchText,
+  windowOpen,
 }: {
   api?: HomeLocalPrApi | null;
+  searchText: string;
+  windowOpen: HomeLocalPrOpenState;
 }) {
-  const { data, pending, error, retry } = useHomeLocalPr(api);
-  const [filter, setFilter] = useState("open");
+  const [filter, setFilter] = useState<HomeLocalPrRowsInput["state"]>("open");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = data?.find((repo) => repo.repositoryId === selectedId);
-  const labels = repositoryLabels(data ?? []);
+  const groups = useHomeLocalPr(api);
+  const rows = useHomeLocalPrRows(api, selectedId, filter);
+  const { pending, error, retry } = selectedId ? rows : groups;
+  const { data } = groups;
+  const visibleData = selectedId ? rows.data : data;
+  const labels = repositoryDisplayLabels(data ?? []);
+  const query = searchText.trim().toLocaleLowerCase();
+  const visibleRepositories = data?.filter((repo) =>
+    labels.get(repo.repositoryId)?.toLocaleLowerCase().includes(query),
+  );
 
   return (
     <section
@@ -88,19 +69,27 @@ export function HomeLocalPrPanel({
               <h2>{labels.get(selectedId)}</h2>
             </>
           )}
-          <HomeLocalPrOpen
-            api={api}
+          <button
+            type="button"
             className="launch-toggle home-local-pr-window"
-            label="Open Pull Requests"
+            disabled={windowOpen.opening}
+            aria-busy={windowOpen.opening}
+            aria-label="Open Pull Requests"
+            title="Open Pull Requests"
+            onClick={() => void windowOpen.open()}
           >
-            {renderHomeMonitorWindowIcon()}
-          </HomeLocalPrOpen>
+            <ButtonContent busy={windowOpen.opening}>
+              {renderHomeLocalPrWindowIcon()}
+            </ButtonContent>
+          </button>
           {selectedId && (
             <select
               className="home-local-pr-filter"
               aria-label="Pull Request Status"
               value={filter}
-              onChange={(event) => setFilter(event.target.value)}
+              onChange={(event) =>
+                setFilter(event.target.value as HomeLocalPrRowsInput["state"])
+              }
             >
               {states.map((state) => (
                 <option key={state} value={state}>
@@ -112,11 +101,13 @@ export function HomeLocalPrPanel({
           )}
         </div>
       )}
-      {pending && !data && <LoadingIndicator label="Loading Pull Requests" />}
+      {pending && !visibleData && (
+        <LoadingIndicator label="Loading Pull Requests" />
+      )}
       {error && (
         <LoadError
           message={
-            data
+            visibleData
               ? "Could not refresh local pull requests."
               : "Could not load local pull requests."
           }
@@ -126,7 +117,7 @@ export function HomeLocalPrPanel({
       <div className="home-local-pr-results">
         {api &&
           !selectedId &&
-          data?.map((repo) => (
+          visibleRepositories?.map((repo) => (
             <button
               type="button"
               className="home-local-pr-repo"
@@ -147,13 +138,16 @@ export function HomeLocalPrPanel({
               </span>
             </button>
           ))}
-        {api && selected && (
+        {api && selectedId && rows.data && (
           <ul className="home-local-pr-items">
-            {selected.items
-              .filter((item) => filter === "all" || item.state === filter)
-              .map((item) => (
-                <HomeLocalPrRow key={item.id} api={api} item={item} />
-              ))}
+            {rows.data.map((item) => (
+              <HomeLocalPrRow
+                key={item.id}
+                api={api}
+                item={item}
+                query={query}
+              />
+            ))}
           </ul>
         )}
       </div>
@@ -165,13 +159,20 @@ export function HomeLocalPrPanel({
 function HomeLocalPrRow({
   api,
   item,
+  query,
 }: {
   api: HomeLocalPrApi;
   item: LocalPrOverviewItem;
+  query: string;
 }) {
   const detailsId = useId();
+  const targetBranch = item.targetBranch.replace(/^refs\/heads\//u, "");
+  const matches = [item.title, targetBranch].some((label) =>
+    label.toLocaleLowerCase().includes(query),
+  );
+  // 絞り込みで非表示の間も、開始済みの Open と失敗時の Retry を保持する。
   return (
-    <li className="home-local-pr-row">
+    <li className="home-local-pr-row" hidden={!matches}>
       <HomeLocalPrOpen
         api={api}
         target={{ prId: item.id }}
@@ -182,15 +183,14 @@ function HomeLocalPrRow({
         {item.title}
       </HomeLocalPrOpen>
       <span className="home-local-pr-meta" id={detailsId}>
-        {stateLabels[item.state]} · Submission{" "}
-        {item.latestVersion.toLocaleString("en-US")} ·{" "}
-        {item.targetBranch.replace(/^refs\/heads\//u, "")}
+        {localPrOpenRowStatusLabel(item) ?? stateLabels[item.state]} ·
+        Submission {item.latestVersion.toLocaleString("en-US")} · {targetBranch}
       </span>
     </li>
   );
 }
 
-/** 一覧と行で同じ起動処理を使い、開始した操作ごとに待機と失敗を扱う。 */
+/** 指定した PR を開き、操作ごとの待機と失敗を扱う。 */
 function HomeLocalPrOpen({
   api,
   target,
@@ -200,28 +200,15 @@ function HomeLocalPrOpen({
   describedBy,
 }: {
   api: HomeLocalPrApi;
-  target?: LocalPrWindowTarget;
+  target: LocalPrWindowTarget;
   children: ReactNode;
   className: string;
   label?: string;
   describedBy?: string;
 }) {
-  const [opening, setOpening] = useState(false);
-  const [error, setError] = useState(false);
-
-  /** repo を条件にせず、共通画面を一覧または指定 PR で開く。 */
-  async function open() {
-    setOpening(true);
-    setError(false);
-    try {
-      await api.openHomeLocalPr(target);
-    } catch {
-      // クリックの失敗を一覧の取得失敗と混同しない。
-      setError(true);
-    } finally {
-      setOpening(false);
-    }
-  }
+  const { opening, error, open } = useHomeLocalPrOpen(() =>
+    api.openHomeLocalPr(target),
+  );
 
   return (
     <>
@@ -239,12 +226,10 @@ function HomeLocalPrOpen({
       </button>
       {error && (
         <LoadError
-          message={
-            target
-              ? "Could not open this pull request."
-              : "Could not open Pull Requests."
-          }
+          message="Could not open this pull request."
           onRetry={() => void open()}
+          retryDisabled={opening}
+          retryBusy={opening}
         />
       )}
     </>

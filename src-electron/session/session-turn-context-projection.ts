@@ -48,8 +48,8 @@ export function projectQueuedTurnContext(
     availability:
       retrySource ||
       origin?.subagentResults ||
-      origin?.kind === "local-pr-ci" ||
-      origin?.kind === "schedule"
+      origin?.kind === "schedule" ||
+      origin?.kind === "command-check-in"
         ? "new-turn-required"
         : sourcePending
           ? "source-turn-pending"

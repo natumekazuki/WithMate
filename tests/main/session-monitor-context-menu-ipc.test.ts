@@ -4,7 +4,10 @@ import test from "node:test";
 import type { IpcMain } from "electron";
 
 import { registerMainIpcHandlers } from "../../src-electron/ipc/register-main-ipc.js";
-import { WITHMATE_SHOW_SESSION_MONITOR_CONTEXT_MENU_CHANNEL } from "../../src-shared/ipc/withmate-ipc-channels.js";
+import {
+  WITHMATE_OPEN_SESSION_CHANNEL,
+  WITHMATE_SHOW_SESSION_MONITOR_CONTEXT_MENU_CHANNEL,
+} from "../../src-shared/ipc/withmate-ipc-channels.js";
 
 /** チャンネル単位で記録し、イベントと要求を渡して実行するIPCハンドラーの型。 */
 type Handler = (...args: unknown[]) => unknown;
@@ -23,23 +26,17 @@ function createIpcMainStub() {
   return { ipcMain: ipcMain as unknown as IpcMain, handlers };
 }
 
-/** Windowの存在とイベント送信元の一致を分けて検証できるよう、3種類のsenderを用意する。 */
+/** Homeの存在だけでは許可されないことを確かめるため、別のsenderも用意する。 */
 function createDeps(
   requests: unknown[],
-  senderKind: "home" | "monitor" | "unauthorized" = "home",
+  senderKind: "home" | "unauthorized" = "home",
 ) {
+  const opened: unknown[][] = [];
   const homeWindow = {};
-  const monitorWindow = {};
   const externalWindow = {};
   const homeSender = {};
-  const monitorSender = {};
   const externalSender = {};
-  const sender =
-    senderKind === "home"
-      ? homeSender
-      : senderKind === "monitor"
-        ? monitorSender
-        : externalSender;
+  const sender = senderKind === "home" ? homeSender : externalSender;
   const event = { sender };
   const featureDeps = new Proxy(
     {
@@ -48,9 +45,6 @@ function createDeps(
         if (currentEvent.sender === homeSender) {
           return homeWindow;
         }
-        if (currentEvent.sender === monitorSender) {
-          return monitorWindow;
-        }
         if (currentEvent.sender === externalSender) {
           return externalWindow;
         }
@@ -58,8 +52,6 @@ function createDeps(
       },
       /** 許可外のsenderから送るケースでもHome Window自体は存在させる。 */
       resolveHomeWindow: () => homeWindow,
-      /** 参照の一致だけを使い、Monitor Windowかを判定する。 */
-      isSessionMonitorWindow: (window: unknown) => window === monitorWindow,
       /** どのスタブも設定Windowとして分類しない。 */
       isSettingsWindow: () => false,
       /** どのスタブもMemoryレビューWindowとして分類しない。 */
@@ -77,6 +69,10 @@ function createDeps(
       ) => {
         requests.push(request);
         return { status: "dismissed" as const };
+      },
+      /** 管理子の遷移が認可されたときだけ、親と子の選択が実際の開操作へ渡る。 */
+      openSessionWindow: async (...args: unknown[]) => {
+        opened.push(args);
       },
     },
     {
@@ -101,12 +97,12 @@ function createDeps(
     mate: featureDeps,
     character: featureDeps,
   } as never;
-  return { deps, event };
+  return { deps, event, opened };
 }
 
 // @test-value v2
 // kind = "contract"
-// claim = "Session Monitor context menu IPCはHome/Monitorの実Window identityからのAgent strict requestを変換せずdelegateへ渡し、それ以外のsenderや不正requestを拒否する"
+// claim = "Monitorのcontext menu IPCはHomeの実Window identityからのAgent strict requestを変換せずdelegateへ渡し、それ以外のsenderや不正requestを拒否する"
 // oracle = { type = "contract", ref = "Session Monitor context menu IPC request boundary" }
 // fault = "Home Windowが存在するだけで許可される、許可外senderや不正なkind、Session ID、座標、nested/top-level余分なfieldがnative menu delegateへ到達する、または公開channelにhandlerが登録されない"
 // observable = "登録handlerの存在、sender-bearing eventから解決されたWindowの認可、delegateへ渡されたrequest、invalid requestのTypeError"
@@ -116,7 +112,7 @@ function createDeps(
 // impact = "Monitorから対象外Windowを閉じる入力をMainのmenu処理へ通さない"
 // distinction = "native menu itemのkind dispatchやpreload channel変換とは分離してMainのrequest validationを検証する"
 // @end-test-value
-/** HomeとMonitorの要求を変換せずメニュー処理へ渡し、別Windowの要求と余分なフィールド・不正座標などを拒否する。 */
+/** HomeのMonitorからの要求を変換せずメニュー処理へ渡し、別Windowと不正な要求を拒否する。 */
 test("Session Monitor context menu IPCはstrict requestをdelegateへ渡す", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
   const requests: unknown[] = [];
@@ -137,19 +133,6 @@ test("Session Monitor context menu IPCはstrict requestをdelegateへ渡す", as
     status: "dismissed",
   });
   assert.deepEqual(requests, [agentRequest]);
-
-  const monitorIpc = createIpcMainStub();
-  const monitorRequests: unknown[] = [];
-  const monitor = createDeps(monitorRequests, "monitor");
-  registerMainIpcHandlers(monitorIpc.ipcMain, monitor.deps);
-  const monitorHandler = monitorIpc.handlers.get(
-    WITHMATE_SHOW_SESSION_MONITOR_CONTEXT_MENU_CHANNEL,
-  );
-  assert.ok(monitorHandler);
-  assert.deepEqual(await monitorHandler(monitor.event, agentRequest), {
-    status: "dismissed",
-  });
-  assert.deepEqual(monitorRequests, [agentRequest]);
 
   for (const invalidRequest of [
     null,
@@ -178,7 +161,42 @@ test("Session Monitor context menu IPCはstrict requestをdelegateへ渡す", as
   await assert.rejects(
     () =>
       unauthorizedHandler(unauthorized.event, agentRequest) as Promise<unknown>,
-    /Session Monitor context menu IPC is only available from Home or Session Monitor window/,
+    /Monitor operations are only available from the Home window/,
   );
   assert.deepEqual(unauthorizedRequests, []);
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "HomeのMonitorから管理子を開くと正しい親と子の世代を渡し、同じ指定を他のWindowから送っても開かない"
+// oracle = { type = "contract", ref = "Issue #658 B: Home Monitorの操作と送信元照合を維持" }
+// fault = "Monitor整理時に認可を外して他のWindowから管理子を開けるか、Homeから親子を区別した遷移ができなくなる"
+// observable = "公開channelから受け取った親ID・子ID・世代と、非Homeからのrejection"
+// observation_boundary = "public-boundary"
+// scope = "Main IPC Homeからの管理子の表示先選択"
+// lifecycle = "permanent"
+// @end-test-value
+/** 通常の Session オープンと分岐する管理子の表示先選択も、Home の所有元照合を通る。 */
+test("管理子の表示先選択はHomeからだけ開ける", async () => {
+  const selection = {
+    caller: { kind: "main", sessionId: "parent", incarnationId: "parent-1" },
+    childIncarnationId: "child-1",
+  };
+  for (const sender of ["home", "unauthorized"] as const) {
+    const { ipcMain, handlers } = createIpcMainStub();
+    const { deps, event, opened } = createDeps([], sender);
+    registerMainIpcHandlers(ipcMain, deps);
+    const open = handlers.get(WITHMATE_OPEN_SESSION_CHANNEL);
+    assert.ok(open);
+    if (sender === "home") {
+      await open(event, "parent", "child", selection);
+      assert.deepEqual(opened, [["parent", "child", selection]]);
+    } else {
+      await assert.rejects(
+        () => open(event, "parent", "child", selection) as Promise<void>,
+        /only available from the Home window/,
+      );
+      assert.deepEqual(opened, []);
+    }
+  }
 });

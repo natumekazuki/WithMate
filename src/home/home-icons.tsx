@@ -19,8 +19,8 @@ export function renderHomePlusIcon() {
   );
 }
 
-/** 独立した Monitor ウィンドウを開くボタンに添える装飾アイコン。 */
-export function renderHomeMonitorWindowIcon() {
+/** Pull Requests の専用ウィンドウを開くボタンに添える装飾アイコン。 */
+export function renderHomeLocalPrWindowIcon() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
       <path
@@ -40,6 +40,46 @@ export function renderHomeMonitorTabIcon() {
         fill="none"
         stroke="currentColor"
         strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** Mentions タブを表すアットマークアイコン。 */
+export function renderHomeMentionsTabIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <circle
+        cx="10"
+        cy="10"
+        r="2.8"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
+      />
+      <path
+        d="M12.8 10v1.1a2.1 2.1 0 0 0 4.2 0V10a7 7 0 1 0-2.6 5.45"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** Recent Sessions タブを表す履歴アイコン。 */
+export function renderHomeRecentSessionsTabIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <path
+        d="M3 4v4h4M3.5 8a6.5 6.5 0 1 1 .5 5M10 6.5V10l2.5 1.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
         strokeLinecap="round"
         strokeLinejoin="round"
       />

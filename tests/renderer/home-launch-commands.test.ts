@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
   openHomeWindow,
-  openSessionMonitorWindow,
   openSessionWindow,
   openSettingsWindow,
 } from "../../src/home/home-launch-commands.js";
@@ -46,13 +45,6 @@ const windowCommandCases = [
     apiName: "openHomeWindow",
     /** Home を引数なしで開く。 */
     command: () => openHomeWindow(),
-    expectedArgs: [],
-  },
-  {
-    name: "openSessionMonitorWindow",
-    apiName: "openSessionMonitorWindow",
-    /** Session Monitor を引数なしで開く。 */
-    command: () => openSessionMonitorWindow(),
     expectedArgs: [],
   },
   {

@@ -99,7 +99,7 @@ export type AuxiliaryWorkspace = {
   commitWidthRatio(): void;
   /** 表示する補助会話を選択し、null なら選択を解除する。 */
   selectSession(id: string | null): void;
-  /** 通知などから補助会話を選択する。入力の送信先は切り替えない。 */
+  /** 外部から指定された補助会話を、要約の取得前でも入力先として選択する。 */
   requestSessionSelection(id: string): void;
   /** 入力の送信先を親または補助会話に切り替える。 */
   setTarget(target: AuxiliaryWorkspaceTarget): void;
@@ -1228,7 +1228,14 @@ export function useAuxiliaryWorkspace(input: {
       summaries.map((summary) => ({
         id: summary.id,
         label: summary.preview?.trim() ?? "",
-        searchText: summary.preview?.trim() ?? "",
+        selectedLabel: summary.title || undefined,
+        searchText: [summary.title, summary.preview].filter(Boolean).join("\n"),
+        shareTarget: {
+          kind: "session" as const,
+          sessionKind: "auxiliary" as const,
+          sessionId: summary.id,
+          incarnationId: summary.createdAt,
+        },
         icon: createElement(CharacterAvatar, {
           character: { name: "", iconPath: summary.characterIconPath ?? "" },
           size: "tiny",

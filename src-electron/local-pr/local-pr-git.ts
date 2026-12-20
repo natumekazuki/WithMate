@@ -1,20 +1,9 @@
 import { execFile } from "node:child_process";
-import { isAbsolute, parse } from "node:path";
 import {
   localPrCommitSchema,
   type LocalPrFailure,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { getDefaultGitExecutablePath } from "../platform/git-executable.js";
-import { physicalFs } from "../files/physical-fs.js";
-
-const { realpath } = physicalFs;
-
-/** ワークスペースの worktree と、リンクされたすべての worktree が共有する識別情報。 */
-export type LocalPrRepository = {
-  repositoryId: string;
-  root: string;
-  workspacePath: string;
-};
 
 /** 公開結果として意図的に返す拒否。永続化への影響を確認する必要があるかも示す。 */
 export class LocalPrError extends Error {
@@ -90,6 +79,7 @@ export async function runLocalPrGit(
   root: string,
   args: string[],
   input?: Buffer | string,
+  isolatedConfig = false,
 ) {
   const {
     executable,
@@ -105,7 +95,13 @@ export async function runLocalPrGit(
         {
           cwd,
           windowsHide: true,
-          env,
+          env: isolatedConfig
+            ? {
+                ...env,
+                GIT_CONFIG_NOSYSTEM: "1",
+                GIT_CONFIG_GLOBAL: gitNullDevice,
+              }
+            : env,
           encoding: "buffer",
           timeout,
           maxBuffer: 16 * 1024 * 1024,
@@ -179,68 +175,6 @@ export function gitObjectId(value: string): string {
   return value;
 }
 
-/** 指定されたローカルの Git 作業場所を正規化し、共通 Git ディレクトリを識別子にする。 */
-export async function resolveLocalPrRepository(
-  workspacePath: string,
-  allowGitDirectory = false,
-): Promise<LocalPrRepository> {
-  if (
-    !isAbsolute(workspacePath) ||
-    (process.platform === "win32" && parse(workspacePath).root.length <= 1)
-  )
-    throw new LocalPrError(
-      "PR_REPOSITORY_UNAVAILABLE",
-      "Select an absolute local Git repository path.",
-    );
-  const workspace = await realpath(workspacePath);
-  // 明示した対象だけは worktree のない bare repo や保存済みの共通 Git ディレクトリも選べる。
-  if (allowGitDirectory) {
-    const top = await runLocalPrGit(workspace, [
-      "rev-parse",
-      "--show-toplevel",
-    ]);
-    if (top.code !== 0) {
-      const repositoryId = await resolveSavedLocalPrGitDirectory(workspace);
-      return { repositoryId, root: repositoryId, workspacePath: workspace };
-    }
-  }
-  const root = await realpath(
-    gitLine(await localPrGit(workspace, ["rev-parse", "--show-toplevel"])),
-  );
-  const repositoryId = await realpath(
-    gitLine(
-      await localPrGit(root, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-      ]),
-    ),
-  );
-  return { repositoryId, root, workspacePath: workspace };
-}
-
-/** 保存済み repo の Git オブジェクトを、作成時の worktree に依存せず読み取る。 */
-export async function resolveSavedLocalPrGitDirectory(
-  repositoryId: string,
-): Promise<string> {
-  const root = await realpath(repositoryId);
-  const current = await realpath(
-    gitLine(
-      await localPrGit(root, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-      ]),
-    ),
-  );
-  if (root !== repositoryId || current !== repositoryId)
-    throw new LocalPrError(
-      "PR_REPOSITORY_UNAVAILABLE",
-      "The saved Git repository is no longer available at its recorded location.",
-    );
-  return root;
-}
-
 /** 共通の形式検査を通過していても、ref 入力にリビジョン構文が含まれていれば拒否する。 */
 export async function validateLocalPrBranch(
   root: string,
@@ -260,23 +194,33 @@ export async function readLocalPrBranch(
   root: string,
   ref: string,
 ): Promise<string | null> {
+  return (await readLocalPrBranches(root, [ref])).get(ref) ?? null;
+}
+
+/** 一つの Git 呼び出しで、対象の ref だけを読む。 */
+export async function readLocalPrBranches(
+  root: string,
+  refs: string[],
+): Promise<Map<string, string>> {
+  const wanted = new Set(refs);
   const bytes = await localPrGit(root, [
     "for-each-ref",
     "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)",
-    ref,
+    ...wanted,
   ]);
-  const value = gitUtf8(bytes)
-    .split(/\r?\n/u)
-    .map((line) => line.split("\0"))
-    .find(([name]) => name === ref);
-  if (!value) return null;
-  if (value[2] !== "commit" || value[3]) {
-    throw new LocalPrError(
-      "INVALID_BRANCH",
-      "The selected branch is not a direct commit ref.",
-    );
+  const result = new Map<string, string>();
+  for (const line of gitUtf8(bytes).split(/\r?\n/u)) {
+    const [ref, oid, kind, symbolic] = line.split("\0");
+    if (!wanted.has(ref)) continue;
+    if (kind !== "commit" || symbolic) {
+      throw new LocalPrError(
+        "INVALID_BRANCH",
+        "The selected branch is not a direct commit ref.",
+      );
+    }
+    result.set(ref, gitObjectId(oid));
   }
-  return gitObjectId(value[1]);
+  return result;
 }
 
 /** コミットオブジェクトだけを厳密に受け付ける。タグ、ツリー、省略 ID、作業ツリーは受け付けない。 */

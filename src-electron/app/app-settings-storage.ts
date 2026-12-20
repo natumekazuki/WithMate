@@ -26,6 +26,12 @@ import {
   type WorktreeRepositoryRule,
 } from "../../src-shared/session/session-operating-policy.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import {
+  findRepository,
+  readRepository,
+  registerRepository,
+  type RepositorySelection,
+} from "../repository/repository-storage.js";
 
 const DEFAULT_APP_SETTINGS: AppSettings = createDefaultAppSettings();
 const LAUNCH_AT_LOGIN_ENABLED_KEY = "launch_at_login_enabled";
@@ -54,7 +60,8 @@ const MODEL_AVAILABILITY_KEY = "model_availability_json";
 const FORCE_TURN_AUTO_RUN_AND_FULL_ACCESS_KEY =
   "force_turn_auto_run_and_full_access";
 const SELECTION_POLICY_KEY = "session_selection_policy_json";
-const WORKTREE_POLICY_KEY = "worktree_policy_json";
+/** V6 に格納する Worktree 方針行のキー。 */
+export const WORKTREE_POLICY_KEY = "worktree_policy_json";
 const OBSOLETE_MICROCOPY_SETTING_KEYS = [
   "user_microcopy_catalog_json",
   "user_microcopy_catalog_english_migrated",
@@ -802,18 +809,43 @@ export class AppSettingsStorage {
     return policy.rootPath;
   }
 
-  /** 指定したリポジトリの配置ルールを更新または解除し、保存した方針全体を返す。 */
+  /** 初回の台帳登録と、リポジトリの配置ルールの保存を一緒に確定させる。 */
   setWorktreeRepository(
-    repositoryId: string,
+    target: RepositorySelection,
     rule: WorktreeRepositoryRule | null,
-  ): WorktreePolicy {
-    const policy = this.getWorktreePolicy();
-    if (rule === null) delete policy.repositories[repositoryId];
-    else
-      policy.repositories[repositoryId] =
-        worktreeRepositoryRuleSchema.parse(rule);
-    this.writeOperatingPolicy(WORKTREE_POLICY_KEY, policy);
-    return policy;
+  ): {
+    repositoryId: string | null;
+    rootPath: string | null;
+    rule: WorktreeRepositoryRule | null;
+  } {
+    assertRuntimeTurnAdmission();
+    const validated =
+      rule === null ? null : worktreeRepositoryRuleSchema.parse(rule);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const policy = this.getWorktreePolicy();
+      const repository =
+        "repositoryId" in target
+          ? readRepository(this.db, target.repositoryId)
+          : validated === null
+            ? findRepository(this.db, target.repositoryPath)
+            : registerRepository(this.db, target.repositoryPath);
+      if (repository) {
+        if (validated === null)
+          delete policy.repositories[repository.repositoryId];
+        else policy.repositories[repository.repositoryId] = validated;
+        this.writeOperatingPolicy(WORKTREE_POLICY_KEY, policy);
+      }
+      this.db.exec("COMMIT");
+      return {
+        repositoryId: repository?.repositoryId ?? null,
+        rootPath: policy.rootPath,
+        rule: validated,
+      };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** 端末共通方針を含む設定行を消去して初期値を入れ直す。再初期化に失敗した場合はロールバックする。 */

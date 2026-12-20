@@ -998,8 +998,10 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
   const expectedKeys = [
     "listHomeCrewPage",
     "listHomeLocalPrs",
+    "listHomeLocalPrRows",
     "openHomeLocalPr",
     "subscribeHomeLocalPrs",
+    "showCoordinationShareMenu",
     "showHomeCrewContextMenu",
     "changeSessionAdditionalDirectory",
     "getCoordinationIdentity",
@@ -1009,6 +1011,10 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "openCoordination",
     "subscribeOpenCoordination",
     "executeSessionSchedule",
+    "executeScheduledCommand",
+    "readSessionCommandAcceptances",
+    "onSessionCommandAcceptancesChanged",
+    "sessionCommandShell",
     "listSessionScheduleTargets",
     "resolveSessionScheduleTargets",
     "subscribeSessionSchedulesChanged",
@@ -1090,6 +1096,12 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "getSessionMessageArtifact",
     "getUnreadSessionResult",
     "markSessionResultRead",
+    "listUnreadUserMentions",
+    "getSessionUnreadUserMentions",
+    "markSessionUserMentionRead",
+    "openUserMention",
+    "subscribeUserMentionsChanged",
+    "subscribeOpenUserMention",
     "getFileRootDiff",
     "listAuxiliarySessions",
     "listCharacters",
@@ -1121,12 +1133,13 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "openPath",
     "openSession",
     "showSessionMonitorContextMenu",
+    "showScheduleShareMenu",
+    "showSessionShareMenu",
     "openSessionFile",
     "getSessionFilePreviewWindowPayload",
     "openSessionFilesDirectory",
     "openSessionFilesTerminal",
     "openSessionLocalPr",
-    "openSessionMonitorWindow",
     "openSessionTerminal",
     "openSettingsWindow",
     "openTerminalAtPath",
@@ -1554,12 +1567,20 @@ test("createWithMateWindowApi はAuxiliary selection eventを検証してunwrap�
 // @end-test-value
 /** Auxiliary を開く通知が親と対象の両 ID を正規化し、不正な入力を転送せず、登録した IPC リスナーを解除することを確かめる。 */
 test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwrapする", () => {
-  const { ipcRenderer, listeners, removedListeners } = createIpcRendererStub();
+  const { ipcRenderer, listeners } = createIpcRendererStub();
+  const sent: unknown[][] = [];
+  ipcRenderer.send = (...args: unknown[]) => {
+    sent.push(args);
+  };
   const api = createWithMateWindowApi(ipcRenderer as never);
   const received: unknown[] = [];
-  const dispose = api.subscribeAuxiliarySessionNavigation((payload) => {
-    received.push(payload);
-  });
+  let confirmReadPause: (() => void) | undefined;
+  const dispose = api.subscribeAuxiliarySessionNavigation(
+    (payload, confirm) => {
+      received.push(payload);
+      confirmReadPause = confirm;
+    },
+  );
   const registeredListener = listeners.get("withmate:open-auxiliary-session");
   assert.ok(registeredListener);
 
@@ -1602,6 +1623,19 @@ test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwr
       auxiliarySessionId: {},
     },
   );
+  const consultation = {
+    parentSessionId: "parent-session",
+    auxiliarySessionId: null,
+    linkedSession: {
+      mainIncarnationId: "main-inc",
+      preserveConversation: true,
+    },
+  };
+  registeredListener({}, consultation, "read-pause-1");
+  assert.deepEqual(sent, []);
+  assert.ok(confirmReadPause);
+  confirmReadPause();
+  assert.deepEqual(sent, [["withmate:link-read-pause-ack", "read-pause-1"]]);
   dispose();
   listeners.get("withmate:open-auxiliary-session")?.(
     {},
@@ -1616,13 +1650,23 @@ test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwr
       parentSessionId: "parent-session",
       auxiliarySessionId: "auxiliary-1",
     },
+    consultation,
   ]);
   assert.equal(
-    removedListeners.at(-1)?.channel,
-    "withmate:open-auxiliary-session",
+    listeners.get("withmate:open-auxiliary-session"),
+    registeredListener,
   );
-  assert.equal(removedListeners.at(-1)?.listener, registeredListener);
-  assert.equal(listeners.has("withmate:open-auxiliary-session"), false);
+  const pending: unknown[] = [];
+  const unsubscribe = api.subscribeAuxiliarySessionNavigation((payload) => {
+    pending.push(payload);
+  });
+  assert.deepEqual(pending, [
+    {
+      parentSessionId: "parent-session-2",
+      auxiliarySessionId: "auxiliary-2",
+    },
+  ]);
+  unsubscribe();
 });
 
 // @test-value v2
@@ -1812,5 +1856,108 @@ test("createWithMateWindowApi は pending 応答前の購読切替で予約遷�
   assert.deepEqual(secondReceived, [{ target, turnId: "55" }]);
   assert.deepEqual(ackedRuns, [{ target, turnId: "55" }]);
   assert.equal(pendingRun, null);
+  disposeSecond();
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "ユーザーメンションpreload APIは6公開キーを専用IPCへ接続し、pending遷移は実受信時だけACKする"
+// oracle = { type = "contract", ref = "src-shared/session/session-user-mention.ts SessionUserMentionWindowApi" }
+// fault = "メンションAPIのチャネルや引数を落とす、購読解除に失敗する、または未受信のpending遷移を先にACKして失う"
+// observable = "invokeのchannelとargs、changed購読と解除、pending遷移の受信とACKのタイミング"
+// observation_boundary = "public-boundary"
+// scope = "user mention preload boundary"
+// lifecycle = "permanent"
+// distinction = "公開キー一覧だけでは6APIの実行時IPC伝達とpending/ackの保持を保証できない"
+// @end-test-value
+/** ユーザーメンションの取得・既読・遷移・購読が専用チャネルへ渡され、保留遷移は実受信時だけ ACK されることを確かめる。 */
+test("createWithMateWindowApi はユーザーメンション IPC と pending 遷移を接続する", async () => {
+  const { ipcRenderer, listeners } = createIpcRendererStub();
+  const api = createWithMateWindowApi(ipcRenderer as never);
+  const target = {
+    kind: "main" as const,
+    sessionId: "main-1",
+    incarnationId: "inc-1",
+  };
+  const openRequest = {
+    target,
+    turnId: 7,
+    assistantMessageSeq: 3,
+  };
+  assert.deepEqual(await api.listUnreadUserMentions(), {
+    channel: "withmate:session-user-mentions:list",
+    args: [],
+  });
+  assert.deepEqual(await api.getSessionUnreadUserMentions("main-1"), {
+    channel: "withmate:session-user-mentions:list-for-session",
+    args: ["main-1"],
+  });
+  assert.deepEqual(await api.markSessionUserMentionRead("main-1", "inc-1", 7), {
+    channel: "withmate:session-user-mentions:mark-read",
+    args: ["main-1", "inc-1", 7],
+  });
+  assert.deepEqual(await api.openUserMention(openRequest), {
+    channel: "withmate:session-user-mentions:open",
+    args: [openRequest],
+  });
+
+  const changed: unknown[] = [];
+  const disposeChanged = api.subscribeUserMentionsChanged((event) => {
+    changed.push(event);
+  });
+  listeners.get("withmate:session-user-mentions:changed")?.(
+    {},
+    { sessionIds: ["main-1"] },
+  );
+  assert.deepEqual(changed, [{ sessionIds: ["main-1"] }]);
+  disposeChanged();
+  assert.equal(listeners.has("withmate:session-user-mentions:changed"), false);
+
+  let pendingNavigation: typeof openRequest | null = openRequest;
+  const acked: unknown[] = [];
+  const pendingResolvers: Array<(value: typeof pendingNavigation) => void> = [];
+  const pendingApi = createWithMateWindowApi({
+    /** pending 読取を遅延解決させ、ACK 時のみ保留遷移を消去する。 */
+    invoke: (channel: string, ...args: unknown[]) => {
+      if (channel === "withmate:session-user-mentions:pending-navigation") {
+        return new Promise((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      }
+      if (channel === "withmate:session-user-mentions:ack-navigation") {
+        acked.push(args[0]);
+        pendingNavigation = null;
+        return Promise.resolve();
+      }
+      return Promise.resolve(null);
+    },
+    /** 購読登録を受け付ける。 */
+    on: () => {},
+    /** 購読解除を受け付ける。 */
+    removeListener: () => {},
+  } as never);
+
+  const firstReceived: unknown[] = [];
+  const disposeFirst = pendingApi.subscribeOpenUserMention((req) => {
+    firstReceived.push(req);
+  });
+  disposeFirst();
+  pendingResolvers.shift()?.(pendingNavigation);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(firstReceived, []);
+  assert.deepEqual(acked, []);
+  assert.notEqual(pendingNavigation, null);
+
+  const secondReceived: unknown[] = [];
+  const disposeSecond = pendingApi.subscribeOpenUserMention((req) => {
+    secondReceived.push(req);
+  });
+  pendingResolvers.shift()?.(pendingNavigation);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(secondReceived, [openRequest]);
+  assert.deepEqual(acked, [openRequest]);
+  assert.equal(pendingNavigation, null);
   disposeSecond();
 });

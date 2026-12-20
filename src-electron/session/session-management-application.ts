@@ -1,11 +1,14 @@
 import { projectCharacterPublicProfile } from "../../src-shared/character/character-participant.js";
 import {
   sessionOperationRequestSchemas,
+  type SavedCrewSubagent,
   type SessionOperation,
   type SessionOperationRequest,
   type SessionOperationResult,
   type SessionTarget,
 } from "../../src-shared/session/session-management-contract.js";
+import { projectLiveSessionRunStatus } from "../../src-shared/session/live-session-run-status.js";
+import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
 import {
   assertDirectChildSessionControl,
   assertDirectSessionSend,
@@ -61,6 +64,35 @@ import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 import type { SessionLiveRequestManagement } from "./session-live-request-management.js";
 import { isSessionScheduleRejection } from "./session-schedule-errors.js";
+import { scheduleLinkTitle } from "../../src-shared/session/session-schedule-label.js";
+import { formatWithMateMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
+import { isSessionCommandRejection } from "./session-command-errors.js";
+import {
+  isSessionCommandOperation,
+  type SessionCommandSource,
+  type SessionCommandOperation,
+  type SessionCommandRequest,
+  type SessionCommandResponse,
+} from "../../src-shared/session/session-command.js";
+import {
+  StorageWorkerGenerationError,
+  StorageWorkerRemoteError,
+  StorageWorkerUnknownOutcomeError,
+} from "../storage/storage-worker-client.js";
+import { formatSessionMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
+import { withCoordinationMarkdownLink } from "../../src-shared/coordination/coordination-markdown-link.js";
+
+/** 既に照会できる通常会話の説明にだけ、表示名と保存 ID の共有リンクを加える。 */
+function describeSessionLink({
+  characterAuthoring,
+  ...session
+}: RelatedSession) {
+  if (characterAuthoring) return session;
+  return {
+    ...session,
+    markdownLink: formatSessionMarkdownLink(session.title, session.id),
+  };
+}
 
 /** 現在の WithMate Turn の ID と、それに対応する受付・保存された起点。該当情報がなければ null。 */
 export type SessionCurrentTurn = {
@@ -78,6 +110,12 @@ export type SessionManagementContext = {
 };
 /** Session 操作が利用する、保存関係・実行状態・履歴・永続化の境界。 */
 export type SessionManagementApplicationDeps = {
+  /** 認証した個体のコマンド受付、参照、取消と停止を同じ実行サービスに渡す。 */
+  command?<K extends SessionCommandOperation>(
+    actor: SessionCommandSource,
+    operation: K,
+    request: SessionCommandRequest<K>,
+  ): Promise<SessionCommandResponse<K>>;
   /** 認証した自己個体の予約を、GUI と同じサービスへ渡す。 */
   schedule?<K extends SessionScheduleOperation>(
     actor: Exclude<SessionScheduleActor, { kind: "user" }>,
@@ -91,6 +129,13 @@ export type SessionManagementApplicationDeps = {
     operation: "start_subagent" | "list_subagents",
     input?: SessionOperationRequest<"start_subagent">,
   ): Promise<SessionOperationResult>;
+  /** Crew 内の保存済み管理子に、同じ世代の Monitor 状態を重ねる。 */
+  crewSubagents?: {
+    /** 保存済みの実行主体が現存する Crew に属さなければ null を返す。 */
+    list(actor: SessionTarget): Promise<SavedCrewSubagent[] | null>;
+    /** Monitor と同じライブ状態を取得する。 */
+    getLiveRun(sessionId: string): LiveSessionRunState | null;
+  };
   /** 実行主体の作業場所を基準に、選定方針・利用枠・Worktree の照会や設定を扱う。 */
   operatingPolicy(
     actor: RelatedSession,
@@ -105,6 +150,12 @@ export type SessionManagementApplicationDeps = {
   ): Promise<SessionManagementScope>;
   /** 指定の実行主体に対応する現在の Turn と、利用できる受付・起点を読み出す。 */
   currentTurn(actor: RelatedSession): Promise<SessionCurrentTurn>;
+  /** 実行中の自己 Turn の宛先を置き換える。対象 Turn が終了済みなら false を返す。 */
+  setUserMention?(
+    actor: RelatedSession,
+    turnId: string,
+    enabled: boolean,
+  ): boolean;
   /** Agent のライブ要求操作を、実行中の要求を所有するサービスへ渡す。 */
   liveRequests?: Pick<SessionLiveRequestManagement, "list" | "answer">;
   /** 実行中の主体へ、固定指示を含まない Turn Context を取得する。 */
@@ -203,6 +254,12 @@ export type SessionManagementApplicationDeps = {
     target: RelatedSession,
     operation: ExecutionReadOperation,
     request: ExecutionReadRequest,
+    assertCurrent: () => void,
+  ): Promise<SessionOperationResult>;
+  /** Crew 内の保存ログを、要求元から解決した範囲で読み取る。 */
+  listLogs?(
+    actor: SessionTarget,
+    request: SessionOperationRequest<"list_logs">,
     assertCurrent: () => void,
   ): Promise<SessionOperationResult>;
   /** 実行主体の Coordination 要求を処理し、変更時には起点 Turn をひも付ける。 */
@@ -364,10 +421,66 @@ export class SessionManagementApplication {
         effect: "none",
         message: parsed.error.message,
       };
+    if (operation === "list_logs") {
+      if (!this.deps.listLogs)
+        throw new SessionManagementError(
+          "SESSION_REJECTED",
+          "Saved Session log storage is unavailable.",
+        );
+      context.assertCurrent();
+      const result = await this.deps.listLogs(
+        context.actor,
+        parsed.data as SessionOperationRequest<"list_logs">,
+        context.assertCurrent,
+      );
+      context.assertCurrent();
+      return result;
+    }
+    if (operation === "list_crew_subagents") {
+      const reader = this.deps.crewSubagents;
+      if (!reader)
+        throw new SessionManagementError(
+          "SESSION_REJECTED",
+          "Managed Subagent status is unavailable.",
+        );
+      context.assertCurrent();
+      const children = await reader.list(context.actor);
+      context.assertCurrent();
+      if (!children)
+        throw new SessionManagementError(
+          "SESSION_ACTOR_UNAVAILABLE",
+          "The bound actor no longer exists in a saved Crew.",
+        );
+      return {
+        ok: true,
+        children: children.map((child) => {
+          const live = reader.getLiveRun(child.target.sessionId);
+          const status = projectLiveSessionRunStatus(
+            live?.sessionIncarnationId === child.target.incarnationId
+              ? live
+              : null,
+          );
+          const runState = status?.runState;
+          return {
+            ...child,
+            runState:
+              runState === "running" ||
+              runState === "idle" ||
+              runState === "error"
+                ? runState
+                : child.runState,
+            waitingForInput: status?.approvalPending ?? false,
+            ...(status?.cancellationState
+              ? { cancellationState: status.cancellationState }
+              : {}),
+          };
+        }),
+      };
+    }
     const selection =
       operation === "list"
         ? { query: parsed.data as SessionOperationRequest<"list"> }
-        : "target" in parsed.data
+        : "target" in parsed.data && parsed.data.target
           ? { target: parsed.data.target }
           : null;
     const {
@@ -381,6 +494,70 @@ export class SessionManagementApplication {
         "SESSION_ACTOR_UNAVAILABLE",
         "The bound actor no longer exists.",
       );
+    if (operation === "set_user_mention") {
+      if (actor.managedCaller)
+        throw new SessionManagementError(
+          "SESSION_FORBIDDEN",
+          "User mentions require a Main or normal Auxiliary Session.",
+        );
+      const { enabled } =
+        parsed.data as SessionOperationRequest<"set_user_mention">;
+      const turnId = context.sessionTurnId;
+      if (!turnId || !this.deps.setUserMention?.(actor, turnId, enabled))
+        throw new SessionManagementError(
+          "SESSION_TURN_UNAVAILABLE",
+          "The bound actor has no current saved WithMate Turn.",
+        );
+      return { ok: true, turnId, enabled };
+    }
+    if (isSessionCommandOperation(operation)) {
+      if (actor.managedCaller)
+        throw new SessionManagementError(
+          "SESSION_FORBIDDEN",
+          "Managed Subagents cannot use commands.",
+        );
+      if (!context.sessionTurnId)
+        throw new SessionManagementError(
+          "SESSION_TURN_UNAVAILABLE",
+          "The bound actor has no current saved WithMate Turn.",
+        );
+      if (!this.deps.command)
+        throw new SessionManagementError(
+          "SESSION_REJECTED",
+          "Session commands are unavailable.",
+        );
+      try {
+        const result = await this.deps.command(
+          { target: context.actor, turnId: context.sessionTurnId },
+          operation,
+          parsed.data as SessionCommandRequest<SessionCommandOperation>,
+        );
+        return { ok: true, result };
+      } catch (error) {
+        if (isSessionCommandRejection(error))
+          throw new SessionManagementError(error.code, error.message);
+        if (
+          error instanceof StorageWorkerUnknownOutcomeError &&
+          operation !== "command_get" &&
+          operation !== "command_list"
+        )
+          throw new SessionManagementError(
+            "SESSION_COMMAND_UNCONFIRMED",
+            "The command operation was not confirmed. Use command_get with the original executionId (the requestId for command_run or command_retry). Do not resend with a new ID.",
+            "unknown",
+          );
+        if (
+          error instanceof StorageWorkerGenerationError ||
+          (error instanceof StorageWorkerRemoteError &&
+            error.outcome === "not-executed")
+        )
+          throw new SessionManagementError(
+            "SESSION_COMMAND_REJECTED",
+            "The command operation did not run.",
+          );
+        throw error;
+      }
+    }
     if (isSessionScheduleAgentOperation(operation)) {
       if (actor.managedCaller)
         throw new SessionManagementError(
@@ -403,10 +580,38 @@ export class SessionManagementApplication {
           : parsed.data
       ) as SessionScheduleRequest<SessionScheduleOperation>;
       try {
+        const scheduleActor = {
+          ...context.actor,
+          turnId: context.sessionTurnId,
+        };
+        if (operation === "schedule_get") {
+          const schedule = await this.deps.schedule(
+            scheduleActor,
+            "get",
+            request as SessionScheduleRequest<"get">,
+          );
+          return {
+            ok: true,
+            // 削除済みの履歴には開ける定義のリンクを付けない。
+            result: schedule.deleted
+              ? schedule
+              : {
+                  ...schedule,
+                  markdownLink: formatWithMateMarkdownLink(
+                    scheduleLinkTitle(schedule),
+                    {
+                      kind: "schedule",
+                      id: schedule.id,
+                      target: schedule.target,
+                    },
+                  ),
+                },
+          };
+        }
         return {
           ok: true,
           result: await this.deps.schedule(
-            { ...context.actor, turnId: context.sessionTurnId },
+            scheduleActor,
             sessionScheduleOperation(operation),
             request,
           ),
@@ -478,7 +683,7 @@ export class SessionManagementApplication {
           } catch {
             throw new SessionManagementError(
               "SESSION_FORBIDDEN",
-              "Live requests can be answered only by the saved direct parent. Listing is also available for your own Session.",
+              "Only the saved direct parent or the saved caller of a managed Subagent can answer live requests. Listing is also available for your own Session.",
             );
           }
         }
@@ -647,7 +852,7 @@ export class SessionManagementApplication {
         const incarnationId = getSessionIncarnationId(created);
         return {
           ok: true,
-          session: {
+          session: describeSessionLink({
             ...relationship,
             id: created.id,
             incarnationId,
@@ -661,7 +866,7 @@ export class SessionManagementApplication {
             provider: created.provider,
             workspacePath: created.workspacePath,
             character: projectCharacterPublicProfile(created),
-          },
+          }),
           character: projectCharacterPublicProfile(created),
           provider: created.provider,
           workspacePath: created.workspacePath,
@@ -693,15 +898,19 @@ export class SessionManagementApplication {
             "SESSION_TURN_UNAVAILABLE",
             "The actor has no current saved WithMate Turn.",
           );
-        return {
-          ok: true,
-          ...(await this.deps.coordinate(
-            actor,
-            turnId,
-            request,
-            context.assertCurrent,
-          )),
-        };
+        const result = await this.deps.coordinate(
+          actor,
+          turnId,
+          request,
+          context.assertCurrent,
+        );
+        return request.operation === "get" && "record" in result
+          ? {
+              ok: true,
+              ...result,
+              record: withCoordinationMarkdownLink(result.record),
+            }
+          : { ok: true, ...result };
       }
       case "list_issued_coordinations":
       case "list_sent_deliveries":
@@ -733,20 +942,24 @@ export class SessionManagementApplication {
       case "self":
         return {
           ok: true,
-          session: actor,
+          session: describeSessionLink(actor),
           currentTurn: await this.deps.currentTurn(actor),
           crewFolder: await this.deps.crewFolder(actor),
         };
       case "list":
         if (!page) throw new Error("The saved Session page is unavailable.");
-        return { ok: true, ...page };
+        return {
+          ok: true,
+          ...page,
+          entries: page.entries.map(describeSessionLink),
+        };
       case "get": {
         const destination = target(
           (parsed.data as SessionOperationRequest<"get">).target,
         );
         return {
           ok: true,
-          session: destination,
+          session: describeSessionLink(destination),
           currentTurn: await this.deps.currentTurn(destination),
           crewFolder: await this.deps.crewFolder(destination),
         };

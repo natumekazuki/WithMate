@@ -64,8 +64,9 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     initiator,
     initiatorTurnId: "turn",
     originReceiptId: null,
-    caller: null,
-    body: "Keep the consultation visible",
+    caller: identity("actual-caller"),
+    escalationBody: "See the [escalation file](./consultation.md).",
+    body: "Keep the consultation visible<br>next line\n\n[Files](./consultation.md)",
     choices: [],
     respondent,
     state: "open",
@@ -77,7 +78,7 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
         id: "answer",
         revision: 1,
         actor: { ...actor, turnId: "answer-turn" },
-        body: "Keep the saved answer visible",
+        body: "Keep the saved answer visible\n\n![Picture](https://example.test/image.png)\n\n[Files](./answer.md)\n\n```text\ncopy me\n```",
         selectedChoices: [],
         createdAt: at,
       },
@@ -87,7 +88,7 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
   const summary: CoordinationSummary = {
     ...fields,
     initiatorMainSessionId: "origin",
-    bodyPreview: body,
+    bodyPreview: body.split("<br>")[0]!,
   };
   const pending = new Map<
     string,
@@ -100,6 +101,13 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
       ): void;
     }
   >();
+  const markdownLinks: unknown[] = [];
+  const shareRequests: Array<
+    Parameters<WithMateWindowApi["showCoordinationShareMenu"]>[0]
+  > = [];
+  const alerts: string[] = [];
+  /** 別 Workspace の認可エラーを利用者向けの案内にしたことを確認する。 */
+  dom.window.alert = (message) => alerts.push(String(message));
   dom.window.withmate = {
     /** 識別子ごとの取得を保留し、各名前の状態を別々に切り替えられるようにする。 */
     getCoordinationIdentity: (value) =>
@@ -115,12 +123,32 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     subscribeSessionInvalidation: () => () => {},
     /** 保存済みの相談は固定し、別の相談更新は配信しない。 */
     subscribeCoordinationChanged: () => () => {},
+    /** 行のコピー対象を確認し、通常の相談を開かない。 */
+    showCoordinationShareMenu: async (request) => {
+      shareRequests.push(request);
+      return { status: "dismissed" };
+    },
+    /** 相談と回答のリンクが各作成者のファイル文脈を渡すか記録する。 */
+    async openSessionFilePreviewWindow(request) {
+      markdownLinks.push(request);
+      if ("sessionId" in request && request.sessionId === "actual-caller")
+        throw new Error(
+          "Error invoking remote method 'fixture:open': Error: File Preview navigation must use the current Preview resource as its base.",
+        );
+      return {
+        status: "opened",
+        targetType: "external-url",
+        target: "fixture",
+      };
+    },
   } as Pick<
     WithMateWindowApi,
     | "getCoordinationIdentity"
     | "executeCoordination"
     | "subscribeSessionInvalidation"
     | "subscribeCoordinationChanged"
+    | "showCoordinationShareMenu"
+    | "openSessionFilePreviewWindow"
   > as WithMateWindowApi;
   const originLabel = "Loading Originating Session";
   const assignedLabel = "Loading Assigned Session";
@@ -158,6 +186,32 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
     assert.match(row.textContent!, /Origin Task/);
     assert.equal(busy(originLabel), null);
     assert.equal(doc.activeElement, row);
+    await act(async () => {
+      row.dispatchEvent(
+        new dom.window.MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 12,
+          clientY: 34,
+        }),
+      );
+      row.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          key: "F10",
+          shiftKey: true,
+        }),
+      );
+    });
+    const expectedTarget = { kind: "coordination", id: summary.id, initiator };
+    assert.deepEqual(
+      shareRequests.map(({ target }) => target),
+      [expectedTarget, expectedTarget],
+    );
+    assert.deepEqual(shareRequests[0]?.point, { x: 12, y: 34 });
+    assert.equal(doc.querySelector(".coordination-answer-form"), null);
+    assert.equal(doc.querySelector(".coordination-list-row"), row);
     await act(async () =>
       root.render(
         createElement(CoordinationPane, {
@@ -185,6 +239,27 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
       /Keep the consultation visible.*Keep the saved answer visible/s,
     );
     assert.doesNotMatch(doc.body.textContent!, /Loading/);
+    assert.ok(doc.querySelector('[aria-label="Consultation"] br'));
+    const answer = doc.querySelector('[aria-label="Saved answers"]')!;
+    assert.equal(answer.querySelector("img")?.alt, "Picture");
+    assert.ok(answer.querySelector('button[aria-label="Copy code"]'));
+    await act(async () => {
+      doc
+        .querySelector<HTMLAnchorElement>('a[href="./consultation.md"]')!
+        .click();
+      answer.querySelector<HTMLAnchorElement>('a[href="./answer.md"]')!.click();
+      doc
+        .querySelector<HTMLAnchorElement>('[aria-label="Escalation"] a')!
+        .click();
+    });
+    assert.deepEqual(markdownLinks, [
+      { kind: "link", sessionId: "origin", target: "./consultation.md" },
+      { kind: "link", sessionId: "answerer", target: "./answer.md" },
+      { kind: "link", sessionId: "actual-caller", target: "./consultation.md" },
+    ]);
+    assert.deepEqual(alerts, [
+      "The linked file is not authorized for this window.",
+    ]);
     await act(async () => {
       pending.get("origin")!.resolve({
         title: "Origin Task",

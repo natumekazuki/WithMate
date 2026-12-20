@@ -19,6 +19,7 @@ export type RelatedSession = SessionRelationship & {
   id: string;
   incarnationId: string;
   kind: "main" | "auxiliary";
+  characterAuthoring?: true;
   managedCaller?: SessionTarget;
   role: RelatedSessionRole;
   mainSessionId: string;
@@ -67,6 +68,9 @@ export function resolveRelatedMain(main: SessionSummary): RelatedSession {
     id: main.id,
     incarnationId,
     kind: "main",
+    ...(main.sessionKind === "character-authoring"
+      ? { characterAuthoring: true }
+      : {}),
     role: relationship.sessionRole,
     mainSessionId: main.id,
     mainIncarnationId: incarnationId,

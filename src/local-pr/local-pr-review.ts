@@ -1,4 +1,9 @@
-import type { LocalPrComment } from "../../src-shared/local-pr/local-pr-contract.js";
+import type {
+  LocalPrActor,
+  LocalPrComment,
+  LocalPrDetail,
+  LocalPrReview,
+} from "../../src-shared/local-pr/local-pr-contract.js";
 import {
   parseUnifiedDiff,
   type UnifiedDiffDisplayRow,
@@ -9,15 +14,59 @@ export function branchName(ref: string | null): string {
   return ref?.replace(/^refs\/heads\//, "") ?? "Detached Head";
 }
 
-/** リポジトリ識別子から名前と親パスを取り出す。 */
-export function repositoryParts(id: string): {
-  id: string;
-  parts: string[];
-  name: string;
-} {
-  const parts = id.split(/[\\/]+/u).filter(Boolean);
-  if (parts.at(-1)?.toLowerCase() === ".git") parts.pop();
-  return { id, parts, name: parts.pop()?.replace(/\.git$/iu, "") || id };
+/** Local PR の作成者・コメント・判定で、本人と名前がない実行元を同じ表記にする。 */
+export function localPrParticipantTitle(
+  actor: LocalPrActor,
+  title?: string | null,
+): string {
+  return actor.kind === "user" ? "You" : title || "Agent";
+}
+
+const reviewLabels: Record<LocalPrReview["state"], string> = {
+  reviewable: "Ready for Review",
+  "target-advanced": "Target Updated",
+  "source-changed": "Resubmit Required",
+  "source-missing": "Source Missing",
+  "target-missing": "Target Missing",
+  "history-changed": "Check History",
+  "review-required": "Review Required",
+  "merge-conflict": "Merge Conflict",
+  "prediction-unavailable": "Prediction Unavailable",
+  "already-included": "Already Included",
+  "parent-pending": "Waiting for Parent",
+  "parent-merged": "Parent Merged",
+  "parent-ambiguous": "Check Parent",
+  unavailable: "Git Unavailable",
+};
+
+/** Git の照合結果と承認の効力を詳細の状態アイコンで伝える。 */
+export function localPrReviewLabel(review: LocalPrReview): string {
+  return review.approved ? "Approved" : reviewLabels[review.state];
+}
+
+/** GUI の実効承認を優先し、承認依頼の進行を Git の比較結果と分けて表示する。 */
+export function localPrApprovalLabel(
+  request: LocalPrDetail["approvalRequest"],
+  approved: boolean | undefined,
+): string | null {
+  if (!request) return null;
+  if (approved) return "Approved";
+  return request === "awaiting-approval" ? "Awaiting Approval" : "Preparing";
+}
+
+/** 一覧では、依頼の進行と判断に必要な Git 状態を同じ行に並べる。 */
+export function localPrOpenRowStatusLabel(
+  item: Pick<LocalPrDetail, "approvalRequest" | "review">,
+): string | null {
+  const phase = localPrApprovalLabel(
+    item.approvalRequest,
+    item.review?.approved,
+  );
+  if (!phase) return null;
+  const review = item.review;
+  return review && review.state !== "reviewable"
+    ? `${phase} · ${reviewLabels[review.state]}`
+    : phase;
 }
 
 /** ファイル全体か、比較の片側にある単一行・行範囲かを表示する。 */

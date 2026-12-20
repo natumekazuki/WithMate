@@ -255,6 +255,8 @@ test("Crewは閉じた階層と検索解除後の展開を保ち、対象別にM
   const opens: Array<[string, string?]> = [];
   const menus: Parameters<WithMateWindowApi["showHomeCrewContextMenu"]>[0][] =
     [];
+  const shareMenus: Parameters<WithMateWindowApi["showSessionShareMenu"]>[0][] =
+    [];
   const api: Partial<WithMateWindowApi> = {
     /** 保存順のCrewと同じ親にぶら下がる二つのAuxiliaryを一緒に返す。 */
     listHomeCrewPage: async () => ({
@@ -282,6 +284,11 @@ test("Crewは閉じた階層と検索解除後の展開を保ち、対象別にM
       return menus.length === 1
         ? { status: "dismissed" }
         : { status: "failed", message: "Closed 1; 1 left; 1 not attempted." };
+    },
+    /** Auxiliary のコンテキストから別の親行メニューに誤配されないことを記録する。 */
+    showSessionShareMenu: async (request) => {
+      shareMenus.push(request);
+      return { status: "dismissed" };
     },
   };
   dom.window.withmate = api as WithMateWindowApi;
@@ -321,6 +328,35 @@ test("Crewは閉じた階層と検索解除後の展開を保ち、対象別にM
     assert.deepEqual(titles(), ["new-root", "origin", "middle", "last"]);
     await click("Show Auxiliary sessions for middle");
     assert.deepEqual(titles(), ["new-root", "origin", "middle", "last"]);
+    await act(async () => {
+      button("Open Auxiliary: First review").focus();
+      button("Open Auxiliary: Second review").dispatchEvent(
+        new dom.window.MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 100,
+          clientY: 200,
+        }),
+      );
+      button("Open Auxiliary: First review").dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          key: "ContextMenu",
+        }),
+      );
+    });
+    assert.deepEqual(
+      shareMenus.map(({ target }) => target),
+      ["aux-b", "aux-a"].map((sessionId) => ({
+        kind: "session",
+        sessionKind: "auxiliary",
+        sessionId,
+        incarnationId: "2026-10-01T00:00:00Z",
+      })),
+    );
+    assert.deepEqual(menus, []);
+    assert.deepEqual(opens, []);
     await click("Open Auxiliary: First review");
     await click("Open Auxiliary: Second review; Unread Result");
     await render("  KITE  ");

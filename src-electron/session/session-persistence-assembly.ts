@@ -66,10 +66,14 @@ export type SessionPersistenceAssemblyDeps = {
     invalidateProviderSessionThread: SessionPersistenceServiceDeps["invalidateProviderSessionThread"];
     /** 指定 Session に発行していた実行バインディングを失効させる。 */
     revokeSessionAgentRuntimeBindings(sessionId: string): void;
+    onSessionsDeleted?: SessionPersistenceServiceDeps["onSessionsDeleted"];
+    onSessionIncarnationStored?: SessionPersistenceServiceDeps["onSessionIncarnationStored"];
+    onSessionsReplaced?: SessionPersistenceServiceDeps["onSessionsReplaced"];
     closeSessionWindow: SessionPersistenceServiceDeps["closeSessionWindow"];
     discardSessionWindow: NonNullable<
       SessionPersistenceServiceDeps["discardSessionWindow"]
     >;
+    forgetDeletedSessions?: SessionPersistenceServiceDeps["forgetDeletedSessions"];
     broadcastSessions: SessionPersistenceServiceDeps["broadcastSessions"];
   };
 };
@@ -490,6 +494,21 @@ export function createSessionPersistenceAssembly(
       assertOwner("agent runtime revoke");
       deps.effects.revokeSessionAgentRuntimeBindings(sessionId);
     },
+    /** 削除確定した Main / Auxiliary 世代を、現行ストアの副作用として通知する。 */
+    onSessionsDeleted: (targets) => {
+      assertOwner("session deletion notify");
+      deps.effects.onSessionsDeleted?.(targets);
+    },
+    /** 保存確定した Main 世代を通知し、同 ID の旧世代状態を整理する。 */
+    onSessionIncarnationStored: (sessionId, incarnationId) => {
+      assertOwner("session incarnation notify");
+      deps.effects.onSessionIncarnationStored?.(sessionId, incarnationId);
+    },
+    /** 一括置換後の残存 Main 世代集合を通知する。 */
+    onSessionsReplaced: (activeMainIncarnations) => {
+      assertOwner("session replace notify");
+      deps.effects.onSessionsReplaced?.(activeMainIncarnations);
+    },
     /** 削除などの対象である Session の Window を閉じるよう要求する。 */
     closeSessionWindow: (sessionId) => {
       assertOwner("session window close");
@@ -500,6 +519,15 @@ export function createSessionPersistenceAssembly(
       assertOwner("session window discard");
       deps.effects.discardSessionWindow(sessionId);
     },
+    ...(deps.effects.forgetDeletedSessions
+      ? {
+          /** 削除済み Session の監視保持と復元候補を、現行ストアの副作用として整理する。 */
+          forgetDeletedSessions: (sessionIds) => {
+            assertOwner("deleted session monitor cleanup");
+            deps.effects.forgetDeletedSessions!(sessionIds);
+          },
+        }
+      : {}),
     upsertStoredTerminalSession: storageCommands.upsertStoredTerminalSession,
     /** 変更対象と詳細の変化を表示側へ通知する。別ストアの更新は配信しない。 */
     broadcastSessions: (sessionIds, detailChanged) => {

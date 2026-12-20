@@ -232,7 +232,11 @@ it("steerとterminalは非所有データを保ち失敗をatomicに戻す", asy
     const terminal = {
       ...owner,
       expectedMessageCount: 2,
-      assistantMessage: { role: "assistant" as const, text: "done" },
+      assistantMessage: {
+        role: "assistant" as const,
+        text: "done",
+        mentionsUser: true as const,
+      },
       metadata: {
         status: "idle" as const,
         runState: "idle",
@@ -268,6 +272,17 @@ it("steerとterminalは非所有データを保ち失敗をatomicに戻す", asy
       storage.getSession("session")?.messages.map((message) => message.text),
       ["start", "steer", "done"],
     );
+    const reopened = new SessionStorageV6(db.location()!);
+    try {
+      assert.deepEqual(
+        reopened
+          .getConversationPage("session")
+          ?.messages.map((message) => message.mentionsUser),
+        [undefined, undefined, true],
+      );
+    } finally {
+      reopened.close();
+    }
     assert.equal(
       (
         db.prepare("SELECT phase FROM session_turns_v6 WHERE id = 1").get() as {

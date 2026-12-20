@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
-  coordinationDeliveryText,
-  readCoordinationNotification,
+  coordinationDeliveryDisplay,
+  coordinationDeliveryFileSessionId,
 } from "../../src-shared/coordination/coordination-delivery.js";
 import type {
   ExecutionReadInput,
@@ -12,7 +12,11 @@ import {
   executionOperationRequestSchemas,
   executionWindowRequestSchemas,
 } from "../../src-shared/session/session-execution-read.js";
-import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import {
+  sessionTargetSchema,
+  sessionTargetMainId,
+  type SessionTarget,
+} from "../../src-shared/session/session-target.js";
 import type {
   SessionHistoryResult,
   SessionHistoryOperation,
@@ -37,6 +41,9 @@ import type { ComposerAttachment } from "../../src-shared/session/runtime-state.
 import { readConversationQuerySnapshot } from "./conversation-query.js";
 import { readConversationThreads } from "./conversation-threads.js";
 import { readSessionHistory } from "./session-history-read.js";
+import { readSessionLogs } from "./session-log-read.js";
+import { registerSessionActivityTime } from "../session/session-storage-v6.js";
+import type { SessionLogRequest } from "../../src-shared/session/session-log-read.js";
 import { readSandboxSelection } from "./provider-sandbox-selection.js";
 import { ensureV6Schema } from "./database-schema-v6.js";
 import { openAppDatabase } from "./sqlite-connection.js";
@@ -48,6 +55,7 @@ import {
   listSentInstructionCards,
   readSentInstructionBodies,
 } from "./sent-instruction-card-read.js";
+import { AUXILIARY_PUBLIC_CHARACTER_NAME } from "../auxiliary/auxiliary-session-storage.js";
 
 /** 実行情報の取得結果。業務上の拒否は保存への副作用がない失敗として返す。 */
 type Result =
@@ -289,6 +297,58 @@ type DisplayTurn = Pick<
   "id" | "phase" | "user_message_seq" | "assistant_message_seq"
 >;
 
+/** 一括返却の来歴は先頭の Character しか保持しないため、表示時に子の保存個体と呼出元を照合する。 */
+function readManagedResultSenders(
+  db: DatabaseSync,
+  target: SessionTarget,
+  origin: SessionTurnQueueOrigin | SessionSteerOrigin | null | undefined,
+) {
+  if (
+    origin?.operation !== "send" ||
+    !origin.subagentResults ||
+    origin.subagentResults.length < 2 ||
+    origin.targetSessionId !== target.sessionId ||
+    origin.targetIncarnationId !== target.incarnationId
+  )
+    return undefined;
+  const caller = JSON.stringify(sessionTargetSchema.parse(target));
+  const read = db.prepare(`
+    SELECT a.character_id, a.character_icon_path, a.character_snapshot_json,
+      a.character_snapshot_invalid, ${AUXILIARY_PUBLIC_CHARACTER_NAME} AS name
+    FROM auxiliary_sessions a JOIN managed_subagent_callers m ON m.child_session_id = a.id
+    WHERE a.id = ? AND a.created_at = ? AND m.caller_json = ?
+  `);
+  return origin.subagentResults.flatMap(
+    ({ childSessionId, childIncarnationId }) => {
+      const row = read.get(childSessionId, childIncarnationId, caller) as
+        | {
+            character_id: string | null;
+            character_icon_path: string | null;
+            character_snapshot_json: string | null;
+            character_snapshot_invalid: number;
+            name: string | null;
+          }
+        | undefined;
+      if (!row) return [];
+      const snapshot = row.character_snapshot_invalid
+        ? null
+        : parseCharacterRuntimeSnapshotJson(row.character_snapshot_json);
+      return [
+        {
+          childSessionId,
+          childIncarnationId,
+          name: row.name ?? "",
+          iconPath: row.character_icon_path ?? "",
+          theme:
+            snapshot && snapshot.characterId === row.character_id
+              ? snapshot.theme
+              : null,
+        },
+      ];
+    },
+  );
+}
+
 /** 受領記録・保存メッセージ・Turn から入力表示とその出所を解決する。別 incarnation や曖昧な関連付けは拒否する。 */
 function readTurnInputDisplay(
   db: DatabaseSync,
@@ -514,6 +574,16 @@ function readTurnInputDisplay(
   const retryInputUnchanged = retryInput
     ? isInputUnchanged(retryInput.accepted_json, retryInput.comparison_json)
     : null;
+  const displayAuthor = projectRetryInputAuthor(
+    themeOrigin,
+    retrySource,
+    retryInputUnchanged,
+  );
+  const managedResultSenders = readManagedResultSenders(
+    db,
+    target,
+    displayAuthor,
+  );
   return {
     ok: true,
     origin,
@@ -527,19 +597,18 @@ function readTurnInputDisplay(
     )
       ? { managedCall: true as const }
       : {}),
-    senderTheme: senderTheme(
-      db,
-      projectRetryInputAuthor(themeOrigin, retrySource, retryInputUnchanged),
-    ),
+    senderTheme: senderTheme(db, displayAuthor),
+    ...(managedResultSenders ? { managedResultSenders } : {}),
     retrySource,
     retryInputUnchanged,
     ...(coordinationInput?.coordination
       ? {
           coordination: {
-            id: coordinationInput.coordination.id,
-            text: coordinationDeliveryText(coordinationInput),
-            consultation:
-              readCoordinationNotification(coordinationInput)?.consultation,
+            ...coordinationDeliveryDisplay(coordinationInput),
+            fileSessionId: coordinationDeliveryFileSessionId(
+              coordinationInput,
+              sessionTargetMainId(target),
+            ),
           },
         }
       : {}),
@@ -558,6 +627,7 @@ export class SessionExecutionReadStorage {
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
     ensureV6Schema(this.db);
+    registerSessionActivityTime(this.db);
     this.db.function(
       "withmate_execution_utf16_length",
       { deterministic: true },
@@ -567,6 +637,20 @@ export class SessionExecutionReadStorage {
   /** 実行情報の読み取りに使う DB 接続を閉じる。 */
   close(): void {
     this.db.close();
+  }
+  /** Crew 境界とログページを一つの保存スナップショットで読み取る。 */
+  listLogs(actor: SessionTarget, request: SessionLogRequest): Result {
+    assertRuntimeTurnAdmission();
+    this.db.exec("BEGIN DEFERRED");
+    try {
+      const result = readSessionLogs(this.db, actor, request);
+      assertRuntimeTurnAdmission();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   /** 要求と解決済み対象の一致を確認し、一つの読み取りトランザクションで実行情報を取得する。 */
   execute(input: ExecutionReadInput): Result {
@@ -1006,12 +1090,7 @@ export class SessionExecutionReadStorage {
               : {}),
             ...(input.coordination
               ? {
-                  coordination: {
-                    id: input.coordination.id,
-                    text: coordinationDeliveryText(input),
-                    consultation:
-                      readCoordinationNotification(input)?.consultation,
-                  },
+                  coordination: coordinationDeliveryDisplay(input),
                 }
               : {}),
           };
@@ -1397,11 +1476,7 @@ export class SessionExecutionReadStorage {
         senderTheme: senderTheme(this.db, inputOrigin),
         ...(input?.coordination
           ? {
-              coordination: {
-                id: input.coordination.id,
-                text: coordinationDeliveryText(input),
-                consultation: readCoordinationNotification(input)?.consultation,
-              },
+              coordination: coordinationDeliveryDisplay(input),
             }
           : {}),
         output: assistant

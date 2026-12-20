@@ -1,5 +1,3 @@
-import type { ReactNode } from "react";
-
 import type { SessionSummariesLoadStatus } from "../chat/runtime/session-summary-subscription.js";
 import type { HomeRecentSessionsPanelProps } from "./HomeRecentSessionsPanel.js";
 import type { HomeSessionState } from "./home-session-projection.js";
@@ -11,7 +9,7 @@ type HomeRecentSessionsPanelHandlers = {
   onSetSessionPinned: (sessionId: string, isPinned: boolean) => void;
 };
 
-/** 絞り込み済みの要約と操作、ページの状態、一覧に表示する起動結果。 */
+/** 絞り込み済みの要約と操作、ページの状態。 */
 export type HomeRecentSessionsPanelPropsInput = {
   filteredSessionEntries: Array<{
     session: HomeSessionSummary;
@@ -25,7 +23,6 @@ export type HomeRecentSessionsPanelPropsInput = {
   sessionSummaryLoadStatus?: SessionSummariesLoadStatus;
   feedback?: string;
   onRetry?: () => void;
-  launchResults?: ReactNode;
 };
 
 /** Home で決めた一覧と操作をパネルの表示引数にまとめ、ページの取得や絞り込みは行わない。 */
@@ -39,7 +36,6 @@ export function buildHomeRecentSessionsPanelProps({
   sessionSummaryLoadStatus,
   feedback,
   onRetry,
-  launchResults,
 }: HomeRecentSessionsPanelPropsInput): HomeRecentSessionsPanelProps {
   return {
     filteredSessionEntries,
@@ -52,6 +48,5 @@ export function buildHomeRecentSessionsPanelProps({
     sessionSummaryLoadStatus,
     feedback,
     onRetry,
-    launchResults,
   };
 }

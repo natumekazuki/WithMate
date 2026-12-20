@@ -207,12 +207,8 @@ export type MainIpcWindowDepsArgs = {
   restoreSessionWindows(): Promise<SessionWindowRestoreResult>;
   /** Home ウィンドウを開く。 */
   openHomeWindow(): Promise<BrowserWindow>;
-  /** セッションの進行状況を確認する Session Monitor を開く。 */
-  openSessionMonitorWindow(): Promise<BrowserWindow>;
   /** アプリ設定を操作する専用ウィンドウを開く。 */
   openSettingsWindow(): Promise<BrowserWindow>;
-  /** 渡されたウィンドウが現在の Session Monitor かを判定する。 */
-  isSessionMonitorWindow(window: BrowserWindow): boolean;
   /** 設定専用の IPC を利用できる Settings ウィンドウかを判定する。 */
   isSettingsWindow(window: BrowserWindow): boolean;
   /** Character エディターを開き、ID が指定されていれば編集対象を渡す。 */
@@ -824,7 +820,6 @@ export function createMainIpcRegistrationDeps(
     ...eventWindow,
     ...homeWindow,
     ...sessionWindow,
-    isSessionMonitorWindow: args.window.isSessionMonitorWindow,
     validateWorkspaceDirectory: args.window.validateWorkspaceDirectory,
     getAuxiliarySession: auxiliary.getAuxiliarySession,
   };

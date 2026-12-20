@@ -13,7 +13,7 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "起点Roleを作成要求へ渡し、結果不明の同一入力retryはrequest IDとCharacter snapshotを維持し、入力編集後は別の作成試行になる"
+// claim = "起点Roleを作成要求へ渡し、結果不明の同一入力retryはrequest IDとCharacter snapshotを維持し、送信値の変更や閉じ直しは別試行になる"
 // oracle = { type = "contract", ref = "GitHub Issue #834 Roleと作成経路 / GitHub Issue #833 作成再試行" }
 // fault = "retryで新IDや新Character snapshotを生成する、起点Roleを落とす、または編集した新要求に旧IDを再利用する"
 // observable = "実Home handlerからcreateSessionへ渡された各要求のRole・ID・Character名・title"
@@ -47,15 +47,18 @@ test("起点Roleと同一retryを保持し、入力編集で新しい作成試�
   const launchLifetimeRef: { current: HomeLaunchLifetime } = {
     current: { starting: false },
   };
+  const launchDialogAttemptRef: { current: object | null } = { current: {} };
   /** 現在の入力と Character から、起動処理の寿命を共有するハンドラを組み立てる。 */
   const render = () =>
     buildHomeLaunchHandlers({
       launchDraft: draft,
-      launchDialogAttemptRef: { current: {} },
+      launchDialogAttemptRef,
       launchLifetimeRef,
       launchStarting: false,
-      /** 起動ダイアログ外への結果引き継ぎは観測しない。 */ onDetachedResult:
+      /** 起動ダイアログ外への結果引き継ぎは観測しない。 */ onLaunchIssue:
         () => {},
+      /** 送信した入力の Role を検査し、Home の復旧行は扱わない。 */
+      onLaunchIssueResolved: () => {},
       mateState: null,
       mateProfile: null,
       enabledLaunchProviders: [],
@@ -72,6 +75,8 @@ test("起点Roleと同一retryを保持し、入力編集で新しい作成試�
         () => {},
       /** 起動結果の通知表示は観測しない。 */
       setLaunchFeedback: () => {},
+      /** 入力変更で消える通知もこの試験では観測しない。 */
+      clearLaunchFeedbackOnEdit: () => {},
       /** 起動中表示の更新を省き、生存期間の保持をハンドラに任せる。 */ setLaunchStarting:
         () => {},
       /** 値と関数の両方の更新を受け付け、再描画に使う入力を保存する。 */
@@ -106,6 +111,7 @@ test("起点Roleと同一retryを保持し、入力編集で新しい作成試�
   render().onSelectLaunchRole("overall-coordinator");
   await start();
   character = { ...character, name: "Updated Mia" };
+  render().onChangeTitle("Original ");
   await start();
   assert.equal(requests.length, 2);
   assert.equal(requests[0].sessionRole, "overall-coordinator");
@@ -121,4 +127,16 @@ test("起点Roleと同一retryを保持し、入力編集で新しい作成試�
   assert.equal(requests[2].character, "Updated Mia");
   assert.ok(requests[2].clientRequestId);
   assert.notEqual(requests[2].clientRequestId, requests[0].clientRequestId);
+
+  render().onCloseLaunchDialog();
+  await render().onOpenLaunchDialog();
+  render().onChangeTitle("New Work");
+  render().onSelectSessionFolder();
+  await start();
+  assert.equal(requests.length, 4);
+  const { clientRequestId: nextId, ...nextInput } = requests[3];
+  const { clientRequestId: previousId, ...previousInput } = requests[2];
+  assert.ok(nextId);
+  assert.notEqual(nextId, previousId);
+  assert.deepEqual(nextInput, previousInput);
 });

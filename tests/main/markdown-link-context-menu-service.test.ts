@@ -78,6 +78,20 @@ test("Markdown link context menuは選択時だけ解決したtargetをclipboard
   assert.deepEqual(copied, ["docs/candidate-source final.json"]);
 });
 
+/** 内部 URL はファイルパスに変換せず、パーセント表記もフラグメントも原文を保つ。 */
+test("Copy Link preserves the original WithMate link", async () => {
+  const copied: string[] = [];
+  const harness = createHarness((target) => copied.push(target));
+  const target = "withmate://open/session/Session%2BA";
+  const result = harness.service.showContextMenu({} as never, {
+    target,
+    point: { x: 120, y: 240 },
+  });
+  harness.getMenuTemplate()[0]?.click?.();
+  assert.deepEqual(await result, { status: "link-copied" });
+  assert.deepEqual(copied, [target]);
+});
+
 /** Windows のドライブと区切りを持つリンクをファイルシステムのパスに戻し、見出しの fragment を含めずにコピーすることを確認する。 */
 test("Markdown link context menuはpercent-encodedされたWindows pathをfilesystem pathとしてcopyする", async () => {
   const copied: string[] = [];
@@ -137,21 +151,24 @@ test("Markdown link context menuはdecode後に制御文字を含むlocal path�
 // distinction = "percent decodeを経ないraw URLでも制御文字拒否と無副作用を確認する"
 // risk_tags = ["security"]
 // @end-test-value
-/** 外部 URL の入力に制御文字がある場合も、コピー失敗を返しクリップボードに渡さないことを確かめる。 */
-test("Markdown link context menuはraw制御文字を含む外部URLをcopyしない", async () => {
+/** 外部・内部 URL の入力に制御文字がある場合は、コピー失敗を返しクリップボードに渡さない。 */
+test("Copy Link rejects control characters in external and WithMate links", async () => {
   const copied: string[] = [];
   const harness = createHarness((target) => copied.push(target));
-  const resultPromise = harness.service.showContextMenu({} as never, {
-    target: "https://example.test/report\r\npowershell.exe",
-    point: { x: 120, y: 240 },
-  });
-
-  harness.getMenuTemplate()[0]?.click?.();
-
-  assert.deepEqual(await resultPromise, {
-    status: "failed",
-    message: "Link could not be copied.",
-  });
+  for (const target of [
+    "https://example.test/report\r\npowershell.exe",
+    "withmate://open/local-pr/\ninvalid",
+  ]) {
+    const result = harness.service.showContextMenu({} as never, {
+      target,
+      point: { x: 120, y: 240 },
+    });
+    harness.getMenuTemplate()[0]?.click?.();
+    assert.deepEqual(await result, {
+      status: "failed",
+      message: "Link could not be copied.",
+    });
+  }
   assert.deepEqual(copied, []);
 });
 

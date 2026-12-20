@@ -11,6 +11,7 @@ import {
 import { CrewMaintenanceCoordinator } from "./session/crew-maintenance-coordinator.js";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -106,6 +107,12 @@ import { isSessionFileGitCommitResource } from "../src-shared/file-explorer/file
 import { SessionTurnService } from "./session/session-turn-service.js";
 import { matchesRelatedSession } from "./session/session-relationship-resolver.js";
 import { SessionResultReadService } from "./session/session-result-read-service.js";
+import {
+  recordCompletedMainUserMention,
+  resolveHomeUnreadUserMentions,
+  SessionUserMentionService,
+  verifyOpenUserMentionTarget,
+} from "./session/session-user-mention-service.js";
 import { registerHtmlPreviewHandlers } from "./ipc/html-preview.js";
 import { registerHtmlPreviewScheme } from "./files/html-preview-service.js";
 import { readSessionHtmlPreview } from "./files/session-html-preview-reader.js";
@@ -127,7 +134,10 @@ import {
   sessionSummariesToSessions,
   sessionSummaryToSession,
 } from "./session/session-summary-adapter.js";
-import { AuxiliarySessionService } from "./auxiliary/auxiliary-session-service.js";
+import {
+  AuxiliarySessionService,
+  InvalidAuxiliaryCharacterSnapshotError,
+} from "./auxiliary/auxiliary-session-service.js";
 import { AuxiliaryLiveRunParents } from "./auxiliary/auxiliary-live-run-parents.js";
 import { admitSessionTurn } from "./session/session-turn-admission.js";
 import { AuxiliarySessionStorage } from "./auxiliary/auxiliary-session-storage.js";
@@ -179,6 +189,13 @@ import {
   SessionScheduleService,
 } from "./session/session-schedule-service.js";
 import type { SessionScheduleChangeEvent } from "../src-shared/session/session-schedule.js";
+import { SessionCommandService } from "./session/session-command-service.js";
+import { readHomeCommandRunItem } from "./session/home-command-detail-read.js";
+import {
+  SessionCommandRecipientRejectedError,
+  SessionCommandRejectedError,
+} from "./session/session-command-errors.js";
+import { sessionTargetMainId } from "../src-shared/session/session-target.js";
 import { createAuxiliarySessionRuntime } from "./auxiliary/auxiliary-session-runtime-assembly.js";
 import {
   SessionTurnNotificationService,
@@ -214,7 +231,10 @@ import { SessionFileExplorerRuntime } from "./files/session-file-explorer-runtim
 import { SessionFilePreviewImageCopyService } from "./files/session-file-preview-image-copy-service.js";
 import { SessionFileObjectCopyService } from "./files/session-file-object-copy-service.js";
 import { SessionFileTreeContextMenuService } from "./files/session-file-tree-context-menu-service.js";
-import { SessionMonitorContextMenuService } from "./session/session-monitor-context-menu-service.js";
+import {
+  matchesMonitorMarkdownLink,
+  SessionMonitorContextMenuService,
+} from "./session/session-monitor-context-menu-service.js";
 import { readSessionMonitorPage } from "./session/session-monitor-query.js";
 import { readHomeCrewPage } from "./session/home-crew-query.js";
 import { HomeCrewContextMenuService } from "./session/home-crew-context-menu-service.js";
@@ -299,6 +319,7 @@ import {
   type AppSettings,
 } from "../src-shared/settings/provider-settings-state.js";
 import type { CoordinationIdentity } from "../src-shared/coordination/coordination-contract.js";
+import { resolveCoordinationLink } from "./coordination/coordination-open-link.js";
 import { assertProviderOrchestrationAllowed } from "./settings/provider-orchestration.js";
 import {
   markTurnContextOrchestrationAvailability,
@@ -352,17 +373,41 @@ import { assertOwningSessionWindowSender } from "./ipc/shared.js";
 import { registerCoordinationHandlers } from "./ipc/coordination.js";
 import { CoordinationApplicationService } from "./coordination/coordination-application-service.js";
 import { LocalPrApplication } from "./local-pr/local-pr-application.js";
+import { excludeLocalPrReviewActor } from "./local-pr/local-pr-review.js";
+import { LocalPrService } from "./local-pr/local-pr-service.js";
+import { RepositoryOperationQueue } from "./repository/repository-operation-queue.js";
 import {
-  LocalPrService,
-  resolveLocalPrRepository,
-  type LocalPrRepository,
-} from "./local-pr/local-pr-service.js";
+  resolveGitRepository,
+  type GitRepository,
+} from "./repository/git-repository.js";
 import { LocalPrWindowService } from "./local-pr/local-pr-window.js";
 import { LOCAL_PR_APPROVAL_WINDOW_ARG } from "../src-shared/local-pr/local-pr-ipc.js";
 import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js";
+import type { HomeLocalPrChange } from "../src-shared/local-pr/local-pr-overview.js";
 import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
 import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
+import { registerMarkdownOpenLinkHandler } from "./ipc/markdown-open-link.js";
+import {
+  openSavedSessionLink,
+  resolveSessionLinkDestination,
+} from "./session/session-open-link.js";
+import {
+  registerCoordinationShareMenuHandler,
+  registerScheduleShareMenuHandler,
+  registerSessionShareMenuHandler,
+} from "./session/session-share-menu.js";
+import type { SessionShareMenuTarget } from "../src-shared/window/session-share-menu.js";
+import {
+  formatSessionMarkdownLink,
+  type CoordinationOpenLinkTarget,
+  type ScheduleOpenLinkTarget,
+} from "../src-shared/window/withmate-open-link.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
+import { scheduleLinkTitle } from "../src-shared/session/session-schedule-label.js";
+import {
+  isSessionScheduleRejection,
+  SESSION_SCHEDULE_NOT_FOUND_CODE,
+} from "./session/session-schedule-errors.js";
 import {
   registerHomeLocalPrHandlers,
   notifyHomeLocalPrChanged,
@@ -370,7 +415,9 @@ import {
 import {
   registerSessionScheduleHandlers,
   notifyHomeSchedulesChanged,
+  notifySessionCommandAcceptancesChanged,
 } from "./ipc/session-schedule.js";
+import { registerSessionUserMentionHandlers } from "./ipc/session-user-mention.js";
 import {
   listSessionScheduleTargetOptions,
   resolveSessionScheduleTargetDisplays,
@@ -516,11 +563,11 @@ const sessionFileTreeContextMenuService = new SessionFileTreeContextMenuService(
   },
 );
 const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
-  /** 選択時に Window がなければ監視だけを解除し、両方の Monitor へ再取得を通知する。 */
+  /** Window の閉鎖を伴わず監視を解除したときは、Monitor に再取得を通知する。 */
   closeMonitorSession: async (sessionId) => {
     const result =
       await requireSessionWindowBridge().closeSessionFromMonitor(sessionId);
-    if (result === "hidden") broadcastSessions([sessionId], false);
+    if (result === "hidden") broadcastMonitorSessions([sessionId]);
     return result !== "dismissed";
   },
   /** Monitor と Recent Sessions で同じピン留め更新を使う。 */
@@ -529,6 +576,19 @@ const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
   /** 表示用の Session 概要からタイトルを取得し、見つからなければ null を返す。 */
   readSessionTitle: async (sessionId) =>
     (await getDisplaySessionSummary(sessionId))?.taskTitle ?? null,
+  /** Monitor の表示行を、現在の保存済み個体から別の Session に付け替えない。 */
+  readSessionMarkdownLink: async (sessionId, incarnationId) => {
+    const owner = requireActivePersistentStoreOwnerForFactory("Session link");
+    const summary =
+      await owner.storageWorker?.stores.session.getReadySessionSummary(
+        sessionId,
+      );
+    assertPersistentStoreOwnerIsActive(owner, "Session link");
+    return summary &&
+      matchesMonitorMarkdownLink(summary, sessionId, incarnationId)
+      ? formatSessionMarkdownLink(summary.taskTitle, summary.id)
+      : null;
+  },
   /** 一覧のコピー操作で選んだ値をクリップボードへ書き込む。 */
   writeText: (value) => clipboard.writeText(value),
   /** Session 一覧のコンテキストメニューを組み立てる。 */
@@ -702,8 +762,23 @@ const mainWindowRuntime = new MainWindowRuntime({
   },
   /** Window 処理が現在のストレージ世代を参照できるようにする。 */
   getStorageGeneration: () => mainStoreContext.storageWorker,
-  /** Session Window が表示する最新のデータを永続ストアから読み取る。 */
-  readSession: (sessionId) => requireSessionStorage().getSession(sessionId),
+  /** 会話本文を読まず、Monitor に表示できる準備済み Session の存在だけを永続ストアで確認する。 */
+  readSessionSummary: async (sessionId) => {
+    const owner =
+      requireActivePersistentStoreOwnerForFactory("Session restore");
+    if (!owner.storageWorker)
+      throw new Error("Saved Session queries require V6 storage.");
+    const summary =
+      await owner.storageWorker.stores.session.getReadySessionSummary(
+        sessionId,
+      );
+    assertPersistentStoreOwnerIsActive(owner, "Session restore");
+    return summary;
+  },
+  /** 監視一覧へ復元した Session 群を、会話ウィンドウへ送らず両方の Monitor へだけ通知する。 */
+  onMonitorSessionsRestored: (sessionIds) => {
+    broadcastMonitorSessions(sessionIds);
+  },
   /** Auxiliary 実行は親を、通常実行は対応 Window がある場合だけ自身を Window 所有者として返す。 */
   getLiveSessionRunOwnerSessionId: (sessionId) =>
     auxiliaryLiveRunParents.get(sessionId) ??
@@ -871,6 +946,7 @@ const PROVIDER_QUOTA_STALE_TTL_MS = 5 * 60 * 1000;
 let sessionRuntimeService: SessionRuntimeService | null = null;
 let sessionTurnQueueService: SessionTurnQueueService | null = null;
 let sessionScheduleService: SessionScheduleService | null = null;
+let sessionCommandService: SessionCommandService | null = null;
 const sessionScheduleChangeListeners = new Set<
   (event: SessionScheduleChangeEvent) => void
 >();
@@ -887,6 +963,9 @@ let sessionElicitationService: SessionElicitationService | null = null;
 let sessionTurnService: SessionTurnService | null = null;
 const sessionResultReadService = new SessionResultReadService((sessionId) => {
   requireWindowBroadcastService().broadcastSessionTurnUpdated(sessionId);
+});
+const sessionUserMentionService = new SessionUserMentionService((event) => {
+  requireWindowBroadcastService().broadcastUserMentionsChanged(event);
 });
 /** Session のターン結果に未読項目があるかを返す。 */
 const hasUnreadResult = (sessionId: string) =>
@@ -1280,7 +1359,13 @@ function getLocalPrStore() {
     : (mainStoreContext.storageWorker?.stores.localPr ?? null);
 }
 
+const repositoryOperations = new RepositoryOperationQueue();
+const readSavedSessionScope = createSessionManagementScopeReader(
+  () => mainStoreContext.activePersistentStoreOwner,
+);
 const localPrCore = new LocalPrService({
+  repositoryOperations,
+  readSessionScope: readSavedSessionScope,
   ciDirectory: path.join(app.getPath("userData"), "local-pr-ci"),
   /** CI の許可はリポジトリの全PRに影響する。 */
   onCiChanged: () => localPrWindowService.notifyCi(),
@@ -1307,6 +1392,42 @@ const localPrCore = new LocalPrService({
     assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
     requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
   },
+  /** 指定の窓口、または既定の担当と直属のタスク統括に通常 Turn を用意する。 */
+  notifyReview: async (responsible, notice, actor, contactOnly) => {
+    const owner =
+      requireActivePersistentStoreOwnerForFactory("Local PR review");
+    const queue = owner.storageWorker?.stores.queue;
+    if (!queue) return;
+    for (const target of excludeLocalPrReviewActor(
+      await queue.listLocalPrReviewRecipients(responsible, contactOnly),
+      actor,
+    )) {
+      try {
+        const recipient = await getQueueRuntimeSession(target.sessionId);
+        if (
+          !recipient ||
+          getSessionIncarnationId(recipient) !== target.incarnationId
+        )
+          continue;
+        assertPersistentStoreOwnerIsActive(owner, "Local PR review");
+        const receipt = await queue.enqueueLocalPrReview(
+          responsible,
+          target,
+          notice,
+          {
+            provider: recipient.provider,
+            workspacePath: recipient.workspacePath,
+            executionOptions: captureSessionExecutionOptions(recipient),
+            targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+          },
+        );
+        assertPersistentStoreOwnerIsActive(owner, "Local PR review");
+        requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+      } catch (error) {
+        console.warn("Local PR review delivery failed", error);
+      }
+    }
+  },
   mergeWorktreeDirectory: path.join(
     app.getPath("userData"),
     "local-pr-worktrees",
@@ -1314,6 +1435,9 @@ const localPrCore = new LocalPrService({
   /** 受付停止中でも、受理済みの実行は同じストア世代に結果を保存できる。 */
   getActiveOwner: () => mainStoreContext.activePersistentStoreOwner,
   getStore: getLocalPrStore,
+  /** Local PR と同じストレージ世代にある台帳を参照する。 */
+  getRepositoryStore: () =>
+    mainStoreContext.storageWorker?.stores.repository ?? null,
   /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */
   readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
   /** 実行元の会話を所有する Window だけに読み直しを知らせる。 */
@@ -1324,14 +1448,20 @@ const localPrCore = new LocalPrService({
       window.webContents.send(SESSION_LOCAL_PR_CHANGED, actor.sessionId);
   },
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
-  onChanged: (repositoryId, event, prId) => {
+  onChanged: (repositoryId, event, prId, repositoryPath) => {
+    if (event.kind === "reviewed") {
+      localPrWindowService.notify({ kind: "reviews", entries: event.entries });
+      if (repositoryId)
+        invalidateHomeLocalPr({ repositoryId, reviewOnly: true });
+      return;
+    }
     homeLocalPrOverview.invalidate();
-    localPrWindowService.notify(
-      event.kind === "state" && event.pr.state === "merged" ? undefined : prId,
-    );
-    void localPrDesktopNotifications.notify(repositoryId, event);
+    localPrWindowService.notify({ kind: "metadata", prId });
+    if (repositoryPath)
+      void localPrDesktopNotifications.notify(repositoryPath, event);
     // コメントなどで並びは変わり得るが、Home の件数と版は変わらない。
-    if (event.kind !== "updated") invalidateHomeLocalPr();
+    if (event.kind !== "updated")
+      invalidateHomeLocalPr(repositoryId ? { repositoryId } : undefined);
   },
 });
 /** PR が記録した Session を、会話本文を読まずメタデータから解決する。 */
@@ -1348,7 +1478,7 @@ async function readLocalPrCommentAuthorTitle(
   return (await readLocalPrSessionParticipant(target))?.title ?? null;
 }
 
-const localPrApplication = new LocalPrApplication<LocalPrRepository>({
+const localPrApplication = new LocalPrApplication<GitRepository>({
   readParticipant: readLocalPrSessionParticipant,
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
   core: (
@@ -1456,6 +1586,151 @@ const localPrWindowService = new LocalPrWindowService({
   imageReader: createSessionFileExplorerService,
 });
 
+/** Markdownを読むウィンドウでも、登録されたアプリ文書だけに保存対象の遷移を許可する。 */
+function authorizeMarkdownOpenLink(event: Electron.IpcMainInvokeEvent) {
+  const frame = event.senderFrame;
+  const window = BrowserWindow.fromWebContents(event.sender);
+  if (
+    window &&
+    frame &&
+    requireWindowEntryLoader().isAppDocument(window, frame.url)
+  )
+    return;
+  throw new Error("WithMate links are only available in app documents.");
+}
+
+/** 相談 Window での参照と同じ非受領の操作を使い、保存先の切替をまたいで開かない。 */
+async function readCoordinationLink(target: CoordinationOpenLinkTarget) {
+  const store = getSavedSessionLinkStore();
+  if (!store) return "The Consultation store is unavailable.";
+  const { owner, lookup } = store;
+  const destination = await resolveCoordinationLink(
+    target,
+    (id) =>
+      coordinationApplicationService.executeUser(
+        { operation: "get", id },
+        () => owner === mainStoreContext.activePersistentStoreOwner,
+      ),
+    lookup.readMain,
+  );
+  assertPersistentStoreOwnerIsActive(owner, "Consultation link");
+  return typeof destination === "string"
+    ? destination
+    : { ...destination, owner };
+}
+
+/** コピーと表示で、予約の保存先・対象・所属の同じ照合を通す。 */
+async function readScheduleLink(target: ScheduleOpenLinkTarget) {
+  const store = getSavedSessionLinkStore();
+  const schedules = store?.owner.storageWorker?.stores.schedule;
+  if (!store || !schedules) return "The Schedule store is unavailable.";
+  const { owner, lookup } = store;
+  try {
+    const schedule = await schedules.get({ kind: "user" }, { id: target.id });
+    assertPersistentStoreOwnerIsActive(owner, "Schedule link");
+    if (schedule.deleted) return "The linked Schedule was deleted.";
+    if (!isDeepStrictEqual(schedule.target, target.target))
+      return "The linked Schedule does not match its saved Session.";
+    const [display] = await resolveSessionScheduleTargetDisplays(
+      {
+        getSessionSummary: lookup.readMain,
+        getAuxiliarySessionMetadata: lookup.readAuxiliary,
+      },
+      [target.target],
+    );
+    assertPersistentStoreOwnerIsActive(owner, "Schedule link");
+    if (!display.exists)
+      return "The linked Schedule's Session no longer exists.";
+    if (!display.currentIncarnation)
+      return "The linked Schedule points to a different Session incarnation or parent.";
+    return { schedule, owner };
+  } catch (error) {
+    if (
+      isSessionScheduleRejection(error) &&
+      error.code === SESSION_SCHEDULE_NOT_FOUND_CODE
+    )
+      return "The linked Schedule could not be found.";
+    throw error;
+  }
+}
+
+/** 表示・コピーは、同じ保存世代と所有関係を照合する。 */
+function getSavedSessionLinkStore() {
+  const owner = mainStoreContext.activePersistentStoreOwner;
+  const stores = owner?.storageWorker?.stores;
+  if (!owner || !stores || databaseMaintenanceRequested) return null;
+  return {
+    owner,
+    lookup: {
+      /** 開窓できる準備済みの Main だけを対象にする。 */
+      readMain: (id: string) => stores.session.getReadySessionSummary(id),
+      /** 利用できない Main も、Auxiliary と ID が重複していないか照合する。 */
+      hasSavedMain: async (id: string) =>
+        Boolean(await stores.session.getSessionSummary(id)),
+      /** 補助会話の照合で本文や下書きは要求しない。 */
+      readAuxiliary: async (id: string) =>
+        owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(id),
+      /** 管理の有無と実呼出元を保存記録から確定する。 */
+      readManagedCaller: (id: string) =>
+        stores.auxiliary.getManagedSubagentCaller(id),
+      /** 管理子の呼出元が同じ世代で現存することを確認する。 */
+      readCaller: async (caller: SessionTarget) =>
+        (await stores.session.readSessionManagementScope(caller, null)).actor,
+    },
+  };
+}
+
+/** Home の一覧または実際の所有 Window で表示する対象に限り、保存名を返す。 */
+async function readSessionShareTitle(
+  window: BrowserWindow,
+  target: SessionShareMenuTarget,
+): Promise<string | null> {
+  const store = getSavedSessionLinkStore();
+  if (!store) return null;
+  const { owner, lookup } = store;
+  const destination = await resolveSessionLinkDestination(
+    lookup,
+    target.sessionId,
+  );
+  if (typeof destination === "string") return null;
+  const { auxiliary, managedSubagent } = destination;
+  if (
+    target.sessionKind === "main"
+      ? auxiliary || destination.mainIncarnationId !== target.incarnationId
+      : auxiliary?.incarnationId !== target.incarnationId ||
+        Boolean(managedSubagent) !== (target.sessionKind === "managed")
+  )
+    return null;
+  const bridge = requireSessionWindowBridge();
+  /** 所有 Window は列の選択状態ではなく、保存済みの親とその世代で照合する。 */
+  const isSource = () =>
+    requireAuxWindowService().getHomeWindow() === window ||
+    (bridge.getWindow(destination.mainId) === window &&
+      bridge.getWindowIncarnation(window) === destination.mainIncarnationId);
+  if (!isSource()) return null;
+  const currentTitle =
+    target.sessionKind === "main"
+      ? await lookup
+          .readMain(target.sessionId)
+          .then((main) =>
+            main &&
+            matchesMonitorMarkdownLink(
+              main,
+              target.sessionId,
+              target.incarnationId,
+            )
+              ? main.taskTitle
+              : null,
+          )
+      : await lookup
+          .readAuxiliary(target.sessionId)
+          .then((child) =>
+            child?.createdAt === target.incarnationId ? child.title : null,
+          );
+  assertPersistentStoreOwnerIsActive(owner, "Session share menu");
+  return isSource() ? currentTitle : null;
+}
+
 /** DB 保守中は Home から保存済み PR を取得・表示できない。 */
 function getHomeLocalPrStorage() {
   const generation = getLocalPrStorageOwner();
@@ -1466,8 +1741,8 @@ function getHomeLocalPrStorage() {
 const homeLocalPrOverview = new LocalPrOverviewService(getHomeLocalPrStorage);
 
 /** Home に新しい内容の再取得を通知する。 */
-function invalidateHomeLocalPr(): void {
-  notifyHomeLocalPrChanged(requireAuxWindowService().getHomeWindow());
+function invalidateHomeLocalPr(change?: HomeLocalPrChange): void {
+  notifyHomeLocalPrChanged(requireAuxWindowService().getHomeWindow(), change);
 }
 
 const localPrDesktopNotifications = new LocalPrDesktopNotifications({
@@ -1508,7 +1783,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         !("repositoryPath" in input && input.repositoryPath);
       const repository =
         needsDefault && workspacePath
-          ? await resolveLocalPrRepository(workspacePath).catch(() => null)
+          ? await resolveGitRepository(workspacePath).catch(() => null)
           : null;
       return localPrApplication.execute(
         repository,
@@ -1522,9 +1797,35 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     },
   },
   application: new SessionManagementApplication({
+    /** 認証済み自己個体から、現在の Electron Main が所有する専用 FIFO へ渡す。 */
+    command: (actor, operation, request) => {
+      if (
+        databaseMaintenanceRequested ||
+        requireSessionWindowBridge().isQuitPending()
+      )
+        throw new SessionCommandRejectedError(
+          "The command queue is unavailable during maintenance or shutdown.",
+        );
+      return requireSessionCommandService().execute(actor, operation, request);
+    },
     /** 現在のストア世代が所有する予約サービスへ渡す。 */
     schedule: (actor, operation, request) =>
       requireSessionScheduleService().execute(actor, operation, request),
+    crewSubagents: {
+      /** Worker で実行主体の保存 Crew を解決し、同じストア世代の結果だけを返す。 */
+      list: async (actor) => {
+        const owner = requireActivePersistentStoreOwnerForFactory(
+          "Crew Subagent status",
+        );
+        const entries =
+          await owner.storageWorker!.stores.auxiliary.listCrewManagedSubagents(
+            actor,
+          );
+        assertPersistentStoreOwnerIsActive(owner, "Crew Subagent status");
+        return entries;
+      },
+      getLiveRun: getLiveSessionRun,
+    },
     /** 管理下の子を実呼出元と同じ Workspace に作り、保存済みの受付を通常キューへ渡す。 */
     managedSubagents: async (actor, context, operation, input) => {
       const owner =
@@ -1542,6 +1843,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
           mainIncarnationId: actor.mainIncarnationId,
         },
         title: child.title,
+        markdownLink: formatSessionMarkdownLink(child.title, child.id),
         provider: child.provider,
         runState: child.runState,
       });
@@ -1680,8 +1982,24 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     /** 主体のワークスペース、設定、利用枠を使って Session の運用ポリシーを判定する。 */
     operatingPolicy: (actor, operation, request, assertCurrent) =>
       new SessionOperatingPolicyService({
+        repositoryOperations,
         /** 運用ポリシーの読み取りに現在の設定ストアを使う。 */
         getStore: () => requireAppSettingsStorage(),
+        /** 運用方針の参照は新しいリポジトリを登録しない。 */
+        getRepositoryStore: () => {
+          const worker = mainStoreContext.storageWorker;
+          if (!worker) throw new Error("Repository storage is unavailable.");
+          return worker.stores.repository;
+        },
+        /** CI が一時 checkout を片付けるまでは、台帳が示す場所を変えない。 */
+        usesRepositoryForCi: (id) => localPrCore.usesRepositoryForCi(id),
+        /** 既に開いた一覧・詳細も、台帳に保存された新しい場所を読む。 */
+        onRepositoryMoved: (repositoryId) => {
+          const change = { kind: "repository-moved", repositoryId } as const;
+          homeLocalPrOverview.invalidate();
+          localPrWindowService.notify(change);
+          invalidateHomeLocalPr(change);
+        },
         getQuota: getProviderQuotaTelemetry,
       }).execute(operation, request, actor.workspacePath, assertCurrent),
     /** 主体と実行の識別情報を保って通常子を作り、業務上の作成拒否を管理 API のエラーへ変換する。 */
@@ -1803,9 +2121,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         change,
         assertCurrent,
       ),
-    readSessionScope: createSessionManagementScopeReader(
-      () => mainStoreContext.activePersistentStoreOwner,
-    ),
+    readSessionScope: readSavedSessionScope,
     liveRequests: new SessionLiveRequestManagement({
       /** GUI が操作する現在の承認サービスを参照する。 */
       get approvals() {
@@ -1927,6 +2243,16 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     },
     /** 指定 incarnation の Session に保存された指示を取得する。 */
     getInstructions: (target) => getSessionInstructions(target),
+    /** 認証済みの自己 Turn を所有する Runtime に宛先を反映する。 */
+    setUserMention: (actor, turnId, enabled) =>
+      (actor.kind === "main"
+        ? sessionRuntimeService
+        : auxiliarySessionRuntimeService
+      )?.setUserMention(
+        { sessionId: actor.id, incarnationId: actor.incarnationId },
+        turnId,
+        enabled,
+      ) ?? false,
     /** 現在実行している主体のコンテキストを、開始時と同じ取得先から読む。 */
     getTurnContext: (actor, turnId, assertCurrent) =>
       readSessionTurnContext(
@@ -2121,6 +2447,19 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         request,
       });
       assertPersistentStoreOwnerIsActive(owner, "Session execution read");
+      assertCurrent();
+      return result;
+    },
+    /** 実行主体の個体を Worker に渡し、Crew の解決とログ取得を同じ保存世代で行う。 */
+    listLogs: async (actor, request, assertCurrent) => {
+      const owner =
+        requireActivePersistentStoreOwnerForFactory("Session log read");
+      const worker = owner.storageWorker;
+      if (!worker || databaseMaintenanceRequested)
+        throw new Error("Saved Session log storage is unavailable.");
+      assertCurrent();
+      const result = await worker.stores.execution.listLogs(actor, request);
+      assertPersistentStoreOwnerIsActive(owner, "Session log read");
       assertCurrent();
       return result;
     },
@@ -2869,11 +3208,218 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
             registerMainIpcHandlers: (ipc, deps) => {
               registerMainIpcHandlers(ipc, deps);
               localPrWindowService.register(ipc);
+              registerSessionShareMenuHandler(ipc, {
+                /** Chrome のプレビューではなく、要求を出した登録済みアプリ文書を使う。 */
+                authorizeWindow: (event) => {
+                  authorizeMarkdownOpenLink(event);
+                  return BrowserWindow.fromWebContents(event.sender)!;
+                },
+                readTitle: readSessionShareTitle,
+                /** 会話名と Home 行で同じネイティブ popup を使う。 */
+                buildMenu: (template) => Menu.buildFromTemplate(template),
+                /** 一覧と同じシステムクリップボードへ書く。 */
+                writeText: (value) => clipboard.writeText(value),
+              });
+              registerCoordinationShareMenuHandler(ipc, {
+                /** 相談を表示できる登録済み Session のアプリ文書からだけ受け取る。 */
+                authorizeWindow: (event) => {
+                  authorizeMarkdownOpenLink(event);
+                  const window = BrowserWindow.fromWebContents(event.sender)!;
+                  if (
+                    !requireSessionWindowBridge().listWindows().includes(window)
+                  )
+                    throw new Error(
+                      "Consultation links require a Session window.",
+                    );
+                  return window;
+                },
+                /** renderer から受け取った名前を信用せず、同じ保存個体の相談名を返す。 */
+                readTitle: async (_window, target) => {
+                  const result = await readCoordinationLink(target);
+                  return typeof result === "string" ? null : result.title;
+                },
+                /** Session の個体と同じネイティブメニューを使う。 */
+                buildMenu: (template) => Menu.buildFromTemplate(template),
+                /** 選んだ個体を Markdown 全文としてコピーする。 */
+                writeText: (value) => clipboard.writeText(value),
+              });
+              registerScheduleShareMenuHandler(ipc, {
+                /** 予約を管理する Home 文書だけがコピーを要求できる。 */
+                authorizeWindow: (event) => {
+                  authorizeMarkdownOpenLink(event);
+                  const window = BrowserWindow.fromWebContents(event.sender)!;
+                  if (window !== requireAuxWindowService().getHomeWindow())
+                    throw new Error("Schedule links require the Home window.");
+                  return window;
+                },
+                /** 一覧の表示名ではなく、照合済みの保存値から組み立てる。 */
+                readTitle: async (_window, target) => {
+                  const result = await readScheduleLink(target);
+                  return typeof result === "string"
+                    ? null
+                    : scheduleLinkTitle(result.schedule);
+                },
+                /** 既存の共有操作と同じメニューとクリップボードを使う。 */
+                buildMenu: (template) => Menu.buildFromTemplate(template),
+                /** ネイティブメニューで選択した場合にだけコピーする。 */
+                writeText: (value) => clipboard.writeText(value),
+              });
+              registerMarkdownOpenLinkHandler(
+                ipc,
+                authorizeMarkdownOpenLink,
+                async (target, assertCurrent) => {
+                  const generation = getLocalPrStorageOwner();
+                  const store = getLocalPrStore();
+                  if (!generation || !store)
+                    return {
+                      status: "failed",
+                      message: "The Pull Request store is unavailable.",
+                    };
+                  const repositoryId = await store.readLocalPrRepositoryId(
+                    target.prId,
+                  );
+                  await assertCurrent();
+                  if (generation !== getLocalPrStorageOwner())
+                    return {
+                      status: "failed",
+                      message: "The Pull Request store changed.",
+                    };
+                  if (!repositoryId)
+                    return {
+                      status: "failed",
+                      message: "The linked Pull Request could not be found.",
+                    };
+                  await localPrWindowService.openFromApp(target);
+                  return { status: "opened" };
+                },
+                async (target, assertCurrent) => {
+                  const store = getSavedSessionLinkStore();
+                  if (!store)
+                    return {
+                      status: "failed",
+                      message: "The Session store is unavailable.",
+                    };
+                  const { owner, lookup } = store;
+                  return openSavedSessionLink(
+                    lookup,
+                    target,
+                    async () => {
+                      await assertCurrent();
+                      assertPersistentStoreOwnerIsActive(owner, "Session link");
+                    },
+                    (destination, assertLinkedTarget) =>
+                      requireSessionWindowBridge().openSessionWindow(
+                        destination.mainId,
+                        {
+                          auxiliarySessionId: destination.auxiliary?.id,
+                          managedSubagent: destination.managedSubagent,
+                          linkedSession: {
+                            mainIncarnationId: destination.mainIncarnationId,
+                            ...(destination.auxiliary
+                              ? {
+                                  auxiliaryIncarnationId:
+                                    destination.auxiliary.incarnationId,
+                                }
+                              : {}),
+                          },
+                          assertLinkedTarget,
+                        },
+                      ),
+                  );
+                },
+                async (target, assertCurrent) => {
+                  try {
+                    const destination = await readCoordinationLink(target);
+                    await assertCurrent();
+                    if (typeof destination === "string")
+                      return { status: "failed", message: destination };
+                    const { mainId, mainIncarnationId, owner } = destination;
+                    /** 開窓待ち中に失効した個体を、別の相談や一覧に付け替えない。 */
+                    const assertLinkedTarget = async () => {
+                      const latest = await readCoordinationLink(target);
+                      await assertCurrent();
+                      if (
+                        typeof latest === "string" ||
+                        latest.owner !== owner ||
+                        latest.mainId !== mainId ||
+                        latest.mainIncarnationId !== mainIncarnationId
+                      )
+                        throw new Error(
+                          "The linked Consultation destination changed.",
+                        );
+                    };
+                    const window =
+                      await requireSessionWindowBridge().openSessionWindow(
+                        mainId,
+                        {
+                          linkedSession: {
+                            mainIncarnationId,
+                            preserveConversation: true,
+                          },
+                          assertLinkedTarget,
+                        },
+                      );
+                    await assertLinkedTarget();
+                    navigateCoordination(window, {
+                      ...target.initiator,
+                      id: target.id,
+                      fromLink: true,
+                    });
+                    return { status: "opened" };
+                  } catch {
+                    return {
+                      status: "failed",
+                      message: "The linked Consultation could not be opened.",
+                    };
+                  }
+                },
+                async (target, assertCurrent) => {
+                  try {
+                    const destination = await readScheduleLink(target);
+                    await assertCurrent();
+                    if (typeof destination === "string")
+                      return { status: "failed", message: destination };
+                    const home = await createHomeWindow();
+                    const latest = await readScheduleLink(target);
+                    await assertCurrent();
+                    if (typeof latest === "string")
+                      return { status: "failed", message: latest };
+                    if (latest.owner !== destination.owner)
+                      return {
+                        status: "failed",
+                        message: "The Schedule store changed.",
+                      };
+                    navigateSchedules(home, { schedule: latest.schedule });
+                    return { status: "opened" };
+                  } catch {
+                    return {
+                      status: "failed",
+                      message: "The linked Schedule could not be opened.",
+                    };
+                  }
+                },
+              );
               registerHomeLocalPrHandlers(ipc, {
                 /** 現在の Home だけを起動要求の送信元にできる。 */
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),
                 /** 共通の保存済み一覧を Home の集計へ投影する。 */
                 list: () => homeLocalPrOverview.list(),
+                /** 選択・更新時だけ、表示する Open PR を照合する。 */
+                listRows: (input, assertCurrent) =>
+                  homeLocalPrOverview.listRows(input, async (entries) => {
+                    const result = await localPrCore.execute(
+                      null,
+                      { kind: "user" },
+                      "gui",
+                      "review_prs",
+                      { entries },
+                      undefined,
+                      assertCurrent,
+                    );
+                    if (!result.ok)
+                      throw new Error(result.message ?? result.code);
+                    return result.data.entries;
+                  }),
                 /** 共通 PR 画面を全件または指定 PR で開く。 */
                 open: (target) => localPrWindowService.openFromApp(target),
               });
@@ -2952,7 +3498,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return result;
                 },
               });
-              registerCoordinationHandlers(ipc, {
+              const navigateCoordination = registerCoordinationHandlers(ipc, {
                 service: coordinationApplicationService,
                 /** Coordination の状態を現在の Worker で問い合わせ、処理後の世代切替も検出する。 */
                 readStatus: async (id) => {
@@ -3029,10 +3575,9 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** Coordination の送信元 WebContents が属する Window を取得する。 */
                 resolveWindow: (sender) =>
                   BrowserWindow.fromWebContents(sender),
-                /** Coordination の照会元を Home、Session モニター、登録済み Session Window に限定する。 */
+                /** Coordination の照会元を Home と登録済み Session Window に限定する。 */
                 isTrustedWindow: (window) =>
                   window === requireAuxWindowService().getHomeWindow() ||
-                  requireMainWindowFacade().isSessionMonitorWindow(window) ||
                   listOpenSessionWindowIds().some(
                     (id) =>
                       requireSessionWindowBridge().getWindow(id) === window,
@@ -3153,7 +3698,22 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return openSessionWindow(parent.id, auxiliary.id);
                 },
               });
-              registerSessionScheduleHandlers(ipc, {
+              const navigateSchedules = registerSessionScheduleHandlers(ipc, {
+                /** 現在のストレージ世代から、表示用の受付の位置だけを読む。 */
+                readCommandAcceptances: async (request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Command acceptances",
+                  );
+                  const store = owner.storageWorker?.stores.command;
+                  if (!store)
+                    throw new Error("Session commands are unavailable.");
+                  const result = await store.readAcceptanceAnchors(request);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Command acceptances",
+                  );
+                  return result;
+                },
                 /** 現在の Home ウィンドウを取得する。 */
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),
                 /** IPC の送信元に対応するウィンドウを解決する。 */
@@ -3238,6 +3798,88 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     operation,
                     request,
                   ),
+                /** Home が選んだ正確な個体で実行・照会する。起点 Turn は付けない。 */
+                command: async (request) => {
+                  if (
+                    databaseMaintenanceRequested ||
+                    requireSessionWindowBridge().isQuitPending()
+                  )
+                    throw new SessionCommandRejectedError(
+                      "Command management is unavailable during maintenance or shutdown.",
+                    );
+                  const owner =
+                    requireActivePersistentStoreOwnerForFactory("Home command");
+                  const store = owner.storageWorker?.stores.command;
+                  if (!store)
+                    throw new SessionCommandRejectedError(
+                      "Session commands are unavailable.",
+                    );
+                  if (request.operation === "list")
+                    return store.list(
+                      request.target,
+                      request.search,
+                      request.offset,
+                      request,
+                    );
+                  const actor = { target: request.target, turnId: null };
+                  if (request.operation === "get") {
+                    return readHomeCommandRunItem(
+                      {
+                        /** Home の正規IPCに限り、旧世代の終端結果を履歴として読める。 */
+                        get: (viewer, id) =>
+                          store.getHomeHistory(viewer.target, id),
+                        list: store.list,
+                      },
+                      request.target,
+                      request.executionId,
+                      () =>
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "Home command result",
+                        ),
+                    );
+                  }
+                  if (request.operation === "reveal") {
+                    const result = await store.getHomeHistory(
+                      request.target,
+                      request.executionId,
+                    );
+                    assertPersistentStoreOwnerIsActive(
+                      owner,
+                      "Home command result",
+                    );
+                    const opened = await openPathTarget(result.resultPath, {
+                      reveal: true,
+                    });
+                    if (opened.status !== "revealed")
+                      throw new Error(
+                        "The saved result file could not be shown.",
+                      );
+                  } else if (request.operation === "run") {
+                    const { command, cwd, resume, checkInMinutes, requestId } =
+                      request;
+                    await requireSessionCommandService().execute(
+                      actor,
+                      "command_run",
+                      { command, cwd, resume, checkInMinutes, requestId },
+                    );
+                  } else if (request.operation === "retry") {
+                    return requireSessionCommandService().execute(
+                      actor,
+                      "command_retry",
+                      {
+                        executionId: request.executionId,
+                        requestId: request.requestId,
+                      },
+                    );
+                  } else {
+                    await requireSessionCommandService().execute(
+                      actor,
+                      `command_${request.operation}`,
+                      { executionId: request.executionId },
+                    );
+                  }
+                },
                 /** 閉じた Session を含め、予約対象にできる通常の Main / Auxiliary 候補を列挙する。 */
                 listTargets: async () => {
                   const owner = requireActivePersistentStoreOwnerForFactory(
@@ -3334,6 +3976,259 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   requireAuxWindowService().getHomeWindow(),
                   event,
                 );
+              });
+              registerSessionUserMentionHandlers(ipc, {
+                /** 主 Home ウィンドウを返す。 */
+                homeWindow: () => requireAuxWindowService().getHomeWindow(),
+                /** IPC 送信元のウィンドウを解決する。 */
+                resolveEventWindow: (event) =>
+                  BrowserWindow.fromWebContents(event.sender),
+                /** 親 Main Session を所有するウィンドウを返す。 */
+                resolveSessionWindow: (sessionId) =>
+                  requireSessionWindowBridge().getWindow(sessionId),
+                /** Auxiliary の場合は親 Main Session ID を返し、通常は自身の ID を返す。 */
+                getConversationOwnerSessionId: async (sessionId) =>
+                  (
+                    await requireAuxiliarySessionStorage().getAuxiliarySessionSummary(
+                      sessionId,
+                    )
+                  )?.parentSessionId ?? sessionId,
+                /** 登録済みの Session ウィンドウかを判定する。 */
+                isSessionWindow: (window) =>
+                  listOpenSessionWindowIds().some(
+                    (id) =>
+                      requireSessionWindowBridge().getWindow(id) === window,
+                  ),
+                /** 現行ストレージと世代照合した未読メンション一覧を返す。 */
+                listUnreadUserMentions: async () => {
+                  const owner =
+                    requireActivePersistentStoreOwnerForFactory(
+                      "User mention list",
+                    );
+                  if (!owner.sessionStorage.getSessionSummary) {
+                    throw new Error("Session summary reads are unavailable.");
+                  }
+                  const getSessionSummary =
+                    owner.sessionStorage.getSessionSummary.bind(
+                      owner.sessionStorage,
+                    );
+                  const items = await resolveHomeUnreadUserMentions(
+                    sessionUserMentionService,
+                    {
+                      /** 現行ストアから対象 Main 要約を読む。 */
+                      getSessionSummary: async (sessionId) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        const summary = await getSessionSummary(sessionId);
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        return summary;
+                      },
+                      /** 現行ストアから対象 Auxiliary メタデータを読む。 */
+                      getAuxiliarySessionMetadata: async (
+                        auxiliarySessionId,
+                      ) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        const metadata =
+                          await requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                            auxiliarySessionId,
+                          );
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        return metadata;
+                      },
+                      /** 対象 Auxiliary が管理 Subagent かどうかを現行ストアから照会する。 */
+                      getManagedSubagentCaller: async (auxiliarySessionId) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        const caller =
+                          await owner.storageWorker?.stores.auxiliary.getManagedSubagentCaller(
+                            auxiliarySessionId,
+                          );
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        return caller ?? null;
+                      },
+                    },
+                  );
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "User mention list",
+                  );
+                  return items;
+                },
+                /** 指定会話の現行世代に一致する未読メンションだけを返す。 */
+                getSessionUnreadUserMentions: async (sessionId) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Session user mention list",
+                  );
+                  const auxiliary =
+                    await requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                      sessionId,
+                    );
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Session user mention list",
+                  );
+                  if (auxiliary) {
+                    const managedCaller =
+                      await owner.storageWorker?.stores.auxiliary.getManagedSubagentCaller(
+                        sessionId,
+                      );
+                    assertPersistentStoreOwnerIsActive(
+                      owner,
+                      "Session user mention list",
+                    );
+                    if (managedCaller) return [];
+                    return sessionUserMentionService.listForSession(
+                      sessionId,
+                      auxiliary.createdAt,
+                    );
+                  }
+                  const summary =
+                    await owner.sessionStorage.getSessionSummary?.(sessionId);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Session user mention list",
+                  );
+                  if (!summary) return [];
+                  return sessionUserMentionService.listForSession(
+                    sessionId,
+                    getSessionIncarnationId(summary),
+                  );
+                },
+                /** 指定会話・世代・Turn の未読メンションを 1 件既読にする。 */
+                markSessionUserMentionRead: (
+                  sessionId,
+                  incarnationId,
+                  turnId,
+                ) =>
+                  sessionUserMentionService.markRead(
+                    sessionId,
+                    incarnationId,
+                    turnId,
+                  ),
+                /** 対象の存在・世代・該当応答の保存を確認したうえで、親の Session ウィンドウだけを開く。 */
+                openUserMention: async (request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "User mention navigation",
+                  );
+                  const { parentSessionId } = await verifyOpenUserMentionTarget(
+                    sessionUserMentionService,
+                    request,
+                    {
+                      /** 現行ストアから対象 Main Session の要約を取得する。 */
+                      getSessionSummary: async (sessionId) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        const summary =
+                          (await owner.sessionStorage.getSessionSummary?.(
+                            sessionId,
+                          )) ?? null;
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        return summary;
+                      },
+                      /** 現行ストアから対象 Auxiliary Session のメタデータを取得する。 */
+                      getAuxiliarySessionMetadata: async (
+                        auxiliarySessionId,
+                      ) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        const metadata =
+                          await requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                            auxiliarySessionId,
+                          );
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        return metadata;
+                      },
+                      /** 対象 Auxiliary が管理 Subagent かどうかを現行ストアから照会する。 */
+                      getManagedSubagentCaller: async (auxiliarySessionId) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        const caller =
+                          await owner.storageWorker?.stores.auxiliary.getManagedSubagentCaller(
+                            auxiliarySessionId,
+                          );
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        return caller ?? null;
+                      },
+                      /** Main 会話の該当位置を含む履歴ページを現行ストアから取得する。 */
+                      getMainConversationPage: async (
+                        sessionId,
+                        messageIndex,
+                      ) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        const page =
+                          await owner.sessionStorage.getConversationPage?.(
+                            sessionId,
+                            { messageIndexes: [messageIndex] },
+                          );
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        return page;
+                      },
+                      /** Auxiliary 会話の該当位置を含む履歴ページを現行ストアから取得する。 */
+                      getAuxiliaryConversationPage: async (
+                        auxiliarySessionId,
+                        messageIndex,
+                      ) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        const page =
+                          await owner.auxiliarySessionStorage.getConversationPage(
+                            auxiliarySessionId,
+                            { messageIndexes: [messageIndex] },
+                          );
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention navigation",
+                        );
+                        return page;
+                      },
+                    },
+                  );
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "User mention navigation",
+                  );
+                  // Aux の選択と保存は、Session ウィンドウ側で未保存確認を通過した専用遷移に任せる。
+                  return openSessionWindow(parentSessionId);
+                },
               });
               if (!terminalService)
                 throw new Error("Terminal service is unavailable.");
@@ -3479,6 +4374,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     BrowserWindow.fromWebContents(event.sender) ?? null,
                     request,
                     session.isPinned,
+                    session,
                   );
                 },
                 /** 保存された Session Window の復元スナップショットを取得する。 */
@@ -3488,11 +4384,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 restoreSessionWindows: () =>
                   requireSessionWindowRestoreService().restoreSnapshot(),
                 openHomeWindow: createHomeWindow,
-                openSessionMonitorWindow,
                 openSettingsWindow,
-                /** 対象が登録済み Session モニター Window か判定する。 */
-                isSessionMonitorWindow: (window) =>
-                  requireMainWindowFacade().isSessionMonitorWindow(window),
                 /** 対象が現在の設定 Window か判定する。 */
                 isSettingsWindow: (window) =>
                   requireMainWindowFacade().isSettingsWindow(window),
@@ -3681,6 +4573,11 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return maintainSessionStorage(request, {
                     ...deps,
                     coordinator: crewMaintenance,
+                    /** 同じ Crew の待機・実行・保存が終わるまではフォルダーを消さない。 */
+                    hasActiveCommands: async (mainIds) =>
+                      (await owner.storageWorker?.stores.command.hasActive(
+                        mainIds,
+                      )) ?? false,
                     listOpenSessionIds: listOpenSessionWindowIds,
                     /** ランタイムと Main の現行キャッシュから実行状態を読む。 */
                     isRunning: ({ kind, id }) => {
@@ -3735,7 +4632,9 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   }
                   databaseMaintenanceRequested = true;
                   sessionTurnQueueService?.beginShutdown();
+                  sessionCommandService?.pause();
                   try {
+                    await sessionCommandService?.settleAdmissions();
                     return await characterWorkspaceOperationCoordinator.runMaintenance(
                       () =>
                         requireSettingsCatalogService().resetAppDatabase(
@@ -3747,6 +4646,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     invalidateHomeLocalPr();
                     if (!requireSessionWindowBridge().isQuitPending()) {
                       sessionTurnQueueService?.resume();
+                      sessionCommandService?.resume();
                       void sessionScheduleService?.wake();
                     }
                   }
@@ -5004,6 +5904,20 @@ function requireAuxiliarySessionService(): AuxiliarySessionService {
           message: `Auxiliary creation: ${event.status}`,
           data: { ...event, correlationId: event.clientRequestId },
         }),
+      /** 新規作成された Auxiliary の世代以外に残る旧未読メンションを整理する。 */
+      onAuxiliaryCreated: (sessionId, incarnationId) => {
+        if (mainStoreContext.activePersistentStoreOwner !== owner) return;
+        sessionUserMentionService.purgeStaleIncarnation({
+          kind: "auxiliary",
+          sessionId,
+          incarnationId,
+        });
+      },
+      /** 通常 Auxiliary の成功確定したユーザーメンション応答を現行ストア世代で未読登録する。 */
+      onCompletedUserMention: (mention) => {
+        if (mainStoreContext.activePersistentStoreOwner !== owner) return;
+        sessionUserMentionService.recordMention(mention);
+      },
       /** 現行世代と一致する間に Auxiliary の親 Session を取得する。 */
       getParentSession: async (parentSessionId) => {
         assertPersistentStoreOwnerIsActive(
@@ -5598,7 +6512,8 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
             receipt,
             onStarted,
             control,
-            managedSubagentRequestCheck(receipt.dispatched?.origin),
+            queuedDispatchPendingCheck(receipt.dispatched?.origin),
+            commandCheckInRevocationState(receipt.dispatched?.origin),
           );
         const result = await (auxiliary
           ? auxiliaryLiveRunParents.trackRun(auxiliary, owner, run)
@@ -5606,10 +6521,12 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         assertPersistentStoreOwnerIsActive(owner, "Queue dispatch");
         return result;
       },
-      /** Coordination が固定した種別を優先してランタイムを選び、キュー項目を指定ターンへの追加入力として送る。 */
-      sendInput: async (receipt, expectedTurnId) => {
+      /** 自動配送は保存された宛先の種別からランタイムを選び、指定 Turn に送る。 */
+      sendInput: async (receipt, expectedTurnId, commandSource) => {
         assertPersistentStoreOwnerIsActive(owner, "Queue input");
-        const kind = receipt.captured.coordination?.targetKind;
+        const kind =
+          commandSource?.target.kind ??
+          receipt.captured.coordination?.targetKind;
         const runtime =
           kind === "main"
             ? requireSessionRuntimeService()
@@ -5620,6 +6537,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
           receipt,
           expectedTurnId,
           managedSubagentRequestCheck(receipt.dispatched?.origin),
+          commandSource?.turnId,
         );
         assertPersistentStoreOwnerIsActive(owner, "Queue input");
         return result;
@@ -5644,6 +6562,38 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         const turnId = await runtime.getCoordinationInputTurnId(receipt);
         assertPersistentStoreOwnerIsActive(owner, "Coordination input");
         return turnId;
+      },
+      /** 確保前に、依頼元の保存 Turn に対応する native Turn がまだ入力を受け付けるかを調べる。 */
+      getCommandInputTurnId: async (receipt, { target, turnId }) => {
+        assertPersistentStoreOwnerIsActive(owner, "Command result input");
+        if (
+          databaseMaintenanceRequested ||
+          requireSessionWindowBridge().isQuitPending()
+        )
+          return null;
+        const session =
+          target.kind === "main"
+            ? await getRuntimeSession(target.sessionId)
+            : await requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
+                target.sessionId,
+              );
+        assertPersistentStoreOwnerIsActive(owner, "Command result input");
+        if (
+          !session ||
+          session.provider !== receipt.captured.provider ||
+          !supportsSessionSteer(session.provider)
+        )
+          return null;
+        const runtime =
+          target.kind === "main"
+            ? requireSessionRuntimeService()
+            : requireAuxiliarySessionRuntimeService();
+        const live = getLiveSessionRun(target.sessionId);
+        return live?.sessionTurnId === turnId &&
+          live.turnId &&
+          runtime.canAnswerSessionQuestion(target.sessionId, live.turnId)
+          ? live.turnId
+          : null;
       },
       /** 復旧した受領に対応する送信待ちを必要に応じて再開し、同じ incarnation の Session 表示に反映する。 */
       onTurnRecovered: (receipt) => {
@@ -5980,12 +6930,19 @@ function requireSessionRuntimeService(): SessionRuntimeService {
             expectedMessageCount,
           ),
         /** キュー ID とターン情報を指定して通常 Session の開始を保存する。 */
-        persistQueuedTurnStart: (session, count, queueId, turn) =>
+        persistQueuedTurnStart: (
+          session,
+          count,
+          queueId,
+          turn,
+          commandCheckInRevocationState,
+        ) =>
           requireMainSessionPersistenceFacade().persistQueuedTurnStart(
             session,
             count,
             queueId,
             turn,
+            commandCheckInRevocationState,
           ),
         /** Character 制作 Session に残ったランタイム状態を保存窓口でクリアする。 */
         clearCharacterAuthoringRuntimeState: (session) =>
@@ -6002,6 +6959,20 @@ function requireSessionRuntimeService(): SessionRuntimeService {
             );
           await verifySourceDisplays(session, String(terminalCommit.turnId));
           sessionResultReadService.recordResult(terminalCommit);
+          const finalMessage =
+            session.messages.at(-1)?.role === "assistant"
+              ? session.messages.at(-1)
+              : persisted.messages.at(-1);
+          try {
+            recordCompletedMainUserMention(
+              sessionUserMentionService,
+              persisted,
+              terminalCommit,
+              finalMessage,
+            );
+          } catch (error) {
+            console.warn("Committed Main user mention recording failed", error);
+          }
           return persisted;
         },
       },
@@ -6170,11 +7141,6 @@ function requireSessionTurnNotificationService(): SessionTurnNotificationService
           sessionWindow.isFocused(),
         );
       },
-      /** 通知判断に使うため、対象 Session の Window が存続しているか返す。 */
-      isSessionWindowOpen: (sessionId) => {
-        const sessionWindow = requireSessionWindowBridge().getWindow(sessionId);
-        return Boolean(sessionWindow && !sessionWindow.isDestroyed());
-      },
       /** 絶対パスから通知用画像を読み取り、相対パスや空の画像は使用しない。 */
       loadCharacterIcon: (iconPath) => {
         if (!path.isAbsolute(iconPath)) {
@@ -6310,12 +7276,19 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
             expectedMessageCount,
           ),
         /** キューに紐づく Auxiliary ターンの開始を保存する。 */
-        persistQueuedTurnStart: (session, count, queueId, turn) =>
+        persistQueuedTurnStart: (
+          session,
+          count,
+          queueId,
+          turn,
+          commandCheckInRevocationState,
+        ) =>
           requireAuxiliarySessionService().persistQueuedTurnStart(
             session,
             count,
             queueId,
             turn,
+            commandCheckInRevocationState,
           ),
         /** 実行中に受理した追加入力を Auxiliary の会話に保存する。 */
         appendRunningInput: (...args) =>
@@ -6562,6 +7535,24 @@ function requireSessionPersistenceService(): SessionPersistenceService {
           agentRuntimeBindingRegistry.revokeSession(sessionId);
           auxiliaryLiveRunParents.delete(sessionId, owner);
         },
+        /** 削除確定した Main / Auxiliary 世代に紐づく未読メンションを整理する。 */
+        onSessionsDeleted: (targets) => {
+          sessionUserMentionService.purgeTargets(targets);
+        },
+        /** 保存確定した Main 世代以外に残る旧未読メンションを整理する。 */
+        onSessionIncarnationStored: (sessionId, incarnationId) => {
+          sessionUserMentionService.purgeStaleIncarnation({
+            kind: "main",
+            sessionId,
+            incarnationId,
+          });
+        },
+        /** Session 集合が一括置換された後の残存世代以外の未読メンションを整理する。 */
+        onSessionsReplaced: (activeMainIncarnations) => {
+          sessionUserMentionService.retainMainIncarnations(
+            activeMainIncarnations,
+          );
+        },
         /** 対象をモニター追跡から除き、Session とファイルプレビューを閉じる。 */
         closeSessionWindow: (sessionId) => {
           requireSessionWindowBridge().forgetSessionForMonitor(sessionId);
@@ -6576,6 +7567,11 @@ function requireSessionPersistenceService(): SessionPersistenceService {
           requireMainWindowFacade().closeFilePreviewWindowsForSession(
             sessionId,
           );
+        },
+        /** 削除済み Session の監視保持と未復元候補を外し、開いている Window 自体は閉じない。 */
+        forgetDeletedSessions: (sessionIds) => {
+          requireSessionWindowBridge().forgetSessionsForMonitor(sessionIds);
+          void requireSessionWindowRestoreService().forgetSessions(sessionIds);
         },
         broadcastSessions,
       },
@@ -6630,6 +7626,10 @@ function requireSettingsCatalogService(): SettingsCatalogService {
       runProviderRuntimeOperationExclusive: (operation) =>
         providerRuntimeOperationCoordinator.runExclusive(operation),
       hasInFlightSessionRuns,
+      /** 受付を停止してから、専用 FIFO の保存済み状態で削除可否を判断する。 */
+      hasInFlightCommands: async () =>
+        (await mainStoreContext.storageWorker?.stores.command.hasActive()) ??
+        false,
       isSessionRunInFlight,
       isRunningSession,
       listSessions: listFullStoredSessionsForMaintenance,
@@ -7050,6 +8050,7 @@ function requireAppLifecycleService(): AppLifecycleService {
         /** 下書きを保存する間はキューを停止し、フラッシュが完了しなければキューを再開する。 */
         flushSessionWindowDrafts: async () => {
           sessionTurnQueueService?.beginShutdown();
+          sessionCommandService?.pause();
           let flushed = false;
           try {
             flushed =
@@ -7058,6 +8059,7 @@ function requireAppLifecycleService(): AppLifecycleService {
           } finally {
             if (!flushed) {
               sessionTurnQueueService?.resume();
+              sessionCommandService?.resume();
               void sessionScheduleService?.wake();
             }
           }
@@ -7144,6 +8146,8 @@ async function initializePersistentStores(): Promise<ModelCatalogSnapshot> {
 
 /** キューや進行中の実行を解放してから永続ストアを閉じ、世代に依存するサービスの参照を破棄する。 */
 async function closePersistentStores(): Promise<void> {
+  await sessionCommandService?.close();
+  sessionCommandService = null;
   await providerModelDiscoveryService?.close();
   providerModelDiscoveryService = null;
   await sessionScheduleService?.close();
@@ -7165,6 +8169,7 @@ async function closePersistentStores(): Promise<void> {
   managedSkillDistributionService = null;
   sessionTurnService = null;
   sessionResultReadService.clear();
+  sessionUserMentionService.clear(false);
   auxiliarySessionService = null;
   auxiliarySessionRuntimeService = null;
   auxiliaryLiveRunParents.clear();
@@ -7192,6 +8197,8 @@ async function recreateDatabaseFile(): Promise<ModelCatalogSnapshot> {
     throw new Error("Saved data is not initialized.");
   }
 
+  await sessionCommandService?.close();
+  sessionCommandService = null;
   await sessionScheduleService?.close();
   sessionScheduleService = null;
   await sessionTurnQueueService?.close();
@@ -7241,6 +8248,7 @@ async function recreateDatabaseFile(): Promise<ModelCatalogSnapshot> {
   characterAuthoringService = null;
   sessionTurnService = null;
   sessionResultReadService.clear();
+  sessionUserMentionService.clear(true);
   auxiliarySessionService = null;
   auxiliarySessionRuntimeService = null;
   sessionRuntimeService = null;
@@ -7492,6 +8500,11 @@ function broadcastSessions(
   detailChanged?: false,
 ): void {
   requireMainBroadcastFacade().broadcastSessions(sessionIds, detailChanged);
+}
+
+/** 監視一覧への追加・除外だけを、会話ウィンドウを含めず Home へ通知する。 */
+function broadcastMonitorSessions(sessionIds?: Iterable<string>): void {
+  requireMainBroadcastFacade().broadcastMonitorSessions(sessionIds);
 }
 
 /** 指定されたモデルカタログ、または現行カタログを配信する。 */
@@ -7771,10 +8784,112 @@ async function recoverInterruptedSessions(
       "Refresh recovered Session summaries",
     );
     mainStoreContext.setSessions(sessionSummariesToSessions(summaries));
+    await requireSessionCommandService().recover();
     await requireSessionScheduleService().captureMissed();
     await beforeDispatch?.();
   });
+  await requireSessionCommandService().start();
   requireSessionScheduleService().start();
+}
+
+/** 永続世代ごとに一つだけ、コマンドの作業と通常 Turn の受付通知を所有する。 */
+function requireSessionCommandService(): SessionCommandService {
+  if (!sessionCommandService) {
+    const owner =
+      requireActivePersistentStoreOwnerForFactory("Session command");
+    const store = owner.storageWorker?.stores.command;
+    if (!store)
+      throw new SessionCommandRejectedError(
+        "Session commands are unavailable.",
+      );
+    sessionCommandService = new SessionCommandService({
+      store,
+      /** 終了後の最新値で通知を作り直さないよう、受付時点で受信側の設定を保存する。 */
+      recipient: async (target) => {
+        let session: Session | null;
+        try {
+          session =
+            target.kind === "main"
+              ? await getRuntimeSession(target.sessionId)
+              : await requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
+                  target.sessionId,
+                );
+        } catch (error) {
+          if (error instanceof InvalidAuxiliaryCharacterSnapshotError)
+            throw new SessionCommandRecipientRejectedError(error.message);
+          throw error;
+        }
+        assertPersistentStoreOwnerIsActive(owner, "Session command recipient");
+        if (
+          !session ||
+          getSessionIncarnationId(session) !== target.incarnationId
+        )
+          throw new SessionCommandRecipientRejectedError(
+            "The command owner was replaced or deleted.",
+          );
+        return {
+          provider: session.provider,
+          workspacePath: session.workspacePath,
+          executionOptions: captureSessionExecutionOptions(session),
+          targetSnapshot: captureSessionTurnQueueDisplay(session),
+        };
+      },
+      /** 保守が先に始まっている場合は待ち、受付中の Crew は日付指定保守から除外する。 */
+      protectAdmission: (target, run) =>
+        crewMaintenance.use(async () => {
+          if (!owner.sessionStorage.getSessionSummary)
+            throw new Error("Session summary reads are unavailable.");
+          const main = await owner.sessionStorage.getSessionSummary(
+            sessionTargetMainId(target),
+          );
+          assertPersistentStoreOwnerIsActive(
+            owner,
+            "Session command recipient",
+          );
+          if (!main)
+            throw new SessionCommandRecipientRejectedError(
+              "The command owner was deleted.",
+            );
+          return main.rootSessionId ?? main.id;
+        }, run),
+      /** 初回の結果は依頼元 Turn への送出を試す。コマンド側は送出や応答を待たない。 */
+      notify: (receipt, newlyAccepted) => {
+        assertPersistentStoreOwnerIsActive(owner, "Session command completion");
+        requireMainSessionTurnQueueService().acceptCommittedReceipt(
+          receipt,
+          newlyAccepted,
+        );
+      },
+      /** 未配送の定期確認を取り消した宛先の通常キュー表示を更新する。 */
+      queueChanged: (target) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner) {
+          requireMainSessionTurnQueueService().notifyOwnerChanged(target);
+        }
+      },
+      /** 保存された変化を通知するだけで、Home や Session Window を開いたり選択を動かしたりしない。 */
+      changed: () => {
+        if (mainStoreContext.activePersistentStoreOwner === owner)
+          notifyHomeSchedulesChanged(requireAuxWindowService().getHomeWindow());
+      },
+      /** 会話にだけ受付時の再取得を促し、実行状態の変更は転送しない。 */
+      acceptanceChanged: (target) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner)
+          notifySessionCommandAcceptancesChanged(
+            requireSessionWindowBridge().getWindow(sessionTargetMainId(target)),
+            target.sessionId,
+          );
+      },
+      /** 実行不能や状態不明をアプリログに残す。コマンド本文・出力はログへ転記しない。 */
+      report: () =>
+        writeAppLog({
+          level: "warn",
+          kind: "session-command.queue-interrupted",
+          process: "main",
+          message: "The command queue could not confirm an operation.",
+        }),
+    });
+  }
+  return sessionCommandService;
 }
 
 /** DB 世代の切替をまたいで、予約の定義・発火・受付状態の変化を購読する。 */
@@ -7806,6 +8921,20 @@ function requireSessionScheduleService(): SessionScheduleService {
       });
     sessionScheduleService = new SessionScheduleService({
       store,
+      /** 予約からも、保守と個体照合に通った同じ専用 FIFO へ直接受付する。 */
+      fireCommand: (run, executionId, now) => {
+        assertPersistentStoreOwnerIsActive(owner, "Scheduled command");
+        if (
+          databaseMaintenanceRequested ||
+          requireSessionWindowBridge().isQuitPending()
+        )
+          throw new SessionScheduleDeferredError(
+            "Scheduled commands are not accepted during maintenance or shutdown.",
+          );
+        return requireSessionCommandService().admit(run.target, (recipient) =>
+          store.fire(run, { executionId, recipient }, now),
+        );
+      },
       /** 保守・終了中は拒否として記録せず、受付を再開した後に評価し直す。 */
       prepare: async (run, requestId) => {
         assertPersistentStoreOwnerIsActive(owner, "Session schedule");
@@ -7928,6 +9057,33 @@ async function prepareManagedSubagentReturns(
       asInput,
     ),
   );
+}
+
+/** 定期確認 Turn の開始保存へ、Main の終了観測を待ち行列非依存で伝える共有失効フラグを解決する。 */
+function commandCheckInRevocationState(
+  origin: SessionTurnQueueOrigin | undefined,
+): SharedArrayBuffer | undefined {
+  if (origin?.kind !== "command-check-in" || !origin.commandCheckIn) {
+    return undefined;
+  }
+  return (
+    sessionCommandService?.getCheckInRevocationState(
+      origin.commandCheckIn.executionId,
+    ) ?? undefined
+  );
+}
+
+/** 配送を開始する時点で、子の要求やコマンドの定期確認がまだ有効かを照合する。 */
+function queuedDispatchPendingCheck(
+  origin: SessionTurnQueueOrigin | undefined,
+): (() => boolean) | undefined {
+  const managedCheck = managedSubagentRequestCheck(origin);
+  if (managedCheck) return managedCheck;
+  if (origin?.kind === "command-check-in" && origin.commandCheckIn) {
+    const { executionId } = origin.commandCheckIn;
+    return () => sessionCommandService?.isCheckInPending(executionId) ?? false;
+  }
+  return undefined;
 }
 
 /** 配送を開始する時点で、保存された子の要求がまだ解決されていないか照合する。 */
@@ -8306,11 +9462,6 @@ async function createHomeWindow(): Promise<BrowserWindow> {
     return requireAuxWindowService().adoptHomeWindow(bootWindow);
   }
   return requireMainWindowFacade().openHomeWindow();
-}
-
-/** Session の実行状態を監視する専用 Window を開く。 */
-async function openSessionMonitorWindow(): Promise<BrowserWindow> {
-  return requireMainWindowFacade().openSessionMonitorWindow();
 }
 
 /** アプリ設定用の Window を開く。 */

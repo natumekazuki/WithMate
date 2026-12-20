@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { WorkspaceDirectoryValidationService } from "../../src-electron/files/workspace-directory-validation-service.js";
 import { createWithMateWindowApi } from "../../src-electron/preload/preload-api.js";
@@ -56,6 +56,7 @@ test("Instructions IPC accepts only the owning incarnation and main frame", asyn
     /** preload の invoke を登録済みハンドラーへ接続し、その時点の IPC event を渡す。 */
     invoke: (channel: string, ...args: unknown[]) =>
       handlers.get(channel)!(event, ...args),
+    on: mock.fn(),
   } as never);
   const main = {
     kind: "main",
@@ -1404,6 +1405,7 @@ test("app version IPC returns the Main value to Settings", async () => {
     /** preload が選んだ実チャネルを、登録された Main ハンドラーへつなぐ。 */ invoke:
       (channel: string, ...args: unknown[]) =>
         handlers.get(channel)!({}, ...args),
+    on: mock.fn(),
   } as never);
   assert.equal(await api.getAppVersion(), "7.0.1-preview.2");
   sender = otherWindow;
@@ -4150,8 +4152,8 @@ test("file tree context menu IPCはstrict requestとowning Session windowだけ�
 // scope = "main IPC markdown link context menu"
 // lifecycle = "permanent"
 // @end-test-value
-/** Markdown リンクの対象文字列と認可用コンテキストを保持し、別 Window や不適切なコンテキストを拒否することを確認する。 */
-test("Markdown link context menu IPCはtargetと認可用file contextを変換せず渡す", async () => {
+/** リンク文字列はコピーできるが、所有 Window 以外では実ファイルを解決しない。 */
+test("Markdown link context menu separates link copying from authorized file copying", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
   const sourceWindow = createWindowStub(
     "file:///session.html?sessionId=session-1",
@@ -4229,15 +4231,15 @@ test("Markdown link context menu IPCはtargetと認可用file contextを変換�
   assert.deepEqual(requests, [request]);
 
   currentWindow = otherOwnerWindow;
-  await assert.rejects(
-    () =>
-      handlers.get(WITHMATE_SHOW_MARKDOWN_LINK_CONTEXT_MENU_CHANNEL)?.(
-        {},
-        request,
-      ) as Promise<unknown>,
-    /File Preview navigation must use the current Preview resource as its base/,
+  const linkOnly = { target: request.target, point: request.point };
+  assert.deepEqual(
+    await handlers.get(WITHMATE_SHOW_MARKDOWN_LINK_CONTEXT_MENU_CHANNEL)?.(
+      {},
+      request,
+    ),
+    { status: "link-copied" },
   );
-  assert.deepEqual(requests, [request]);
+  assert.deepEqual(requests, [request, linkOnly]);
 
   currentWindow = null;
   await assert.rejects(
@@ -4248,7 +4250,7 @@ test("Markdown link context menu IPCはtargetと認可用file contextを変換�
       ) as Promise<unknown>,
     /only available from a WithMate window/,
   );
-  assert.deepEqual(requests, [request]);
+  assert.deepEqual(requests, [request, linkOnly]);
 });
 
 // @test-value v2
@@ -5147,7 +5149,7 @@ test("Auxiliary draft IPC はreadをownerへ、mutationをSession ownerへ限定
 // kind = "contract"
 // claim = "Auxiliary mutation/run IPCは対象外windowからdepsへ到達させない"
 // oracle = { type = "contract", ref = "src-electron/ipc/auxiliary.ts: assertAuxiliaryOwnerWindowSender" }
-// fault = "Home、Settings、Diff、MonitorからAuxiliaryの作成・更新・実行・取消を許可する"
+// fault = "Home、Settings、DiffからAuxiliaryの作成・更新・実行・取消を許可する"
 // observable = "各対象外Windowからの4操作のrejectionとmutationCallsが空であること"
 // observation_boundary = "public-boundary"
 // scope = "auxiliary-mutation-ipc-owner-authorization"
@@ -5197,7 +5199,6 @@ test("Auxiliary mutation/run IPC は対象外 window から deps mutation/run �
     createWindowStub("http://localhost:5173/"),
     createWindowStub("http://localhost:5173/?mode=settings"),
     createWindowStub("http://localhost:5173/?mode=diff&token=diff-1"),
-    createWindowStub("http://localhost:5173/?mode=monitor"),
   ];
 
   for (const window of unauthorizedWindows) {

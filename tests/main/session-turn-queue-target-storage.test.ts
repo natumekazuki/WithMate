@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { excludeLocalPrReviewActor } from "../../src-electron/local-pr/local-pr-review.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js";
 import {
@@ -282,6 +283,10 @@ test("managed Subagent creation and first input share a receipt and preserve the
     assert.equal(await store.getAuxiliarySession("failed"), null);
 
     const queueStore = f.bundle.stores.queue;
+    assert.deepEqual(
+      await queueStore.listLocalPrReviewRecipients(childTarget),
+      [],
+    );
     const completion = {
       prId: randomUUID(),
       version: 1,
@@ -316,7 +321,7 @@ test("managed Subagent creation and first input share a receipt and preserve the
     );
     await assert.rejects(
       queueStore.claimForInput(owner, notification.id, "active-turn"),
-      /must start a new Turn/,
+      /running turn no longer matches/,
     );
     const displayedNotification =
       executionWindowResultSchemas.read_turn_input_display.parse(
@@ -659,6 +664,25 @@ test("managed results precede ordinary input without resending to the same live 
             caller,
             f.captured("ordinary"),
           );
+          /** 返却の先頭と末尾に同じ Character を使い、途中の別人を表示で取り違えないようにする。 */
+          const characterFor = (index: number) => {
+            const name = index === 1 ? "Juniper" : "Clover";
+            const characterId = name.toLowerCase();
+            return {
+              characterId,
+              name,
+              description: "",
+              iconFilePath: "",
+              theme: {
+                main: index === 1 ? "#445588" : "#775544",
+                sub: "#f6ebef",
+              },
+              definitionMarkdown: "definition",
+              definitionSha256: "",
+              definitionByteSize: 0,
+              snapshotAt: "now",
+            };
+          };
           const expected = [];
           for (const [i, phase] of (
             ["completed", "failed", "completed", "failed"] as const
@@ -666,6 +690,7 @@ test("managed results precede ordinary input without resending to the same live 
             const id = `subagent-${i}`;
             const input = f.captured(`Task ${i}`);
             if (i === 2) input.provider = "opencode";
+            const character = characterFor(i);
             const { child, receipt } = await auxiliary.startManagedSubagent(
               caller,
               {
@@ -678,8 +703,9 @@ test("managed results precede ordinary input without resending to the same live 
                 composerDraft: "",
                 messages: [],
                 displayAfterMessageIndex: null,
-                characterId: undefined,
-                characterRuntimeSnapshot: undefined,
+                characterId: character.characterId,
+                characterRuntimeSnapshot: character,
+                characterIconPath: `C:/fixtures/${character.characterId}.png`,
                 createdAt: id,
               },
               input,
@@ -710,6 +736,7 @@ test("managed results precede ordinary input without resending to the same live 
               ...target,
               expectedMessageCount: 0,
               updatedAt: "start",
+              characterRuntimeSnapshot: character,
               userMessage: { role: "user", text: input.request.userMessage },
               queuedTurn: {
                 queueId: receipt.id,
@@ -917,6 +944,30 @@ test("managed results precede ordinary input without resending to the same live 
               ],
             ),
             expected,
+          );
+          const display =
+            executionWindowResultSchemas.read_turn_input_display.parse(
+              await bundle.stores.execution.execute({
+                operation: "read_turn_input_display",
+                target: caller,
+                request: { target: caller, receiptId: delivery.id },
+              }),
+            );
+          assert.deepEqual(
+            display.managedResultSenders,
+            expected.map(([id]) => {
+              const childSessionId = String(id);
+              const { characterId, name, theme } = characterFor(
+                Number(childSessionId.at(-1)),
+              );
+              return {
+                childSessionId,
+                childIncarnationId: childSessionId,
+                name,
+                iconPath: `C:/fixtures/${characterId}.png`,
+                theme,
+              };
+            }),
           );
           assert.equal(results[0].response, "First answer");
           if (!steer) {
@@ -1466,6 +1517,686 @@ async function fixture() {
     },
   };
 }
+
+/** 担当と直属のタスク統括だけが通知対象となり、全体統括の自動追加や再作成統括・改変は拒否される。 */
+test("Local PR review notices require exact saved recipients and preserve accepted content", async () => {
+  const f = await fixture();
+  try {
+    const { auxiliary, session, queue } = f.bundle.stores;
+    const overall = await session.insertSession({
+      ...f.session,
+      id: "review-overall",
+      incarnationId: "original-overall",
+      sessionRole: "overall-coordinator",
+      rootSessionId: "review-overall",
+    });
+    const task = await session.insertSession({
+      ...f.session,
+      id: "review-task",
+      incarnationId: "original-task",
+      sessionRole: "task-coordinator",
+      rootSessionId: overall.id,
+      parentSessionId: overall.id,
+      createdBySessionId: overall.id,
+    });
+    const directExecutor = await session.insertSession({
+      ...f.session,
+      id: "review-direct-executor",
+      incarnationId: "original-direct-executor",
+      sessionRole: "executor",
+      rootSessionId: overall.id,
+      parentSessionId: overall.id,
+      createdBySessionId: overall.id,
+    });
+    const taskExecutor = await session.insertSession({
+      ...f.session,
+      id: "review-task-executor",
+      incarnationId: "original-task-executor",
+      sessionRole: "executor",
+      rootSessionId: overall.id,
+      parentSessionId: task.id,
+      createdBySessionId: task.id,
+    });
+    const overallTarget = {
+      kind: "main",
+      sessionId: overall.id,
+      incarnationId: getSessionIncarnationId(overall),
+    } as const;
+    const taskTarget = {
+      kind: "main",
+      sessionId: task.id,
+      incarnationId: getSessionIncarnationId(task),
+    } as const;
+    const directExecutorTarget = {
+      kind: "main",
+      sessionId: directExecutor.id,
+      incarnationId: getSessionIncarnationId(directExecutor),
+    } as const;
+    const taskExecutorTarget = {
+      kind: "main",
+      sessionId: taskExecutor.id,
+      incarnationId: getSessionIncarnationId(taskExecutor),
+    } as const;
+    /** 所属 Main に紐づく通常 Auxiliary を保存し、宛先表現を返す。 */
+    const createAuxiliary = async (
+      id: string,
+      parent: typeof overall,
+      createdAt: string,
+    ) => {
+      const saved = await auxiliary.upsertAuxiliarySession({
+        ...parent,
+        id,
+        parentSessionId: parent.id,
+        title: id,
+        runState: "idle",
+        composerDraft: "",
+        messages: [],
+        displayAfterMessageIndex: null,
+        characterId: undefined,
+        characterRuntimeSnapshot: undefined,
+        createdAt,
+        updatedAt: createdAt,
+      });
+      return {
+        kind: "auxiliary" as const,
+        sessionId: saved.id,
+        incarnationId: saved.createdAt,
+        mainSessionId: parent.id,
+        mainIncarnationId: getSessionIncarnationId(parent),
+      };
+    };
+    const overallAuxTarget = await createAuxiliary(
+      "review-overall-aux",
+      overall,
+      "2026-12-12T00:01:00.000Z",
+    );
+    const taskAuxTarget = await createAuxiliary(
+      "review-task-aux",
+      task,
+      "2026-12-12T00:02:00.000Z",
+    );
+    const taskExecutorAuxTarget = await createAuxiliary(
+      "review-task-executor-aux",
+      taskExecutor,
+      "2026-12-12T00:03:00.000Z",
+    );
+    const directExecutorAuxTarget = await createAuxiliary(
+      "review-direct-executor-aux",
+      directExecutor,
+      "2026-12-12T00:04:00.000Z",
+    );
+    const lifecycle = new DatabaseSync(f.options.dbPath);
+    try {
+      const insertCreate = lifecycle.prepare(
+        `
+        INSERT INTO session_lifecycle_operations_v6(operation_id,kind,input_json,targets_json,phase,created_at,updated_at)
+        VALUES(?,'create','{}',?,'complete',?,?)
+      `,
+      );
+      for (const target of [
+        {
+          id: task.id,
+          incarnationId: taskTarget.incarnationId,
+          parentSessionId: overall.id,
+          parentIncarnationId: overallTarget.incarnationId,
+        },
+        {
+          id: directExecutor.id,
+          incarnationId: directExecutorTarget.incarnationId,
+          parentSessionId: overall.id,
+          parentIncarnationId: overallTarget.incarnationId,
+        },
+        {
+          id: taskExecutor.id,
+          incarnationId: taskExecutorTarget.incarnationId,
+          parentSessionId: task.id,
+          parentIncarnationId: taskTarget.incarnationId,
+        },
+      ]) {
+        insertCreate.run(
+          randomUUID(),
+          JSON.stringify([target]),
+          "2026-12-12T00:00:00.000Z",
+          "2026-12-12T00:00:00.000Z",
+        );
+      }
+    } finally {
+      lifecycle.close();
+    }
+
+    const taskExecutorRecipients =
+      await queue.listLocalPrReviewRecipients(taskExecutorTarget);
+    assert.deepEqual(taskExecutorRecipients, [taskExecutorTarget, taskTarget]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskExecutorTarget, true),
+      [taskExecutorTarget],
+    );
+    assert.deepEqual(await queue.listLocalPrReviewRecipients(taskTarget), [
+      taskTarget,
+    ]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(directExecutorTarget),
+      [directExecutorTarget],
+    );
+    const overallRecipients =
+      await queue.listLocalPrReviewRecipients(overallTarget);
+    assert.deepEqual(overallRecipients, [overallTarget]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(overallAuxTarget),
+      [overallAuxTarget],
+    );
+    const taskAuxRecipients =
+      await queue.listLocalPrReviewRecipients(taskAuxTarget);
+    assert.deepEqual(taskAuxRecipients, [taskAuxTarget, taskTarget]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskAuxTarget, true),
+      [taskAuxTarget],
+    );
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskExecutorAuxTarget),
+      [taskExecutorAuxTarget, taskTarget],
+    );
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(directExecutorAuxTarget),
+      [directExecutorAuxTarget],
+    );
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients({
+        ...taskExecutorTarget,
+        incarnationId: "replaced",
+      }),
+      [],
+    );
+
+    assert.deepEqual(
+      excludeLocalPrReviewActor(taskExecutorRecipients, taskTarget),
+      [taskExecutorTarget],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(taskExecutorRecipients, taskExecutorTarget),
+      [taskTarget],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(taskExecutorRecipients, { kind: "user" }),
+      [taskExecutorTarget, taskTarget],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(overallRecipients, overallTarget),
+      [],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(overallRecipients, { kind: "user" }),
+      [overallTarget],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(taskAuxRecipients, taskAuxTarget),
+      [taskTarget],
+    );
+    assert.deepEqual(excludeLocalPrReviewActor(taskAuxRecipients, taskTarget), [
+      taskAuxTarget,
+    ]);
+
+    /** 指定 Session の保存済み実行設定をレビュー通知の入力形式にまとめる。 */
+    const capturedFor = (recipient: typeof overall) => ({
+      provider: recipient.provider,
+      workspacePath: recipient.workspacePath,
+      executionOptions: captureSessionExecutionOptions(recipient),
+      targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+    });
+    const taskCaptured = capturedFor(task);
+    const overallCaptured = capturedFor(overall);
+    const notice = {
+      id: randomUUID(),
+      prId: randomUUID(),
+      title: "Review",
+      version: 1,
+      targetBranch: "refs/heads/main",
+      targetCommit: null,
+      changes: ["approved" as const],
+    };
+    for (const [responsible, disallowed, recipientCaptured] of [
+      [
+        taskExecutorTarget,
+        { ...taskTarget, incarnationId: "recreated-task" },
+        taskCaptured,
+      ],
+      [taskExecutorTarget, overallTarget, overallCaptured],
+      [taskTarget, overallTarget, overallCaptured],
+      [directExecutorTarget, overallTarget, overallCaptured],
+      [overallAuxTarget, overallTarget, overallCaptured],
+      [taskAuxTarget, overallTarget, overallCaptured],
+      [taskExecutorAuxTarget, overallTarget, overallCaptured],
+    ] as const) {
+      await assert.rejects(
+        queue.enqueueLocalPrReview(
+          responsible,
+          disallowed,
+          notice,
+          recipientCaptured,
+        ),
+        /saved Local PR recipient/,
+      );
+    }
+
+    const overallAccepted = await queue.enqueueLocalPrReview(
+      overallTarget,
+      overallTarget,
+      notice,
+      overallCaptured,
+    );
+    assert.equal(overallAccepted.sessionId, overall.id);
+
+    const auxTaskAccepted = await queue.enqueueLocalPrReview(
+      taskAuxTarget,
+      taskTarget,
+      { ...notice, id: randomUUID() },
+      taskCaptured,
+    );
+    assert.equal(auxTaskAccepted.sessionId, task.id);
+
+    const executorAuxTaskAccepted = await queue.enqueueLocalPrReview(
+      taskExecutorAuxTarget,
+      taskTarget,
+      { ...notice, id: randomUUID() },
+      taskCaptured,
+    );
+    assert.equal(executorAuxTaskAccepted.sessionId, task.id);
+
+    const accepted = await queue.enqueueLocalPrReview(
+      taskExecutorTarget,
+      taskTarget,
+      notice,
+      taskCaptured,
+    );
+    const duplicate = await queue.enqueueLocalPrReview(
+      taskExecutorTarget,
+      taskTarget,
+      notice,
+      taskCaptured,
+    );
+    assert.equal(duplicate.id, accepted.id);
+    assert.equal(accepted.inputTurnId, null);
+    assert.equal(accepted.captured.origin?.kind, "local-pr-review");
+    assert.equal(
+      accepted.captured.request.userMessage,
+      "WithMate Local PR · Review · v1\nApproved",
+    );
+    assert.deepEqual(accepted.captured.origin?.localPrReview, notice);
+    await assert.rejects(
+      queue.enqueue(taskTarget, accepted.captured),
+      /internal delivery path/,
+    );
+    await assert.rejects(
+      queue.updateQueued(taskTarget, accepted.id, {
+        userMessage: "new wording",
+        attachments: [],
+      }),
+      /cannot be edited/,
+    );
+    const output = executionWindowResultSchemas.read_turn_input_display.parse(
+      await f.bundle.stores.execution.execute({
+        operation: "read_turn_input_display",
+        target: taskTarget,
+        request: { target: taskTarget, receiptId: accepted.id },
+      }),
+    );
+    assert.equal(output.origin?.kind, "local-pr-review");
+    assert.deepEqual(output.origin?.localPrReview, notice);
+
+    const recreatedTask = {
+      ...taskTarget,
+      incarnationId: "recreated-task",
+    } as const;
+    const recreate = new DatabaseSync(f.options.dbPath);
+    try {
+      recreate
+        .prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?")
+        .run(recreatedTask.incarnationId, task.id);
+    } finally {
+      recreate.close();
+    }
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskExecutorTarget),
+      [taskExecutorTarget],
+    );
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskExecutorAuxTarget),
+      [taskExecutorAuxTarget],
+    );
+    await assert.rejects(
+      queue.enqueueLocalPrReview(
+        taskExecutorTarget,
+        recreatedTask,
+        { ...notice, id: randomUUID() },
+        taskCaptured,
+      ),
+      /saved Local PR recipient/,
+    );
+  } finally {
+    await f.dispose();
+  }
+});
+
+/** 再送自体の出所と別に、記録当時の通知を新しい受付から取り出す。 */
+test("Local PR review retry receipt preserves the observed commits instead of resolving the current PR", async () => {
+  const f = await fixture();
+  const { queue, execution } = f.bundle.stores;
+  try {
+    const owner = {
+      kind: "main",
+      sessionId: f.session.id,
+      incarnationId: getSessionIncarnationId(f.session),
+    } as const;
+    const notice = {
+      id: randomUUID(),
+      prId: randomUUID(),
+      title: "Review notice",
+      version: 2,
+      headCommit: "a".repeat(40),
+      targetBranch: "refs/heads/main",
+      targetCommit: "b".repeat(40),
+      changes: ["approved" as const],
+    };
+    const accepted = await queue.enqueueLocalPrReview(owner, owner, notice, {
+      provider: f.session.provider,
+      workspacePath: f.session.workspacePath,
+      executionOptions: captureSessionExecutionOptions(f.session),
+      targetSnapshot: captureSessionTurnQueueDisplay(f.session),
+    });
+    const entry = await queue.claimNext(owner);
+    assert.equal(entry?.id, accepted.id);
+    assert.ok(entry?.dispatched?.origin);
+    await queue.settle(owner, accepted.id, "failed");
+    const retry = await queue.enqueue(owner, {
+      ...entry.dispatched,
+      request: {
+        ...entry.dispatched.request,
+        clientRequestId: randomUUID(),
+        submitSource: "retry",
+      },
+      origin: {
+        kind: "gui",
+        operation: "send",
+        targetSessionId: owner.sessionId,
+        targetIncarnationId: owner.incarnationId,
+      },
+      retrySource: {
+        receiptId: accepted.id,
+        turnId: null,
+        origin: entry.dispatched.origin,
+        changedSinceAcceptance: false,
+      },
+    });
+    const result = executionOperationResultSchemas.get_execution.parse(
+      await execution.execute({
+        operation: "get_execution",
+        target: owner,
+        request: { target: owner, receiptId: retry.id },
+      }),
+    );
+    assert.equal(result.origin?.kind, "gui");
+    assert.deepEqual(result.retrySource?.origin.localPrReview, notice);
+  } finally {
+    await f.dispose();
+  }
+});
+
+/** 通知を同じ Turn の Main/Aux 履歴に取り込み、受付時の本文と来歴を保持する。 */
+test("system notices support Steer and collection without becoming editable", async () => {
+  const f = await fixture();
+  const { session, auxiliary, queue, turn, execution } = f.bundle.stores;
+  try {
+    const main = {
+      kind: "main",
+      sessionId: f.session.id,
+      incarnationId: getSessionIncarnationId(f.session),
+    } as const;
+    const aux = await auxiliary.upsertAuxiliarySession({
+      ...f.session,
+      id: "notice-aux",
+      parentSessionId: main.sessionId,
+      title: "Aux",
+      runState: "idle",
+      composerDraft: "",
+      messages: [],
+      displayAfterMessageIndex: null,
+      characterId: undefined,
+      characterRuntimeSnapshot: undefined,
+      createdAt: "notice-aux-created",
+    });
+    const auxTarget = {
+      kind: "auxiliary",
+      sessionId: aux.id,
+      incarnationId: aux.createdAt,
+      mainSessionId: main.sessionId,
+      mainIncarnationId: main.incarnationId,
+    } as const;
+    const auxWrite = {
+      auxiliarySessionId: aux.id,
+      parentSessionId: aux.parentSessionId,
+      createdAt: aux.createdAt,
+    };
+    for (const owner of [main, auxTarget]) {
+      const start = {
+        expectedMessageCount: 0,
+        updatedAt: "start",
+        userMessage: { role: "user" as const, text: "start" },
+      };
+      if (owner.kind === "main")
+        await session.appendRunningTurnStart({ ...owner, ...start });
+      else
+        assert.ok(
+          await auxiliary.appendAuxiliaryRunningTurnStart({
+            ...auxWrite,
+            ...start,
+          }),
+        );
+      const { id: turnId } = await turn.createSessionTurn(
+        f.turn(owner.sessionId),
+      );
+      const storedTurnId = String(turnId);
+      const recipient = {
+        provider: f.session.provider,
+        workspacePath: f.session.workspacePath,
+        executionOptions: captureSessionExecutionOptions(f.session),
+        targetSnapshot: captureSessionTurnQueueDisplay(f.session),
+      };
+      const notice =
+        owner.kind === "main"
+          ? await queue.enqueueLocalPrReview(
+              owner,
+              owner,
+              {
+                id: randomUUID(),
+                prId: randomUUID(),
+                title: "Review notice",
+                targetBranch: "refs/heads/main",
+                headCommit: "a".repeat(40),
+                targetCommit: "b".repeat(40),
+                version: 1,
+                changes: ["approved"],
+              },
+              recipient,
+            )
+          : await queue.enqueueLocalPrCiCompletion(
+              owner,
+              {
+                prId: randomUUID(),
+                runId: randomUUID(),
+                version: 1,
+                state: "failed",
+              },
+              recipient,
+            );
+      const commands = f.bundle.stores.command;
+      const executionId = randomUUID();
+      await commands.accept({
+        executionId,
+        target: owner,
+        source: { target: owner, turnId: storedTurnId },
+        input: {
+          command: "exit 0",
+          cwd: f.directory,
+          resume: "success",
+          checkInMinutes: 15,
+        },
+        recipient,
+      });
+      assert.equal((await commands.claim())?.executionId, executionId);
+      await commands.finish(executionId, {
+        state: "completed",
+        exitCode: 0,
+        error: null,
+      });
+      const notification = await commands.deliverNotification(executionId);
+      assert.ok(notification);
+      const { receipt: command } = notification;
+      await commands.acknowledgeNotification(executionId, command.id);
+      const receipts = [notice, command];
+      assert.deepEqual(
+        (await queue.readTurnContext(owner, storedTurnId)).queuedMessages.map(
+          ({ receiptId, availability }) => [receiptId, availability],
+        ),
+        receipts.map(({ id }) => [id, "ready"]),
+      );
+      let messageCount = 1;
+      /** Provider への送出確認後と回収時の両方で、同じ履歴追加処理を通す。 */
+      const append = async (
+        receipt: SessionTurnQueueReceipt,
+        inputTurnId: string,
+        unreleased?: readonly string[],
+      ) => {
+        const input = {
+          expectedMessageCount: messageCount,
+          turnId,
+          updatedAt: "input",
+          userMessage: {
+            role: "user" as const,
+            text: receipt.captured.request.userMessage,
+          },
+          queuedInput: {
+            queueId: receipt.id,
+            inputTurnId,
+            ...(unreleased && {
+              collection: { unreleasedSourceTurnIds: unreleased },
+            }),
+          },
+        };
+        if (owner.kind === "main")
+          assert.ok(await session.appendSessionSteer({ ...owner, ...input }));
+        else
+          assert.ok(
+            await auxiliary.appendAuxiliarySteer({ ...auxWrite, ...input }),
+          );
+        messageCount++;
+      };
+      const service = new SessionTurnQueueService({
+        store: queue,
+        /** この Turn の完了までは通常配送させない。 */
+        isRunInFlight: () => true,
+        /** 手動 Steer の履歴では回収用の未解放 Turn 一覧を渡さない。 */
+        sendInput: (receipt, inputTurnId) => append(receipt, inputTurnId),
+        /** 待機通知が別 Turn で開始したらテストを失敗させる。 */
+        dispatch: async () => {
+          throw new Error("Unexpected new Turn");
+        },
+      });
+      try {
+        const collectedReceiptId =
+          owner.kind === "main" ? command.id : notice.id;
+        for (const receipt of receipts) {
+          await assert.rejects(
+            service.beginQueuedEdit(owner, receipt.id, async () => {}),
+            /cannot be edited/,
+          );
+          const collect = receipt.id === collectedReceiptId;
+          if (collect) {
+            const outcome = await service.collectQueuedInput(
+              owner,
+              receipt.id,
+              storedTurnId,
+              (entry, unreleased) =>
+                append(entry, collectedInputQueueId(storedTurnId), unreleased),
+            );
+            assert.equal(outcome, "collected");
+            assert.equal(
+              (
+                await queue.readCollectedTurnInput(
+                  owner,
+                  storedTurnId,
+                  receipt.id,
+                )
+              )?.text,
+              receipt.captured.request.userMessage,
+            );
+          } else {
+            assert.equal(
+              (await service.sendQueuedInput(owner, receipt.id, "native-input"))
+                .state,
+              "completed",
+            );
+          }
+          const saved =
+            owner.kind === "main"
+              ? await session.getSession(owner.sessionId)
+              : await auxiliary.getAuxiliarySession(owner.sessionId);
+          const seq = messageCount - 1;
+          assert.equal(
+            saved?.messages[seq]?.text,
+            receipt.captured.request.userMessage,
+          );
+          assert.deepEqual(saved?.messages[seq]?.turnInput, {
+            queueId: receipt.id,
+            turnId: storedTurnId,
+            nativeTurnId: collect ? null : "native-input",
+            state: "confirmed",
+            attachments: [],
+          });
+          const display =
+            executionWindowResultSchemas.read_turn_input_display.parse(
+              await execution.execute({
+                operation: "read_turn_input_display",
+                target: owner,
+                request: { target: owner, messageSeq: seq },
+              }),
+            );
+          assert.deepEqual(display.origin, receipt.captured.origin);
+          if (receipt.id === notice.id && owner.kind === "main") {
+            const exact = executionOperationResultSchemas.get_execution.parse(
+              await execution.execute({
+                operation: "get_execution",
+                target: owner,
+                request: { target: owner, receiptId: receipt.id },
+              }),
+            );
+            assert.equal(exact.receiptId, receipt.id);
+            assert.deepEqual(exact.origin?.localPrReview, {
+              ...notice.captured.origin?.localPrReview,
+              headCommit: "a".repeat(40),
+              targetCommit: "b".repeat(40),
+            });
+            const start = executionOperationResultSchemas.get_execution.parse(
+              await execution.execute({
+                operation: "get_execution",
+                target: owner,
+                request: { target: owner, turnId: storedTurnId },
+              }),
+            );
+            assert.equal(start.origin?.localPrReview, undefined);
+          }
+        }
+        assert.deepEqual(
+          (await queue.readTurnContext(owner, storedTurnId)).queuedMessages,
+          [],
+        );
+      } finally {
+        await service.close();
+      }
+    }
+  } finally {
+    await f.dispose();
+  }
+});
 
 // @test-value v2
 // kind = "contract"

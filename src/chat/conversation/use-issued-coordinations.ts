@@ -44,7 +44,10 @@ export function useIssuedCoordinations(
   const key = JSON.stringify([owner, messageSeqs, liveTurnIds]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const saved = useRef(snapshot);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<{
+    owner: string;
+    message: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const commands = useRef<{
     key: string;
@@ -68,12 +71,14 @@ export function useIssuedCoordinations(
     ),
   );
   useEffect(() => {
-    setError("");
-    setBusy(false);
-    if (!enabled || !context || (!messageSeqs.length && !liveTurnIds.length))
+    if (!enabled || !context || (!messageSeqs.length && !liveTurnIds.length)) {
+      setBusy(false);
       return;
+    }
     const { ownerSessionId, target } = context;
     const api = getWithMateApi();
+    /** 読み足しや範囲の更新で起票元が変わらない間は、同じ診断を保持する。 */
+    const setError = (message: string) => setFailure({ owner, message });
     let active = true;
     let reading = false;
     let refreshPending = false;
@@ -147,28 +152,24 @@ export function useIssuedCoordinations(
       };
       saved.current = next;
       setSnapshot(next);
+      if (!refreshPending) setFailure(null);
     }
     /** 同時に一件だけ読み、読取中に届いた更新通知をまとめて追いつく。 */
-    async function load(cursor?: string) {
+    async function load(cursor?: string, fromNotification = false) {
       if (!active) return;
       if (reading) {
-        if (cursor === undefined) refreshPending = true;
+        if (fromNotification) refreshPending = true;
         return;
       }
       reading = true;
       setBusy(true);
       do {
         refreshPending = false;
-        setError("");
         try {
           await read(cursor);
         } catch (reason) {
           if (active)
-            setError(
-              reason instanceof Error
-                ? reason.message
-                : "Could not read Coordination.",
-            );
+            setError(reason instanceof Error ? reason.message : String(reason));
         }
         // 「さらに読み込む」で直前に広げた先頭範囲も含め、先頭から再取得して追いつく。
         cursor = undefined;
@@ -183,7 +184,7 @@ export function useIssuedCoordinations(
         initiator.sessionId === target.sessionId &&
         initiator.incarnationId === target.incarnationId
       )
-        void load();
+        void load(undefined, true);
     });
     void load();
     return () => {
@@ -205,7 +206,12 @@ export function useIssuedCoordinations(
   return {
     items,
     nextCursor: page?.nextCursor ?? null,
-    error,
+    error:
+      enabled &&
+      (messageSeqs.length || liveTurnIds.length) &&
+      failure?.owner === owner
+        ? failure.message
+        : "",
     busy,
     /** 続きからではなく先頭から再取得する。 */
     retry: () => load(),

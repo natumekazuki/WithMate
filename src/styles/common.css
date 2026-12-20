@@ -65,17 +65,36 @@
   overflow-wrap: anywhere;
 }
 
+.load-error-labeled {
+  gap: 6px;
+  padding: 0;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+}
+
 @keyframes loading-indicator-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .loading-indicator-spinner { animation: none; }
+  .loading-indicator-spinner {
+    animation: none;
+  }
 }
 
 .session-pin-toggle.is-active {
-  border-color: color-mix(in srgb, var(--character-main) 46%, rgba(203, 213, 225, 0.2));
-  background: color-mix(in srgb, var(--character-main) 18%, rgba(255, 255, 255, 0.04));
+  border-color: color-mix(
+    in srgb,
+    var(--character-main) 46%,
+    rgba(203, 213, 225, 0.2)
+  );
+  background: color-mix(
+    in srgb,
+    var(--character-main) 18%,
+    rgba(255, 255, 255, 0.04)
+  );
 }
 
 .session-title-shell-toggle {
@@ -102,7 +121,11 @@
 }
 
 .session-header-handle:hover {
-  border-color: color-mix(in srgb, var(--character-main) 34%, rgba(203, 213, 225, 0.2));
+  border-color: color-mix(
+    in srgb,
+    var(--character-main) 34%,
+    rgba(203, 213, 225, 0.2)
+  );
   background: rgba(15, 21, 31, 0.86);
 }
 

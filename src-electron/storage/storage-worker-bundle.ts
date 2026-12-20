@@ -9,10 +9,12 @@ import { SessionTurnQueueStorageV6 } from "../session/session-turn-queue-storage
 import { SessionExecutionReadStorage } from "./session-execution-read.js";
 import { CoordinationStorageV7 } from "../coordination/coordination-storage-v7.js";
 import { SessionScheduleStorage } from "../session/session-schedule-storage.js";
+import { SessionCommandStorage } from "../session/session-command-storage.js";
 import {
   LocalPrStorage,
   type LocalPrStore,
 } from "../local-pr/local-pr-store.js";
+import { RepositoryStorage } from "../repository/repository-storage.js";
 import {
   ProviderQuotaHistoryStorage,
   type ProviderQuotaHistoryStore,
@@ -20,6 +22,7 @@ import {
 import {
   assertRuntimeTurnAdmission,
   currentWorkerRuntimeTurnAdmission,
+  isRevocationState,
   runWithRuntimeTurnAdmission,
   type WorkerRuntimeTurnAdmission,
 } from "../platform/agent-runtime/runtime-turn-admission.js";
@@ -81,13 +84,29 @@ type AsyncStore<T extends object> = {
 };
 
 const STORE_METHODS = {
+  repository: [
+    "findRepository",
+    "readRepository",
+    "listRepositories",
+    "registerRepository",
+    "moveRepository",
+  ],
   localPr: [
     "listLocalPrs",
+    "listLocalPrStack",
+    "saveLocalPrObservation",
+    "readLocalPrSubmitter",
+    "readLocalPrRepositoryId",
+    "readRepositoryConditions",
+    "saveRepositoryConditions",
+    "readVersionConditions",
+    "readLocalPrDiffVersions",
     "readLocalPr",
     "createLocalPr",
     "saveLocalPr",
     "readLocalPrChatLinks",
     "readCiPermission",
+    "readLatestCiPermission",
     "setCiPermission",
     "readCiRuns",
     "saveCiRun",
@@ -103,14 +122,44 @@ const STORE_METHODS = {
     "get",
     "list",
     "listRuns",
+    "acknowledge",
+    "delete",
+    "manualRun",
+    "findManualRun",
     "nextWakeAt",
     "captureMissed",
     "listDue",
     "findRunReceipt",
+    "findRunCommand",
     "fire",
     "reject",
   ],
-  execution: ["execute"],
+  command: [
+    "accept",
+    "get",
+    "listOwned",
+    "getHomeHistory",
+    "review",
+    "retry",
+    "recordActualStart",
+    "readAcceptanceAnchors",
+    "list",
+    "stopRequested",
+    "control",
+    "recordProcessGroup",
+    "processGroups",
+    "recover",
+    "claim",
+    "releaseUnstarted",
+    "finish",
+    "pendingNotifications",
+    "deliverNotification",
+    "deliverCheckIn",
+    "cancelPendingCheckIns",
+    "acknowledgeNotification",
+    "hasActive",
+  ],
+  execution: ["execute", "listLogs"],
   instructions: ["get", "set"],
   session: [
     "getSessionView",
@@ -176,6 +225,8 @@ const STORE_METHODS = {
     "listManagedReturnCallers",
     "enqueueManagedReturns",
     "enqueueLocalPrCiCompletion",
+    "listLocalPrReviewRecipients",
+    "enqueueLocalPrReview",
     "enqueue",
     "admit",
     "verifySourceDisplayPosition",
@@ -202,6 +253,7 @@ const STORE_METHODS = {
     "startManagedSubagent",
     "getManagedSubagentStart",
     "listManagedSubagents",
+    "listCrewManagedSubagents",
     "listMonitorManagedSubagents",
     "getManagedSubagentCaller",
     "getAuxiliarySessionView",
@@ -296,9 +348,15 @@ const STORE_METHODS = {
 } as const;
 
 const MUTATIONS = new Set([
+  "registerRepository",
+  "moveRepository",
   "recordObservation",
   "createLocalPr",
+  "saveRepositoryConditions",
   "saveLocalPr",
+  "saveLocalPrObservation",
+  "setCiPermission",
+  "saveCiRun",
   "reorderQueued",
   "updateQueued",
   "claimNext",
@@ -390,6 +448,7 @@ const MUTATIONS = new Set([
   "updatePromptTemplate",
   "deletePromptTemplate",
   "enqueue",
+  "enqueueLocalPrReview",
   "admit",
   "verifySourceDisplayPosition",
 ]);
@@ -397,24 +456,22 @@ const MUTATIONS = new Set([
 /** Worker に公開するストア名に対応する、Worker 側の実体の集合。 */
 type StorageInstances = Record<keyof typeof STORE_METHODS, object>;
 
+const AUXILIARY_TURN_ADMISSION_METHODS = new Set([
+  "startManagedSubagent",
+  "listCrewManagedSubagents",
+]);
+
 const SCHEDULE_READS = new Set([
   "get",
   "list",
   "listRuns",
   "nextWakeAt",
   "findRunReceipt",
+  "findRunCommand",
 ]);
 
 let instances: StorageInstances | null = null;
 let conversationQueries: ConversationQueryCoordinator | null = null;
-
-/** Worker の受付フラグは一つの共有整数で、権限の所有者が値を格納する。 */
-function isRevocationState(value: unknown): value is SharedArrayBuffer {
-  return (
-    value instanceof SharedArrayBuffer &&
-    value.byteLength === Int32Array.BYTES_PER_ELEMENT
-  );
-}
 
 /** V6 スキーマを準備・検証し、Worker が所有するストアと許可するコマンドを構成する。 */
 function createStoreHandlers(data: StorageWorkerEntryData) {
@@ -443,8 +500,10 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   const execution = new SessionExecutionReadStorage(data.dbPath);
   const instructions = new SessionInstructionsStorage(data.dbPath);
   const coordination = new CoordinationStorageV7(data.dbPath);
-  const schedule = new SessionScheduleStorage(data.dbPath);
+  const schedule = new SessionScheduleStorage(data.dbPath, data.userDataPath);
+  const command = new SessionCommandStorage(data.dbPath, data.userDataPath);
   const localPr = new LocalPrStorage(data.dbPath);
+  const repository = new RepositoryStorage(data.dbPath);
   const providerQuotaHistory = new ProviderQuotaHistoryStorage(data.dbPath);
   const auxiliary = new AuxiliarySessionStorage(data.dbPath, changed);
   conversationQueries = new ConversationQueryCoordinator(data.generationId, {
@@ -465,7 +524,9 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
     instructions,
     coordination,
     schedule,
+    command,
     localPr,
+    repository,
     providerQuotaHistory,
     auxiliary,
     character,
@@ -570,11 +631,13 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
         (input.store === "settings" ||
           input.store === "coordination" ||
           input.store === "schedule" ||
+          input.store === "command" ||
           input.store === "execution" ||
           input.store === "instructions" ||
           input.store === "localPr" ||
+          input.store === "repository" ||
           (input.store === "auxiliary" &&
-            input.method === "startManagedSubagent") ||
+            AUXILIARY_TURN_ADMISSION_METHODS.has(input.method)) ||
           input.method === "readTurnContext" ||
           input.method === "readCollectedTurnInput" ||
           input.method === "appendSessionSteer" ||
@@ -697,11 +760,13 @@ export function createV6StorageWorkerBundle(options: {
                   ].includes(property)) ||
                 store === "coordination" ||
                 store === "schedule" ||
+                store === "command" ||
                 store === "execution" ||
                 store === "instructions" ||
                 store === "localPr" ||
+                store === "repository" ||
                 (store === "auxiliary" &&
-                  property === "startManagedSubagent") ||
+                  AUXILIARY_TURN_ADMISSION_METHODS.has(property)) ||
                 property === "readTurnContext" ||
                 property === "readCollectedTurnInput" ||
                 ((property === "appendSessionSteer" ||
@@ -737,9 +802,17 @@ export function createV6StorageWorkerBundle(options: {
                       ? coordinationMutation
                       : store === "schedule"
                         ? !SCHEDULE_READS.has(property)
-                        : store === "instructions"
-                          ? property === "set"
-                          : MUTATIONS.has(property),
+                        : store === "command"
+                          ? property !== "get" &&
+                            property !== "readAcceptanceAnchors" &&
+                            property !== "list" &&
+                            property !== "pendingNotifications" &&
+                            property !== "hasActive" &&
+                            property !== "processGroups" &&
+                            property !== "stopRequested"
+                          : store === "instructions"
+                            ? property === "set"
+                            : MUTATIONS.has(property),
                   operation: `${store}.${property}`,
                 },
               );
@@ -776,9 +849,11 @@ export type V6StorageWorkerBundle = {
   truncateWal(): Promise<boolean>;
   stores: {
     localPr: LocalPrStore;
+    repository: Omit<AsyncStore<RepositoryStorage>, "close">;
     providerQuotaHistory: ProviderQuotaHistoryStore;
     coordination: AsyncStore<CoordinationStorageV7>;
     schedule: AsyncStore<SessionScheduleStorage>;
+    command: AsyncStore<SessionCommandStorage>;
     execution: AsyncStore<SessionExecutionReadStorage>;
     instructions: Pick<AsyncStore<SessionInstructionsStorage>, "get" | "set">;
     session: AsyncStore<

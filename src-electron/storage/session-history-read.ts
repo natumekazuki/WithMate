@@ -11,6 +11,7 @@ import {
   type SessionHistoryResult,
 } from "../../src-shared/session-history/session-history-contract.js";
 import {
+  normalizeMessageOperation,
   normalizeMessage,
   type Message,
   type MessageArtifact,
@@ -22,11 +23,16 @@ import {
 import { readConversationQuerySnapshot } from "./conversation-query.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import {
+  isCommandNotificationOriginKind,
   projectSessionInputSender,
   type SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
 import { projectCharacterPublicProfile } from "../../src-shared/character/character-participant.js";
 import { parseCharacterRuntimeSnapshotJson } from "../../src-shared/character/character-runtime-snapshot.js";
+import {
+  sessionTargetSchema,
+  type SessionTarget,
+} from "../../src-shared/session/session-target.js";
 
 /** 履歴範囲を固定した時点で記録された、元 Session と必要な親の識別。 */
 type Source = SessionHistoryReadScope["source"];
@@ -124,6 +130,48 @@ function readMessageSpeakers(
   fromSeq: number,
   toSeq: number,
 ) {
+  const { assistant, incarnationId } = readHistoryAssistant(
+    db,
+    layout,
+    sessionId,
+  );
+  const isMain = layout.owner === "session_id";
+  const rows = db
+    .prepare(
+      `SELECT user_message_seq, COALESCE(dispatched_json, accepted_json) AS input_json
+    FROM session_turn_queue_v6 WHERE ${layout.owner} = ? ${isMain ? "AND auxiliary_session_id IS NULL" : ""}
+      AND incarnation_id = ? AND user_message_seq BETWEEN ? AND ? ORDER BY sequence`,
+    )
+    .all(sessionId, incarnationId, fromSeq, toSeq) as {
+    user_message_seq: number;
+    input_json: string | null;
+  }[];
+  const speakers = new Map<
+    number,
+    ReturnType<typeof projectSessionInputSender>
+  >();
+  for (const row of rows) {
+    const origin = row.input_json
+      ? (JSON.parse(row.input_json) as { origin?: SessionTurnQueueOrigin })
+          .origin
+      : null;
+    speakers.set(row.user_message_seq, projectSessionInputSender(origin));
+  }
+  return (row: MessageRow) =>
+    row.role === "assistant"
+      ? assistant
+      : (speakers.get(row.seq) ??
+        projectSessionInputSender(
+          decodeMessage(row, sessionId).turnInput?.origin,
+        ));
+}
+
+/** 既存の履歴読取と Crew ログで、応答を同じ公開 Character に帰属させる。 */
+function readHistoryAssistant(
+  db: DatabaseSync,
+  layout: Layout,
+  sessionId: string,
+) {
   const isMain = layout.owner === "session_id";
   const sourceTable = isMain ? "sessions_v6" : "auxiliary_sessions";
   const source = db
@@ -136,29 +184,7 @@ function readMessageSpeakers(
     character_snapshot_json: string | null;
     incarnation_id: string | null;
   };
-  const rows = db
-    .prepare(
-      `SELECT user_message_seq, COALESCE(dispatched_json, accepted_json) AS input_json
-    FROM session_turn_queue_v6 WHERE ${layout.owner} = ? ${isMain ? "AND auxiliary_session_id IS NULL" : ""}
-      AND incarnation_id = ? AND user_message_seq BETWEEN ? AND ? ORDER BY sequence`,
-    )
-    .all(
-      sessionId,
-      source.incarnation_id?.trim() || `legacy:${sessionId}`,
-      fromSeq,
-      toSeq,
-    ) as { user_message_seq: number; input_json: string | null }[];
-  const speakers = new Map<
-    number,
-    ReturnType<typeof projectSessionInputSender>
-  >();
-  for (const row of rows) {
-    const origin = row.input_json
-      ? (JSON.parse(row.input_json) as { origin?: SessionTurnQueueOrigin })
-          .origin
-      : null;
-    speakers.set(row.user_message_seq, projectSessionInputSender(origin));
-  }
+  const incarnationId = source.incarnation_id?.trim() || `legacy:${sessionId}`;
   const profile = projectCharacterPublicProfile({
     characterId: source.character_id ?? undefined,
     characterRuntimeSnapshot: parseCharacterRuntimeSnapshotJson(
@@ -172,18 +198,12 @@ function readMessageSpeakers(
       : null,
     session: {
       id: sessionId,
-      incarnationId: source.incarnation_id?.trim() || `legacy:${sessionId}`,
+      incarnationId,
       kind: isMain ? ("main" as const) : ("auxiliary" as const),
     },
     character: profile,
   };
-  return (row: MessageRow) =>
-    row.role === "assistant"
-      ? assistant
-      : (speakers.get(row.seq) ??
-        projectSessionInputSender(
-          decodeMessage(row, sessionId).turnInput?.origin,
-        ));
+  return { assistant, incarnationId };
 }
 
 /** Turn との関連付けには、その Turn に記録された user/assistant のシーケンス番号だけを使う。他のメッセージは紐付けない。 */
@@ -513,6 +533,88 @@ function listText(name: string, text: string): Record<string, unknown> {
         [`${name}Truncated`]: true,
         [`${name}Chars`]: text.length,
       };
+}
+
+/** ページに入った会話だけを復元し、配送来歴から他 Session の専用入力を公開しない。 */
+export function projectLogConversation(
+  db: DatabaseSync,
+  target: SessionTarget,
+  layout: Layout,
+  row: MessageRow,
+  origin: SessionTurnQueueOrigin | null,
+  retryOriginKind: string | null,
+  own: boolean,
+) {
+  const message = decodeMessage(row, target.sessionId);
+  const source = origin ?? message.turnInput?.origin;
+  // GUI が再試行しても、元の専用入力を他 Session 向けの本文にしない。
+  const hidden =
+    !own &&
+    [source?.kind, retryOriginKind].some(
+      (kind) =>
+        isCommandNotificationOriginKind(kind ?? undefined) ||
+        kind === "schedule",
+    );
+  const preview = hidden
+    ? null
+    : sliceText(message.text, 0, SESSION_HISTORY_PREVIEW_CHARS);
+  const sender =
+    source?.kind === "session" &&
+    sessionTargetSchema.safeParse({
+      kind: source.actorKind,
+      sessionId: source.actorSessionId,
+      incarnationId: source.actorIncarnationId,
+      ...(source.actorKind === "auxiliary"
+        ? {
+            mainSessionId: source.actorMainSessionId,
+            mainIncarnationId:
+              "actorMainIncarnationId" in source
+                ? source.actorMainIncarnationId
+                : undefined,
+          }
+        : {}),
+    });
+  const sourceTurnId = source?.actorTurnId;
+  return {
+    role: message.role,
+    speaker:
+      message.role === "assistant"
+        ? readHistoryAssistant(db, layout, target.sessionId).assistant
+        : projectSessionInputSender(source),
+    source: source?.kind ?? null,
+    ...(source?.operation ? { sourceOperation: source.operation } : {}),
+    ...(sender && sender.success ? { sourceTarget: sender.data } : {}),
+    ...(sourceTurnId && /^[1-9]\d*$/.test(sourceTurnId)
+      ? { sourceTurnId }
+      : {}),
+    ...(!hidden && message.replyTo ? { replyTo: message.replyTo } : {}),
+    preview: preview && {
+      text: preview.text,
+      chars: preview.totalChars,
+      truncated: preview.nextOffset !== null,
+    },
+  };
+}
+
+/** 操作行は履歴一覧と同じ概要を使い、実行出力やエラー本文はログに載せない。 */
+export function projectLogOperation(
+  index: number,
+  raw: unknown,
+  detailSaved: boolean,
+) {
+  const operation = normalizeMessageOperation(raw);
+  if (!operation) throw new Error("Invalid saved log operation.");
+  return {
+    index,
+    type: operation.type,
+    ...listText("summary", operation.summary),
+    ...(operation.id === undefined ? {} : { id: operation.id }),
+    ...(operation.status === undefined ? {} : { status: operation.status }),
+    ...(operation.exitCode === undefined
+      ? {}
+      : { exitCode: operation.exitCode }),
+    detailSaved,
+  };
 }
 
 /** 保存された操作・変更ファイル・実行チェックの指定区分を一覧にし、セクションごとの件数と詳細の保存有無を示す。 */

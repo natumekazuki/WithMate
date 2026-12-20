@@ -1,10 +1,14 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef } from "react";
 
 import { isReadOnlySession } from "../../src-shared/session/session-state.js";
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { ButtonContent } from "../ui/button-content.js";
+import {
+  openSessionShareMenu,
+  sessionContextMenuTrigger,
+} from "../ui/session-context-menu-trigger.js";
 import type { SessionSummariesLoadStatus } from "../chat/runtime/session-summary-subscription.js";
 import type { HomeSessionState } from "./home-session-projection.js";
 import { buildCardThemeStyle, CharacterAvatar } from "../ui/ui-utils.js";
@@ -24,7 +28,6 @@ export type HomeRecentSessionsPanelProps = {
   sessionSummaryLoadStatus?: SessionSummariesLoadStatus;
   feedback?: string;
   onRetry?: () => void;
-  launchResults?: ReactNode;
 };
 
 const HOME_SESSION_WEEKDAYS = [
@@ -85,7 +88,6 @@ export function HomeRecentSessionsPanel({
   sessionSummaryLoadStatus = "loaded",
   feedback = "",
   onRetry,
-  launchResults,
 }: HomeRecentSessionsPanelProps) {
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -146,7 +148,12 @@ export function HomeRecentSessionsPanel({
     (sessionSummaryLoadStatus === "error" ? "Could not load sessions." : "");
 
   return (
-    <section className="panel session-list-panel home-session-list-panel rise-3">
+    <section
+      id="home-panel-recentSessions"
+      className="panel session-list-panel home-session-list-panel"
+      role="tabpanel"
+      aria-label="Recent Sessions"
+    >
       {loadErrorMessage ? (
         <LoadError
           message={loadErrorMessage}
@@ -159,22 +166,38 @@ export function HomeRecentSessionsPanel({
         className="session-card-list home-session-card-list"
         aria-busy={isLoading || loadingMore}
       >
-        {launchResults}
         {visibleSessionEntries.map((item) => {
           const { session } = item.entry;
           const isReadOnly = isReadOnlySession(session);
           const isCharacterAuthoring =
             session.sessionKind === "character-authoring";
           const isPinPending = pendingSessionPinIds.includes(session.id);
+          const { incarnationId } = session;
+          const shareMenu =
+            !isCharacterAuthoring && incarnationId
+              ? sessionContextMenuTrigger((point) =>
+                  openSessionShareMenu(
+                    {
+                      kind: "session",
+                      sessionKind: "main",
+                      sessionId: session.id,
+                      incarnationId,
+                    },
+                    point,
+                  ),
+                )
+              : undefined;
           return (
             <div
               key={`agent-${session.id}`}
               className={`session-card home-session-card is-pinnable${session.isPinned ? " is-pinned" : ""}`}
               style={buildCardThemeStyle(session.characterThemeColors)}
+              {...shareMenu}
             >
               <button
                 className="home-session-card-open"
                 type="button"
+                aria-keyshortcuts={shareMenu ? "Shift+F10" : undefined}
                 onClick={() => openSession(session.id)}
               >
                 <CharacterAvatar

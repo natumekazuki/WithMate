@@ -149,8 +149,6 @@ test("承認公開から解決までを通知の有効期間とし通知失敗�
           () => true,
         /** 通知本文に応答のプレビューを付けない。 */
         isResponsePreviewEnabled: () => false,
-        /** 会話ウィンドウは既に開かれている状態にする。 */ isSessionWindowOpen:
-          () => true,
         /** 対象ウィンドウが前面ではないため、通知を表示できる状態にする。 */
         isSessionWindowFocused: () => false,
         /** 通知アイコンのファイル取得を省略する。 */ loadCharacterIcon: () =>

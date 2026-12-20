@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,8 +21,9 @@ import type {
 } from "../../src-shared/session/runtime-state.js";
 import { supportsSessionSteer } from "../../src-shared/session/runtime-state.js";
 import {
+  consumeSessionLinkFromLocation,
   getAuxiliarySessionIdFromLocation,
-  getManagedSubagentNavigationFromLocation,
+  getSessionNavigationFromLocation,
   getSessionIdFromLocation,
 } from "./session-location.js";
 import {
@@ -43,6 +45,15 @@ import {
   getSessionIncarnationId,
   type Session,
 } from "../../src-shared/session/session-state.js";
+import type { OpenUserMentionRequest } from "../../src-shared/session/session-user-mention.js";
+import {
+  acceptUserMentionWindowNavigation,
+  type UserMentionJumpRequest,
+} from "../chat/conversation/user-mention-navigation.js";
+import {
+  hasActiveWindowModal,
+  useHasActiveWindowModal,
+} from "../ui/window-modal-state.js";
 import { createMessageBookmarkHandler } from "../chat/conversation/session-message-bookmark-operation.js";
 import {
   getProviderCatalog,
@@ -128,6 +139,7 @@ import { useSessionSummaryRead } from "../chat/runtime/use-session-summary-read.
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { useSessionHeaderOperations } from "../chat/shell/use-session-header-operations.js";
+import { openSessionShareMenu } from "../ui/session-context-menu-trigger.js";
 import { updateMainSessionTitle } from "../chat/runtime/main-session-mutation-operations.js";
 import {
   buildComposerSendabilityState,
@@ -199,6 +211,7 @@ import {
   resolveOpenPathFeedback,
   showOpenPathFeedback,
 } from "../file-explorer/open-path-result.js";
+import { openMarkdownPathTarget } from "../ui/markdown/markdown-links.js";
 import {
   isSessionWorkspaceAvailable,
   resolveSessionWorkspaceExecutionGate,
@@ -498,28 +511,81 @@ export default function AgentSessionWindowApp() {
     api: withmateApi,
     initialSelectedId: initialAuxiliarySessionId,
   });
-  const [managedNavigation, setManagedNavigation] = useState(
-    getManagedSubagentNavigationFromLocation,
-  );
+  const [initialNavigation] = useState(getSessionNavigationFromLocation);
+  const [sessionNavigation, setSessionNavigation] = useState(initialNavigation);
+  const [linkReadPause, setLinkReadPause] = useState<{
+    consultation?: true;
+  } | null>(() => {
+    const link = initialNavigation?.linkedSession;
+    return link ? { consultation: link.preserveConversation } : null;
+  });
+  useLayoutEffect(() => {
+    const link = initialNavigation?.linkedSession;
+    if (link && !link.preserveConversation) consumeSessionLinkFromLocation();
+  }, [initialNavigation]);
+  const pendingReadPauseAcks = useRef<Array<() => void>>([]);
+  /** 古い通知の描画が、新しく開いた Markdown リンクの未読保護を解除しない。 */
+  const resumeReadAfterNavigation = useCallback(() => {
+    setLinkReadPause((current) => (current === linkReadPause ? null : current));
+  }, [linkReadPause]);
+  useEffect(() => {
+    if (!linkReadPause) return;
+    // 既読監視を持つ子の effect が停止した後にだけ、Main に前面化を許す。
+    if (linkReadPause.consultation)
+      for (const acknowledge of pendingReadPauseAcks.current.splice(0))
+        acknowledge();
+    /** Windowを開くためのフォーカスではなく、閲覧者が操作してから既存の未読観測を再開する。 */
+    const resume = (event: Event) => {
+      if (event.isTrusted && !hasActiveWindowModal(document))
+        setLinkReadPause(null);
+    };
+    window.addEventListener("pointerdown", resume, true);
+    window.addEventListener("keydown", resume, true);
+    window.addEventListener("wheel", resume, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", resume, true);
+      window.removeEventListener("keydown", resume, true);
+      window.removeEventListener("wheel", resume, true);
+    };
+  }, [linkReadPause]);
   useEffect(() => {
     if (!withmateApi || !selectedId) {
       return;
     }
-    return withmateApi.subscribeAuxiliarySessionNavigation((payload) => {
-      if (payload.parentSessionId !== selectedId) {
-        return;
-      }
-      if (payload.managedSubagent) {
-        setManagedNavigation(payload);
-        return;
-      }
-      setManagedNavigation(null);
-      auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
-    });
+    return withmateApi.subscribeAuxiliarySessionNavigation(
+      (payload, acknowledgeReadPause) => {
+        if (payload.parentSessionId !== selectedId) {
+          return;
+        }
+        if (acknowledgeReadPause)
+          pendingReadPauseAcks.current.push(acknowledgeReadPause);
+        else if (!payload.linkedSession?.preserveConversation)
+          pendingReadPauseAcks.current.length = 0;
+        setLinkReadPause(
+          payload.linkedSession
+            ? { consultation: payload.linkedSession.preserveConversation }
+            : null,
+        );
+        if (payload.linkedSession?.preserveConversation) return;
+        if (payload.linkedSession) {
+          scheduleRunJumpSeqRef.current += 1;
+          setScheduleRunJump(null);
+          setUserMentionJump(null);
+          setPendingUserMentionNavigation(null);
+        }
+        if (payload.managedSubagent || payload.linkedSession) {
+          setSessionNavigation(payload);
+          return;
+        }
+        setSessionNavigation(null);
+        auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
+      },
+    );
   }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);
   const [scheduleRunJump, setScheduleRunJump] = useState<{
     column: "main" | "auxiliary";
     sessionId: string;
+    incarnationId: string;
     seq: number;
     token: number;
   } | null>(null);
@@ -527,6 +593,13 @@ export default function AgentSessionWindowApp() {
     string | null
   >(null);
   const scheduleRunJumpSeqRef = useRef(0);
+  const [pendingUserMentionNavigation, setPendingUserMentionNavigation] =
+    useState<OpenUserMentionRequest | null>(null);
+  const [userMentionJump, setUserMentionJump] =
+    useState<UserMentionJumpRequest | null>(null);
+  const userMentionJumpSeqRef = useRef(0);
+  const hasActiveWindowModalOpen = useHasActiveWindowModal();
+  const isConversationHiddenRef = useRef(false);
   const auxiliaryWidthRatioRef = useRef(auxiliaryWorkspace.widthRatio);
   auxiliaryWidthRatioRef.current = auxiliaryWorkspace.widthRatio;
   const activeAuxiliarySession =
@@ -673,8 +746,78 @@ export default function AgentSessionWindowApp() {
       ? managedView.child
       : null;
   useEffect(() => {
-    const selection = managedNavigation?.managedSubagent;
-    if (!withmateApi || !mainCaller || !selection || !managedNavigation) return;
+    if (!withmateApi || !mainCaller || !sessionNavigation) return;
+    const {
+      linkedSession,
+      managedSubagent: selection,
+      auxiliarySessionId,
+    } = sessionNavigation;
+    if (linkedSession?.preserveConversation) {
+      setSessionNavigation(null);
+      return;
+    }
+    if (
+      linkedSession &&
+      (hasActiveWindowModalOpen || hasActiveWindowModal(document))
+    )
+      return;
+    /** 中央の編集面に未保存の内容があれば、既存の確認を通さず切り替えない。 */
+    const reveal = () => {
+      if (!linkedSession || !isConversationHiddenRef.current) return true;
+      if (requestCentralSurfaceCloseRef.current()) return true;
+      setSessionNavigation(null);
+      return false;
+    };
+    /** 離脱やストレージ切替で表示対象が消えた場合は、別の会話を代わりに選ばない。 */
+    const fail = () => {
+      setSessionNavigation(null);
+      if (linkedSession)
+        showOpenPathFeedback("The linked Session is no longer available.");
+    };
+    if (
+      linkedSession &&
+      mainCaller.incarnationId !== linkedSession.mainIncarnationId
+    ) {
+      fail();
+      return;
+    }
+    if (!selection && linkedSession && auxiliarySessionId === null) {
+      if (!reveal()) return;
+      setManagedView(null);
+      auxiliaryWorkspace.setTarget("main");
+      if (auxiliaryWorkspace.widthRatio === 1)
+        auxiliaryWorkspace.setWidthRatio(0.5);
+      setSessionNavigation(null);
+      return;
+    }
+    if (!auxiliarySessionId) return;
+    let active = true;
+    if (!selection && linkedSession) {
+      void withmateApi.listAuxiliarySessions(mainCaller.sessionId).then(
+        (rows) => {
+          if (!active) return;
+          const child = rows.find(
+            ({ id, createdAt }) =>
+              id === auxiliarySessionId &&
+              createdAt === linkedSession.auxiliaryIncarnationId,
+          );
+          if (!child) return fail();
+          if (!reveal()) return;
+          setManagedView(null);
+          auxiliaryWorkspace.requestSessionSelection(child.id);
+          if (auxiliaryWorkspace.widthRatio === 0)
+            auxiliaryWorkspace.setWidthRatio(0.5);
+          setSessionNavigation(null);
+        },
+        () => {
+          if (active) fail();
+        },
+      );
+      return () => {
+        active = false;
+      };
+    }
+    if (!selection) return;
     const { caller, childIncarnationId } = selection;
     const ownerId =
       caller.kind === "main" ? caller.sessionId : caller.mainSessionId;
@@ -683,21 +826,28 @@ export default function AgentSessionWindowApp() {
     if (
       ownerId !== mainCaller.sessionId ||
       ownerIncarnation !== mainCaller.incarnationId
-    )
+    ) {
+      fail();
       return;
-    let active = true;
+    }
     void readManagedSubagentForView(
       withmateApi,
       caller,
-      managedNavigation.auxiliarySessionId,
+      auxiliarySessionId,
       childIncarnationId,
     ).then(
       (child) => {
         if (!active) return;
-        setManagedNavigation(null);
-        if (!child) return;
-        if (caller.kind === "auxiliary")
-          auxiliaryWorkspace.selectSession(caller.sessionId);
+        if (!child) return fail();
+        if (!reveal()) return;
+        setSessionNavigation(null);
+        if (caller.kind === "auxiliary") {
+          if (linkedSession)
+            auxiliaryWorkspace.requestSessionSelection(caller.sessionId);
+          else auxiliaryWorkspace.selectSession(caller.sessionId);
+        } else if (linkedSession) {
+          auxiliaryWorkspace.setTarget("main");
+        }
         if (
           auxiliaryWorkspace.widthRatio ===
           (caller.kind === "auxiliary" ? 0 : 1)
@@ -706,7 +856,7 @@ export default function AgentSessionWindowApp() {
         setManagedView({ callerKey: conversationPeerKey(caller), child });
       },
       () => {
-        if (active) setManagedNavigation(null);
+        if (active) fail();
       },
     );
     return () => {
@@ -714,18 +864,89 @@ export default function AgentSessionWindowApp() {
     };
   }, [
     withmateApi,
+    hasActiveWindowModalOpen,
     mainCaller,
-    managedNavigation,
+    sessionNavigation,
+    auxiliaryWorkspace.requestSessionSelection,
     auxiliaryWorkspace.selectSession,
+    auxiliaryWorkspace.setTarget,
     auxiliaryWorkspace.widthRatio,
     auxiliaryWorkspace.setWidthRatio,
   ]);
   useEffect(() => {
-    /** 表示対象の Session が変わるか閉じられたら、待機中の予約 Turn 照会を失効させる。 */
+    /** 表示対象の Session が変わるか閉じられたら、待機中の予約 Turn 照会とメンション遷移を失効させる。 */
     return () => {
       scheduleRunJumpSeqRef.current += 1;
+      userMentionJumpSeqRef.current += 1;
+      setPendingUserMentionNavigation(null);
     };
   }, [selectedId]);
+  useEffect(() => {
+    if (!withmateApi?.subscribeOpenUserMention || !selectedId) {
+      return;
+    }
+    return withmateApi.subscribeOpenUserMention((request) => {
+      const ownerId =
+        request.target.kind === "main"
+          ? request.target.sessionId
+          : request.target.mainSessionId;
+      if (ownerId !== selectedId) {
+        return;
+      }
+      setPendingUserMentionNavigation(request);
+    });
+  }, [selectedId, withmateApi]);
+  useEffect(() => {
+    if (!pendingUserMentionNavigation || !mainCaller) {
+      return;
+    }
+    const request = pendingUserMentionNavigation;
+    const expectedMainId =
+      request.target.kind === "main"
+        ? request.target.sessionId
+        : request.target.mainSessionId;
+    if (expectedMainId !== mainCaller.sessionId) {
+      return;
+    }
+    const resolution = acceptUserMentionWindowNavigation({
+      request,
+      mainCaller,
+      isBlockedByModal:
+        hasActiveWindowModalOpen || hasActiveWindowModal(document),
+      auxiliarySummaries: auxiliaryWorkspace.summaries,
+      auxiliarySummariesLoading: auxiliaryWorkspace.loading,
+      isConversationHidden: isConversationHiddenRef.current,
+      /** 中央プレビューの未保存確認を実行する。 */
+      requestCentralSurfaceClose: () => requestCentralSurfaceCloseRef.current(),
+      /** 表示中または読み込み途中の管理 Subagent 表示を解除する。 */
+      clearManagedSubagentView: () => {
+        setSessionNavigation(null);
+        setManagedView(null);
+      },
+      selectAuxiliarySession: auxiliaryWorkspace.selectSession,
+      auxiliaryWidthRatio: auxiliaryWidthRatioRef.current,
+      setAuxiliaryWidthRatio: auxiliaryWorkspace.setWidthRatio,
+      /** このウィンドウで一意のジャンプ番号を採番する。 */
+      allocateToken: () => ++userMentionJumpSeqRef.current,
+    });
+    if (resolution.status === "defer") {
+      return;
+    }
+    setPendingUserMentionNavigation(null);
+    if (resolution.status === "accept") {
+      scheduleRunJumpSeqRef.current += 1;
+      setScheduleRunJump(null);
+      setUserMentionJump(resolution.jump);
+    }
+  }, [
+    auxiliaryWorkspace.loading,
+    auxiliaryWorkspace.selectSession,
+    auxiliaryWorkspace.setWidthRatio,
+    auxiliaryWorkspace.summaries,
+    hasActiveWindowModalOpen,
+    mainCaller,
+    pendingUserMentionNavigation,
+  ]);
   useEffect(() => {
     if (!withmateApi?.subscribeOpenScheduleRunConversation || !selectedId) {
       return;
@@ -747,7 +968,10 @@ export default function AgentSessionWindowApp() {
       /** この遷移が Window で最後に受理したものか判定する。 */
       const isLatest = () => scheduleRunJumpSeqRef.current === token;
       setScheduleRunJumpFeedback(null);
-      setManagedNavigation(null);
+      setScheduleRunJump(null);
+      setUserMentionJump(null);
+      setPendingUserMentionNavigation(null);
+      setSessionNavigation(null);
       setManagedView(null);
       if (request.target.kind === "auxiliary") {
         auxiliaryWorkspace.selectSession(request.target.sessionId);
@@ -758,6 +982,7 @@ export default function AgentSessionWindowApp() {
         auxiliaryWorkspace.setWidthRatio(0.5);
       }
       if (!request.turnId) {
+        if (!hasActiveWindowModal(document)) setLinkReadPause(null);
         return;
       }
       const turnId = request.turnId;
@@ -786,6 +1011,7 @@ export default function AgentSessionWindowApp() {
           setScheduleRunJump({
             column: request.target.kind === "auxiliary" ? "auxiliary" : "main",
             sessionId: request.target.sessionId,
+            incarnationId: request.target.incarnationId,
             seq,
             token,
           });
@@ -1177,6 +1403,7 @@ export default function AgentSessionWindowApp() {
   );
   const isConversationHidden =
     isFilePreviewActive || isPromptTemplateWorkspaceOpen;
+  isConversationHiddenRef.current = isConversationHidden;
   const closeCentralPreview = useCallback(() => {
     closeFilePreviews();
     setIsPromptTemplateWorkspaceOpen(false);
@@ -2625,37 +2852,19 @@ export default function AgentSessionWindowApp() {
     }
     inlinePathOperationRevisionRef.current.advance();
     const operationRevision = inlinePathOperationRevisionRef.current.capture();
-    try {
-      const result = await withmateApi.openSessionFilePreviewWindow({
-        kind: "link",
-        sessionId: ownerSessionId,
-        target,
-      });
-      if (
-        !inlinePathOperationRevisionRef.current.isCurrent(operationRevision)
-      ) {
-        return;
-      }
-      setInlinePathError(
-        result.status === "opened"
-          ? null
-          : { ownerSessionId, target, message: result.message },
-      );
-    } catch (error) {
-      if (
-        !inlinePathOperationRevisionRef.current.isCurrent(operationRevision)
-      ) {
-        return;
-      }
-      setInlinePathError({
-        ownerSessionId,
-        target,
-        message:
-          error instanceof Error
-            ? error.message
-            : "The path could not be opened.",
-      });
+    const result = await openMarkdownPathTarget(
+      target,
+      { sessionId: ownerSessionId },
+      withmateApi,
+    );
+    if (!inlinePathOperationRevisionRef.current.isCurrent(operationRevision)) {
+      return;
     }
+    setInlinePathError(
+      result.status === "opened"
+        ? null
+        : { ownerSessionId, target, message: result.message },
+    );
   };
 
   /** 取消待ちでなければ、選択中のAuxiliaryの停止対象だけを取り消す。 */
@@ -4072,6 +4281,22 @@ export default function AgentSessionWindowApp() {
           >
             <ChatWindow
               {...chatWindowProps}
+              onShareSessionMenu={
+                withmateApi && selectedSession.sessionKind === "default"
+                  ? openSessionShareMenu
+                  : undefined
+              }
+              suppressConversationRead={linkReadPause !== null}
+              readNavigation={
+                linkReadPause?.consultation
+                  ? undefined
+                  : userMentionJump
+                    ? { ...userMentionJump, kind: "mention" }
+                    : scheduleRunJump
+                      ? { ...scheduleRunJump, kind: "result" }
+                      : undefined
+              }
+              onReadNavigationVisible={resumeReadAfterNavigation}
               managedSubagents={
                 withmateApi && mainCaller
                   ? {
@@ -4228,10 +4453,25 @@ export default function AgentSessionWindowApp() {
                 isReadOnly: isSelectedSessionReadOnly || !loadedSession,
                 showRenameButton: true,
                 showDeleteButton: true,
+                onTitleContextMenu:
+                  withmateApi && selectedSession.sessionKind === "default"
+                    ? (point) =>
+                        openSessionShareMenu(
+                          {
+                            kind: "session",
+                            sessionKind: "main",
+                            sessionId: selectedSession.id,
+                            incarnationId:
+                              getSessionIncarnationId(selectedSession),
+                          },
+                          point,
+                        )
+                    : undefined,
               }}
               concurrentChats={concurrentChats}
               conversationAttention={conversationAttention}
               scheduleRunJump={scheduleRunJump}
+              userMentionJump={userMentionJump}
               providerQuota={
                 isAuxiliaryTargetUnavailable ? null : (
                   <ProviderQuota

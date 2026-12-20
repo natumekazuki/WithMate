@@ -118,6 +118,11 @@ function button(container: Element, label: string): HTMLButtonElement {
   return found;
 }
 
+/** ヘッダーのナビゲーションから検証対象の一覧を表示する。 */
+async function selectHomeTab(home: Harness, name: string) {
+  await act(async () => button(home.element, name).click());
+}
+
 /** Homeで観測するDOM・API要求と、各テストが取得や通知を操作するための契約。 */
 type Harness = {
   dom: JSDOM;
@@ -158,20 +163,17 @@ type Harness = {
   close: () => Promise<void>;
 };
 
-/** 通常Homeまたは独立Monitorを同じUIで描画し、取得の状態と購読イベントをシナリオから差し替えられるようにする。 */
+/** Home内の各一覧で、取得の状態と購読イベントをシナリオから差し替えられるようにする。 */
 async function mountHome(initial?: {
   mainCancellation?: HomeSessionSummary["cancellationState"];
   auxiliaries?: AuxiliarySessionSummary[];
   auxiliaryError?: Error;
-  monitor?: boolean;
   openIds?: string[];
 }): Promise<Harness> {
   const dom = new JSDOM(
     '<!doctype html><html><body><div id="root"></div></body></html>',
     {
-      url: initial?.monitor
-        ? "https://withmate.local/?mode=monitor"
-        : "https://withmate.local/",
+      url: "https://withmate.local/",
     },
   );
   const previousWindow = globalThis.window;
@@ -471,112 +473,107 @@ async function mountHome(initial?: {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Homeと独立Monitorは結果更新eventでMainとAuxの未読を独立表示し、既読へ戻しても行順・実行状態と操作先を維持する"
+// claim = "HomeのMonitorは結果更新eventでMainとAuxの未読を独立表示し、既読へ戻しても行順・実行状態と操作先を維持する"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
 // fault = "既読更新が反映されない、親子が一緒に既読になる、または既読化でerrorや行順を変える"
 // observable = "描画されたMain/Auxの未読class・accessible name、状態icon、行順、開くAPIの対象ID"
 // observation_boundary = "component-behavior"
-// scope = "Home/Monitorのsnapshot購読と既読表示"
+// scope = "HomeのMonitorのsnapshot購読と既読表示"
 // lifecycle = "permanent"
 // impact = "複数セッションの未確認結果と確認済み結果を識別できない"
 // distinction = "service/observer単体では最終consumerの更新配線とMain/Aux領域の独立性を検証できない"
 // @end-test-value
 /** 同じ親子カードでも未読状態は独立に変わり、既読にしても実行状態・順序・操作先を維持することを確認する。 */
-test("HomeとMonitorは結果更新でMain/Auxを独立に既読表示する", async () => {
-  for (const monitor of [false, true]) {
-    const h = await mountHome({ monitor });
-    try {
-      let mainUnread = true;
-      let auxUnread = true;
-      h.setMonitorEntries(async () => [
-        { ...session("open"), runState: "error", hasUnreadResult: mainUnread },
-        session("other"),
-      ]);
-      h.setAuxiliaryQuery(async () => [
-        { ...auxiliary("aux"), hasUnreadResult: auxUnread },
-      ]);
-      await h.emitTurn("open");
-      /** 最新描画にある親子カードを参照する。 */
-      const card = () =>
-        h.element.querySelector<HTMLElement>(".home-monitor-card")!;
-      /** 親の未読表示とウィンドウを開く対象を確認するボタンを取得する。 */
-      const main = () =>
-        card().querySelector<HTMLButtonElement>(".home-monitor-parent-button")!;
-      /** 子の表示切替を行う親カード内の操作ボタンを取得する。 */
-      const disclosure = () =>
-        card().querySelector<HTMLButtonElement>(".home-monitor-disclosure")!;
-      /** 子Session自身の状態表示と操作先を検証する行を取得する。 */
-      const child = () =>
-        card().querySelector<HTMLButtonElement>(".home-monitor-auxiliary-row")!;
-      assert.ok(main().classList.contains("has-unread-result"));
-      assert.match(main().getAttribute("aria-label")!, /Unread Result/);
-      assert.ok(disclosure().classList.contains("has-unread-result"));
-      assert.match(disclosure().getAttribute("aria-label")!, /Unread Result/);
-      await act(async () => disclosure().click());
-      assert.ok(child().classList.contains("has-unread-result"));
-      assert.match(child().getAttribute("aria-label")!, /Unread Result/);
-      assert.deepEqual(h.opened, []);
-      mainUnread = false;
-      await h.emitTurn("open");
-      assert.equal(main().classList.contains("has-unread-result"), false);
-      assert.doesNotMatch(main().getAttribute("aria-label")!, /Unread Result/);
-      assert.ok(disclosure().classList.contains("has-unread-result"));
-      assert.match(disclosure().getAttribute("aria-label")!, /Unread Result/);
-      assert.ok(child().classList.contains("has-unread-result"));
-      assert.match(child().getAttribute("aria-label")!, /Unread Result/);
-      auxUnread = false;
-      await h.emitTurn("aux");
-      assert.equal(disclosure().classList.contains("has-unread-result"), false);
-      assert.doesNotMatch(
-        disclosure().getAttribute("aria-label")!,
-        /Unread Result/,
-      );
-      assert.equal(child().classList.contains("has-unread-result"), false);
-      assert.doesNotMatch(child().getAttribute("aria-label")!, /Unread Result/);
-      assert.ok(
-        card().querySelector(
-          '.home-monitor-parent-identity [aria-label="Main Failed"]',
-        ),
-      );
-      assert.deepEqual(
-        [...h.element.querySelectorAll(".home-monitor-parent-title")].map(
-          (title) => title.textContent,
-        ),
-        ["open", "other"],
-      );
-      await act(async () => {
-        main().click();
-        child().click();
-      });
-      assert.deepEqual(h.opened, [
-        ["open", undefined],
-        ["open", "aux"],
-      ]);
-    } finally {
-      await h.close();
-    }
+test("HomeのMonitorは結果更新でMain/Auxを独立に既読表示する", async () => {
+  const h = await mountHome();
+  try {
+    let mainUnread = true;
+    let auxUnread = true;
+    h.setMonitorEntries(async () => [
+      { ...session("open"), runState: "error", hasUnreadResult: mainUnread },
+      session("other"),
+    ]);
+    h.setAuxiliaryQuery(async () => [
+      { ...auxiliary("aux"), hasUnreadResult: auxUnread },
+    ]);
+    await h.emitTurn("open");
+    /** 最新描画にある親子カードを参照する。 */
+    const card = () =>
+      h.element.querySelector<HTMLElement>(".home-monitor-card")!;
+    /** 親の未読表示とウィンドウを開く対象を確認するボタンを取得する。 */
+    const main = () =>
+      card().querySelector<HTMLButtonElement>(".home-monitor-parent-button")!;
+    /** 子の表示切替を行う親カード内の操作ボタンを取得する。 */
+    const disclosure = () =>
+      card().querySelector<HTMLButtonElement>(".home-monitor-disclosure")!;
+    /** 子Session自身の状態表示と操作先を検証する行を取得する。 */
+    const child = () =>
+      card().querySelector<HTMLButtonElement>(".home-monitor-auxiliary-row")!;
+    assert.ok(main().classList.contains("has-unread-result"));
+    assert.match(main().getAttribute("aria-label")!, /Unread Result/);
+    assert.ok(disclosure().classList.contains("has-unread-result"));
+    assert.match(disclosure().getAttribute("aria-label")!, /Unread Result/);
+    await act(async () => disclosure().click());
+    assert.ok(child().classList.contains("has-unread-result"));
+    assert.match(child().getAttribute("aria-label")!, /Unread Result/);
+    assert.deepEqual(h.opened, []);
+    mainUnread = false;
+    await h.emitTurn("open");
+    assert.equal(main().classList.contains("has-unread-result"), false);
+    assert.doesNotMatch(main().getAttribute("aria-label")!, /Unread Result/);
+    assert.ok(disclosure().classList.contains("has-unread-result"));
+    assert.match(disclosure().getAttribute("aria-label")!, /Unread Result/);
+    assert.ok(child().classList.contains("has-unread-result"));
+    assert.match(child().getAttribute("aria-label")!, /Unread Result/);
+    auxUnread = false;
+    await h.emitTurn("aux");
+    assert.equal(disclosure().classList.contains("has-unread-result"), false);
+    assert.doesNotMatch(
+      disclosure().getAttribute("aria-label")!,
+      /Unread Result/,
+    );
+    assert.equal(child().classList.contains("has-unread-result"), false);
+    assert.doesNotMatch(child().getAttribute("aria-label")!, /Unread Result/);
+    assert.ok(
+      card().querySelector(
+        '.home-monitor-parent-identity [aria-label="Main Failed"]',
+      ),
+    );
+    assert.deepEqual(
+      [...h.element.querySelectorAll(".home-monitor-parent-title")].map(
+        (title) => title.textContent,
+      ),
+      ["open", "other"],
+    );
+    await act(async () => {
+      main().click();
+      child().click();
+    });
+    assert.deepEqual(h.opened, [
+      ["open", undefined],
+      ["open", "aux"],
+    ]);
+  } finally {
+    await h.close();
   }
 });
 
 // @test-value v2
 // kind = "contract"
-// claim = "Homeと独立Monitorは親・Auxiliary snapshotの初回取得・再取得失敗からMonitorだけをRetryし、pending中はbusyと重複防止を示しながら確定済みerrorと取得済み一覧を保持して回復する"
+// claim = "HomeのMonitorは親・Auxiliary snapshotの初回取得・再取得失敗からMonitorだけをRetryし、pending中はbusyと重複防止を示しながら確定済みerrorと取得済み一覧を保持して回復する"
 // oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "Monitor snapshot失敗でRetryがない、busyとdisabledがなく連打で追加取得する、無関係な取得を起こす、またはpending中にerrorや既知の一覧を隠す"
 // observable = "Retryのdisabled/aria-busy/spinner、領域のaria-busy、再試行API件数、保持中の親/子表示とalert、成功後の更新されたAuxiliary preview"
 // observation_boundary = "component-behavior"
-// scope = "HomeAppのhome/monitor consumerとMonitor snapshot取得の失敗・再試行"
+// scope = "Home内MonitorとMonitor snapshot取得の失敗・再試行"
 // lifecycle = "permanent"
 // impact = "Auxiliaryの状態を対象面から回復できず、別の取得や利用可能な一覧まで巻き込む"
-// distinction = "refresher単体や型checkでは検出できない両consumerのRetry配線と取得範囲を既存Home harnessで確認する"
+// distinction = "refresher単体や型checkでは検出できないHomeのRetry配線と取得範囲を既存Home harnessで確認する"
 // @end-test-value
 /** 初回と再読込の両方で失敗したMonitorだけを再試行し、既知の行と失敗理由を保ったまま回復することを確認する。 */
-test("Home and Monitor retry only the failed Monitor snapshot", async () => {
-  for (const { monitor, initiallyLoaded } of [false, true].flatMap((monitor) =>
-    [false, true].map((initiallyLoaded) => ({ monitor, initiallyLoaded })),
-  )) {
+test("Home retries only the failed Monitor snapshot", async () => {
+  for (const initiallyLoaded of [false, true]) {
     const home = await mountHome({
-      monitor,
       auxiliaries: initiallyLoaded ? [auxiliary("known-aux")] : [],
       auxiliaryError: initiallyLoaded
         ? undefined
@@ -692,72 +689,67 @@ test("Home and Monitor retry only the failed Monitor snapshot", async () => {
 
 // @test-value v2
 // kind = "contract"
-// claim = "HomeとMonitorは軽量status通知でsummaryを再取得し、Main/Auxiliary取消待ちをRunningへ投影し、終端null後の最後の実終了だけでStoppedへ戻り、終了時は購読を解除する"
+// claim = "HomeのMonitorは軽量status通知でsummaryを再取得し、Main/Auxiliary取消待ちをRunningへ投影し、終端null後の最後の実終了だけでStoppedへ戻り、終了時は購読を解除する"
 // oracle = { type = "contract", ref = "GitHub Issue #783 / docs/design/desktop-ui.md Home Window" }
 // fault = "軽量status通知を購読しない、null通知で再取得しない、MainとAuxiliaryを取り違える、一方の実終了で親をStoppedへ移す、終了後も購読が残る"
 // observable = "描画sectionの所属、Main/Auxiliaryのaccessible status、Auxiliaryを開くID、終了後のstatus購読数"
 // observation_boundary = "component-behavior"
-// scope = "HomeApp home/monitor初期snapshot・live無効化購読・展開/open操作"
+// scope = "HomeApp Monitor初期snapshot・live無効化購読・展開/open操作"
 // lifecycle = "permanent"
 // impact = "Session Windowでは送信不能の会話を停止済みと誤認し、対象を開く導線でも会話を取り違える"
-// distinction = "pure projectionや型checkでは検出できないHomeApp取得・購読・DOM・open引数の結線を両modeで確認する"
+// distinction = "pure projectionや型checkでは検出できないHomeApp取得・購読・DOM・open引数の結線を確認する"
 // @end-test-value
 /** 親子の取消待ちを再表示してRunning扱いにし、最後の実行が終了してからStoppedへ移すことを確認する。 */
-test("Home/Monitorの再表示で取消待ちを復元し、最後の実終了でStoppedへ戻る", async () => {
-  for (const monitor of [false, true]) {
-    const home = await mountHome({
-      mainCancellation: "terminating",
-      auxiliaries: [auxiliary("aux", "requested")],
-      monitor,
-    });
-    try {
-      await home.settle();
-      const running = home.element.querySelector(
-        '[aria-labelledby="home-monitor-running"]',
-      );
-      const stopped = home.element.querySelector(
-        '[aria-labelledby="home-monitor-inactive"]',
-      );
-      assert.ok(running);
-      assert.ok(stopped);
-      assert.ok(running?.querySelector('[aria-label="Main Waiting For Stop"]'));
-      assert.ok(
-        running?.querySelector('[aria-label="Auxiliary Canceling: 1"]'),
-      );
-      assert.equal(stopped?.querySelectorAll(".home-monitor-card").length, 0);
-      const disclosure = running.querySelector<HTMLButtonElement>(
-        '[aria-label="Show Auxiliary sessions for open"]',
-      );
-      assert.ok(disclosure);
-      await act(async () => disclosure.click());
-      assert.ok(
-        running.querySelector(
-          '.home-monitor-auxiliary-row [aria-label="Auxiliary Canceling"]',
-        ),
-      );
-      const openAuxiliary = running.querySelector<HTMLButtonElement>(
-        '[aria-label="Open Auxiliary: aux"]',
-      );
-      assert.ok(openAuxiliary);
-      await act(async () => openAuxiliary.click());
-      assert.deepEqual(home.opened, [["open", "aux"]]);
+test("HomeのMonitorの再表示で取消待ちを復元し、最後の実終了でStoppedへ戻る", async () => {
+  const home = await mountHome({
+    mainCancellation: "terminating",
+    auxiliaries: [auxiliary("aux", "requested")],
+  });
+  try {
+    await home.settle();
+    const running = home.element.querySelector(
+      '[aria-labelledby="home-monitor-running"]',
+    );
+    const stopped = home.element.querySelector(
+      '[aria-labelledby="home-monitor-inactive"]',
+    );
+    assert.ok(running);
+    assert.ok(stopped);
+    assert.ok(running?.querySelector('[aria-label="Main Waiting For Stop"]'));
+    assert.ok(running?.querySelector('[aria-label="Auxiliary Canceling: 1"]'));
+    assert.equal(stopped?.querySelectorAll(".home-monitor-card").length, 0);
+    const disclosure = running.querySelector<HTMLButtonElement>(
+      '[aria-label="Show Auxiliary sessions for open"]',
+    );
+    assert.ok(disclosure);
+    await act(async () => disclosure.click());
+    assert.ok(
+      running.querySelector(
+        '.home-monitor-auxiliary-row [aria-label="Auxiliary Canceling"]',
+      ),
+    );
+    const openAuxiliary = running.querySelector<HTMLButtonElement>(
+      '[aria-label="Open Auxiliary: aux"]',
+    );
+    assert.ok(openAuxiliary);
+    await act(async () => openAuxiliary.click());
+    assert.deepEqual(home.opened, [["open", "aux"]]);
 
-      home.setListPage(async (request) =>
-        page(request.scope === "open" ? [session("open")] : []),
-      );
-      home.setMonitorEntries(async () => [session("open")]);
-      await home.emitLive("open", null);
-      assert.ok(running.querySelector('[aria-label="Main Idle"]'));
-      assert.equal(running.querySelectorAll(".home-monitor-card").length, 1);
-      home.setAuxiliaryQuery(async () => [auxiliary("aux")]);
-      await home.emitLive("aux", null);
-      assert.equal(running.querySelectorAll(".home-monitor-card").length, 0);
-      assert.equal(stopped?.querySelectorAll(".home-monitor-card").length, 1);
-      assert.ok(stopped?.querySelector('[aria-label="Auxiliary Idle: 1"]'));
-    } finally {
-      await home.close();
-      assert.equal(home.liveSubscriptionCount(), 0);
-    }
+    home.setListPage(async (request) =>
+      page(request.scope === "open" ? [session("open")] : []),
+    );
+    home.setMonitorEntries(async () => [session("open")]);
+    await home.emitLive("open", null);
+    assert.ok(running.querySelector('[aria-label="Main Idle"]'));
+    assert.equal(running.querySelectorAll(".home-monitor-card").length, 1);
+    home.setAuxiliaryQuery(async () => [auxiliary("aux")]);
+    await home.emitLive("aux", null);
+    assert.equal(running.querySelectorAll(".home-monitor-card").length, 0);
+    assert.equal(stopped?.querySelectorAll(".home-monitor-card").length, 1);
+    assert.ok(stopped?.querySelector('[aria-label="Auxiliary Idle: 1"]'));
+  } finally {
+    await home.close();
+    assert.equal(home.liveSubscriptionCount(), 0);
   }
 });
 
@@ -865,6 +857,7 @@ test("RecentとPinnedの単独失敗を分離し、Randomは使用中Character�
       );
     });
     await home.settle();
+    await selectHomeTab(home, "Recent Sessions");
     assert.match(home.element.textContent ?? "", /pinned/);
     assert.match(home.element.textContent ?? "", /Recent unavailable/);
     const dialog = await home.launch();
@@ -913,6 +906,7 @@ test("履歴未準備時のStart無効化と回復後の開始、作成失敗fee
   const pending =
     deferred<Array<{ characterId: string; sessionKind: "default" }>>();
   try {
+    await selectHomeTab(home, "Recent Sessions");
     home.setUsage(() => pending.promise);
     await home.settle();
     let dialog = await home.launch();
@@ -948,8 +942,15 @@ test("履歴未準備時のStart無効化と回復後の開始、作成失敗fee
     home.setCreate(async () => {
       throw new Error("Create failed");
     });
+    const characterTrigger = dialog.querySelector<HTMLButtonElement>(
+      "#launch-character-trigger",
+    );
+    assert.ok(characterTrigger);
+    await act(async () => characterTrigger.click());
     const fixed = Array.from(
-      dialog.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
+      home.element.ownerDocument.querySelectorAll<HTMLButtonElement>(
+        '.home-launch-character-popover [role="option"]',
+      ),
     ).find((item) => item.textContent?.includes("used"));
     assert.ok(fixed);
     await act(async () => fixed.click());
@@ -959,7 +960,7 @@ test("履歴未準備時のStart無効化と回復後の開始、作成失敗fee
     assert.equal(home.requests[1]?.characterId, "used");
     assert.match(
       dialog.querySelector('.launch-error [role="status"]')?.textContent ?? "",
-      /Check Recent Sessions before trying again/,
+      /Creation Unconfirmed/,
     );
     const details = dialog.querySelector<HTMLButtonElement>(
       '[aria-label="Session Creation Details"]',
@@ -1034,6 +1035,7 @@ test("Open summary失敗でも一覧を保ちRandomだけ停止し、回復後�
       ]);
     });
     await home.settle();
+    await selectHomeTab(home, "Recent Sessions");
     assert.match(home.element.textContent ?? "", /recent/);
     assert.match(home.element.textContent ?? "", /pinned/);
     const dialog = await home.launch();
@@ -1116,6 +1118,7 @@ test("履歴とopen summaryの遅延中に追加pageが成功してもRandom開�
       return Promise.resolve(page([session("first")], "next"));
     });
     await home.settle();
+    await selectHomeTab(home, "Recent Sessions");
     assert.match(home.element.textContent ?? "", /first/);
     assert.ok(home.element.querySelector(".home-session-list-load-sentinel"));
     await act(async () => trigger());
@@ -1167,6 +1170,7 @@ test("追加pageの失敗は行を残し、Retryで続きを表示する", async
       return page([session("second")]);
     });
     await home.settle();
+    await selectHomeTab(home, "Recent Sessions");
     assert.match(home.element.textContent ?? "", /first/);
     const sentinel = home.element.querySelector(
       ".home-session-list-load-sentinel",
@@ -1249,6 +1253,7 @@ test("検索後の最新取得待機中に旧一覧・履歴の失敗を適用�
   const freshUsage =
     deferred<Array<{ characterId: string; sessionKind: "default" }>>();
   try {
+    await selectHomeTab(home, "Recent Sessions");
     await home.settle();
     home.setListPage((request) =>
       request.scope === "recent"
@@ -1269,7 +1274,7 @@ test("検索後の最新取得待機中に旧一覧・履歴の失敗を適用�
     );
     home.setUsage(() => freshUsage.promise);
     const search = home.element.querySelector<HTMLInputElement>(
-      'input[aria-label="Search Sessions And Characters"]',
+      'input[aria-label="Search Home"]',
     );
     assert.ok(search);
     await act(async () => {
@@ -1365,6 +1370,7 @@ test("通知集中と検索・open変更は最新1件へ収束して旧2page目�
         : page(request.scope === "open" ? [session("open")] : []),
     );
     await home.settle();
+    await selectHomeTab(home, "Recent Sessions");
     await act(async () => trigger());
     assert.match(home.element.textContent ?? "", /second/);
     const requests: SessionSummaryPageRequest[] = [];
@@ -1391,7 +1397,7 @@ test("通知集中と検索・open変更は最新1件へ収束して旧2page目�
     }
     await home.focus();
     const search = home.element.querySelector<HTMLInputElement>(
-      'input[aria-label="Search Sessions And Characters"]',
+      'input[aria-label="Search Home"]',
     );
     assert.ok(search);
     await act(async () => {
@@ -1425,6 +1431,8 @@ test("通知集中と検索・open変更は最新1件へ収束して旧2page目�
       home.element.querySelector(".home-session-card-list")?.textContent ?? "",
       /fresh-open/,
     );
+    assert.doesNotMatch(home.element.textContent ?? "", /obsolete/);
+    await selectHomeTab(home, "Monitor");
     assert.match(
       home.element.querySelector('[aria-labelledby="home-monitor-inactive"]')
         ?.textContent ?? "",
@@ -1487,7 +1495,7 @@ test("header検索をSessions・Monitor・Charactersで共有し、タブ往復�
     /** 三つのタブで共通のヘッダー検索欄を取得する。 */
     const input = () => {
       const found = home.element.querySelector<HTMLInputElement>(
-        'input[aria-label="Search Sessions And Characters"]',
+        'input[aria-label="Search Home"]',
       );
       assert.ok(found);
       return found;
@@ -1514,11 +1522,15 @@ test("header検索をSessions・Monitor・Charactersで共有し、タブ往復�
         ),
       ).map((entry) => entry.textContent);
     await changeSearch("used");
+    assert.deepEqual(monitorTitles(), ["open"]);
+    await selectHomeTab(home, "Recent Sessions");
+    assert.equal(input().value, "used");
+    assert.equal(home.element.querySelectorAll('[role="tabpanel"]').length, 1);
+    assert.deepEqual(monitorTitles(), []);
     const sessionsText =
       home.element.querySelector(".home-session-card-list")?.textContent ?? "";
     assert.match(sessionsText, /used-session/);
     assert.doesNotMatch(sessionsText, /other-session/);
-    assert.deepEqual(monitorTitles(), ["open"]);
 
     await act(async () => button(home.element, "Characters").click());
     assert.equal(input().value, "used");
@@ -1545,6 +1557,7 @@ test("header検索をSessions・Monitor・Charactersで共有し、タブ往復�
     assert.equal(input().value, "");
     assert.equal(home.dom.window.document.activeElement, input());
     assert.deepEqual(characterNames(), ["used", "unused"]);
+    await selectHomeTab(home, "Recent Sessions");
     const restoredSessions =
       home.element.querySelector(".home-session-card-list")?.textContent ?? "";
     assert.match(restoredSessions, /used-session/);
@@ -1589,6 +1602,8 @@ test("検索の取得待ちと部分失敗で旧rowを保持し、成功したsc
       ),
     );
     await home.settle();
+    assert.equal(home.element.querySelectorAll(".home-monitor-card").length, 2);
+    await selectHomeTab(home, "Recent Sessions");
     /** 旧行が表示されたDOM自体の保持を比較するため、現在の一覧コンテナーを取得する。 */
     const list = () => home.element.querySelector(".home-session-card-list")!;
     const oldRecent = Array.from(list().querySelectorAll(".session-card")).find(
@@ -1601,7 +1616,7 @@ test("検索の取得待ちと部分失敗で旧rowを保持し、成功したsc
       return request.scope === "recent" ? recent.promise : pinned.promise;
     });
     const search = home.element.querySelector<HTMLInputElement>(
-      'input[aria-label="Search Sessions And Characters"]',
+      'input[aria-label="Search Home"]',
     );
     assert.ok(search);
     await act(async () => {
@@ -1616,7 +1631,6 @@ test("検索の取得待ちと部分失敗で旧rowを保持し、成功したsc
     assert.equal(search.value, "fresh");
     assert.equal(calls.length, 0);
     assert.match(list().textContent ?? "", /old-recent/);
-    assert.equal(home.element.querySelectorAll(".home-monitor-card").length, 2);
     await home.settle(320);
     assert.deepEqual(
       calls.map(({ scope, searchText }) => [scope, searchText]),
@@ -1630,12 +1644,6 @@ test("検索の取得待ちと部分失敗で旧rowを保持し、成功したsc
     assert.equal(
       home.element.querySelector('[aria-label="Loading sessions"]'),
       null,
-    );
-    assert.deepEqual(
-      Array.from(
-        home.element.querySelectorAll(".home-monitor-parent-title"),
-      ).map((entry) => entry.textContent),
-      ["fresh-open"],
     );
     await act(async () =>
       pinned.resolve(page([session("fresh-pinned", "used", true)])),
@@ -1659,6 +1667,13 @@ test("検索の取得待ちと部分失敗で旧rowを保持し、成功したsc
     assert.match(list().textContent ?? "", /fresh-recent/);
     assert.doesNotMatch(list().textContent ?? "", /old-recent/);
     assert.doesNotMatch(home.element.textContent ?? "", /Search unavailable/);
+    await selectHomeTab(home, "Monitor");
+    assert.deepEqual(
+      Array.from(
+        home.element.querySelectorAll(".home-monitor-parent-title"),
+      ).map((entry) => entry.textContent),
+      ["fresh-open"],
+    );
   } finally {
     await home.close();
   }
@@ -1710,6 +1725,7 @@ test("ID通知は一覧membershipを取り直しopenだけ対象を絞る", asyn
       requests.map(({ scope }) => scope),
       ["recent", "pinned"],
     );
+    await selectHomeTab(home, "Recent Sessions");
     const list =
       home.element.querySelector(".home-session-card-list")?.textContent ?? "";
     assert.match(list, /moving/);
@@ -1741,6 +1757,12 @@ test("ID通知は一覧membershipを取り直しopenだけ対象を絞る", asyn
       requests.find(({ scope }) => scope === "open")?.sessionIds,
       ["open"],
     );
+    assert.match(home.element.textContent ?? "", /Recent unavailable/);
+    assert.match(
+      home.element.querySelector(".home-session-card-list")?.textContent ?? "",
+      /newest/,
+    );
+    await selectHomeTab(home, "Monitor");
     assert.match(
       home.element.querySelector('[aria-labelledby="home-monitor-running"]')
         ?.textContent ?? "",
@@ -1750,11 +1772,6 @@ test("ID通知は一覧membershipを取り直しopenだけ対象を絞る", asyn
       home.element.querySelector('[aria-labelledby="home-monitor-inactive"]')
         ?.textContent ?? "",
       /other-open/,
-    );
-    assert.match(home.element.textContent ?? "", /Recent unavailable/);
-    assert.match(
-      home.element.querySelector(".home-session-card-list")?.textContent ?? "",
-      /newest/,
     );
   } finally {
     await home.close();

@@ -12,10 +12,6 @@ const visualizePrefix = "visualize";
 const citationPrefix = ":codex-file-citation{";
 const previewPrefix = ":withmate-preview{";
 
-/** Provider が任意のローカル成果物を共通の埋め込み表示へ渡す構文を案内する。 */
-export const WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION =
-  'To show a local HTML or PDF artifact inline in the chat when useful, put :withmate-preview{path="ABSOLUTE_LOCAL_PATH"} on its own line. Use ordinary Markdown links for other files.';
-
 /** 制御文字を除外し、構文上ローカル参照として扱う絶対パスまたはfile URLかを判定する。 */
 function isLocalPath(value: unknown): value is string {
   if (

@@ -5,7 +5,7 @@ import {
   type RefObject,
 } from "react";
 import { ButtonContent } from "../ui/button-content.js";
-import { ErrorDetailsButton } from "../ui/error-details.js";
+import { ErrorDetailsButton, ErrorDetailsIcon } from "../ui/error-details.js";
 
 /** 起動ダイアログの内容とフッター、アクセス可能な名前、閉じ方を呼び出し側から受け取る。 */
 type LaunchDialogShellProps = {
@@ -36,6 +36,7 @@ type LaunchDialogFooterProps = {
   cancelButtonRef?: RefObject<HTMLButtonElement | null>;
   cancelButtonHidden?: boolean;
   cancelButtonBusy?: boolean;
+  cancelPlacement?: "actions" | "start";
 };
 
 /** 状態と操作を同じ列に置き、押したボタンの操作名を応答まで保つ。 */
@@ -51,13 +52,31 @@ export function LaunchDialogFooter({
   cancelButtonRef,
   cancelButtonHidden = false,
   cancelButtonBusy = false,
+  cancelPlacement = "actions",
 }: LaunchDialogFooterProps) {
   const [startedWithRetry, setStartedWithRetry] = useState(false);
   const startLabel = (startButtonBusy ? startedWithRetry : retry)
     ? "Retry"
     : "Start";
+  const cancelButton = onCancel ? (
+    <button
+      ref={cancelButtonRef}
+      className="drawer-toggle compact secondary launch-cancel-button"
+      type="button"
+      disabled={cancelButtonHidden || cancelButtonBusy}
+      hidden={cancelButtonHidden}
+      aria-busy={cancelButtonBusy || undefined}
+      onClick={onCancel}
+    >
+      <ButtonContent busy={cancelButtonBusy}>Cancel</ButtonContent>
+    </button>
+  ) : null;
+  const splitFooter = cancelPlacement === "start" && !!cancelButton;
   return (
-    <div className="launch-footer">
+    <div
+      className={`launch-footer${splitFooter ? " launch-footer-split" : ""}`}
+    >
+      {splitFooter ? cancelButton : null}
       <div className="launch-footer-feedback">
         {onClose ? (
           <button
@@ -84,19 +103,7 @@ export function LaunchDialogFooter({
         {feedback}
       </div>
       <div className="launch-footer-actions">
-        {onCancel ? (
-          <button
-            ref={cancelButtonRef}
-            className="drawer-toggle compact secondary launch-cancel-button"
-            type="button"
-            disabled={cancelButtonHidden || cancelButtonBusy}
-            hidden={cancelButtonHidden}
-            aria-busy={cancelButtonBusy || undefined}
-            onClick={onCancel}
-          >
-            <ButtonContent busy={cancelButtonBusy}>Cancel</ButtonContent>
-          </button>
-        ) : null}
+        {!splitFooter ? cancelButton : null}
         <button
           ref={startButtonRef}
           className="start-session-button"
@@ -130,11 +137,15 @@ export function LaunchDialogError({
 }) {
   return (
     <div className="launch-error">
-      <ErrorDetailsButton
-        label={label}
-        message={message}
-        neutral={unconfirmed}
-      />
+      {message ? (
+        <ErrorDetailsButton
+          label={label}
+          message={message}
+          neutral={unconfirmed}
+        />
+      ) : (
+        <ErrorDetailsIcon neutral={unconfirmed} />
+      )}
       <span
         role={unconfirmed ? "status" : "alert"}
         className={unconfirmed ? undefined : "visually-hidden"}

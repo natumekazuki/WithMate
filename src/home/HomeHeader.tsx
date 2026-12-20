@@ -1,4 +1,6 @@
 import { useRef, type ReactNode } from "react";
+import { getWithMateApi } from "../app/renderer-withmate-api.js";
+import { useScheduleErrorIndicator } from "../schedules/use-schedule-error-indicator.js";
 
 import { ButtonContent } from "../ui/button-content.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
@@ -6,19 +8,24 @@ import { LoadError } from "../ui/load-error.js";
 import {
   renderHomeCharactersTabIcon,
   renderHomeCrewTabIcon,
+  renderHomeMentionsTabIcon,
   renderHomeMonitorTabIcon,
   renderHomePlusIcon,
   renderHomePreviewsTabIcon,
   renderHomePullRequestsTabIcon,
+  renderHomeRecentSessionsTabIcon,
   renderHomeRestoreIcon,
   renderHomeSchedulesTabIcon,
   renderHomeSearchIcon,
   renderHomeSettingsIcon,
 } from "./home-icons.js";
+import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 
-/** タブの表示順を兼ねる、右ペイン種別ごとの名称。 */
+/** Home のタブの表示名と順序。 */
 export const homeRightPaneLabels = {
   monitor: "Monitor",
+  mentions: "Mentions",
+  recentSessions: "Recent Sessions",
   crew: "Crew",
   schedules: "Schedules",
   characters: "Characters",
@@ -36,6 +43,10 @@ function renderHomeRightPaneIcon(view: HomeRightPaneView): ReactNode {
   switch (view) {
     case "monitor":
       return renderHomeMonitorTabIcon();
+    case "mentions":
+      return renderHomeMentionsTabIcon();
+    case "recentSessions":
+      return renderHomeRecentSessionsTabIcon();
     case "crew":
       return renderHomeCrewTabIcon();
     case "schedules":
@@ -59,8 +70,8 @@ export type HomeHeaderProps = {
   canCreateSession: boolean;
   rightPaneView: HomeRightPaneView;
   onChangeRightPaneView: (view: HomeRightPaneView) => void;
-  monitorWindowIcon: ReactNode;
-  onOpenSessionMonitorWindow: () => void;
+  unreadMentionCount?: number;
+  localPrWindowOpen: HomeLocalPrOpenState;
   onOpenSettingsWindow: () => void;
   onRestoreSessionWindows: () => void;
   sessionWindowRestoreIds?: readonly string[];
@@ -81,8 +92,8 @@ export function HomeHeader({
   canCreateSession,
   rightPaneView,
   onChangeRightPaneView,
-  monitorWindowIcon,
-  onOpenSessionMonitorWindow,
+  unreadMentionCount = 0,
+  localPrWindowOpen,
   onOpenSettingsWindow,
   onRestoreSessionWindows,
   sessionWindowRestoreIds = [],
@@ -93,25 +104,48 @@ export function HomeHeader({
   onRetryMateStatus,
 }: HomeHeaderProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const hasScheduleErrors = useScheduleErrorIndicator(getWithMateApi());
+  const {
+    opening: localPrOpening,
+    error: localPrError,
+    open: openLocalPr,
+  } = localPrWindowOpen;
   return (
     <>
       <aside className="home-nav-rail" aria-label="Home Navigation">
         <div
           className="home-pane-toggle"
           role="tablist"
-          aria-label="Home right pane"
+          aria-label="Home Views"
           aria-orientation="vertical"
         >
           {homeRightPaneViews.map((view, index) => {
-            const label = homeRightPaneLabels[view];
+            const showError = view === "schedules" && hasScheduleErrors;
+            const label = showError
+              ? "Schedules: Unconfirmed Errors"
+              : homeRightPaneLabels[view];
+            const mentionBadgeCount =
+              view === "mentions" && unreadMentionCount > 0
+                ? unreadMentionCount
+                : 0;
+            const badgeText =
+              mentionBadgeCount > 99
+                ? "99+"
+                : mentionBadgeCount > 0
+                  ? mentionBadgeCount.toLocaleString("en-US")
+                  : "";
+            const accessibleLabel =
+              mentionBadgeCount > 0
+                ? `${label} (${mentionBadgeCount.toLocaleString("en-US")} unread)`
+                : label;
             return (
               <button
                 key={view}
                 className={`home-pane-toggle-button${rightPaneView === view ? " active" : ""}`}
                 type="button"
                 role="tab"
-                aria-label={label}
-                title={label}
+                aria-label={accessibleLabel}
+                title={accessibleLabel}
                 aria-controls={
                   rightPaneView === view ? `home-panel-${view}` : undefined
                 }
@@ -140,8 +174,16 @@ export function HomeHeader({
               >
                 <span className="home-nav-icon" aria-hidden="true">
                   {renderHomeRightPaneIcon(view)}
+                  {showError ? (
+                    <span className="home-schedule-error-indicator">!</span>
+                  ) : null}
                 </span>
-                <span className="sr-only">{label}</span>
+                {badgeText ? (
+                  <span className="home-nav-badge" aria-hidden="true">
+                    {badgeText}
+                  </span>
+                ) : null}
+                <span className="sr-only">{accessibleLabel}</span>
               </button>
             );
           })}
@@ -149,13 +191,23 @@ export function HomeHeader({
 
         <div className="home-nav-rail-actions">
           <button
-            className="launch-toggle home-nav-icon-button home-monitor-window-button"
+            className="launch-toggle home-nav-icon-button home-local-pr-window-button"
             type="button"
-            aria-label="Open session monitor window"
-            title="Open Session Monitor Window"
-            onClick={onOpenSessionMonitorWindow}
+            aria-label="Open Pull Requests"
+            title="Open Pull Requests"
+            disabled={localPrOpening}
+            aria-busy={localPrOpening}
+            onClick={() => void openLocalPr()}
           >
-            {monitorWindowIcon}
+            <ButtonContent
+              busy={localPrOpening}
+              busyLabel="Opening Pull Requests"
+            >
+              <span className="home-nav-icon" aria-hidden="true">
+                {renderHomePullRequestsTabIcon()}
+              </span>
+              <span className="sr-only">Open Pull Requests</span>
+            </ButtonContent>
           </button>
           <button
             className="launch-toggle home-nav-icon-button home-settings-button"
@@ -182,7 +234,7 @@ export function HomeHeader({
               ref={searchInputRef}
               className="toolbar-search-input"
               type="search"
-              aria-label="Search Sessions And Characters"
+              aria-label="Search Home"
               value={searchInputText}
               onChange={(event) => onChangeSearchText(event.target.value)}
               onCompositionStart={onSearchCompositionStart}
@@ -223,9 +275,6 @@ export function HomeHeader({
           >
             <span className="home-create-icon">{renderHomePlusIcon()}</span>
           </button>
-        </div>
-
-        <div className="home-settings-actions">
           <button
             className="restore-session-windows-button"
             type="button"
@@ -266,6 +315,16 @@ export function HomeHeader({
             aria-live="polite"
           >
             {sessionWindowRestoreFeedback}
+          </div>
+        ) : null}
+        {localPrError ? (
+          <div className="home-header-feedback">
+            <LoadError
+              message="Could not open Pull Requests."
+              onRetry={() => void openLocalPr()}
+              retryDisabled={localPrOpening}
+              retryBusy={localPrOpening}
+            />
           </div>
         ) : null}
       </header>

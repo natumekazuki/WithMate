@@ -2,13 +2,18 @@ import {
   useEffect,
   useState,
   type ComponentProps,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
-  coordinationDeliveryText,
-  readCoordinationNotification,
+  coordinationDeliveryDisplay,
+  coordinationDeliveryFileSessionId,
 } from "../../../src-shared/coordination/coordination-delivery.js";
 import type { Message } from "../../../src-shared/session/session-state.js";
+import {
+  conversationInputSpeaker,
+  type ConversationInputSpeaker,
+} from "../../../src-shared/session/conversation-page.js";
 import {
   isManagedSubagentDelivery,
   projectRetryInputAuthor,
@@ -351,7 +356,13 @@ export function useTurnInputRead(
         if (value?.key !== referenceIdentity)
           return { key: referenceIdentity, error };
         const display = value.display
-          ? { ...value.display, senderTheme: null }
+          ? {
+              ...value.display,
+              senderTheme: null,
+              managedResultSenders: value.display.managedResultSenders?.map(
+                (sender) => ({ ...sender, theme: null }),
+              ),
+            }
           : undefined;
         return { ...value, display, error };
       });
@@ -410,22 +421,22 @@ export function useTurnInputRead(
       current = false;
     };
   }, [identity, active]);
-  const text =
-    message.role === "user"
-      ? receipt?.captured.coordination
-        ? coordinationDeliveryText(receipt.dispatched ?? receipt.captured)
-        : (observed?.coordination?.text ?? message.text)
-      : message.text;
+  const localCoordination = captured && coordinationDeliveryDisplay(captured);
   const coordination =
     message.role !== "user"
       ? null
-      : captured?.coordination
+      : captured && localCoordination
         ? {
-            id: captured.coordination.id,
+            ...localCoordination,
             consultation:
-              readCoordinationNotification(captured)?.consultation ?? text,
+              localCoordination.consultation ?? localCoordination.text,
+            fileSessionId: coordinationDeliveryFileSessionId(
+              captured,
+              context?.ownerSessionId,
+            ),
           }
         : (observed?.coordination ?? null);
+  const text = coordination?.text ?? message.text;
   const readError =
     currentRead?.error ??
     (routeError?.key === referenceIdentity ? routeError.message : "");
@@ -505,29 +516,45 @@ export function TurnInputReadBoundary({
   );
 }
 
-/** セッションから送られた入力だけに、記録された送信者のアイコンと名前を添える。 */
+/** 再送元の入力記録から詳細欄の送信元ラベルを作る。 */
+function formatOriginalSenderLabel(origin: SessionTurnQueueOrigin): string {
+  const speaker = conversationInputSpeaker(origin);
+  if (speaker.kind === "app") return speaker.name;
+  if (origin.kind === "session")
+    return origin.actorSnapshot?.character.name ?? "Unknown Session";
+  return "You";
+}
+
+/** セッションやアプリ通知などの送信元に、記録された送信者名と必要なアイコンを添える。 */
 export function TurnInputOriginAvatar({
   read,
-  origin = read.origin,
+  origin = read.displayOrigin,
 }: {
   read: ReturnType<typeof useTurnInputRead>;
-  origin?: ReturnType<typeof useTurnInputRead>["origin"];
+  origin?: ReturnType<typeof useTurnInputRead>["displayOrigin"];
 }) {
-  if (origin?.kind !== "session") return null;
-  const character = origin.actorSnapshot?.character ?? {
-    name: "Unknown Sender",
-    iconPath: "",
-  };
+  return <InputSpeakerAvatar speaker={conversationInputSpeaker(origin)} />;
+}
+
+/** 通常入力と一括返却で同じ発話者の見出しを使い、システム通知に偽のアイコンを出さない。 */
+function InputSpeakerAvatar({
+  speaker,
+}: {
+  speaker: ConversationInputSpeaker;
+}) {
+  if (speaker.kind === "app")
+    return <div className="message-character-name">{speaker.name}</div>;
+  if (speaker.kind !== "agent") return null;
   return (
     <>
       <div className="message-avatar-stack">
         <CharacterAvatar
-          character={character}
+          character={speaker}
           size="small"
           className="message-avatar"
         />
       </div>
-      <div className="message-character-name">{character.name}</div>
+      <div className="message-character-name">{speaker.name}</div>
     </>
   );
 }
@@ -772,28 +799,87 @@ export function ManagedSubagentResultContent({
   origin,
   context,
   onError,
-  ...messageContext
+  senders,
+  originTheme,
+  resultCardClassName,
+  displayMode,
+  onFind,
+  onCopyText,
+  onQuoteText,
+  onOpenPath,
+  resolveImageSource,
+  markdownImageContext,
+  markdownLinkFileContext,
 }: Omit<ComponentProps<typeof MessageRichText>, "text"> & {
   results: NonNullable<ReturnType<typeof readManagedSubagentResults>>;
   origin: SessionTurnQueueOrigin | SessionSteerOrigin;
   context?: TurnInputReadContext;
   onError?: (message: string) => void;
+  resultCardClassName?: string;
+  senders?: InputDisplay["managedResultSenders"];
+  originTheme?: InputDisplay["senderTheme"];
 }) {
   return (
     <div className="managed-subagent-results">
-      {results.map((result) => (
-        <div key={result.turnId ?? result.requestId}>
-          <SessionOriginRoute
-            origin={origin}
-            managedResult={result}
-            context={context}
-            onError={onError}
-          />
-          {result.response ? (
-            <MessageRichText {...messageContext} text={result.response} />
-          ) : null}
-        </div>
-      ))}
+      {results.map((result) => {
+        const key = result.turnId ?? result.requestId;
+        const content = (
+          <>
+            <SessionOriginRoute
+              origin={origin}
+              managedResult={result}
+              context={context}
+              onError={onError}
+            />
+            {result.response ? (
+              <MessageRichText
+                text={result.response}
+                displayMode={displayMode}
+                onFind={onFind}
+                onCopyText={onCopyText}
+                onQuoteText={onQuoteText}
+                responseProvider={result.provider}
+                onOpenPath={onOpenPath}
+                resolveImageSource={resolveImageSource}
+                markdownImageContext={markdownImageContext}
+                markdownLinkFileContext={markdownLinkFileContext}
+              />
+            ) : null}
+          </>
+        );
+        if (!resultCardClassName) return <div key={key}>{content}</div>;
+        const isOrigin =
+          origin.actorSessionId === result.childSessionId &&
+          origin.actorIncarnationId === result.childIncarnationId;
+        const sender = senders?.find(
+          ({ childSessionId, childIncarnationId }) =>
+            childSessionId === result.childSessionId &&
+            childIncarnationId === result.childIncarnationId,
+        );
+        const speaker = isOrigin
+          ? conversationInputSpeaker(origin)
+          : {
+              kind: "agent" as const,
+              name: sender?.name.trim() || "Unknown Sender",
+              iconPath: sender?.iconPath ?? "",
+            };
+        const theme = isOrigin ? originTheme : sender?.theme;
+        return (
+          <div className="message-row session-origin" key={key}>
+            <InputSpeakerAvatar speaker={speaker} />
+            <div
+              className={`${resultCardClassName}${theme ? " has-sender-theme" : ""}`}
+              style={
+                theme
+                  ? ({ "--sender-main": theme.main } as CSSProperties)
+                  : undefined
+              }
+            >
+              {content}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -866,14 +952,7 @@ function TurnInputDetailsContent({
             ) : null}
             {execution?.retrySource ? (
               <InputDetailRow label="Original Sender">
-                {execution.retrySource.origin.kind === "session"
-                  ? (execution.retrySource.origin.actorSnapshot?.character
-                      .name ?? "Unknown Session")
-                  : execution.retrySource.origin.kind === "local-pr-ci"
-                    ? "WithMate CI"
-                    : execution.retrySource.origin.kind === "schedule"
-                      ? "WithMate Schedule"
-                      : "You"}
+                {formatOriginalSenderLabel(execution.retrySource.origin)}
               </InputDetailRow>
             ) : null}
             {origin?.operation === "send" && origin.kind === "session" ? (

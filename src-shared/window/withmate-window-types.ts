@@ -97,6 +97,7 @@ export type SessionMonitorContextMenuPoint = {
 export type SessionMonitorContextMenuRequest = {
   kind: SessionMonitorEntryKind;
   sessionId: string;
+  incarnationId?: string;
   point: SessionMonitorContextMenuPoint;
 };
 
@@ -115,7 +116,7 @@ export function parseSessionMonitorContextMenuRequest(
   const candidate = value as Record<string, unknown>;
   if (
     !Object.keys(candidate).every((key) =>
-      ["kind", "sessionId", "point"].includes(key),
+      ["kind", "sessionId", "incarnationId", "point"].includes(key),
     )
   ) {
     throw new TypeError("Session Monitor context menu request is invalid.");
@@ -125,6 +126,9 @@ export function parseSessionMonitorContextMenuRequest(
     candidate.kind !== "agent" ||
     typeof candidate.sessionId !== "string" ||
     !candidate.sessionId ||
+    (candidate.incarnationId !== undefined &&
+      (typeof candidate.incarnationId !== "string" ||
+        !candidate.incarnationId.trim())) ||
     !point ||
     typeof point !== "object" ||
     Array.isArray(point)
@@ -144,6 +148,9 @@ export function parseSessionMonitorContextMenuRequest(
   return {
     kind: candidate.kind as SessionMonitorEntryKind,
     sessionId: candidate.sessionId as string,
+    ...(typeof candidate.incarnationId === "string"
+      ? { incarnationId: candidate.incarnationId.trim() }
+      : {}),
     point: {
       x: pointCandidate.x as number,
       y: pointCandidate.y as number,
@@ -264,12 +271,37 @@ export function normalizeOpenSessionWindowIdsPageResult(
 export type OpenSessionWindowIdsChangedPayload =
   { scope: "ids"; sessionIds: string[] } | { scope: "all" };
 
-/** 補助セッションへ移動するときに指定する親セッションと移動先の ID。 */
+/** Session リンクで照合済みの Main と、指定されていれば Auxiliary の世代。 */
+export type LinkedSessionNavigation = {
+  mainIncarnationId: string;
+  auxiliaryIncarnationId?: string;
+  preserveConversation?: true;
+};
+
+/** 初回の Session リンクにだけ使う情報を外し、通常の再読み込み先を組み立てる。 */
+export function getConsumedSessionLinkUrl(href: string): string {
+  const url = new URL(href);
+  url.searchParams.delete("linkedSession");
+  url.searchParams.delete("auxiliarySessionId");
+  url.searchParams.delete("managedSubagent");
+  return url.href;
+}
+
+/** 所有 Window の中で表示する会話。Session リンクに限り Main への移動も扱う。 */
 export type AuxiliarySessionNavigationPayload = {
   parentSessionId: string;
-  auxiliarySessionId: string;
+  auxiliarySessionId: string | null;
   managedSubagent?: ManagedSubagentWindowSelection;
+  linkedSession?: LinkedSessionNavigation;
 };
+
+const linkedSessionNavigationSchema = z
+  .object({
+    mainIncarnationId: z.string().trim().min(1).max(256),
+    auxiliaryIncarnationId: z.string().trim().min(1).max(256).optional(),
+    preserveConversation: z.literal(true).optional(),
+  })
+  .strict();
 
 /** 移動要求の ID と管理子の選択情報を正規化する。不正なら null。 */
 export function normalizeAuxiliarySessionNavigationPayload(
@@ -281,21 +313,43 @@ export function normalizeAuxiliarySessionNavigationPayload(
   const candidate = value as Record<string, unknown>;
   if (
     !Object.keys(candidate).every((key) =>
-      ["parentSessionId", "auxiliarySessionId", "managedSubagent"].includes(
-        key,
-      ),
+      [
+        "parentSessionId",
+        "auxiliarySessionId",
+        "managedSubagent",
+        "linkedSession",
+      ].includes(key),
     )
   ) {
     return null;
   }
+  const parentSessionId =
+    typeof candidate.parentSessionId === "string"
+      ? candidate.parentSessionId.trim()
+      : "";
+  const auxiliarySessionId =
+    typeof candidate.auxiliarySessionId === "string"
+      ? candidate.auxiliarySessionId.trim()
+      : "";
+  const linked =
+    candidate.linkedSession === undefined
+      ? null
+      : linkedSessionNavigationSchema.safeParse(candidate.linkedSession, {
+          jitless: true,
+        });
+  if (!parentSessionId || (linked && !linked.success)) return null;
   if (
-    typeof candidate.parentSessionId !== "string" ||
-    !candidate.parentSessionId.trim() ||
-    typeof candidate.auxiliarySessionId !== "string" ||
-    !candidate.auxiliarySessionId.trim()
-  ) {
+    !auxiliarySessionId &&
+    (candidate.auxiliarySessionId !== null ||
+      !linked?.success ||
+      candidate.managedSubagent !== undefined)
+  )
     return null;
-  }
+  if (
+    linked?.success &&
+    !!linked.data.auxiliaryIncarnationId !== !!auxiliarySessionId
+  )
+    return null;
   const managed =
     candidate.managedSubagent === undefined
       ? null
@@ -306,9 +360,10 @@ export function normalizeAuxiliarySessionNavigationPayload(
         );
   if (managed && !managed.success) return null;
   return {
-    parentSessionId: candidate.parentSessionId.trim(),
-    auxiliarySessionId: candidate.auxiliarySessionId.trim(),
+    parentSessionId,
+    auxiliarySessionId: auxiliarySessionId || null,
     ...(managed?.success ? { managedSubagent: managed.data } : {}),
+    ...(linked?.success ? { linkedSession: linked.data } : {}),
   };
 }
 

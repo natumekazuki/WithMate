@@ -2,7 +2,8 @@ import path from "node:path";
 import type { ToolCallContent } from "@agentclientprotocol/sdk/unstable";
 import type { ChangedFile } from "../../../src-shared/session/runtime-state.js";
 import { isPathWithinDirectory } from "../../files/additional-directories.js";
-import { buildDiffRows, summarizeChangedFile } from "../provider-artifact.js";
+import { buildDiffRows } from "../../../src-shared/file-explorer/line-diff.js";
+import { summarizeChangedFile } from "../provider-artifact.js";
 
 /** 認可済みの表示ルートにある、native が返した編集前後のテキスト。 */
 type NativeEdit = { before: string | null; after: string; removed: boolean };

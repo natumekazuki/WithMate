@@ -12,9 +12,12 @@ import type {
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { SessionCommandRecipientRejectedError } from "./session-command-errors.js";
 import { SessionScheduleRejectedError } from "./session-schedule-errors.js";
 import type {
   SessionScheduleDueRun,
+  SessionScheduleDueTurn,
+  SessionScheduleFireResult,
   SessionScheduleStorage,
 } from "./session-schedule-storage.js";
 
@@ -30,10 +33,15 @@ export type SessionScheduleStore = {
       | "get"
       | "list"
       | "listRuns"
+      | "acknowledge"
+      | "delete"
+      | "manualRun"
+      | "findManualRun"
       | "nextWakeAt"
       | "captureMissed"
       | "listDue"
       | "findRunReceipt"
+      | "findRunCommand"
       | "fire"
       | "reject"
   ]: (
@@ -46,11 +54,17 @@ export type SessionScheduleServiceDeps = {
   store: SessionScheduleStore;
   /** 予約の一回分について、通常送信と同じ受付前検証を行った入力を返す。 */
   prepare(
-    run: SessionScheduleDueRun,
+    run: SessionScheduleDueTurn,
     requestId: string,
   ): Promise<SessionTurnQueueCapturedInput>;
   /** 予約の試行と同時に保存された受付を通常キューへ反映する。 */
   accept(receipt: SessionTurnQueueReceipt): void;
+  /** コマンドは通常 Turn の準備を通らず、共通の受付保護から発火する。 */
+  fireCommand?(
+    run: SessionScheduleDueRun,
+    executionId: string,
+    now: string,
+  ): Promise<SessionScheduleFireResult>;
   /** 評価基準の現在時刻を返す。省略時は実時計を使う。 */
   now?(): Date;
   /** 指定ミリ秒後に再評価を予約し、解除関数を返す。省略時は標準タイマーを使う。 */
@@ -184,6 +198,35 @@ export class SessionScheduleService {
           actor,
           request as SessionScheduleRequest<"list_runs">,
         ) as Promise<SessionScheduleResponse<K>>;
+      case "acknowledge":
+        schedule = await store.acknowledge(
+          actor,
+          request as SessionScheduleRequest<"acknowledge">,
+        );
+        break;
+      case "delete":
+        schedule = await store.delete(
+          actor,
+          request as SessionScheduleRequest<"delete">,
+          now,
+        );
+        break;
+      case "retry": {
+        const retry = request as SessionScheduleRequest<"retry">;
+        const existing = await store.findManualRun(actor, retry);
+        if (existing) return existing as SessionScheduleResponse<K>;
+        const run = await store.manualRun(actor, retry, now);
+        const outcome = await this.fire(run);
+        const saved = await store.findManualRun(actor, retry);
+        if (saved) return saved as SessionScheduleResponse<K>;
+        if (outcome === "deferred")
+          throw new SessionScheduleDeferredError(
+            "Retry could not be confirmed. Reuse the same requestId.",
+          );
+        throw new SessionScheduleRejectedError(
+          "The schedule changed before retry could be accepted.",
+        );
+      }
       case "create":
         schedule = await store.create(
           actor,
@@ -224,7 +267,7 @@ export class SessionScheduleService {
       target: schedule.target,
       reason: "definition",
     });
-    void this.wake();
+    if (operation !== "acknowledge") void this.wake();
     return schedule as SessionScheduleResponse<K>;
   }
 
@@ -278,6 +321,60 @@ export class SessionScheduleService {
    * 既知の無効条件は理由付きで拒否し、一時的に未受付と確認できる失敗や結果不明は次回評価で回復・照合する。
    */
   private async fire(run: SessionScheduleDueRun): Promise<"done" | "deferred"> {
+    if (run.command) {
+      try {
+        const result = await this.deps.fireCommand?.(
+          run,
+          randomUUID(),
+          this.now().toISOString(),
+        );
+        if (!result) return "deferred";
+        if (result.outcome !== "stale")
+          this.notifyChanged({
+            scheduleId: run.scheduleId,
+            target: run.target,
+            reason: "fire",
+          });
+        return "done";
+      } catch (error) {
+        if (this.closed) return "done";
+        if (error instanceof SessionCommandRecipientRejectedError) {
+          const result = await this.deps.store.reject(
+            run,
+            error.message,
+            this.now().toISOString(),
+          );
+          if (result.outcome === "rejected")
+            this.notifyChanged({
+              scheduleId: run.scheduleId,
+              target: run.target,
+              reason: "fire",
+            });
+          return "done";
+        }
+        if (!(error instanceof SessionScheduleDeferredError))
+          this.deps.onError?.(error);
+        try {
+          if (
+            await this.deps.store.findRunCommand(
+              run.scheduleId,
+              run.occurrenceAt,
+              run.attempt,
+            )
+          ) {
+            this.notifyChanged({
+              scheduleId: run.scheduleId,
+              target: run.target,
+              reason: "fire",
+            });
+            return "done";
+          }
+        } catch {
+          /* 次の評価でも同じ試行を保存層で照合する。 */
+        }
+        return "deferred";
+      }
+    }
     let captured: SessionTurnQueueCapturedInput;
     try {
       captured = await this.deps.prepare(run, randomUUID());

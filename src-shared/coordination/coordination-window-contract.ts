@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { CoordinationShareMenuRequest } from "../window/session-share-menu.js";
+import type { SessionMonitorContextMenuResult } from "../window/withmate-window-types.js";
 import {
   coordinationIdentitySchema,
   type CoordinationIdentity,
@@ -21,6 +23,15 @@ export const openCoordinationRequestSchema = coordinationIdentitySchema
 /** 相談一覧または個別の相談を開くための画面起動要求。 */
 export type OpenCoordinationRequest = z.infer<
   typeof openCoordinationRequestSchema
+>;
+/** Markdown 経由の到達では、表示先のペイン選択を既定に保存しない。 */
+export const coordinationNavigationSchema =
+  openCoordinationRequestSchema.extend({
+    fromLink: z.literal(true).optional(),
+  });
+/** Main から renderer にだけ渡す相談の遷移通知。 */
+export type CoordinationNavigation = z.infer<
+  typeof coordinationNavigationSchema
 >;
 /** 本文を含めず、変更された相談と再取得すべきCrew・開始Sessionを通知する。 */
 export type CoordinationInvalidation = Pick<
@@ -53,6 +64,10 @@ export type CoordinationStatusResult =
   CoordinationStatus | CoordinationDeletedResult;
 /** 相談画面が使う状態照会、操作、変更通知、画面起動の境界。 */
 export type CoordinationWindowApi = {
+  /** 操作した名前や行の保存済み相談のコピー用メニューを開く。 */
+  showCoordinationShareMenu(
+    request: CoordinationShareMenuRequest,
+  ): Promise<SessionMonitorContextMenuResult>;
   /** 保存された識別情報から現在の画面表示名を引き、見つからなければnullを返す。 */
   getCoordinationIdentity(
     identity: CoordinationIdentity,
@@ -73,6 +88,6 @@ export type CoordinationWindowApi = {
   openCoordination(request: OpenCoordinationRequest): Promise<void>;
   /** 画面を開く要求を受け取り、解除関数を返す。 */
   subscribeOpenCoordination(
-    listener: (request: OpenCoordinationRequest) => void,
+    listener: (request: CoordinationNavigation) => void,
   ): () => void;
 };

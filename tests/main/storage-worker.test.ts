@@ -10,12 +10,18 @@ import {
   StorageWorkerClient,
   StorageWorkerGenerationError,
   StorageWorkerRemoteError,
+  StorageWorkerUnknownOutcomeError,
 } from "../../src-electron/storage/storage-worker-client.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
 import { createPersistentStoreLifecycleService } from "../../src-electron/storage/persistent-store-lifecycle-service.js";
 import type { AuxiliarySessionStorageAccess } from "../../src-electron/storage/persistent-store-lifecycle-service.js";
-import { buildNewSession } from "../../src-shared/session/session-state.js";
+import {
+  buildNewSession,
+  getSessionIncarnationId,
+} from "../../src-shared/session/session-state.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 
@@ -56,7 +62,11 @@ function createFixtureWorkerUrl(): URL {
         return;
       } else if (message.command === "exit") {
         process.exit(1);
-      } else if (message.command === "store.call" && message.payload.store === "auxiliary" && message.payload.method === "updateAuxiliarySessionIfMatches") {
+      } else if (message.command === "store.call" && (
+        (message.payload.store === "auxiliary" && message.payload.method === "updateAuxiliarySessionIfMatches") ||
+        (message.payload.store === "localPr" && message.payload.method === "saveLocalPrObservation") ||
+        (message.payload.store === "queue" && message.payload.method === "enqueueLocalPrReview")
+      )) {
         parentPort.postMessage({ type: "started", requestId: message.context.requestId, generationId: workerData.generationId, queueWaitMs: 0 });
         process.exit(1);
       } else if (message.command === "bad-frame") {
@@ -275,6 +285,81 @@ test("auxiliary conditional save reports an unknown write outcome after worker e
     );
   } finally {
     await bundle.client.close();
+  }
+});
+
+/** 照合保存と通常通知の受付を実際の bundle proxy から送り、応答が失われた書き込みとして区別する。 */
+test("Local PR review writes report an unknown outcome after worker exit", async () => {
+  const session = buildNewSession({
+    id: "review-owner",
+    taskTitle: "Local PR review",
+    workspaceLabel: "fixture",
+    workspacePath: "C:/fixture",
+    branch: "main",
+    characterId: "mate",
+    character: "Mate",
+    characterIconPath: "",
+    characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+    approvalMode: DEFAULT_APPROVAL_MODE,
+  });
+  const owner = {
+    kind: "main",
+    sessionId: session.id,
+    incarnationId: getSessionIncarnationId(session),
+  } as const;
+  const prId = randomUUID();
+  for (const method of [
+    "saveLocalPrObservation",
+    "enqueueLocalPrReview",
+  ] as const) {
+    const bundle = createV6StorageWorkerBundle({
+      dbPath: "unused.db",
+      userDataPath: ".",
+      workerUrl: createFixtureWorkerUrl(),
+      workerOptions: {},
+    });
+    try {
+      // 通信 fixture は要求を受信してから応答前に終了し、DB 自体は開かない。
+      const write =
+        method === "saveLocalPrObservation"
+          ? bundle.stores.localPr.saveLocalPrObservation(
+              "C:/fixture/.git",
+              prId,
+              1,
+              {
+                version: 1,
+                currentTargetCommit: null,
+                sourceCommit: null,
+                review: {
+                  state: "target-missing",
+                  approvalTarget: null,
+                  approved: false,
+                },
+              },
+            )
+          : bundle.stores.queue.enqueueLocalPrReview(
+              owner,
+              owner,
+              {
+                id: randomUUID(),
+                prId,
+                title: "Local PR review",
+                version: 1,
+                targetBranch: "refs/heads/main",
+                targetCommit: null,
+                changes: ["target-changed"],
+              },
+              {
+                provider: session.provider,
+                workspacePath: session.workspacePath,
+                executionOptions: captureSessionExecutionOptions(session),
+                targetSnapshot: captureSessionTurnQueueDisplay(session),
+              },
+            );
+      await assert.rejects(write, StorageWorkerUnknownOutcomeError, method);
+    } finally {
+      await bundle.client.close();
+    }
   }
 });
 

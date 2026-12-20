@@ -3,16 +3,22 @@ import type {
   SessionScheduleActor,
   SessionScheduleRun,
   SessionScheduleRunStatus,
-  SessionScheduleState,
+  SessionScheduleRequest,
 } from "../../src-shared/session/session-schedule.js";
+import { scheduleActionText } from "../../src-shared/session/session-schedule-label.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type {
+  SessionCommandInput,
+  SessionCommandResult,
+} from "../../src-shared/session/session-command.js";
 import type {
   SessionScheduleTargetDisplay,
   SessionScheduleTargetOption,
 } from "../../src-shared/session/session-schedule-window-contract.js";
 
 /** 一覧の状態フィルター種別。共有 list 契約の state に直接対応させる。 */
-export type ScheduleStatusFilter = "all" | SessionScheduleState;
+export type ScheduleStatusFilter =
+  "all" | "errors" | "deleted" | SessionSchedule["state"];
 
 /** 状態フィルターの表示ラベル。 */
 export const SCHEDULE_STATUS_FILTER_OPTIONS: ReadonlyArray<{
@@ -20,9 +26,11 @@ export const SCHEDULE_STATUS_FILTER_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: "all", label: "All" },
+  { value: "errors", label: "Unconfirmed Errors" },
   { value: "active", label: "Active" },
   { value: "paused", label: "Paused" },
   { value: "canceled", label: "Canceled" },
+  { value: "deleted", label: "Deleted" },
 ];
 
 /** 世代 (incarnationId) を含めて SessionTarget を一意に識別するキーを返す。 */
@@ -65,21 +73,7 @@ export function scheduleActorToTarget(
 /** 予約が有効な自動再試行待ちを持つか判定する。取消・一時停止後は再試行予定として扱わない。 */
 export function getActiveRetryAt(schedule: SessionSchedule): string | null {
   if (schedule.state !== "active") return null;
-  return schedule.latestRun?.retryAt ?? null;
-}
-
-/** 予約定義の自動停止や試行失敗・結果不明など、確認が必要な状態か判定する。 */
-export function scheduleNeedsAttention(schedule: SessionSchedule): boolean {
-  if (schedule.state === "canceled") return false;
-  if (schedule.pauseReason !== null) return true;
-  if (getActiveRetryAt(schedule) !== null) return true;
-  const status = schedule.latestRun?.status;
-  return (
-    status === "failed" ||
-    status === "rejected" ||
-    status === "interrupted" ||
-    status === "unknown"
-  );
+  return schedule.nextRetryAt ?? schedule.latestRun?.retryAt ?? null;
 }
 
 /** 一覧での次回実行予定時刻を返す。取消・一時停止中はなし、再試行待ち中はスキップされる定期回ではなく再試行予定を返す。 */
@@ -90,11 +84,17 @@ export function resolveEffectiveNextAt(
   return getActiveRetryAt(schedule) ?? schedule.nextAt;
 }
 
-/** 共有 list 契約へ渡す state フィルター値を返す。all のときは省略する。 */
-export function toScheduleListStateFilter(
+/** 未確認・削除済みは Pause や Cancel と独立した一覧条件。 */
+export function toScheduleListFilter(
   filter: ScheduleStatusFilter,
-): SessionScheduleState | undefined {
-  return filter === "all" ? undefined : filter;
+): Pick<
+  SessionScheduleRequest<"list">,
+  "state" | "unconfirmedOnly" | "deletedOnly"
+> {
+  if (filter === "all") return {};
+  if (filter === "errors") return { unconfirmedOnly: true };
+  if (filter === "deleted") return { deletedOnly: true };
+  return { state: filter };
 }
 
 /** 予約定義の状態表示ラベルを返す。受付済み Turn の状態とは分けて表示する。 */
@@ -102,12 +102,13 @@ export function formatScheduleDefinitionState(schedule: SessionSchedule): {
   label: string;
   tone: "active" | "paused" | "warning" | "muted";
 } {
+  if (schedule.deleted) return { label: "Deleted", tone: "muted" };
   if (schedule.state === "canceled") {
     return { label: "Canceled", tone: "muted" };
   }
   if (schedule.state === "paused") {
     return schedule.pauseReason
-      ? { label: "Paused (Attention Required)", tone: "warning" }
+      ? { label: "Automatically Paused", tone: "warning" }
       : { label: "Paused", tone: "paused" };
   }
   if (getActiveRetryAt(schedule) !== null) {
@@ -128,14 +129,66 @@ export function formatScheduleDefinitionState(schedule: SessionSchedule): {
   return { label: "Scheduled", tone: "active" };
 }
 
-/** 予約の一試行の表示ラベルと配色トーンを返す。 */
-export function formatScheduleRunStatus(
-  run: Pick<SessionScheduleRun, "status" | "retryAt">,
-  options?: { allowRetrying?: boolean },
-): {
+/** 実行一覧と予約履歴が共有する状態表示。 */
+type RunStatusDisplay = {
   label: string;
   tone: "running" | "success" | "warning" | "danger" | "muted";
-} {
+};
+
+const COMMAND_RUN_STATUS = {
+  waiting: { label: "Queued", tone: "running" },
+  running: { label: "Running", tone: "running" },
+  stopping: { label: "Stopping", tone: "warning" },
+  canceled: { label: "Canceled", tone: "muted" },
+  stopped: { label: "Stopped", tone: "muted" },
+  start_failed: { label: "Start Failed", tone: "danger" },
+  interrupted: { label: "Interrupted", tone: "warning" },
+  unknown: { label: "Result Unconfirmed", tone: "warning" },
+  save_failed: { label: "Save Failed", tone: "danger" },
+} satisfies Record<
+  Exclude<SessionCommandResult["state"], "completed">,
+  RunStatusDisplay
+>;
+
+/** コマンド完了時の Session 再開条件の表示ラベル。 */
+export const COMMAND_RESUME_LABELS: Record<
+  SessionCommandInput["resume"],
+  string
+> = {
+  both: "Both",
+  success: "On Success",
+  failure: "On Failure",
+};
+
+/** 実行一覧と予約履歴で、コマンドの保存状態と実終了コードを同じラベルで表示する。 */
+export function formatCommandRunStatus(
+  result: Pick<SessionCommandResult, "state" | "exitCode">,
+): RunStatusDisplay {
+  return result.state === "completed"
+    ? {
+        label: `Exit ${result.exitCode}`,
+        tone: result.exitCode === 0 ? "success" : "danger",
+      }
+    : COMMAND_RUN_STATUS[result.state];
+}
+
+/** 実行管理が算出した待機順位と保存状態から、一覧と詳細で共通の状態バッジを返す。 */
+export function formatCommandRunBadge(
+  result: Pick<SessionCommandResult, "state" | "exitCode">,
+  waitingPosition: number | null,
+): RunStatusDisplay {
+  if (result.state === "waiting" && waitingPosition !== null) {
+    return { label: `Queued #${waitingPosition}`, tone: "running" };
+  }
+  return formatCommandRunStatus(result);
+}
+
+/** 別種別へ編集した後も、試行自体が持つ結果に対応した状態を表示する。 */
+export function formatScheduleRunStatus(
+  run: Pick<SessionScheduleRun, "status" | "retryAt" | "commandResult">,
+  options?: { allowRetrying?: boolean },
+): RunStatusDisplay {
+  if (run.commandResult) return formatCommandRunStatus(run.commandResult);
   if (options?.allowRetrying !== false && run.retryAt !== null) {
     return { label: "Retrying", tone: "warning" };
   }
@@ -201,7 +254,7 @@ export function matchesScheduleSearch(
   const query = searchText.trim().toLocaleLowerCase();
   if (!query) return true;
   const haystack = [
-    schedule.input.userMessage,
+    scheduleActionText(schedule.input),
     schedule.trigger.kind === "cron" ? schedule.trigger.expression : "once",
     schedule.target.sessionId,
     display?.title ?? "",
@@ -213,18 +266,4 @@ export function matchesScheduleSearch(
     .join("\n")
     .toLocaleLowerCase();
   return haystack.includes(query);
-}
-
-const SCHEDULE_PROMPT_SUMMARY_MAX_CHARS = 200;
-
-/** 一覧・ツールチップ向けにプロンプトの改行と連続空白を1行へ畳み、長文を適度な長さへ収める。 */
-export function schedulePromptSummary(
-  userMessage: string,
-  maxLength = SCHEDULE_PROMPT_SUMMARY_MAX_CHARS,
-): string {
-  const normalized = userMessage.replace(/\s+/g, " ").trim();
-  if (normalized.length <= maxLength) {
-    return normalized;
-  }
-  return `${normalized.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
 }

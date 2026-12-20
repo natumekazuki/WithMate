@@ -22,16 +22,24 @@ import {
 import { randomUUID } from "node:crypto";
 import { validateSessionMetadataPatch } from "../../src-shared/session/session-metadata.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
+import { assertCommandCheckInStillRunning } from "../session/session-command-schema.js";
+import { acknowledgeBeforeScheduleRunStart } from "../session/session-run-error-state.js";
 import {
   claimCollectedQueueInput,
   SessionTurnQueueStorageV6,
 } from "../session/session-turn-queue-storage-v6.js";
 import { recordSessionScheduleSettlement } from "../session/session-schedule-schema-v9.js";
 import {
+  sessionTargetMainId,
   sessionTargetSchema,
   type SessionTarget,
 } from "../../src-shared/session/session-target.js";
-import type { SessionOperationRequest } from "../../src-shared/session/session-management-contract.js";
+import { conversationPeerKey } from "../../src-shared/session/conversation-threads.js";
+import type {
+  SavedCrewSubagent,
+  SessionOperationRequest,
+} from "../../src-shared/session/session-management-contract.js";
+import { readCrew, readCrewAuxiliaries } from "../storage/saved-crew-scope.js";
 import { DEFAULT_CODEX_SPEED } from "../../src-shared/settings/codex-speed.js";
 import { DEFAULT_CODEX_REVIEWER } from "../../src-shared/settings/codex-reviewer.js";
 import {
@@ -40,6 +48,7 @@ import {
 } from "./managed-subagent-caller.js";
 import {
   QueuedInputPreDispatchError,
+  QueuedTurnPreStartCanceledError,
   type QueuedRunningInput,
 } from "../session/session-runtime-storage-contract.js";
 import {
@@ -185,7 +194,11 @@ export type AuxiliaryRuntimeWriteInput = {
 export type AuxiliaryRunningTurnStartInput = AuxiliaryRuntimeWriteInput & {
   userMessage: Message;
   characterRuntimeSnapshot?: AuxiliarySession["characterRuntimeSnapshot"];
-  queuedTurn?: { queueId: string; turn: SessionTurnInput };
+  queuedTurn?: {
+    queueId: string;
+    turn: SessionTurnInput;
+    commandCheckInRevocationState?: SharedArrayBuffer;
+  };
 };
 /** 現在の Turn にユーザー入力を追記する入力。キューからの入力ならその受領記録も照合する。 */
 export type AuxiliarySteerAppendInput = AuxiliaryRuntimeWriteInput & {
@@ -532,6 +545,64 @@ export class AuxiliarySessionStorage {
     });
   }
 
+  /** 保存済みの Crew と実呼出元を同じスナップショットで解決し、状態表示に必要な列だけを読む。 */
+  listCrewManagedSubagents(actor: SessionTarget): SavedCrewSubagent[] | null {
+    return this.withDb((db) => {
+      assertRuntimeTurnAdmission();
+      db.exec("BEGIN DEFERRED");
+      try {
+        const crew = readCrew(db, sessionTargetMainId(actor));
+        const mains = new Map(
+          crew.map(({ target }) => [target.sessionId, target]),
+        );
+        const auxiliaries = readCrewAuxiliaries(db, mains);
+        const current = new Set(
+          [...mains.values(), ...auxiliaries].map(conversationPeerKey),
+        );
+        const rows = current.has(conversationPeerKey(actor))
+          ? (db
+              .prepare(
+                `SELECT a.id, a.parent_session_id, a.created_at, a.run_state, m.caller_json
+            FROM auxiliary_sessions a JOIN managed_subagent_callers m ON m.child_session_id = a.id
+            WHERE a.parent_session_id IN (SELECT value FROM json_each(?))
+            ORDER BY a.updated_at DESC, a.id DESC`,
+              )
+              .all(JSON.stringify([...mains.keys()])) as (Pick<
+              AuxiliarySessionSummaryRow,
+              "id" | "parent_session_id" | "created_at" | "run_state"
+            > & { caller_json: string })[])
+          : null;
+        const result =
+          rows?.flatMap<SavedCrewSubagent>((row) => {
+            const caller = sessionTargetSchema.parse(
+              JSON.parse(row.caller_json),
+            );
+            if (
+              sessionTargetMainId(caller) !== row.parent_session_id ||
+              !current.has(conversationPeerKey(caller))
+            )
+              return [];
+            const main = mains.get(row.parent_session_id)!;
+            const target = {
+              kind: "auxiliary" as const,
+              sessionId: row.id,
+              incarnationId: row.created_at,
+              mainSessionId: main.sessionId,
+              mainIncarnationId: main.incarnationId,
+            };
+            if (!current.has(conversationPeerKey(target))) return [];
+            return [{ target, caller, runState: row.run_state }];
+          }) ?? null;
+        assertRuntimeTurnAdmission();
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+  }
+
   /** 保存がライブ状態より遅れても、Monitor の候補に管理子を残す。 */
   listMonitorManagedSubagents(
     parentSessionIds: readonly string[],
@@ -761,20 +832,36 @@ export class AuxiliarySessionStorage {
         if (input.queuedTurn) {
           const row = db
             .prepare(
-              `SELECT dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
-          AND session_id = ? AND auxiliary_session_id = ? AND incarnation_id = ? AND state = 'starting' AND input_turn_id IS NULL AND dispatched_json IS NOT NULL`,
+              `SELECT state, reason, dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
+          AND session_id = ? AND auxiliary_session_id = ? AND incarnation_id = ? AND input_turn_id IS NULL AND dispatched_json IS NOT NULL`,
             )
             .get(
               input.queuedTurn.queueId,
               current.parentSessionId,
               current.id,
               current.createdAt,
-            ) as { captured_json: string } | undefined;
+            ) as
+            | {
+                state: string;
+                reason: string | null;
+                captured_json: string;
+              }
+            | undefined;
           if (!row)
             throw new Error("The Auxiliary queued turn is not starting.");
           const captured = JSON.parse(
             row.captured_json,
           ) as SessionTurnQueueCapturedInput;
+          if (
+            row.state === "canceled" &&
+            captured.origin?.kind === "command-check-in"
+          ) {
+            throw new QueuedTurnPreStartCanceledError(
+              row.reason ?? "The command is no longer running.",
+            );
+          }
+          if (row.state !== "starting")
+            throw new Error("The Auxiliary queued turn is not starting.");
           const turn = input.queuedTurn.turn;
           if (
             captured.request.userMessage !== input.userMessage.text ||
@@ -803,6 +890,11 @@ export class AuxiliarySessionStorage {
             sessionId: current.id,
             incarnationId: current.createdAt,
           });
+          assertCommandCheckInStillRunning(
+            db,
+            captured,
+            input.queuedTurn.commandCheckInRevocationState,
+          );
           queuedTurn = insertSessionTurn(
             db,
             { sessionId: null, auxiliarySessionId: current.id },
@@ -823,6 +915,11 @@ export class AuxiliarySessionStorage {
             throw new Error(
               "The Auxiliary queued turn could not be committed.",
             );
+          acknowledgeBeforeScheduleRunStart(
+            db,
+            "receipt_id",
+            input.queuedTurn.queueId,
+          );
         }
         insertAuxiliaryMessage(
           db,
@@ -971,6 +1068,7 @@ export class AuxiliarySessionStorage {
   ): AuxiliarySession | null {
     if (!input.nativeTurnId?.trim() || input.queuedInput)
       throw new Error("A direct Auxiliary Steer target is required.");
+    const { origin, questionRequestId } = input.userMessage.turnInput ?? {};
     return this.appendAuxiliarySteer({
       ...input,
       userMessage: {
@@ -980,12 +1078,8 @@ export class AuxiliarySessionStorage {
           nativeTurnId: input.nativeTurnId,
           state: "pending",
           attachments: input.attachments,
-          ...(input.userMessage.turnInput?.questionRequestId
-            ? {
-                questionRequestId:
-                  input.userMessage.turnInput.questionRequestId,
-              }
-            : {}),
+          ...(origin ? { origin } : {}),
+          ...(questionRequestId ? { questionRequestId } : {}),
         },
       },
     });
@@ -2429,6 +2523,7 @@ function writeAuxiliaryMessages(
       oldMessage.role !== message.role ||
       oldMessage.text !== message.text ||
       (oldMessage.accent === true) !== (message.accent === true) ||
+      oldMessage.mentionsUser !== message.mentionsUser ||
       (oldMessage.isBookmarked === true) !== preservedBookmark
     )
       conversationChanged = true;

@@ -50,14 +50,23 @@ test("Home Local PR counts every common page and retries a changed page boundary
   });
   try {
     await bundle.initialize();
-    const a = path.join(folder, "a", "repo", ".git");
-    const b = path.join(folder, "b", "repo", ".git");
     const store = bundle.stores.localPr;
+    const repoA = await store.createLocalPr(
+      { repositoryPath: path.join(folder, "a", "repo", ".git") },
+      summary("open"),
+      version,
+    );
     // 最初のページ以降にも状態別集計に必要なレコードを置く。
-    for (let i = 0; i < 101; i++)
-      await store.createLocalPr(a, summary("open"), version);
+    for (let i = 0; i < 100; i++)
+      await store.createLocalPr(repoA, summary("open"), version);
     const other = summary("merged");
-    await store.createLocalPr(b, other, version);
+    const repoB = await store.createLocalPr(
+      { repositoryPath: path.join(folder, "b", "repo", ".git") },
+      other,
+      version,
+    );
+    const a = repoA.repositoryId;
+    const b = repoB.repositoryId;
     let changed = false;
     const overview = new LocalPrOverviewService(() => ({
       generation: bundle,
@@ -96,8 +105,30 @@ test("Home Local PR counts every common page and retries a changed page boundary
         [b, "repo", { open: 0, merged: 0, closed: 1 }],
       ],
     );
-    assert.equal(new Set(result[0]!.items.map(({ id }) => id)).size, 101);
-    assert.equal(result[1]!.items[0]!.id, other.id);
+    assert.equal("items" in result[0]!, false);
+    const aRows = await overview.listRows({
+      repositoryId: a,
+      state: "open",
+      inspect: true,
+    });
+    assert.equal(new Set(aRows.map(({ id }) => id)).size, 101);
+    assert.deepEqual(
+      await overview.listRows({
+        repositoryId: b,
+        state: "open",
+        inspect: true,
+      }),
+      [],
+    );
+    const bRows = await overview.listRows({
+      repositoryId: b,
+      state: "closed",
+      inspect: false,
+    });
+    assert.deepEqual(
+      bRows.map(({ id }) => id),
+      [other.id],
+    );
   } finally {
     // 作成した一時ストアのみ閉じて回収する。
     await bundle.client.close();
@@ -110,8 +141,8 @@ test("Home Local PR counts every common page and retries a changed page boundary
   }
 });
 
-/** 保存確定した二種だけを通知し、repo ではなく ID を共通画面へ渡す。 */
-test("Home Local PR notifications display creates and submissions and open only the current PR id", async () => {
+/** 保存側が新しい組と判定した依頼だけ通知し、対象を共通画面で開く。 */
+test("Local PR notifications display explicitly marked requests even for the same version", async () => {
   const opened: LocalPrWindowTarget[] = [];
   const shown: { title: string; click: () => void }[] = [];
   let generation = {};
@@ -162,11 +193,33 @@ test("Home Local PR notifications display creates and submissions and open only 
     kind: "submitted",
     pr: { ...pr, latestVersion: 2 },
   });
+  await service.notify(repo, {
+    kind: "approval-requested",
+    pr,
+    notifyUser: true,
+  });
+  await service.notify(repo, {
+    kind: "approval-requested",
+    pr,
+    notifyUser: false,
+  });
+  await service.notify(repo, {
+    kind: "approval-requested",
+    pr,
+    notifyUser: true,
+  });
   enabled = false;
-  await service.notify(repo, { kind: "created", pr: summary("open") });
+  await service.notify(repo, {
+    kind: "approval-requested",
+    pr: summary("open"),
+    notifyUser: true,
+  });
   assert.deepEqual(
     shown.map(({ title }) => title),
-    ["New Local Pull Request", "Local Pull Request Updated"],
+    [
+      "Local Pull Request Approval Requested",
+      "Local Pull Request Approval Requested",
+    ],
   );
   shown[1]!.click();
   shown[1]!.click();

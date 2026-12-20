@@ -1,10 +1,28 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
+import { scheduleActionText } from "../../src-shared/session/session-schedule-label.js";
 import type {
   SessionSchedule,
   SessionScheduleInput,
+  SessionScheduleAction,
   SessionScheduleRun,
+  StoredSessionScheduleAction,
 } from "../../src-shared/session/session-schedule.js";
+import {
+  DEFAULT_SESSION_COMMAND_RESUME,
+  SESSION_COMMAND_CHECK_IN_MAX_MINUTES,
+  SESSION_COMMAND_CHECK_IN_MIN_MINUTES,
+  sessionCommandCheckInMinutesSchema,
+  type SessionCommandInput,
+  type SessionCommandResult,
+} from "../../src-shared/session/session-command.js";
 import {
   nextSessionScheduleOccurrence,
   type SessionScheduleTrigger,
@@ -19,18 +37,21 @@ import {
 import { LaunchDialogShell } from "../launch/launch-dialog-shell.js";
 import { useDialogA11y } from "../ui/a11y.js";
 import { ButtonContent } from "../ui/button-content.js";
-import { CloseButton } from "../ui/close-button.js";
+import { ScheduleActionButton, ScheduleSelect } from "./ScheduleControls.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import {
+  COMMAND_RESUME_LABELS,
   formatRegistrarLabel,
   formatScheduleDefinitionState,
   formatScheduleRunStatus,
   formatTargetDisplayName,
   getActiveRetryAt,
+  isSameSessionTarget,
   sessionTargetKey,
 } from "./schedule-projection.js";
+import { useCommandRunDetailView } from "./CommandRunDetail.js";
 import {
   ScheduleSessionPicker,
   type ScheduleSessionPickerItem,
@@ -39,8 +60,8 @@ import {
   defaultOnceLocalDateTimeInput,
   formatLocalDateTime,
   formatLocalTimeZoneForDate,
+  formatLocalUtcOffset,
   getLocalDateTimeInputStep,
-  getLocalTimeZoneName,
   isSameLocalDateTimeInputValue,
   previewScheduleTrigger,
   previewScheduleWindow,
@@ -50,16 +71,38 @@ import {
   fetchSchedulePages,
   invokeScheduleOperation,
   mergeSchedulePageItems,
+  type HomeSchedulesApi,
 } from "./use-home-schedules.js";
 
 const RUN_HISTORY_PAGE_LIMIT = 20;
 const DEFAULT_CRON_INPUT = "0 * * * *";
+// 同じ Home ウィンドウでは、ダイアログや Schedules タブを閉じても未確認の ID を保持する。
+const unconfirmedCommandAttempts = new WeakMap<
+  SessionScheduleWindowApi,
+  Map<string, string>
+>();
+
+/** 定期確認間隔の入力文字列を検証し、5〜30 の整数分だけを返す。 */
+function parseCommandCheckInMinutesInput(
+  raw: string,
+  badInput = false,
+): number | null {
+  if (badInput) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/u.test(trimmed)) return null;
+  const parsed = sessionCommandCheckInMinutesSchema.safeParse(Number(trimmed));
+  return parsed.success ? parsed.data : null;
+}
 
 /** 操作の失敗内容と、未変更が確定しているか結果不明かを保持する。 */
 type ScheduleActionFailure = {
   message: string;
   effect: "none" | "unknown";
 };
+const unconfirmedScheduleRetries = new WeakMap<
+  SessionScheduleWindowApi,
+  Map<string, string>
+>();
 
 /** 操作元ダイアログが閉じた後に失敗・結果不明となった既存予約への操作。 */
 export type ScheduleBackgroundFailure = ScheduleActionFailure & {
@@ -74,12 +117,27 @@ type PendingCreateAttempt = {
   trigger: SessionScheduleTrigger;
   startsAt: string | null;
   endsAt: string | null;
-  input: SessionScheduleInput;
+  input: SessionScheduleAction;
 };
 
 /** 実行履歴の一試行を一意に識別するキーを返す。 */
 function scheduleRunKey(run: SessionScheduleRun): string {
   return `${run.occurrenceAt}#${run.attempt}`;
+}
+
+/** 定義を編集した後も、既に受け付けた実行は元の種別と状態で案内する。 */
+function ActiveScheduleRun({ run }: { run: SessionScheduleRun | null }) {
+  if (!run || (run.status !== "queued" && run.status !== "running"))
+    return null;
+  const { label } = formatScheduleRunStatus(run, { allowRetrying: false });
+  return (
+    <div className="schedule-prop-row">
+      <dt>{run.executionId ? "Active Command" : "Active Turn"}</dt>
+      <dd className="schedule-prop-info" role="status">
+        {run.turnId ? `Turn ${run.turnId} · ${label}` : label}
+      </dd>
+    </div>
+  );
 }
 
 /** 予約に保存された実行設定オーバーライドを要約文字列へ整形する。未指定なら空文字を返す。 */
@@ -110,9 +168,18 @@ function isSameScheduleTrigger(
 
 /** 2つの送信入力が本文と実行設定の全項目まで一致するか判定する。 */
 function isSameScheduleInput(
-  left: SessionScheduleInput,
-  right: SessionScheduleInput,
+  left: SessionScheduleAction | StoredSessionScheduleAction,
+  right: SessionScheduleAction | StoredSessionScheduleAction,
 ): boolean {
+  if ("command" in left || "command" in right)
+    return (
+      "command" in left &&
+      "command" in right &&
+      left.command === right.command &&
+      left.cwd === right.cwd &&
+      left.resume === right.resume &&
+      left.checkInMinutes === right.checkInMinutes
+    );
   if (left.userMessage !== right.userMessage) return false;
   const leftOpt = left.executionOptions ?? {};
   const rightOpt = right.executionOptions ?? {};
@@ -151,7 +218,7 @@ function matchesUpdatedSchedule(
   sentTrigger: SessionScheduleTrigger | undefined,
   sentStartsAt: string | null | undefined,
   sentEndsAt: string | null | undefined,
-  sentInput: SessionScheduleInput,
+  sentInput: SessionScheduleAction,
 ): boolean {
   return (
     saved.revision === base.revision + 1 &&
@@ -170,11 +237,19 @@ export type ScheduleDialogMode =
   | { kind: "new"; initialTarget: SessionTarget | null }
   | { kind: "detail"; schedule: SessionSchedule }
   | { kind: "edit"; schedule: SessionSchedule }
-  | { kind: "cancel"; schedule: SessionSchedule };
+  | { kind: "cancel"; schedule: SessionSchedule }
+  | {
+      kind: "command";
+      target: SessionTarget;
+      executionId: string;
+      initialResult?: SessionCommandResult | null;
+      initialWaitingPosition?: number | null;
+      returnToSchedule?: SessionSchedule | null;
+    };
 
 /** 予約詳細・作成・編集・取消モーダルの入力契約。 */
 export type ScheduleDetailDialogProps = {
-  api: SessionScheduleWindowApi;
+  api: HomeSchedulesApi;
   mode: ScheduleDialogMode;
   targetOptions: readonly SessionScheduleTargetOption[];
   targetDisplayMap: ReadonlyMap<string, SessionScheduleTargetDisplay>;
@@ -182,6 +257,8 @@ export type ScheduleDetailDialogProps = {
   targetsError: string;
   onRetryTargets: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  /** 即時受付後に既存一覧の実行ビューへ切り替える。 */
+  onCommandQueued?: (target: SessionTarget) => void;
   onChangeMode: (next: ScheduleDialogMode) => void;
   onMutated: (
     schedule: SessionSchedule,
@@ -206,6 +283,7 @@ export function ScheduleDetailDialog({
   targetsError,
   onRetryTargets,
   onDirtyChange,
+  onCommandQueued,
   onChangeMode,
   onMutated,
   onBackgroundFailure,
@@ -216,7 +294,8 @@ export function ScheduleDetailDialog({
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const sessionSelectRef = useRef<HTMLButtonElement>(null);
   const closeFocusRef = useRef<HTMLButtonElement>(null);
-  const localTimeZoneName = useMemo(() => getLocalTimeZoneName(), []);
+  const backFocusRef = useRef<HTMLButtonElement>(null);
+  const returnRunFocusRef = useRef<HTMLButtonElement>(null);
 
   // フォーム編集用の下書き状態
   const [createId, setCreateId] = useState<string>(() => crypto.randomUUID());
@@ -224,6 +303,21 @@ export function ScheduleDetailDialog({
     useState<PendingCreateAttempt | null>(null);
   const [selectedTargetKey, setSelectedTargetKey] = useState<string>("");
   const [prompt, setPrompt] = useState("");
+  const [inputKind, setInputKind] = useState<"turn" | "command">("turn");
+  const [commandText, setCommandText] = useState("");
+  const [cwd, setCwd] = useState("");
+  const [resume, setResume] = useState<SessionCommandInput["resume"]>(
+    DEFAULT_SESSION_COMMAND_RESUME,
+  );
+  const [checkInInput, setCheckInInput] = useState("");
+  const [checkInBadInput, setCheckInBadInput] = useState(false);
+  const [runNow, setRunNow] = useState(false);
+  const commandMode = inputKind === "command";
+  const immediate = mode.kind === "new" && commandMode && runNow;
+  const parsedCheckInMinutes = parseCommandCheckInMinutesInput(
+    checkInInput,
+    checkInBadInput,
+  );
   const [triggerKind, setTriggerKind] = useState<"once" | "cron">("once");
   const [onceInput, setOnceInput] = useState(() =>
     defaultOnceLocalDateTimeInput(),
@@ -262,13 +356,39 @@ export function ScheduleDetailDialog({
   const [runsError, setRunsError] = useState("");
   const [runsReloadTick, setRunsReloadTick] = useState(0);
   const [openingRunKey, setOpeningRunKey] = useState<string | null>(null);
-  const [openRunError, setOpenRunError] = useState("");
+  const [returnFocusRunKey, setReturnFocusRunKey] = useState<string | null>(
+    null,
+  );
+  const [commandDetailBusy, setCommandDetailBusy] = useState(false);
+  const [openRunError, setOpenRunError] = useState<{
+    kind: "result" | "conversation";
+    message: string;
+  } | null>(null);
 
-  const activeSchedule = mode.kind === "new" ? null : mode.schedule;
+  const activeSchedule =
+    mode.kind === "new" || mode.kind === "command" ? null : mode.schedule;
   const activeScheduleId = activeSchedule?.id ?? null;
-  const latestDetailScheduleRef = useRef<SessionSchedule | null>(null);
-  latestDetailScheduleRef.current =
-    mode.kind === "detail" ? mode.schedule : null;
+  const detailTarget =
+    activeSchedule?.target ??
+    (mode.kind === "command" ? (mode.returnToSchedule?.target ?? null) : null);
+  const detailTargetKey = detailTarget ? sessionTargetKey(detailTarget) : null;
+  const [resolvedTarget, setResolvedTarget] =
+    useState<SessionScheduleTargetDisplay | null>(null);
+  const detailTargetDisplay =
+    detailTarget &&
+    resolvedTarget &&
+    isSameSessionTarget(resolvedTarget.target, detailTarget)
+      ? resolvedTarget
+      : null;
+  const preservedScheduleId =
+    mode.kind === "detail"
+      ? mode.schedule.id
+      : mode.kind === "command" && mode.returnToSchedule
+        ? mode.returnToSchedule.id
+        : null;
+  const displayedScheduleRef = useRef<SessionSchedule | null>(null);
+  displayedScheduleRef.current =
+    mode.kind === "detail" || mode.kind === "cancel" ? mode.schedule : null;
   const onChangeModeRef = useRef(onChangeMode);
   onChangeModeRef.current = onChangeMode;
   const definitionGenerationRef = useRef(0);
@@ -289,9 +409,11 @@ export function ScheduleDetailDialog({
   // 新規／編集モードへ入った時に下書きを初期化する。
   useEffect(() => {
     setActionFailure(null);
-    setOpenRunError("");
+    setOpenRunError(null);
     setClearExecutionOptions(false);
+    setRunNow(false);
     setOnceBadInput(false);
+    setCheckInBadInput(false);
     setStartsAtBadInput(false);
     setEndsAtBadInput(false);
     if (mode.kind === "new") {
@@ -303,6 +425,11 @@ export function ScheduleDetailDialog({
       setPendingCreateAttempt(null);
       setSelectedTargetKey(initialTargetKey);
       setPrompt("");
+      setInputKind("turn");
+      setCommandText("");
+      setCwd("");
+      setResume(DEFAULT_SESSION_COMMAND_RESUME);
+      setCheckInInput("");
       setTriggerKind("once");
       setOnceInput(initialOnce);
       setCronInput(DEFAULT_CRON_INPUT);
@@ -322,7 +449,17 @@ export function ScheduleDetailDialog({
         : "";
       const initialEndsAt = s.endsAt ? toLocalDateTimeInputValue(s.endsAt) : "";
       setSelectedTargetKey(sessionTargetKey(s.target));
-      setPrompt(s.input.userMessage);
+      const command = "command" in s.input ? s.input : null;
+      setInputKind(command ? "command" : "turn");
+      setCommandText(command?.command ?? "");
+      setCwd(command?.cwd ?? "");
+      setResume(command?.resume ?? DEFAULT_SESSION_COMMAND_RESUME);
+      setCheckInInput(
+        command?.checkInMinutes !== undefined
+          ? String(command.checkInMinutes)
+          : "",
+      );
+      setPrompt("userMessage" in s.input ? s.input.userMessage : "");
       setStartsAtInput(initialStartsAt);
       setEndsAtInput(initialEndsAt);
       setInitialEditWindow({
@@ -354,41 +491,85 @@ export function ScheduleDetailDialog({
       ? mode.initialTarget
         ? sessionTargetKey(mode.initialTarget)
         : ""
-      : mode.schedule.id,
+      : mode.kind === "command"
+        ? `${sessionTargetKey(mode.target)}:${mode.executionId}`
+        : mode.schedule.id,
   ]);
 
-  // 詳細モードの対象予約が変わったら、定義エラーと履歴ページ状態を初期化する。
+  // 詳細モードの対象予約が変わったら、定義エラーと履歴ページ状態を初期化する。同じ予約の実行詳細との往復は維持する。
   useEffect(() => {
-    if (mode.kind !== "detail" || !activeScheduleId) {
+    if (!preservedScheduleId) {
       prevDetailIdRef.current = null;
       setDefinitionError("");
+      setReturnFocusRunKey(null);
       return;
     }
-    if (prevDetailIdRef.current !== activeScheduleId) {
-      prevDetailIdRef.current = activeScheduleId;
+    if (prevDetailIdRef.current !== preservedScheduleId) {
+      prevDetailIdRef.current = preservedScheduleId;
       runsLoadedPagesRef.current = 1;
       setDefinitionError("");
       setRuns([]);
       setRunsNextOffset(null);
       setRunsError("");
+      setReturnFocusRunKey(null);
     }
-  }, [mode.kind, activeScheduleId]);
+  }, [preservedScheduleId]);
 
-  // 詳細モード時の変更通知を受け取ったら、定義再取得と実行履歴再取得を個別に起動する。
+  // 一覧のフィルターから消えても、表示中の予約が指す個体を所属 Main の世代まで照合する。
   useEffect(() => {
-    if (mode.kind !== "detail" || !activeScheduleId) return;
+    if (!detailTarget) return;
+    let generation = 0;
+    /** 取得中・失敗・対象不明では、前回の解決結果を操作の根拠にしない。 */
+    const resolve = () => {
+      const own = ++generation;
+      setResolvedTarget(null);
+      void api.resolveSessionScheduleTargets([detailTarget]).then(
+        (displays) => {
+          if (generation !== own) return;
+          setResolvedTarget(
+            displays.find(({ target }) =>
+              isSameSessionTarget(target, detailTarget),
+            ) ?? null,
+          );
+        },
+        () => {},
+      );
+    };
+    const unsubscribe = api.subscribeSessionInvalidation?.((event) => {
+      if (
+        event.scope === "all" ||
+        event.sessionIds.includes(detailTarget.sessionId) ||
+        (detailTarget.kind === "auxiliary" &&
+          event.sessionIds.includes(detailTarget.mainSessionId))
+      )
+        resolve();
+    });
+    resolve();
+    return () => {
+      generation += 1;
+      unsubscribe?.();
+    };
+  }, [api, detailTargetKey]);
+
+  // 取消確認中も実行は続くので、定義と履歴に使う既存の変更通知で最新状態を読む。
+  useEffect(() => {
+    if ((mode.kind !== "detail" && mode.kind !== "cancel") || !activeScheduleId)
+      return;
     return api.subscribeSessionSchedulesChanged((event) => {
       if (event?.scheduleId && event.scheduleId !== activeScheduleId) {
         return;
       }
       setDefinitionReloadTick((tick) => tick + 1);
-      setRunsReloadTick((tick) => tick + 1);
+      if (mode.kind === "detail") setRunsReloadTick((tick) => tick + 1);
     });
   }, [api, mode.kind, activeScheduleId]);
 
-  // 詳細モード時に予約定義だけを独立して最新化し、失敗時も既存の履歴表示を巻き込まない。
+  // 定義と履歴は独立して読む。取消確認は実行状態だけを更新し、操作対象の版は固定する。
   useEffect(() => {
-    if (mode.kind !== "detail" || !activeScheduleId) {
+    if (
+      (mode.kind !== "detail" && mode.kind !== "cancel") ||
+      !activeScheduleId
+    ) {
       definitionGenerationRef.current += 1;
       return;
     }
@@ -402,19 +583,34 @@ export function ScheduleDetailDialog({
           return;
         }
         const latestSchedule = latestResult.data;
-        const currentSchedule = latestDetailScheduleRef.current;
+        const currentSchedule = displayedScheduleRef.current;
+        if (!currentSchedule) return;
+        const runChanged =
+          JSON.stringify(latestSchedule.latestRun) !==
+          JSON.stringify(currentSchedule.latestRun);
+        if (mode.kind === "cancel") {
+          if (runChanged)
+            onChangeModeRef.current({
+              kind: "cancel",
+              schedule: {
+                ...currentSchedule,
+                latestRun: latestSchedule.latestRun,
+              },
+            });
+          return;
+        }
         if (
-          currentSchedule &&
-          (latestSchedule.revision !== currentSchedule.revision ||
-            latestSchedule.updatedAt !== currentSchedule.updatedAt ||
-            latestSchedule.state !== currentSchedule.state ||
-            latestSchedule.startsAt !== currentSchedule.startsAt ||
-            latestSchedule.endsAt !== currentSchedule.endsAt ||
-            latestSchedule.nextAt !== currentSchedule.nextAt ||
-            latestSchedule.latestRun?.status !==
-              currentSchedule.latestRun?.status ||
-            latestSchedule.latestRun?.retryAt !==
-              currentSchedule.latestRun?.retryAt)
+          latestSchedule.revision !== currentSchedule.revision ||
+          latestSchedule.updatedAt !== currentSchedule.updatedAt ||
+          latestSchedule.state !== currentSchedule.state ||
+          latestSchedule.startsAt !== currentSchedule.startsAt ||
+          latestSchedule.endsAt !== currentSchedule.endsAt ||
+          latestSchedule.deleted !== currentSchedule.deleted ||
+          latestSchedule.nextAt !== currentSchedule.nextAt ||
+          latestSchedule.nextRetryAt !== currentSchedule.nextRetryAt ||
+          JSON.stringify(latestSchedule.unconfirmedRun) !==
+            JSON.stringify(currentSchedule.unconfirmedRun) ||
+          runChanged
         ) {
           onChangeModeRef.current({
             kind: "detail",
@@ -540,21 +736,82 @@ export function ScheduleDetailDialog({
     }
   };
 
-  const canDismiss = busyAction === null;
+  const canDismiss = busyAction === null && !commandDetailBusy;
+  const returnsToDetail =
+    mode.kind === "edit" ||
+    mode.kind === "cancel" ||
+    (mode.kind === "command" && Boolean(mode.returnToSchedule));
+  /** ヘッダーと Escape で同じ経路へ戻し、確認・編集中や履歴からのコマンド詳細では予約詳細を残す。 */
+  const dismiss = () => {
+    if (!canDismiss) return;
+    if (mode.kind === "edit" || mode.kind === "cancel")
+      onChangeMode({ kind: "detail", schedule: mode.schedule });
+    else if (mode.kind === "command" && mode.returnToSchedule)
+      onChangeMode({ kind: "detail", schedule: mode.returnToSchedule });
+    else onClose();
+  };
   const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
     open: true,
-    /** 操作中でなければダイアログを閉じる。 */
-    onClose: () => {
-      if (canDismiss) onClose();
-    },
+    onClose: dismiss,
     initialFocusRef:
       mode.kind === "new"
         ? sessionSelectRef
         : mode.kind === "edit"
           ? promptInputRef
-          : closeFocusRef,
-    closeOnEscape:
-      canDismiss && (mode.kind === "detail" || mode.kind === "cancel"),
+          : returnsToDetail
+            ? backFocusRef
+            : mode.kind === "detail" && returnFocusRunKey
+              ? returnRunFocusRef
+              : closeFocusRef,
+    closeOnEscape: canDismiss,
+  });
+
+  // 受付直後または再読込でフォーカス中の操作が消えても、Escape を受ける要素を残す。
+  useLayoutEffect(() => {
+    if (mode.kind !== "detail") return;
+    const dialog = dialogRef.current;
+    const active = document.activeElement;
+    if (!dialog) return;
+    if (
+      active === document.body ||
+      (dialog.contains(active) && active?.matches(":disabled"))
+    )
+      (busyAction ? dialog : (closeFocusRef.current ?? dialog)).focus();
+  }, [
+    mode.kind,
+    activeSchedule,
+    runs,
+    busyAction,
+    detailTargetDisplay,
+    dialogRef,
+  ]);
+
+  const commandDetailView = useCommandRunDetailView({
+    api,
+    request:
+      mode.kind === "command"
+        ? {
+            target: mode.target,
+            executionId: mode.executionId,
+            initialResult: mode.initialResult,
+            initialWaitingPosition: mode.initialWaitingPosition,
+          }
+        : null,
+    targetOptions,
+    targetDisplayMap,
+    dialogRef,
+    fallbackFocusRef: returnsToDetail ? backFocusRef : closeFocusRef,
+    onBusyChange: setCommandDetailBusy,
+    /** 選択中の詳細だけを新しい受付へ進め、予約履歴への戻り先はそのままにする。 */
+    onRetryAccepted: (executionId) => {
+      if (mode.kind === "command")
+        onChangeMode({
+          kind: "command",
+          target: mode.target,
+          executionId,
+          returnToSchedule: mode.returnToSchedule,
+        });
+    },
   });
 
   const isEditTriggerUnchanged =
@@ -586,6 +843,12 @@ export function ScheduleDetailDialog({
         (pendingCreateAttempt !== null ||
           initialNewDraft === null ||
           prompt !== "" ||
+          commandMode ||
+          commandText !== "" ||
+          cwd !== "" ||
+          resume !== DEFAULT_SESSION_COMMAND_RESUME ||
+          checkInInput !== "" ||
+          checkInBadInput ||
           selectedTargetKey !== initialNewDraft.targetKey ||
           triggerKind !== "once" ||
           onceBadInput ||
@@ -599,7 +862,30 @@ export function ScheduleDetailDialog({
           endsAtInput !== "" ||
           endsAtBadInput)) ||
       (mode.kind === "edit" &&
-        (prompt !== mode.schedule.input.userMessage ||
+        (!isSameScheduleInput(
+          commandMode
+            ? {
+                command: commandText,
+                cwd,
+                resume,
+                checkInMinutes: parsedCheckInMinutes ?? undefined,
+              }
+            : {
+                userMessage: prompt,
+                executionOptions:
+                  "userMessage" in mode.schedule.input
+                    ? mode.schedule.input.executionOptions
+                    : undefined,
+              },
+          mode.schedule.input,
+        ) ||
+          (commandMode &&
+            (checkInBadInput ||
+              checkInInput.trim() !==
+                ("command" in mode.schedule.input &&
+                mode.schedule.input.checkInMinutes !== undefined
+                  ? String(mode.schedule.input.checkInMinutes)
+                  : ""))) ||
           !isEditTriggerUnchanged ||
           !isEditStartsAtUnchanged ||
           !isEditEndsAtUnchanged ||
@@ -624,6 +910,13 @@ export function ScheduleDetailDialog({
     onDirtyChange,
     pendingCreateAttempt,
     prompt,
+    commandMode,
+    commandText,
+    cwd,
+    resume,
+    checkInInput,
+    checkInBadInput,
+    parsedCheckInMinutes,
     selectedTargetKey,
     startsAtBadInput,
     startsAtInput,
@@ -824,11 +1117,82 @@ export function ScheduleDetailDialog({
     if (busyAction !== null) return;
     setActionFailure(null);
     const trimmedPrompt = prompt.trim();
-    if (!trimmedPrompt) {
+    if (commandMode ? !commandText.trim() || !cwd.trim() : !trimmedPrompt) {
       setActionFailure({
         effect: "none",
-        message: "Enter the prompt to run.",
+        message: commandMode
+          ? "Enter a command and working directory."
+          : "Enter the prompt to run.",
       });
+      return;
+    }
+    let commandInput: SessionCommandInput | null = null;
+    if (commandMode) {
+      if (parsedCheckInMinutes === null) {
+        setActionFailure({
+          effect: "none",
+          message: `Enter a whole number between ${SESSION_COMMAND_CHECK_IN_MIN_MINUTES} and ${SESSION_COMMAND_CHECK_IN_MAX_MINUTES} minutes for Check-In.`,
+        });
+        return;
+      }
+      commandInput = {
+        command: commandText,
+        cwd,
+        resume,
+        checkInMinutes: parsedCheckInMinutes,
+      };
+    }
+    if (immediate) {
+      if (!selectedOption || !api.executeScheduledCommand || !commandInput) {
+        setActionFailure({
+          effect: "none",
+          message: "Select the Session that will run this command.",
+        });
+        return;
+      }
+      const target = selectedOption.target;
+      const fingerprint = JSON.stringify([
+        sessionTargetKey(target),
+        commandInput,
+      ]);
+      let attempts = unconfirmedCommandAttempts.get(api);
+      if (!attempts) {
+        attempts = new Map();
+        unconfirmedCommandAttempts.set(api, attempts);
+      }
+      const previous = attempts.get(fingerprint);
+      const requestId = previous ?? crypto.randomUUID();
+      attempts.set(fingerprint, requestId);
+      setBusyAction("save");
+      try {
+        const result = await api.executeScheduledCommand({
+          operation: "run",
+          target,
+          requestId,
+          ...commandInput,
+        });
+        if (!result.ok) {
+          if (!previous && result.effect === "none")
+            attempts.delete(fingerprint);
+          // 再送の拒否は、その前の要求が未受付だった証拠にはならない。
+          setActionFailure(
+            previous ? { ...result, effect: "unknown" } : result,
+          );
+          return;
+        }
+        attempts.delete(fingerprint);
+        if (mountedRef.current) onCommandQueued?.(target);
+      } catch (error) {
+        setActionFailure({
+          effect: "unknown",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Command acceptance could not be confirmed.",
+        });
+      } finally {
+        setBusyAction(null);
+      }
       return;
     }
     if (
@@ -891,7 +1255,7 @@ export function ScheduleDetailDialog({
           trigger: triggerPreview.trigger,
           startsAt: windowPreview.startsAt,
           endsAt: windowPreview.endsAt,
-          input: { userMessage: trimmedPrompt },
+          input: commandInput ?? { userMessage: trimmedPrompt },
         };
         setPendingCreateAttempt(attempt);
         const result = await invokeScheduleOperation(api, "create", {
@@ -937,12 +1301,14 @@ export function ScheduleDetailDialog({
         const sentEndsAt = isEditEndsAtUnchanged
           ? undefined
           : windowPreview.endsAt;
-        const sentInput: SessionScheduleInput = clearExecutionOptions
-          ? { userMessage: trimmedPrompt }
-          : {
-              ...mode.schedule.input,
-              userMessage: trimmedPrompt,
-            };
+        const sentInput: SessionScheduleAction = commandInput
+          ? commandInput
+          : clearExecutionOptions || "command" in mode.schedule.input
+            ? { userMessage: trimmedPrompt }
+            : {
+                ...mode.schedule.input,
+                userMessage: trimmedPrompt,
+              };
         const result = await invokeScheduleOperation(api, "update", {
           id: mode.schedule.id,
           expectedRevision: mode.schedule.revision,
@@ -991,7 +1357,7 @@ export function ScheduleDetailDialog({
     const operation = schedule.state === "paused" ? "resume" : "pause";
     const announcement =
       operation === "pause"
-        ? "Schedule Paused · Accepted Turns Unchanged"
+        ? "Schedule Paused · Accepted Runs Unchanged"
         : "Schedule Resumed";
     const expectedState = operation === "pause" ? "paused" : "active";
     setBusyAction(operation);
@@ -1033,10 +1399,10 @@ export function ScheduleDetailDialog({
     }
   };
 
-  /** 予約の取消を確定する。受付済み Turn 自体は取り消さない。 */
+  /** 予約の取消を確定する。受付済みの実行自体は取り消さない。 */
   const handleConfirmCancel = async (schedule: SessionSchedule) => {
     if (busyAction !== null) return;
-    const announcement = "Schedule Canceled · Accepted Turns Unchanged";
+    const announcement = "Schedule Canceled · Accepted Runs Unchanged";
     setBusyAction("cancel");
     setActionFailure(null);
     try {
@@ -1084,25 +1450,95 @@ export function ScheduleDetailDialog({
     const key = `${run.occurrenceAt}:${run.attempt}`;
     if (openingRunKey !== null) return;
     setOpeningRunKey(key);
-    setOpenRunError("");
+    setOpenRunError(null);
     try {
-      await onOpenRunConversation(target, run.turnId);
+      if (run.executionId) {
+        const result = await api.executeScheduledCommand?.({
+          operation: "reveal",
+          target,
+          executionId: run.executionId,
+        });
+        if (!result?.ok)
+          throw new Error(result?.message ?? "Could not reveal the result.");
+      } else await onOpenRunConversation(target, run.turnId);
     } catch (error) {
-      setOpenRunError(
-        error instanceof Error
-          ? error.message
-          : "Could not open the target Session conversation.",
-      );
+      setOpenRunError({
+        kind: run.executionId ? "result" : "conversation",
+        message:
+          error instanceof Error
+            ? error.message
+            : run.executionId
+              ? "Could not reveal the result."
+              : "Could not open the target Session conversation.",
+      });
     } finally {
       setOpeningRunKey(null);
     }
   };
 
   /** 予約詳細と実行履歴の本文・フッターを組み立てる。 */
-  const renderDetail = (schedule: SessionSchedule) => {
-    const targetDisplay = targetDisplayMap.get(
-      sessionTargetKey(schedule.target),
+  const handleErrorAction = async (
+    schedule: SessionSchedule,
+    action:
+      | { kind: "acknowledge"; run: SessionScheduleRun }
+      | { kind: "retry" | "delete" },
+  ) => {
+    if (busyAction !== null) return;
+    if (
+      action.kind === "delete" &&
+      !window.confirm(
+        `Remove "${scheduleActionText(schedule.input)}" from Schedules? Future firings will stop; accepted runs and history will remain.`,
+      )
+    )
+      return;
+    setBusyAction(
+      action.kind === "acknowledge" ? scheduleRunKey(action.run) : action.kind,
     );
+    setActionFailure(null);
+    try {
+      let requests = unconfirmedScheduleRetries.get(api);
+      if (!requests) {
+        requests = new Map();
+        unconfirmedScheduleRetries.set(api, requests);
+      }
+      const existing = requests.get(schedule.id);
+      const requestId = existing ?? crypto.randomUUID();
+      if (action.kind === "retry") requests.set(schedule.id, requestId);
+      const response =
+        action.kind === "acknowledge"
+          ? await invokeScheduleOperation(api, action.kind, {
+              id: schedule.id,
+              occurrenceAt: action.run.occurrenceAt,
+              attempt: action.run.attempt,
+            })
+          : action.kind === "delete"
+            ? await invokeScheduleOperation(api, action.kind, {
+                id: schedule.id,
+                expectedRevision: schedule.revision,
+              })
+            : await invokeScheduleOperation(api, action.kind, {
+                id: schedule.id,
+                requestId,
+                expectedRevision: schedule.revision,
+              });
+      if (
+        action.kind === "retry" &&
+        (response.ok || (response.effect === "none" && !existing))
+      )
+        requests.delete(schedule.id);
+      if (!response.ok) setActionFailure(response);
+      setDefinitionReloadTick((tick) => tick + 1);
+      setRunsReloadTick((tick) => tick + 1);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  /** 予約の状態と試行ごとのエラーを別々に表示する。 */
+  const renderDetail = (schedule: SessionSchedule) => {
+    const targetDisplay =
+      detailTargetDisplay ??
+      targetDisplayMap.get(sessionTargetKey(schedule.target));
     const targetName = formatTargetDisplayName(schedule.target, targetDisplay);
     const targetSubtitleParts = [
       schedule.target.kind === "auxiliary" ? "Auxiliary" : null,
@@ -1115,15 +1551,17 @@ export function ScheduleDetailDialog({
     const defState = formatScheduleDefinitionState(schedule);
     const activeRetryAt = getActiveRetryAt(schedule);
     const canManage = schedule.state !== "canceled";
+    const canManageErrors =
+      !schedule.deleted &&
+      detailTargetDisplay?.exists &&
+      detailTargetDisplay.currentIncarnation;
     const executionSummary = formatScheduleExecutionOptions(
-      schedule.input.executionOptions,
+      "userMessage" in schedule.input
+        ? schedule.input.executionOptions
+        : undefined,
     );
     const canPauseOrResume =
       schedule.trigger.kind === "cron" && schedule.state !== "canceled";
-    const latestRunActive =
-      schedule.latestRun &&
-      (schedule.latestRun.status === "queued" ||
-        schedule.latestRun.status === "running");
     const showHistorySection =
       runs.length > 0 ||
       runsPending ||
@@ -1143,15 +1581,35 @@ export function ScheduleDetailDialog({
             />
           ) : null}
           <div className="schedule-prop-block">
-            <span className="schedule-prop-key">Prompt</span>
+            <span className="schedule-prop-key">
+              {"command" in schedule.input ? "Command" : "Turn"}
+            </span>
             <div className="schedule-prompt-full">
-              {schedule.input.userMessage}
+              {scheduleActionText(schedule.input)}
             </div>
           </div>
 
           <dl className="schedule-props">
+            {"command" in schedule.input ? (
+              <>
+                <div className="schedule-prop-row">
+                  <dt>Working Directory</dt>
+                  <dd className="schedule-wrap-text">{schedule.input.cwd}</dd>
+                </div>
+                {schedule.input.checkInMinutes !== undefined ? (
+                  <div className="schedule-prop-row">
+                    <dt>Check-In</dt>
+                    <dd>Every {schedule.input.checkInMinutes} min</dd>
+                  </div>
+                ) : null}
+                <div className="schedule-prop-row">
+                  <dt>Resume Session</dt>
+                  <dd>{COMMAND_RESUME_LABELS[schedule.input.resume]}</dd>
+                </div>
+              </>
+            ) : null}
             <div className="schedule-prop-row">
-              <dt>Trigger</dt>
+              <dt>{schedule.trigger.kind === "cron" ? "Cron" : "Run At"}</dt>
               <dd>
                 {schedule.trigger.kind === "cron" ? (
                   <span className="schedule-mono">
@@ -1238,16 +1696,8 @@ export function ScheduleDetailDialog({
               </div>
             ) : null}
 
-            {schedule.state !== "active" && latestRunActive ? (
-              <div className="schedule-prop-row">
-                <dt>Active Turn</dt>
-                <dd className="schedule-prop-info" role="status">
-                  {schedule.latestRun?.turnId
-                    ? `Turn ${schedule.latestRun.turnId}`
-                    : "Queued"}{" "}
-                  · {schedule.latestRun?.status}
-                </dd>
-              </div>
+            {schedule.state !== "active" ? (
+              <ActiveScheduleRun run={schedule.latestRun} />
             ) : null}
           </dl>
 
@@ -1265,10 +1715,18 @@ export function ScheduleDetailDialog({
               ) : null}
               {openRunError ? (
                 <div className="schedule-inline-error" role="alert">
-                  <span>Could not open conversation.</span>
+                  <span>
+                    {openRunError.kind === "result"
+                      ? "Could not reveal result."
+                      : "Could not open conversation."}
+                  </span>
                   <ErrorDetailsButton
-                    label="Conversation Open Error Details"
-                    message={openRunError}
+                    label={
+                      openRunError.kind === "result"
+                        ? "Result Reveal Error Details"
+                        : "Conversation Open Error Details"
+                    }
+                    message={openRunError.message}
                   />
                 </div>
               ) : null}
@@ -1302,30 +1760,80 @@ export function ScheduleDetailDialog({
                             <span className="schedule-run-time">
                               {formatLocalDateTime(run.firedAt)}
                             </span>
-                          </div>
-                          {canOpenConversation ? (
-                            <button
-                              type="button"
-                              className="schedule-run-open-button"
-                              aria-label={`View Turn ${run.turnId}`}
-                              disabled={openingRunKey !== null}
-                              aria-busy={isOpening || undefined}
-                              onClick={() =>
-                                void handleOpenRun(schedule.target, run)
-                              }
-                            >
-                              <ButtonContent
-                                busy={isOpening}
-                                busyLabel="Opening Conversation"
-                              >
+                            {run.turnId ? (
+                              <span className="schedule-sub-inline schedule-mono">
                                 Turn {run.turnId}
-                              </ButtonContent>
-                            </button>
-                          ) : run.turnId ? (
-                            <span className="schedule-sub-inline schedule-mono">
-                              Turn {run.turnId}
-                            </span>
-                          ) : null}
+                              </span>
+                            ) : null}
+                            {run.unconfirmedError && canManageErrors ? (
+                              <span className="schedule-status-badge tone-warning">
+                                Unconfirmed Error
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="schedule-run-actions">
+                            {run.unconfirmedError && canManageErrors ? (
+                              <ScheduleActionButton
+                                label={`Mark as Acknowledged: ${formatLocalDateTime(run.firedAt)} #${run.attempt}`}
+                                icon="submit"
+                                disabled={busyAction !== null}
+                                busy={busyAction === scheduleRunKey(run)}
+                                onClick={() =>
+                                  void handleErrorAction(schedule, {
+                                    kind: "acknowledge",
+                                    run,
+                                  })
+                                }
+                              />
+                            ) : null}
+                            {run.executionId && api.executeScheduledCommand ? (
+                              <>
+                                <ScheduleActionButton
+                                  buttonRef={
+                                    runKey === returnFocusRunKey
+                                      ? returnRunFocusRef
+                                      : undefined
+                                  }
+                                  label={`View Command Run: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
+                                  icon="preview"
+                                  disabled={
+                                    openingRunKey !== null ||
+                                    busyAction !== null
+                                  }
+                                  onClick={() => {
+                                    setReturnFocusRunKey(runKey);
+                                    onChangeMode({
+                                      kind: "command",
+                                      target: schedule.target,
+                                      executionId: run.executionId!,
+                                      initialResult: run.commandResult ?? null,
+                                      initialWaitingPosition: null,
+                                      returnToSchedule: schedule,
+                                    });
+                                  }}
+                                />
+                                <ScheduleActionButton
+                                  label={`Reveal Result in Folder: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
+                                  icon="folders"
+                                  disabled={openingRunKey !== null}
+                                  busy={isOpening}
+                                  onClick={() =>
+                                    void handleOpenRun(schedule.target, run)
+                                  }
+                                />
+                              </>
+                            ) : canOpenConversation ? (
+                              <ScheduleActionButton
+                                label={`View Turn ${run.turnId}`}
+                                icon="preview"
+                                disabled={openingRunKey !== null}
+                                busy={isOpening}
+                                onClick={() =>
+                                  void handleOpenRun(schedule.target, run)
+                                }
+                              />
+                            ) : null}
+                          </div>
                         </div>
                         {run.reason ? (
                           <p className="schedule-run-reason">{run.reason}</p>
@@ -1342,94 +1850,99 @@ export function ScheduleDetailDialog({
               ) : null}
               {runsNextOffset !== null ? (
                 <div className="schedule-run-more">
-                  <button
-                    type="button"
-                    className="drawer-toggle compact secondary"
-                    disabled={runsPending}
-                    aria-busy={runsPending || undefined}
+                  <ScheduleActionButton
+                    label="Load More Run History"
+                    icon="more"
+                    busy={runsPending}
                     onClick={() => void loadMoreRuns()}
-                  >
-                    <ButtonContent busy={runsPending}>Load More</ButtonContent>
-                  </button>
+                  />
                 </div>
               ) : null}
             </section>
           ) : null}
         </div>
       ),
-      footer: (
-        <div className="schedule-dialog-footer">
-          <div className="schedule-dialog-footer-left">
-            {canManage ? (
-              <button
-                type="button"
-                className="drawer-toggle compact danger"
-                disabled={busyAction !== null}
-                onClick={() => {
-                  setActionFailure(null);
-                  onChangeMode({ kind: "cancel", schedule });
-                }}
-              >
-                Cancel
-              </button>
-            ) : null}
-            {actionFailure ? (
-              <div className="schedule-inline-error" role="alert">
-                <span>
-                  {actionFailure.effect === "unknown"
-                    ? "Result Unconfirmed"
-                    : "Action Failed"}
-                </span>
-                <ErrorDetailsButton
-                  label="Schedule Action Error Details"
-                  message={actionFailure.message}
+      footer:
+        !schedule.deleted || actionFailure ? (
+          <div className="schedule-dialog-footer">
+            <div className="schedule-dialog-footer-left">
+              {canManage ? (
+                <ScheduleActionButton
+                  label="Cancel Schedule"
+                  icon="close"
+                  danger
+                  disabled={busyAction !== null}
+                  onClick={() => {
+                    setActionFailure(null);
+                    onChangeMode({ kind: "cancel", schedule });
+                  }}
                 />
-              </div>
-            ) : null}
-          </div>
-          <div className="schedule-dialog-footer-right">
-            {canPauseOrResume ? (
-              <button
-                type="button"
-                className="drawer-toggle compact secondary"
-                disabled={busyAction !== null}
-                aria-busy={
-                  busyAction === "pause" || busyAction === "resume" || undefined
-                }
-                onClick={() => void handleTogglePause(schedule)}
-              >
-                <ButtonContent
+              ) : null}
+              {canManageErrors ? (
+                <ScheduleActionButton
+                  label="Delete Schedule"
+                  icon="trash"
+                  danger
+                  disabled={busyAction !== null}
+                  busy={busyAction === "delete"}
+                  onClick={() =>
+                    void handleErrorAction(schedule, { kind: "delete" })
+                  }
+                />
+              ) : null}
+              {actionFailure ? (
+                <div className="schedule-inline-error" role="alert">
+                  <span>
+                    {actionFailure.effect === "unknown"
+                      ? "Result Unconfirmed"
+                      : "Action Failed"}
+                  </span>
+                  <ErrorDetailsButton
+                    label="Schedule Action Error Details"
+                    message={actionFailure.message}
+                  />
+                </div>
+              ) : null}
+            </div>
+            <div className="schedule-dialog-footer-right">
+              {canManageErrors ? (
+                <ScheduleActionButton
+                  label="Run Schedule Once"
+                  icon="resend"
+                  disabled={busyAction !== null}
+                  busy={busyAction === "retry"}
+                  onClick={() =>
+                    void handleErrorAction(schedule, { kind: "retry" })
+                  }
+                />
+              ) : null}
+              {canPauseOrResume ? (
+                <ScheduleActionButton
+                  label={
+                    schedule.state === "paused"
+                      ? "Resume Schedule"
+                      : "Pause Schedule"
+                  }
+                  icon={schedule.state === "paused" ? "play" : "pause"}
+                  disabled={busyAction !== null}
                   busy={busyAction === "pause" || busyAction === "resume"}
-                >
-                  {schedule.state === "paused" ? "Resume" : "Pause"}
-                </ButtonContent>
-              </button>
-            ) : null}
-            {canManage ? (
-              <button
-                type="button"
-                className="start-session-button"
-                disabled={busyAction !== null}
-                onClick={() => {
-                  setActionFailure(null);
-                  onChangeMode({ kind: "edit", schedule });
-                }}
-              >
-                Edit
-              </button>
-            ) : (
-              <button
-                ref={closeFocusRef}
-                type="button"
-                className="drawer-toggle compact secondary"
-                onClick={onClose}
-              >
-                Close
-              </button>
-            )}
+                  onClick={() => void handleTogglePause(schedule)}
+                />
+              ) : null}
+              {canManage ? (
+                <ScheduleActionButton
+                  label="Edit Schedule"
+                  icon="edit"
+                  disabled={busyAction !== null}
+                  onClick={() => {
+                    setActionFailure(null);
+                    onChangeMode({ kind: "edit", schedule });
+                  }}
+                />
+              ) : null}
+            </div>
           </div>
-        </div>
-      ),
+        ) : null,
     };
   };
 
@@ -1444,8 +1957,12 @@ export function ScheduleDetailDialog({
         ? `${formatTargetDisplayName(activeSchedule.target, editTargetDisplay)}${activeSchedule.target.kind === "auxiliary" ? " · Auxiliary" : ""}`
         : "";
     const editExecutionSummary =
-      editing && activeSchedule
-        ? formatScheduleExecutionOptions(activeSchedule.input.executionOptions)
+      !commandMode && editing && activeSchedule
+        ? formatScheduleExecutionOptions(
+            "userMessage" in activeSchedule.input
+              ? activeSchedule.input.executionOptions
+              : undefined,
+          )
         : "";
     const initialTargetInOptions =
       mode.kind === "new" &&
@@ -1460,11 +1977,10 @@ export function ScheduleDetailDialog({
         ? targetDisplayMap.get(sessionTargetKey(mode.initialTarget))
         : undefined;
 
-    const onceTimeZoneLabel = formatLocalTimeZoneForDate(
+    const onceDate =
       triggerPreview?.status === "ok" && triggerPreview.trigger.kind === "once"
         ? triggerPreview.scheduledAt
-        : null,
-    );
+        : null;
     const onceInputStep = getLocalDateTimeInputStep(
       onceInput,
       initialEditTrigger?.kind === "once" ? initialEditTrigger.value : null,
@@ -1473,8 +1989,21 @@ export function ScheduleDetailDialog({
       windowPreview?.status === "ok" ? windowPreview.startsAt : null;
     const effectiveEndsAt =
       windowPreview?.status === "ok" ? windowPreview.endsAt : null;
-    const startTimeZoneLabel = formatLocalTimeZoneForDate(effectiveStartsAt);
-    const endTimeZoneLabel = formatLocalTimeZoneForDate(effectiveEndsAt);
+    const referenceDate =
+      onceDate ??
+      effectiveStartsAt ??
+      effectiveEndsAt ??
+      (triggerPreview?.status === "ok" ? triggerPreview.nextAt : null);
+    const timeZoneLabel = formatLocalTimeZoneForDate(referenceDate);
+    const referenceOffset = referenceDate
+      ? formatLocalUtcOffset(new Date(referenceDate))
+      : null;
+    /** 共通の時差と異なる日時にだけ、その日時での UTC オフセットを併記する。 */
+    const offsetSuffix = (date: Date | string | null) => {
+      if (!date) return "";
+      const offset = formatLocalUtcOffset(new Date(date));
+      return offset === referenceOffset ? "" : ` · ${offset}`;
+    };
     const startsAtInputStep = getLocalDateTimeInputStep(
       startsAtInput,
       initialEditWindow?.startsAt,
@@ -1525,6 +2054,7 @@ export function ScheduleDetailDialog({
         <form
           id="schedule-editor-form"
           className="schedule-dialog-body schedule-form"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             void handleSave();
@@ -1532,12 +2062,6 @@ export function ScheduleDetailDialog({
         >
           {!editing ? (
             <div className="schedule-field">
-              <label
-                className="schedule-field-label"
-                htmlFor="schedule-form-session"
-              >
-                Session
-              </label>
               <ScheduleSessionPicker
                 id="schedule-form-session"
                 triggerRef={sessionSelectRef}
@@ -1563,23 +2087,57 @@ export function ScheduleDetailDialog({
             </div>
           ) : null}
 
+          {api.executeScheduledCommand || commandMode ? (
+            <div className="schedule-trigger-head">
+              {api.executeScheduledCommand ? (
+                <div
+                  className="schedule-trigger-toggle"
+                  role="group"
+                  aria-label="Input Type"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={!commandMode}
+                    disabled={busyAction !== null}
+                    onClick={() => setInputKind("turn")}
+                  >
+                    Turn
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={commandMode}
+                    disabled={busyAction !== null}
+                    onClick={() => setInputKind("command")}
+                  >
+                    Command
+                  </button>
+                </div>
+              ) : null}
+              {commandMode ? (
+                <span
+                  id="schedule-command-environment"
+                  className="schedule-sub-inline"
+                >
+                  {api.sessionCommandShell ?? "Shell"} · OS User
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <div className="schedule-field">
-            <label
-              className="schedule-field-label"
-              htmlFor="schedule-form-prompt"
-            >
-              Prompt
-            </label>
             <textarea
               id="schedule-form-prompt"
               ref={promptInputRef}
-              className="launch-field-input schedule-textarea"
-              aria-label="Schedule Prompt"
-              rows={10}
-              value={prompt}
+              className={`launch-field-input schedule-textarea${commandMode ? " is-command" : ""}`}
+              aria-label={commandMode ? "Command" : "Schedule Prompt"}
+              aria-describedby={
+                commandMode ? "schedule-command-environment" : undefined
+              }
+              rows={commandMode ? 4 : 10}
+              value={commandMode ? commandText : prompt}
               disabled={busyAction !== null}
               onChange={(event) => {
-                setPrompt(event.target.value);
+                if (commandMode) setCommandText(event.target.value);
+                else setPrompt(event.target.value);
                 if (actionFailure?.effect === "none") {
                   setActionFailure(null);
                 }
@@ -1587,31 +2145,116 @@ export function ScheduleDetailDialog({
             />
           </div>
 
+          {commandMode ? (
+            <>
+              <div className="schedule-field">
+                <label
+                  className="schedule-field-label"
+                  htmlFor="schedule-command-cwd"
+                >
+                  Working Directory
+                </label>
+                <textarea
+                  id="schedule-command-cwd"
+                  className="launch-field-input schedule-command-cwd"
+                  rows={2}
+                  value={cwd}
+                  disabled={busyAction !== null}
+                  onChange={(event) => setCwd(event.target.value)}
+                />
+              </div>
+              <div className="schedule-window-grid">
+                <div className="schedule-field">
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-command-check-in"
+                  >
+                    Check-In (5–30 Min)
+                  </label>
+                  <input
+                    id="schedule-command-check-in"
+                    type="number"
+                    inputMode="numeric"
+                    min={SESSION_COMMAND_CHECK_IN_MIN_MINUTES}
+                    max={SESSION_COMMAND_CHECK_IN_MAX_MINUTES}
+                    step={1}
+                    required
+                    className="launch-field-input"
+                    value={checkInInput}
+                    disabled={busyAction !== null}
+                    onInput={(event) => {
+                      const target = event.currentTarget;
+                      setCheckInInput(target.value);
+                      setCheckInBadInput(Boolean(target.validity?.badInput));
+                      if (actionFailure?.effect === "none") {
+                        setActionFailure(null);
+                      }
+                    }}
+                    onChange={(event) => {
+                      const target = event.currentTarget;
+                      setCheckInInput(target.value);
+                      setCheckInBadInput(Boolean(target.validity?.badInput));
+                      if (actionFailure?.effect === "none") {
+                        setActionFailure(null);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="schedule-field">
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-command-resume"
+                  >
+                    Resume Session
+                  </label>
+                  <ScheduleSelect
+                    id="schedule-command-resume"
+                    className="launch-field-input"
+                    value={resume}
+                    disabled={busyAction !== null}
+                    onChange={(event) =>
+                      setResume(
+                        event.target.value as SessionCommandInput["resume"],
+                      )
+                    }
+                  >
+                    {Object.entries(COMMAND_RESUME_LABELS).map(
+                      ([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ),
+                    )}
+                  </ScheduleSelect>
+                </div>
+              </div>
+            </>
+          ) : null}
+
           <div className="schedule-field">
             <div className="schedule-trigger-head">
-              <label
-                className="schedule-field-label"
-                htmlFor={
-                  triggerKind === "once"
-                    ? "schedule-form-once"
-                    : "schedule-form-cron"
-                }
-              >
-                {triggerKind === "once"
-                  ? `Run At · ${onceTimeZoneLabel}`
-                  : "Cron · UTC"}
-              </label>
               <div
                 className="schedule-trigger-toggle"
                 role="group"
                 aria-label="Trigger Type"
               >
+                {mode.kind === "new" && commandMode ? (
+                  <button
+                    type="button"
+                    aria-pressed={immediate}
+                    disabled={busyAction !== null}
+                    onClick={() => setRunNow(true)}
+                  >
+                    Now
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  aria-pressed={triggerKind === "once"}
+                  aria-pressed={!immediate && triggerKind === "once"}
                   disabled={busyAction !== null}
                   onClick={() => {
                     setTriggerKind("once");
+                    setRunNow(false);
                     setOnceBadInput(false);
                     if (actionFailure?.effect === "none") {
                       setActionFailure(null);
@@ -1622,10 +2265,11 @@ export function ScheduleDetailDialog({
                 </button>
                 <button
                   type="button"
-                  aria-pressed={triggerKind === "cron"}
+                  aria-pressed={!immediate && triggerKind === "cron"}
                   disabled={busyAction !== null}
                   onClick={() => {
                     setTriggerKind("cron");
+                    setRunNow(false);
                     setOnceBadInput(false);
                     if (actionFailure?.effect === "none") {
                       setActionFailure(null);
@@ -1635,64 +2279,89 @@ export function ScheduleDetailDialog({
                   Cron
                 </button>
               </div>
+              {!immediate ? (
+                <span
+                  id="schedule-form-time-zone"
+                  className="schedule-sub-inline"
+                >
+                  {timeZoneLabel}
+                </span>
+              ) : null}
             </div>
 
-            {triggerKind === "once" ? (
-              <input
-                id="schedule-form-once"
-                type="datetime-local"
-                step={onceInputStep}
-                className="launch-field-input"
-                aria-label={`Run At In ${localTimeZoneName}`}
-                value={onceInput}
-                disabled={busyAction !== null}
-                onInput={(event) => {
-                  const target = event.currentTarget;
-                  setOnceInput(target.value);
-                  setOnceBadInput(Boolean(target.validity?.badInput));
-                  if (actionFailure?.effect === "none") {
-                    setActionFailure(null);
-                  }
-                }}
-                onChange={(event) => {
-                  const target = event.currentTarget;
-                  setOnceInput(target.value);
-                  setOnceBadInput(Boolean(target.validity?.badInput));
-                  if (actionFailure?.effect === "none") {
-                    setActionFailure(null);
-                  }
-                }}
-                onKeyUp={(event) => {
-                  setOnceBadInput(
-                    Boolean(event.currentTarget.validity?.badInput),
-                  );
-                }}
-                onBlur={(event) => {
-                  setOnceBadInput(
-                    Boolean(event.currentTarget.validity?.badInput),
-                  );
-                }}
-              />
-            ) : (
-              <input
-                id="schedule-form-cron"
-                type="text"
-                className="launch-field-input schedule-mono"
-                aria-label="Cron Expression In UTC"
-                spellCheck={false}
-                value={cronInput}
-                disabled={busyAction !== null}
-                onChange={(event) => {
-                  setCronInput(event.target.value);
-                  if (actionFailure?.effect === "none") {
-                    setActionFailure(null);
-                  }
-                }}
-              />
-            )}
+            {!immediate &&
+              (triggerKind === "once" ? (
+                <>
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-form-once"
+                  >
+                    Run At{offsetSuffix(onceDate)}
+                  </label>
+                  <input
+                    id="schedule-form-once"
+                    type="datetime-local"
+                    step={onceInputStep}
+                    className="launch-field-input"
+                    aria-describedby="schedule-form-time-zone"
+                    value={onceInput}
+                    disabled={busyAction !== null}
+                    onInput={(event) => {
+                      const target = event.currentTarget;
+                      setOnceInput(target.value);
+                      setOnceBadInput(Boolean(target.validity?.badInput));
+                      if (actionFailure?.effect === "none") {
+                        setActionFailure(null);
+                      }
+                    }}
+                    onChange={(event) => {
+                      const target = event.currentTarget;
+                      setOnceInput(target.value);
+                      setOnceBadInput(Boolean(target.validity?.badInput));
+                      if (actionFailure?.effect === "none") {
+                        setActionFailure(null);
+                      }
+                    }}
+                    onKeyUp={(event) => {
+                      setOnceBadInput(
+                        Boolean(event.currentTarget.validity?.badInput),
+                      );
+                    }}
+                    onBlur={(event) => {
+                      setOnceBadInput(
+                        Boolean(event.currentTarget.validity?.badInput),
+                      );
+                    }}
+                  />
+                </>
+              ) : (
+                <>
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-form-cron"
+                  >
+                    UTC
+                  </label>
+                  <input
+                    id="schedule-form-cron"
+                    type="text"
+                    className="launch-field-input schedule-mono"
+                    aria-label="Cron Expression In UTC"
+                    spellCheck={false}
+                    value={cronInput}
+                    disabled={busyAction !== null}
+                    onChange={(event) => {
+                      setCronInput(event.target.value);
+                      if (actionFailure?.effect === "none") {
+                        setActionFailure(null);
+                      }
+                    }}
+                  />
+                </>
+              ))}
 
             <div className="schedule-next-preview">
-              {triggerPreview?.status === "ok" ? (
+              {immediate ? null : triggerPreview?.status === "ok" ? (
                 triggerKind === "once" ? (
                   triggerPreview.isPastOnce ? (
                     <span className="schedule-preview-error">
@@ -1706,6 +2375,7 @@ export function ScheduleDetailDialog({
                 ) : triggerPreview.nextAt ? (
                   <span className="schedule-sub-inline">
                     Next {formatLocalDateTime(triggerPreview.nextAt)}
+                    {offsetSuffix(triggerPreview.nextAt)}
                   </span>
                 ) : triggerPreview.isOutsideWindow ? (
                   <span className="schedule-sub-inline">
@@ -1720,149 +2390,145 @@ export function ScheduleDetailDialog({
             </div>
           </div>
 
-          <div className="schedule-window-block">
-            <div className="schedule-window-grid">
-              <div className="schedule-field">
-                <label
-                  className="schedule-field-label"
-                  htmlFor="schedule-form-starts-at"
-                >
-                  Start At · {startTimeZoneLabel}
-                </label>
-                <div className="schedule-datetime-row">
-                  <input
-                    key={startsAtResetKey}
-                    id="schedule-form-starts-at"
-                    type="datetime-local"
-                    step={startsAtInputStep}
-                    className="launch-field-input"
-                    aria-label={`Start At In ${localTimeZoneName}`}
-                    value={startsAtInput}
-                    disabled={busyAction !== null}
-                    onInput={(event) => {
-                      const target = event.currentTarget;
-                      setStartsAtInput(target.value);
-                      setStartsAtBadInput(Boolean(target.validity?.badInput));
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                    onChange={(event) => {
-                      const target = event.currentTarget;
-                      setStartsAtInput(target.value);
-                      setStartsAtBadInput(Boolean(target.validity?.badInput));
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                    onKeyUp={(event) => {
-                      setStartsAtBadInput(
-                        Boolean(event.currentTarget.validity?.badInput),
-                      );
-                    }}
-                    onBlur={(event) => {
-                      setStartsAtBadInput(
-                        Boolean(event.currentTarget.validity?.badInput),
-                      );
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="drawer-toggle compact secondary schedule-datetime-clear"
-                    aria-label="Clear Start At"
-                    disabled={
-                      busyAction !== null ||
-                      (startsAtInput === "" && !startsAtBadInput)
-                    }
-                    onClick={() => {
-                      setStartsAtInput("");
-                      setStartsAtBadInput(false);
-                      setStartsAtResetKey((current) => current + 1);
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
+          {!immediate && (
+            <div className="schedule-window-block">
+              <div className="schedule-window-grid">
+                <div className="schedule-field">
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-form-starts-at"
                   >
-                    Clear
-                  </button>
+                    Start At{offsetSuffix(effectiveStartsAt)}
+                  </label>
+                  <div className="schedule-datetime-row">
+                    <input
+                      key={startsAtResetKey}
+                      id="schedule-form-starts-at"
+                      type="datetime-local"
+                      step={startsAtInputStep}
+                      className="launch-field-input"
+                      aria-describedby="schedule-form-time-zone"
+                      value={startsAtInput}
+                      disabled={busyAction !== null}
+                      onInput={(event) => {
+                        const target = event.currentTarget;
+                        setStartsAtInput(target.value);
+                        setStartsAtBadInput(Boolean(target.validity?.badInput));
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                      onChange={(event) => {
+                        const target = event.currentTarget;
+                        setStartsAtInput(target.value);
+                        setStartsAtBadInput(Boolean(target.validity?.badInput));
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                      onKeyUp={(event) => {
+                        setStartsAtBadInput(
+                          Boolean(event.currentTarget.validity?.badInput),
+                        );
+                      }}
+                      onBlur={(event) => {
+                        setStartsAtBadInput(
+                          Boolean(event.currentTarget.validity?.badInput),
+                        );
+                      }}
+                    />
+                    <ScheduleActionButton
+                      icon="close"
+                      label="Clear Start At"
+                      disabled={
+                        busyAction !== null ||
+                        (startsAtInput === "" && !startsAtBadInput)
+                      }
+                      onClick={() => {
+                        setStartsAtInput("");
+                        setStartsAtBadInput(false);
+                        setStartsAtResetKey((current) => current + 1);
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="schedule-field">
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-form-ends-at"
+                  >
+                    End At{offsetSuffix(effectiveEndsAt)}
+                  </label>
+                  <div className="schedule-datetime-row">
+                    <input
+                      key={endsAtResetKey}
+                      id="schedule-form-ends-at"
+                      type="datetime-local"
+                      step={endsAtInputStep}
+                      className="launch-field-input"
+                      aria-describedby="schedule-form-time-zone"
+                      value={endsAtInput}
+                      disabled={busyAction !== null}
+                      onInput={(event) => {
+                        const target = event.currentTarget;
+                        setEndsAtInput(target.value);
+                        setEndsAtBadInput(Boolean(target.validity?.badInput));
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                      onChange={(event) => {
+                        const target = event.currentTarget;
+                        setEndsAtInput(target.value);
+                        setEndsAtBadInput(Boolean(target.validity?.badInput));
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                      onKeyUp={(event) => {
+                        setEndsAtBadInput(
+                          Boolean(event.currentTarget.validity?.badInput),
+                        );
+                      }}
+                      onBlur={(event) => {
+                        setEndsAtBadInput(
+                          Boolean(event.currentTarget.validity?.badInput),
+                        );
+                      }}
+                    />
+                    <ScheduleActionButton
+                      icon="close"
+                      label="Clear End At"
+                      disabled={
+                        busyAction !== null ||
+                        (endsAtInput === "" && !endsAtBadInput)
+                      }
+                      onClick={() => {
+                        setEndsAtInput("");
+                        setEndsAtBadInput(false);
+                        setEndsAtResetKey((current) => current + 1);
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="schedule-field">
-                <label
-                  className="schedule-field-label"
-                  htmlFor="schedule-form-ends-at"
-                >
-                  End At · {endTimeZoneLabel}
-                </label>
-                <div className="schedule-datetime-row">
-                  <input
-                    key={endsAtResetKey}
-                    id="schedule-form-ends-at"
-                    type="datetime-local"
-                    step={endsAtInputStep}
-                    className="launch-field-input"
-                    aria-label={`End At In ${localTimeZoneName}`}
-                    value={endsAtInput}
-                    disabled={busyAction !== null}
-                    onInput={(event) => {
-                      const target = event.currentTarget;
-                      setEndsAtInput(target.value);
-                      setEndsAtBadInput(Boolean(target.validity?.badInput));
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                    onChange={(event) => {
-                      const target = event.currentTarget;
-                      setEndsAtInput(target.value);
-                      setEndsAtBadInput(Boolean(target.validity?.badInput));
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                    onKeyUp={(event) => {
-                      setEndsAtBadInput(
-                        Boolean(event.currentTarget.validity?.badInput),
-                      );
-                    }}
-                    onBlur={(event) => {
-                      setEndsAtBadInput(
-                        Boolean(event.currentTarget.validity?.badInput),
-                      );
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="drawer-toggle compact secondary schedule-datetime-clear"
-                    aria-label="Clear End At"
-                    disabled={
-                      busyAction !== null ||
-                      (endsAtInput === "" && !endsAtBadInput)
-                    }
-                    onClick={() => {
-                      setEndsAtInput("");
-                      setEndsAtBadInput(false);
-                      setEndsAtResetKey((current) => current + 1);
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                  >
-                    Clear
-                  </button>
+              {windowPreview?.status === "invalid" ? (
+                <div className="schedule-next-preview">
+                  <span className="schedule-preview-error" role="status">
+                    {windowPreview.message}
+                  </span>
                 </div>
-              </div>
+              ) : null}
             </div>
-
-            {windowPreview?.status === "invalid" ? (
-              <div className="schedule-next-preview">
-                <span className="schedule-preview-error" role="status">
-                  {windowPreview.message}
-                </span>
-              </div>
-            ) : null}
-          </div>
+          )}
 
           {editing && editExecutionSummary ? (
             <div className="schedule-field">
@@ -1891,20 +2557,6 @@ export function ScheduleDetailDialog({
       footer: (
         <div className="schedule-dialog-footer">
           <div className="schedule-dialog-footer-left">
-            <button
-              type="button"
-              className="drawer-toggle compact secondary"
-              disabled={busyAction !== null}
-              onClick={() => {
-                if (editing && activeSchedule) {
-                  onChangeMode({ kind: "detail", schedule: activeSchedule });
-                } else {
-                  onClose();
-                }
-              }}
-            >
-              Cancel
-            </button>
             {actionFailure ? (
               <div className="schedule-inline-error" role="alert">
                 <span>
@@ -1928,7 +2580,7 @@ export function ScheduleDetailDialog({
               aria-busy={busyAction === "save" || undefined}
             >
               <ButtonContent busy={busyAction === "save"}>
-                {editing ? "Save" : "Create"}
+                {editing ? "Save" : immediate ? "Run" : "Create"}
               </ButtonContent>
             </button>
           </div>
@@ -1939,14 +2591,11 @@ export function ScheduleDetailDialog({
 
   /** 予約取消の確認画面の本文・フッターを組み立てる。 */
   const renderCancel = (schedule: SessionSchedule) => {
-    const targetDisplay = targetDisplayMap.get(
-      sessionTargetKey(schedule.target),
-    );
+    const targetDisplay =
+      detailTargetDisplay ??
+      targetDisplayMap.get(sessionTargetKey(schedule.target));
     const targetName = formatTargetDisplayName(schedule.target, targetDisplay);
-    const latestRunActive =
-      schedule.latestRun &&
-      (schedule.latestRun.status === "queued" ||
-        schedule.latestRun.status === "running");
+    const commandSchedule = "command" in schedule.input;
     return {
       title: "Cancel Schedule",
       statusBadge: null,
@@ -1954,22 +2603,17 @@ export function ScheduleDetailDialog({
       body: (
         <div className="schedule-dialog-body">
           <div className="schedule-prop-block">
-            <span className="schedule-prop-key">Prompt</span>
+            <span className="schedule-prop-key">
+              {commandSchedule ? "Command" : "Turn"}
+            </span>
             <div className="schedule-prompt-full is-compact">
-              {schedule.input.userMessage}
+              {scheduleActionText(schedule.input)}
             </div>
           </div>
-          {latestRunActive ? (
+          {schedule.latestRun?.status === "queued" ||
+          schedule.latestRun?.status === "running" ? (
             <dl className="schedule-props">
-              <div className="schedule-prop-row">
-                <dt>Active Turn</dt>
-                <dd className="schedule-prop-info">
-                  {schedule.latestRun?.turnId
-                    ? `Turn ${schedule.latestRun.turnId}`
-                    : "Queued"}{" "}
-                  · {schedule.latestRun?.status}
-                </dd>
-              </div>
+              <ActiveScheduleRun run={schedule.latestRun} />
             </dl>
           ) : null}
         </div>
@@ -1977,15 +2621,6 @@ export function ScheduleDetailDialog({
       footer: (
         <div className="schedule-dialog-footer">
           <div className="schedule-dialog-footer-left">
-            <button
-              ref={closeFocusRef}
-              type="button"
-              className="drawer-toggle compact secondary"
-              disabled={busyAction !== null}
-              onClick={() => onChangeMode({ kind: "detail", schedule })}
-            >
-              Back
-            </button>
             {actionFailure ? (
               <div className="schedule-inline-error" role="alert">
                 <span>
@@ -2009,7 +2644,7 @@ export function ScheduleDetailDialog({
               onClick={() => void handleConfirmCancel(schedule)}
             >
               <ButtonContent busy={busyAction === "cancel"}>
-                Cancel Schedule
+                Cancel Future Runs
               </ButtonContent>
             </button>
           </div>
@@ -2019,11 +2654,13 @@ export function ScheduleDetailDialog({
   };
 
   const view =
-    mode.kind === "detail"
-      ? renderDetail(mode.schedule)
-      : mode.kind === "cancel"
-        ? renderCancel(mode.schedule)
-        : renderForm(mode.kind === "edit");
+    mode.kind === "command" && commandDetailView
+      ? commandDetailView
+      : mode.kind === "detail"
+        ? renderDetail(mode.schedule)
+        : mode.kind === "cancel"
+          ? renderCancel(mode.schedule)
+          : renderForm(mode.kind === "edit");
 
   const portalTarget =
     document.querySelector<HTMLElement>(".home-page") ?? document.body;
@@ -2036,9 +2673,7 @@ export function ScheduleDetailDialog({
       dialogClassName="schedule-dialog"
       ariaLabelledBy={headingId}
       closeOnBackdropClick={false}
-      onClose={() => {
-        if (canDismiss) onClose();
-      }}
+      onClose={dismiss}
       onKeyDown={(event) => {
         event.stopPropagation();
         if (!event.nativeEvent.isComposing) handleDialogKeyDown(event);
@@ -2046,6 +2681,15 @@ export function ScheduleDetailDialog({
       footer={view.footer}
     >
       <header className="schedule-dialog-head">
+        {returnsToDetail ? (
+          <ScheduleActionButton
+            buttonRef={backFocusRef}
+            label="Back to Schedule"
+            icon="back"
+            disabled={!canDismiss}
+            onClick={dismiss}
+          />
+        ) : null}
         <div className="schedule-dialog-head-copy">
           <div className="schedule-dialog-title-row">
             <h2 id={headingId} title={view.title}>
@@ -2063,12 +2707,19 @@ export function ScheduleDetailDialog({
             <p className="schedule-dialog-subtitle">{view.subtitle}</p>
           ) : null}
         </div>
-        <CloseButton
-          ariaLabel="Close Schedule Dialog"
-          onClose={() => {
-            if (canDismiss) onClose();
-          }}
-        />
+        {!returnsToDetail ? (
+          <ScheduleActionButton
+            buttonRef={closeFocusRef}
+            label={
+              mode.kind === "command"
+                ? "Close Command Run Dialog"
+                : "Close Schedule Dialog"
+            }
+            icon="close"
+            disabled={!canDismiss}
+            onClick={dismiss}
+          />
+        ) : null}
       </header>
       {view.body}
     </LaunchDialogShell>,

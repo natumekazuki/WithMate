@@ -2,8 +2,6 @@
 
 Homeの **Pull Requests** から、リポジトリごとのPRを確認できます。リポジトリを横断してタイトルやPR IDを探すときや、最初のPRを作るときは **Open Pull Requests** を使います。ここで扱うPRはWithMate内のもので、GitHubには投稿されません。
 
-Windowsで提出の通知を受け取るには **Session Turn Notification** をオンにします。通知から対象PRを開けます。
-
 ## 提出とレビュー
 
 1. **New Pull Request** で対象のローカルGitリポジトリの絶対パスを入力し、**Load Branches** でブランチを取得します。merge先と変更元のcommitを選びます。未コミットのファイルは提出されず、自動commitやstashも行いません。
@@ -28,5 +26,7 @@ mergeの実行中は、対象worktreeで並行して編集やブランチの切�
 ## Agentの操作
 
 Agentが統合を依頼する場合は、PRを提出し、ユーザーのGUI承認後に同じPRからmergeします。CLIの入力は `withmate-session schema` で確認できます。
+
+呼び出し元のWorkspaceとは別のリポジトリを対象にする場合は、`pr_branches` と `pr_create` の `repositoryPath` に対象リポジトリの絶対パスを指定します。
 
 本文に画像を載せるときは、レビュアーが参照できる場所へ画像を置き、絶対パスをMarkdown画像リンクに使ってください。対応を依頼するときは、PR ID、版、対象コメントの参照を添えて、相手のSessionへ通常送信してください。

@@ -12,6 +12,13 @@ const provider = z.enum(OPERATING_POLICY_PROVIDERS);
 const text = z.string().trim().min(1).max(20000);
 const path = z.string().min(1).max(32768);
 const workspace = { workspacePath: path.optional() };
+const repositorySelector = z
+  .strictObject({ ...workspace, repositoryId: path.optional() })
+  .refine(
+    ({ workspacePath, repositoryId }) =>
+      workspacePath === undefined || repositoryId === undefined,
+    { message: "Select either workspacePath or repositoryId." },
+  );
 
 /** 人が作成した指針であり、実行の既定値や Provider の認証情報ではない。配列の順序が優先順位を表す。 */
 export const selectionPolicySchema = z
@@ -97,11 +104,18 @@ export const sessionOperatingPolicyRequestSchemas = {
     .object({ policy: selectionPolicySchema.nullable() })
     .strict(),
   get_provider_quota: z.object({ provider: provider.optional() }).strict(),
-  get_worktree_policy: z.object(workspace).strict(),
+  get_worktree_policy: repositorySelector,
   set_worktree_root: z.object({ rootPath: path.nullable() }).strict(),
-  set_worktree_repository: z
-    .object({ ...workspace, rule: worktreeRepositoryRuleSchema.nullable() })
-    .strict(),
+  set_worktree_repository: repositorySelector.safeExtend({
+    rule: worktreeRepositoryRuleSchema.nullable(),
+  }),
+  repository_register: z.strictObject(workspace),
+  repository_list: z.strictObject({
+    query: z.string().trim().min(1).max(500).optional(),
+    offset: z.number().int().nonnegative().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  }),
+  repository_move: z.strictObject({ repositoryId: path, workspacePath: path }),
   resolve_worktree: z
     .object({
       ...workspace,
@@ -129,6 +143,7 @@ export const SESSION_OPERATING_POLICY_READS = [
   "get_provider_quota",
   "get_worktree_policy",
   "resolve_worktree",
+  "repository_list",
 ] as const;
 
 const selectionResult = z
@@ -137,11 +152,16 @@ const selectionResult = z
 const repositoryResult = z
   .object({
     ok: z.literal(true),
-    repositoryId: path,
+    repositoryId: path.nullable(),
     rootPath: path.nullable(),
     rule: worktreeRepositoryRuleSchema.nullable(),
   })
   .strict();
+const registeredRepository = z.strictObject({
+  repositoryId: path,
+  repositoryPath: path,
+});
+const registeredResult = registeredRepository.extend({ ok: z.literal(true) });
 const quotaTelemetry = z
   .object({
     provider: z.string(),
@@ -192,10 +212,17 @@ export const sessionOperatingPolicySuccessSchemas = {
     .object({ ok: z.literal(true), rootPath: path.nullable() })
     .strict(),
   set_worktree_repository: repositoryResult,
+  repository_register: registeredResult,
+  repository_list: z.strictObject({
+    ok: z.literal(true),
+    items: z.array(registeredRepository),
+    nextOffset: z.number().int().nonnegative().nullable(),
+  }),
+  repository_move: registeredResult,
   resolve_worktree: z
     .object({
       ok: z.literal(true),
-      repositoryId: path,
+      repositoryId: path.nullable(),
       branch: z.string(),
       status: z.enum(["existing", "planned", "unconfigured"]),
       source: z.enum(["git", "policy", "override"]).nullable(),
@@ -221,11 +248,17 @@ export const SESSION_OPERATING_POLICY_DESCRIPTIONS: Record<
   get_provider_quota:
     "Read cached Provider quota telemetry without polling or saving policy. Omit provider for all registered Providers (Codex, Copilot, Claude, OpenCode and Antigravity). Only observed telemetry is returned; telemetry:null means not observed. Preserve status, updatedAt, snapshots and rateLimits. An old success with error/loading is not fresh; unsupported/null/empty/unknown must not be interpreted as zero usage, unlimited quota or authorization to spend.",
   get_worktree_policy:
-    "Read the device root and repository-specific category/name/layout; null means unset. Omitted workspacePath uses the bound actor's Workspace. repositoryId is the canonical Git common directory, shared by that repository's Worktrees. Read-only; no Git or configuration changes.",
+    "Read the device root and repository-specific category/name/layout. Select workspacePath or an existing repositoryId from repository_list; omit both to use the bound actor's Workspace. The fixed repositoryId is shared by linked Worktrees and is null if unregistered. This read does not register a repository or change Git or settings.",
   set_worktree_root:
     "Register/replace this device's absolute Worktree root, or clear with rootPath:null. Only on an explicit user request for persistent configuration. Does not create/move/delete directories or Worktrees, and preserves all repository rules.",
   set_worktree_repository:
-    "Register/replace this repository's complete categoryPath/repositoryName/layout rule, or remove it with rule:null. Only on explicit user request for persistent configuration. Omitted workspacePath uses the bound actor's Workspace. Applies across its linked Worktrees, not unrelated clones. Does not change the root or perform Git/filesystem mutations.",
+    "Replace this repository's complete categoryPath/repositoryName/layout rule, or clear it with rule:null. Only on explicit user request for persistent configuration. Select workspacePath or repositoryId; omit both to use the bound actor's Workspace. Applies across its linked Worktrees, not unrelated clones. Does not change the root or perform Git/filesystem mutations.",
+  repository_register:
+    "Only on explicit user request: register the Git repository at workspacePath, or use the bound actor's Workspace if omitted. An existing registration returns its fixed ID. Does not change Git or grant permissions.",
+  repository_list:
+    "Search saved Git repository registrations by path or fixed ID, even when the recorded path is unavailable. Use query, offset and limit; follow nextOffset for another page. Does not discover or register repositories.",
+  repository_move:
+    "Only on explicit user request: update the recorded location of repositoryId from repository_list to the Git repository at workspacePath. Does not move files or merge registrations. A destination registered to another ID is rejected. If the result is unknown, read repository_list before acting again.",
   resolve_worktree:
     "Read the applicable Worktree destination for a literal branch name. Existing registered Worktrees take precedence and return status:existing/source:git. Otherwise return status:planned from saved policy or an explicit one-off absolute destinationPath, never saving the override. Missing settings return status:unconfigured/missing with no Folder fallback. Planned is not created or guaranteed unoccupied; the caller checks Git/base/Workspace and obtains any required authority before creation. No configuration or Git mutations.",
 };

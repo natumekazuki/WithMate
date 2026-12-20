@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -66,6 +73,55 @@ function createV6Schema(dbPath = ":memory:"): DatabaseSync {
   }
   return db;
 }
+
+/** 旧版の確認状態を持たない履歴では、入力まで保存した同一発火回の自動再試行だけが元エラーを解除する。 */
+it("旧予約の実開始済み再試行だけを移行で確認済みにする", () => {
+  const db = createV6Schema();
+  try {
+    db.exec(`
+      INSERT INTO sessions_v6 (id, incarnation_id, title, state, provider_id, catalog_revision,
+        model_id, approval_mode, created_at, updated_at, last_active_at)
+        VALUES ('main', 'inc', 'Main', 'active', 'codex', 1, 'model', 'never', 'now', 'now', 'now');
+      INSERT INTO session_schedules_v9
+        (id, session_id, incarnation_id, main_incarnation_id, state, revision, evaluated_through,
+         definition_json, created_at, updated_at)
+        VALUES ('schedule', 'main', 'inc', 'inc', 'paused', 1, 'now', '{}', 'now', 'now');
+      INSERT INTO session_turn_queue_v6
+        (id, session_id, incarnation_id, request_id, state, captured_json, turn_id, user_message_seq, created_at, updated_at)
+        VALUES ('started', 'main', 'inc', 'start', 'failed', '{}', '42', 0, 'now', 'now'),
+               ('claimed', 'main', 'inc', 'claim', 'starting', '{}', '43', NULL, 'now', 'now'),
+               ('unknown', 'main', 'inc', 'recover', 'interrupted', '{}', '44', NULL, 'now', 'now');
+      INSERT INTO session_schedule_runs_v9
+        (schedule_id, occurrence_at, attempt, fired_at, receipt_id, confirmed_state, reason)
+        VALUES ('schedule', 'a', 1, 'a', NULL, 'failed', 'first error'),
+               ('schedule', 'a', 2, 'a', 'started', 'failed', NULL),
+               ('schedule', 'b', 1, 'b', NULL, 'failed', 'second error'),
+               ('schedule', 'b', 2, 'b', 'claimed', NULL, NULL),
+               ('schedule', 'c', 1, 'c', NULL, 'failed', 'third error'),
+               ('schedule', 'c', 2, 'c', 'unknown', NULL, NULL);
+    `);
+    const history = db.prepare(`
+      SELECT occurrence_at, attempt, receipt_id, confirmed_state, reason
+      FROM session_schedule_runs_v9 ORDER BY occurrence_at, attempt
+    `);
+    const original = history.all();
+    ensureV6Schema(db);
+    ensureV6Schema(db);
+    assert.deepEqual(history.all(), original);
+    assert.deepEqual(
+      db
+        .prepare(
+          `SELECT occurrence_at, attempt FROM session_schedule_runs_v9
+        WHERE error_acknowledged = 1`,
+        )
+        .all()
+        .map((row) => ({ ...row })),
+      [{ occurrence_at: "a", attempt: 1 }],
+    );
+  } finally {
+    db.close();
+  }
+});
 
 /** 必須集合の比較対象として、SQLite内部を除いたテーブル名を取得する。 */
 function tableNames(db: DatabaseSync): string[] {
@@ -497,6 +553,208 @@ describe("database-schema-v6", () => {
     }
   });
 
+  /** 旧パスのPR・CI・会話参照を外部キー有効のまま移し、再起動でも許可を復元しない。 */
+  it("既存V6のリポジトリ参照を固定IDに移してもレビュー履歴とWorktree方針を保持する", () => {
+    const db = createV6Schema();
+    const missing = join(tmpdir(), "WithMate-Missing-Repository", ".git");
+    const alias =
+      process.platform === "win32"
+        ? missing.toLowerCase().replaceAll("\\", "/")
+        : missing + "/.";
+    const rule = {
+      categoryPath: "test",
+      repositoryName: "repo",
+      layout: "{repository}/{branch}",
+    };
+    const policy = { rootPath: tmpdir(), repositories: { [alias]: rule } };
+    try {
+      db.exec(`
+        INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision,
+          model_id, approval_mode, created_at, updated_at, last_active_at)
+          VALUES ('session', '', 'active', 'codex', 1, '', 'never', 'now', 'now', 'now');
+        INSERT INTO session_turns_v6 (id, session_id, phase, started_at, updated_at)
+          VALUES (14, 'session', 'completed', 'now', 'now');
+      `);
+      db.prepare(
+        "INSERT INTO local_prs_v7 VALUES (?, 'pr', 'now', 3, ?, ?)",
+      ).run(missing, '{"title":"test"}', '{"version":2}');
+      db.prepare(
+        "INSERT INTO local_pr_versions_v7 VALUES (?, 'pr', 1, '{}'), (?, 'pr', 2, '{}')",
+      ).run(missing, missing);
+      db.prepare(
+        "INSERT INTO local_pr_comments_v7 VALUES (?, 'pr', 'published', 1, 0, 'now', '{}'), (?, 'pr', 'draft', 2, 1, 'now', '{}')",
+      ).run(missing, missing);
+      db.prepare(
+        "INSERT INTO local_pr_chat_links_v7 VALUES (42, ?, 'pr', 'session', 'incarnation', 14, 'test', 'created')",
+      ).run(missing);
+      db.prepare(
+        "INSERT INTO local_pr_ci_runs VALUES (?, 'pr', 2, 'run', 'now', '{}')",
+      ).run(missing);
+      db.exec(
+        "CREATE TABLE local_pr_ci_permissions (repository_id TEXT PRIMARY KEY) STRICT",
+      );
+      db.prepare("INSERT INTO local_pr_ci_permissions VALUES (?)").run(missing);
+      const updatePolicy = db.prepare(
+        "INSERT OR REPLACE INTO app_settings VALUES ('worktree_policy_json', ?, 'now')",
+      );
+      updatePolicy.run(
+        JSON.stringify({
+          ...policy,
+          repositories: {
+            [missing]: rule,
+            [alias]: { ...rule, repositoryName: "conflict" },
+          },
+        }),
+      );
+
+      assert.throws(() => ensureV6Schema(db), /Conflicting worktree rules/u);
+      assert.equal(
+        db.prepare("SELECT repository_id FROM local_prs_v7").get()
+          ?.repository_id,
+        missing,
+      );
+      assert.equal(
+        db.prepare("SELECT repository_id FROM local_pr_ci_permissions").get()
+          ?.repository_id,
+        missing,
+      );
+      assert.equal(
+        db
+          .prepare("SELECT name FROM sqlite_schema WHERE name='repositories'")
+          .get(),
+        undefined,
+      );
+      updatePolicy.run(JSON.stringify(policy));
+
+      const tables = [
+        "local_prs_v7",
+        "local_pr_versions_v7",
+        "local_pr_comments_v7",
+        "local_pr_chat_links_v7",
+        "local_pr_ci_runs",
+      ];
+      const before = tables.map((table) =>
+        db.prepare(`SELECT * FROM ${table} ORDER BY 2, 3`).all(),
+      );
+      ensureV6Schema(db);
+      const registered = db
+        .prepare("SELECT id, common_directory FROM repositories")
+        .all();
+      assert.equal(registered.length, 1);
+      const [repository] = registered;
+      assert.equal(repository.common_directory, missing);
+      assert.notEqual(repository.id, missing);
+
+      ensureV6Schema(db);
+      assert.deepEqual(
+        db.prepare("SELECT id, common_directory FROM repositories").all(),
+        registered,
+      );
+      for (const [index, table] of tables.entries()) {
+        const after = db.prepare(`SELECT * FROM ${table} ORDER BY 2, 3`).all();
+        assert.deepEqual(
+          after.map((row) => ({ ...row })),
+          before[index].map((row) => ({
+            ...row,
+            repository_id: repository.id,
+          })),
+        );
+      }
+      assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+      assert.deepEqual(
+        tableNames(db).includes("local_pr_ci_permissions"),
+        false,
+      );
+      assert.deepEqual(
+        db.prepare("SELECT * FROM local_pr_ci_definition_permissions").all(),
+        [],
+      );
+      const updated = db
+        .prepare(
+          "SELECT setting_value, updated_at FROM app_settings WHERE setting_key='worktree_policy_json'",
+        )
+        .get()!;
+      assert.equal(updated.updated_at, "now");
+      assert.deepEqual(JSON.parse(String(updated.setting_value)), {
+        ...policy,
+        repositories: { [String(repository.id)]: rule },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  /** 昔の実体パスの跡地が別の登録へのリンクに変わっても、PRと方針をその登録へ移さない。 */
+  it("V6の台帳移行は旧Gitディレクトリの現在のリンク先を追わない", () => {
+    const root = mkdtempSync(join(tmpdir(), "withmate-repository-migration-"));
+    const oldPath = join(root, "old");
+    const otherPath = join(root, "other");
+    mkdirSync(otherPath);
+    symlinkSync(
+      otherPath,
+      oldPath,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const db = createV6Schema();
+    try {
+      const summary = db.prepare(
+        "INSERT INTO local_prs_v7 VALUES (?, ?, 'now', 1, '{}', NULL)",
+      );
+      summary.run(oldPath, "original-pr");
+      summary.run(otherPath, "other-pr");
+      const rule = { categoryPath: "", layout: "{repository}/{branch}" };
+      db.prepare(
+        "INSERT INTO app_settings VALUES ('worktree_policy_json', ?, 'now')",
+      ).run(
+        JSON.stringify({
+          rootPath: null,
+          repositories: {
+            [oldPath]: { ...rule, repositoryName: "Original" },
+            [otherPath]: { ...rule, repositoryName: "Other" },
+          },
+        }),
+      );
+
+      ensureV6Schema(db);
+
+      const entries = db
+        .prepare(
+          `
+        SELECT p.id, p.repository_id, r.common_directory
+        FROM local_prs_v7 p JOIN repositories r ON r.id = p.repository_id
+        ORDER BY p.id
+      `,
+        )
+        .all();
+      assert.equal(entries.length, 2);
+      assert.notEqual(entries[0].repository_id, entries[1].repository_id);
+      assert.deepEqual(
+        entries.map((row) => [row.id, row.common_directory]),
+        [
+          ["original-pr", oldPath],
+          ["other-pr", otherPath],
+        ],
+      );
+      const setting = db
+        .prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'worktree_policy_json'",
+        )
+        .get()!;
+      const policy = JSON.parse(String(setting.setting_value));
+      assert.equal(
+        policy.repositories[String(entries[0].repository_id)].repositoryName,
+        "Original",
+      );
+      assert.equal(
+        policy.repositories[String(entries[1].repository_id)].repositoryName,
+        "Other",
+      );
+    } finally {
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   /** 新規 DB に作成するテーブルと、既存 V6 DB の検証に必要なテーブルは区別する。 */
   it("withmate-v6.db 用の schema constants、fresh path、required tables を固定する", () => {
     assert.equal(APP_DATABASE_V6_FILENAME, "withmate-v6.db");
@@ -518,11 +776,14 @@ describe("database-schema-v6", () => {
           "local_pr_versions_v7",
           "local_pr_comments_v7",
           "local_pr_chat_links_v7",
-          "local_pr_ci_permissions",
+          "local_pr_repository_conditions",
+          "local_pr_version_conditions",
+          "local_pr_ci_definition_permissions",
           "local_pr_ci_runs",
           "managed_subagent_callers",
           "managed_subagent_returns",
           "provider_quota_history",
+          "session_commands",
           "session_schedules_v9",
           "session_schedule_runs_v9",
         ].sort(),

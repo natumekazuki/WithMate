@@ -4,6 +4,8 @@ import type { CharacterCatalogEntry } from "../../src-shared/character/character
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { HomeRightPaneProps } from "./HomeRightPane.js";
 import type { HomeHeaderProps } from "./HomeHeader.js";
+import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
+import type { HomeUserMentionsState } from "./use-home-user-mentions.js";
 import type {
   HomeMonitorAuxiliaryDataState,
   HomeMonitorEntry,
@@ -21,17 +23,18 @@ type HomeRightPaneHandlers = {
   onSearchCompositionEnd?: (value: string) => void;
   onOpenLaunchDialog: () => void;
   onChangeRightPaneView: (view: HomeRightPaneProps["rightPaneView"]) => void;
-  onOpenSessionMonitorWindow: () => void;
   onOpenSettingsWindow: () => void;
   onRestoreSessionWindows: () => void;
   onCreateCharacter: () => void;
   onEditCharacter: (characterId: string) => void;
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
+  onScheduleViewInteraction?: () => void;
   onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
     sessionId: string,
     point: SessionMonitorContextMenuPoint,
+    incarnationId?: string,
   ) => void;
 };
 
@@ -44,6 +47,8 @@ export type HomeRightPanePropsInput = {
   rightPaneView: HomeRightPaneProps["rightPaneView"];
   scheduleTargetFilter?: SessionTarget | null;
   scheduleNavigationToken?: number;
+  scheduleLink?: HomeRightPaneProps["scheduleLink"];
+  scheduleExecutionId?: string;
   approvalMonitorEntries: HomeMonitorEntry[];
   runningMonitorEntries: HomeMonitorEntry[];
   nonRunningMonitorEntries: HomeMonitorEntry[];
@@ -54,7 +59,6 @@ export type HomeRightPanePropsInput = {
   monitorNonRunningEmptyMessage?: string;
   sessionMonitorFeedback?: string;
   onRetrySessionSummaries?: () => void;
-  monitorWindowIcon: ReactNode;
   characterEntries: CharacterCatalogEntry[];
   characterLoadStatus?: HomeCharacterLoadStatus;
   characterListFeedback?: string;
@@ -66,6 +70,8 @@ export type HomeRightPanePropsInput = {
   mateLoadStatus?: HomeHeaderProps["mateLoadStatus"];
   mateLoadError?: string;
   onRetryMateStatus?: () => void;
+  localPrWindowOpen: HomeLocalPrOpenState;
+  userMentions?: HomeUserMentionsState;
 };
 
 /** Home の所有状態と操作を、ヘッダーと右ペインが受け取る表示用の引数へまとめる。 */
@@ -77,6 +83,8 @@ export function buildHomeRightPaneProps({
   rightPaneView,
   scheduleTargetFilter,
   scheduleNavigationToken,
+  scheduleLink,
+  scheduleExecutionId,
   approvalMonitorEntries,
   runningMonitorEntries,
   nonRunningMonitorEntries,
@@ -87,7 +95,6 @@ export function buildHomeRightPaneProps({
   monitorNonRunningEmptyMessage,
   sessionMonitorFeedback,
   onRetrySessionSummaries,
-  monitorWindowIcon,
   characterEntries,
   characterLoadStatus,
   characterListFeedback,
@@ -99,6 +106,8 @@ export function buildHomeRightPaneProps({
   mateLoadStatus,
   mateLoadError,
   onRetryMateStatus,
+  localPrWindowOpen,
+  userMentions,
 }: HomeRightPanePropsInput): HomeRightPaneProps & HomeHeaderProps {
   return {
     searchText,
@@ -112,6 +121,8 @@ export function buildHomeRightPaneProps({
     rightPaneView,
     scheduleTargetFilter,
     scheduleNavigationToken,
+    scheduleLink,
+    scheduleExecutionId,
     approvalMonitorEntries,
     runningMonitorEntries,
     nonRunningMonitorEntries,
@@ -122,18 +133,20 @@ export function buildHomeRightPaneProps({
     monitorNonRunningEmptyMessage,
     sessionMonitorFeedback,
     onRetrySessionSummaries,
-    monitorWindowIcon,
     characterEntries,
     characterLoadStatus,
     characterListFeedback,
     onRetryCharacters,
     onChangeRightPaneView: handlers.onChangeRightPaneView,
-    onOpenSessionMonitorWindow: handlers.onOpenSessionMonitorWindow,
+    unreadMentionCount: userMentions?.totalCount ?? 0,
+    localPrWindowOpen,
+    userMentions,
     onOpenSettingsWindow: handlers.onOpenSettingsWindow,
     onRestoreSessionWindows: handlers.onRestoreSessionWindows,
     onCreateCharacter: handlers.onCreateCharacter,
     onEditCharacter: handlers.onEditCharacter,
     onOpenSession: handlers.onOpenSession,
+    onScheduleViewInteraction: handlers.onScheduleViewInteraction,
     onChangeScheduleTargetFilter: handlers.onChangeScheduleTargetFilter,
     onShowSessionMonitorContextMenu: handlers.onShowSessionMonitorContextMenu,
     sessionWindowRestoreIds,

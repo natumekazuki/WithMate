@@ -10,10 +10,22 @@ import {
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
+  SESSION_COMMAND_ACCEPTANCES_CHANGED,
+  SESSION_COMMAND_ACCEPTANCES_READ,
+  commandAcceptanceReadSchema,
+  type SessionCommandChatApi,
+} from "../../src-shared/session/session-command-chat.js";
+import {
   SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_CHANGED_EVENT,
   SESSION_SCHEDULE_EXECUTE_CHANNEL,
+  SESSION_SCHEDULE_COMMAND_CHANNEL,
+  sessionScheduleWindowCommandSchema,
+  type ParsedSessionScheduleWindowCommand,
+  type SessionCommandWindowItem,
+  type SessionCommandWindowPage,
+  type SessionCommandWindowAcceptance,
   SESSION_SCHEDULE_LIST_TARGETS_CHANNEL,
   SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
   SESSION_SCHEDULE_NAVIGATE_RUN_CONVERSATION_EVENT,
@@ -23,9 +35,10 @@ import {
   SESSION_SCHEDULE_PENDING_RUN_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_RESOLVE_TARGETS_CHANNEL,
   openHomeSchedulesRequestSchema,
+  homeSchedulesNavigationSchema,
   openScheduleRunConversationRequestSchema,
   resolveSessionScheduleTargetsRequestSchema,
-  type OpenHomeSchedulesRequest,
+  type HomeSchedulesNavigation,
   type OpenScheduleRunConversationRequest,
   type SessionScheduleTargetDisplay,
   type SessionScheduleTargetOption,
@@ -34,6 +47,11 @@ import {
   SESSION_SCHEDULE_REJECTED_CODE,
   isSessionScheduleRejection,
 } from "../session/session-schedule-errors.js";
+import { isSessionCommandRejection } from "../session/session-command-errors.js";
+import {
+  StorageWorkerGenerationError,
+  StorageWorkerRemoteError,
+} from "../storage/storage-worker-client.js";
 import type {
   IpcHandleRegistrar,
   MainIpcEventWindowDeps,
@@ -43,6 +61,17 @@ const GUI_USER_ACTOR: SessionScheduleActor = { kind: "user" };
 
 /** 予約 GUI IPC が接続する Main 側のサービス・ウィンドウ依存。 */
 export type MainIpcSessionScheduleDeps = MainIpcEventWindowDeps & {
+  /** Session Window の表示範囲に含まれる受付の位置を読む。 */
+  readCommandAcceptances: SessionCommandChatApi["readSessionCommandAcceptances"];
+  /** 正規の Home からの実行管理。 */
+  command?(
+    request: ParsedSessionScheduleWindowCommand,
+  ): Promise<
+    | SessionCommandWindowPage
+    | SessionCommandWindowItem
+    | SessionCommandWindowAcceptance
+    | void
+  >;
   /** 現在の Home ウィンドウを取得する。 */
   homeWindow(): BrowserWindow | null;
   /** 指定 Main 個体を所有する Session ウィンドウだけを解決する。 */
@@ -89,15 +118,45 @@ export function notifyHomeSchedulesChanged(
   }
 }
 
+/** 会話の所有 Window にだけ受付表示の再取得を促す。 */
+export function notifySessionCommandAcceptancesChanged(
+  window: BrowserWindow | null,
+  sessionId: string,
+): void {
+  if (!window || window.isDestroyed()) return;
+  try {
+    window.webContents.send(SESSION_COMMAND_ACCEPTANCES_CHANGED, sessionId);
+  } catch {
+    // Window が閉じる場合は、次回表示時の読み取りで反映する。
+  }
+}
+
 /** 信頼された Home / Session ウィンドウのメインフレームに予約管理と遷移の IPC を登録する。 */
 export function registerSessionScheduleHandlers(
   ipc: IpcHandleRegistrar,
   deps: MainIpcSessionScheduleDeps,
-): void {
-  const homeNavigation = new Map<number, OpenHomeSchedulesRequest>();
+) {
+  const homeNavigation = new Map<number, HomeSchedulesNavigation>();
   const runNavigation = new Map<number, OpenScheduleRunConversationRequest>();
   const homeCleanup = new WeakSet<BrowserWindow["webContents"]>();
   const runCleanup = new WeakSet<BrowserWindow["webContents"]>();
+
+  /** 通常の遷移と Markdown からの定義表示は同じ保留・通知経路を使う。 */
+  const navigateHomeSchedules = (
+    home: BrowserWindow,
+    request: HomeSchedulesNavigation,
+  ) => {
+    if (home.isDestroyed() || home !== deps.homeWindow())
+      throw new Error("The Home window is no longer available.");
+    const id = home.webContents.id;
+    if (!homeCleanup.has(home.webContents)) {
+      homeCleanup.add(home.webContents);
+      home.webContents.once("destroyed", () => homeNavigation.delete(id));
+    }
+    const navigation = homeSchedulesNavigationSchema.parse(request);
+    homeNavigation.set(id, navigation);
+    home.webContents.send(SESSION_SCHEDULE_NAVIGATE_HOME_EVENT, navigation);
+  };
 
   /** 現在の Home ウィンドウのメインフレームからの呼び出しだけを受け付ける。 */
   const requireHome = (event: IpcMainInvokeEvent): BrowserWindow => {
@@ -163,6 +222,14 @@ export function registerSessionScheduleHandlers(
     return window;
   };
 
+  ipc.handle(SESSION_COMMAND_ACCEPTANCES_READ, async (event, rawRequest) => {
+    const request = commandAcceptanceReadSchema.parse(rawRequest);
+    requireOwningSession(event, request.target);
+    const result = await deps.readCommandAcceptances(request);
+    requireOwningSession(event, request.target);
+    return result;
+  });
+
   ipc.handle(
     SESSION_SCHEDULE_EXECUTE_CHANNEL,
     async (event, operation: unknown, rawRequest: unknown) => {
@@ -226,6 +293,45 @@ export function registerSessionScheduleHandlers(
   });
 
   ipc.handle(
+    SESSION_SCHEDULE_COMMAND_CHANNEL,
+    async (event, rawRequest: unknown) => {
+      requireHome(event);
+      const parsed = sessionScheduleWindowCommandSchema.safeParse(rawRequest);
+      if (!parsed.success || !deps.command)
+        return {
+          ok: false,
+          effect: "none",
+          message: parsed.success
+            ? "Command management is unavailable."
+            : parsed.error.message,
+        };
+      try {
+        const data = await deps.command(parsed.data);
+        requireHome(event);
+        return { ok: true, data };
+      } catch (error) {
+        return {
+          ok: false,
+          effect:
+            parsed.data.operation === "list" ||
+            parsed.data.operation === "get" ||
+            parsed.data.operation === "reveal" ||
+            isSessionCommandRejection(error) ||
+            error instanceof StorageWorkerGenerationError ||
+            (error instanceof StorageWorkerRemoteError &&
+              error.outcome === "not-executed")
+              ? "none"
+              : "unknown",
+          message:
+            error instanceof Error
+              ? error.message
+              : "The command operation result could not be confirmed.",
+        };
+      }
+    },
+  );
+
+  ipc.handle(
     SESSION_SCHEDULE_RESOLVE_TARGETS_CHANNEL,
     async (event, rawTargets: unknown) => {
       requireHome(event);
@@ -260,16 +366,7 @@ export function registerSessionScheduleHandlers(
         }
       }
       const home = await deps.openHomeWindow();
-      if (home.isDestroyed()) {
-        throw new Error("The Home window is no longer available.");
-      }
-      const id = home.webContents.id;
-      if (!homeCleanup.has(home.webContents)) {
-        homeCleanup.add(home.webContents);
-        home.webContents.once("destroyed", () => homeNavigation.delete(id));
-      }
-      homeNavigation.set(id, request);
-      home.webContents.send(SESSION_SCHEDULE_NAVIGATE_HOME_EVENT, request);
+      navigateHomeSchedules(home, request);
     },
   );
 
@@ -282,7 +379,7 @@ export function registerSessionScheduleHandlers(
     SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL,
     (event, rawRequest: unknown) => {
       const id = requireHome(event).webContents.id;
-      const request = openHomeSchedulesRequestSchema.parse(rawRequest ?? {});
+      const request = homeSchedulesNavigationSchema.parse(rawRequest ?? {});
       if (JSON.stringify(homeNavigation.get(id)) === JSON.stringify(request)) {
         homeNavigation.delete(id);
       }
@@ -330,4 +427,5 @@ export function registerSessionScheduleHandlers(
       }
     },
   );
+  return navigateHomeSchedules;
 }

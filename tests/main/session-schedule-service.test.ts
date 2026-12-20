@@ -41,6 +41,7 @@ import {
 } from "../../src-electron/storage/storage-worker-client.js";
 import {
   sessionSchedulePageSchema,
+  sessionScheduleRunSchema,
   sessionScheduleRunPageSchema,
   sessionScheduleSchema,
   type SessionSchedule,
@@ -564,7 +565,6 @@ test("予約は登録元Turn終了・失効後も発火し、稼働中の重複C
     origin: input.origin ?? null,
     originalChanged: false,
   });
-  assert.match(prompt, /Sender: WithMate Schedule/);
   assert.match(prompt, /# Scheduled Input\n\nCheck the delegated work\./);
 
   // 10:10 分が実行中のまま 10:20 を通過し 10:25 に完了しても、10:20 は飛ばして次は 10:30。
@@ -1329,9 +1329,93 @@ test("予約は所属Mainの世代まで照合し、拒否と結果不明・特�
   assert.equal(stopped.latestRun?.status, "rejected");
   assert.equal(stopped.latestRun?.receiptId, null);
   assert.deepEqual(stopped.target, auxTarget);
+  const mainStopped = schedule(
+    await f.schedules.execute(user, "get", { id: mainSchedule.id }),
+  );
+  for (const old of [mainStopped, stopped]) {
+    assert.equal(old.latestRun?.status, "rejected");
+    assert.ok(old.pauseReason);
+    assert.equal(old.unconfirmedRun, undefined);
+    const runs = await f.bundle.stores.schedule.listRuns(user, { id: old.id });
+    assert.equal(runs.items[0]?.reason, old.latestRun.reason);
+    assert.equal(runs.items[0]?.unconfirmedError, undefined);
+  }
+  assert.equal(
+    (await f.bundle.stores.schedule.list(user, { unconfirmedOnly: true }))
+      .total,
+    0,
+  );
   assert.equal(
     f.dispatched.some(({ sessionId }) => sessionId === auxiliary.id),
     false,
+  );
+});
+
+/** 手動実行の検証中に個体が失効しても拒否試行を残さず、旧予約の取消・履歴と受付済みキーの再照会は維持する。 */
+test("手動実行の受付中に予約対象が失効したら新規の試行と論理削除を拒む", async (t) => {
+  const f = await fixture(t, "2030-01-01T10:01:00.000Z");
+  const created = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Check schedule owner before accepting." },
+    }),
+  );
+  const paused = schedule(
+    await f.schedules.execute(user, "pause", { id: created.id }),
+  );
+  const acceptedKey = {
+    id: paused.id,
+    requestId: randomUUID(),
+    expectedRevision: paused.revision,
+  };
+  const accepted = sessionScheduleRunSchema.parse(
+    await f.schedules.execute(user, "retry", acceptedKey),
+  );
+  assert.ok(accepted.receiptId);
+  f.setValidateProviderHook(() => {
+    const db = new DatabaseSync(f.dbPath);
+    try {
+      db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
+        "replaced-during-validation",
+        f.main.id,
+      );
+    } finally {
+      db.close();
+    }
+  });
+  const newKey = { ...acceptedKey, requestId: randomUUID() };
+  await assert.rejects(
+    f.schedules.execute(user, "retry", newKey),
+    isSessionScheduleRejection,
+  );
+  await assert.rejects(
+    f.schedules.execute(user, "retry", newKey),
+    isSessionScheduleRejection,
+  );
+  await assert.rejects(
+    f.schedules.execute(user, "delete", {
+      id: paused.id,
+      expectedRevision: paused.revision,
+    }),
+    isSessionScheduleRejection,
+  );
+  const canceled = schedule(
+    await f.schedules.execute(user, "cancel", { id: paused.id }),
+  );
+  assert.equal(canceled.state, "canceled");
+  assert.equal(canceled.deleted, undefined);
+  const replay = sessionScheduleRunSchema.parse(
+    await f.schedules.execute(user, "retry", acceptedKey),
+  );
+  assert.equal(replay.receiptId, accepted.receiptId);
+  const history = await f.bundle.stores.schedule.listRuns(user, {
+    id: paused.id,
+  });
+  assert.deepEqual(
+    history.items.map((run) => run.receiptId),
+    [accepted.receiptId],
   );
 });
 
@@ -1418,6 +1502,7 @@ test("一覧の絞り込みと次回順がページをまたいで効き、変�
     }),
   );
   assert.equal(updated.revision, 2);
+  assert.ok("userMessage" in updated.input);
   assert.equal(updated.input.userMessage, "Third updated");
   const conflict = await rejection(
     f.schedules.execute(user, "update", {
@@ -2218,6 +2303,7 @@ test("旧受付・旧入力の拒否は入力を直した現行Cronを止めず�
   assert.equal(afterEdited.state, "active");
   assert.equal(afterEdited.pauseReason, null);
   assert.equal(afterEdited.nextAt, "2030-08-01T11:00:00.000Z");
+  assert.ok("userMessage" in afterEdited.input);
   assert.equal(afterEdited.input.executionOptions, undefined);
   assert.equal(afterEdited.latestRun?.receiptState, "failed");
   assert.equal(afterEdited.latestRun?.turnId, null);

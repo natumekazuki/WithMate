@@ -29,6 +29,7 @@ export type HomeMonitorContentProps = {
   providerQuota?: ReactNode;
   runningEntries: HomeMonitorEntry[];
   nonRunningEntries: HomeMonitorEntry[];
+  unreadMentionSessionIds?: ReadonlySet<string>;
   auxiliaryDataState?: HomeMonitorAuxiliaryDataState;
   auxiliaryRefreshing?: boolean;
   sessionWindowsDataState?: "loading" | "loaded" | "error";
@@ -45,6 +46,7 @@ export type HomeMonitorContentProps = {
     kind: SessionMonitorEntryKind,
     sessionId: string,
     point: SessionMonitorContextMenuPoint,
+    incarnationId?: string,
   ) => void;
 };
 
@@ -113,12 +115,13 @@ function layoutMonitorCards(list: HTMLElement) {
   if (list.style.height !== height) list.style.height = height;
 }
 
-/** 承認待ちを相談待ちや実行中より優先して表示し、折りたたみ可能な Monitor の領域にまとめる。 */
+/** 応答要求と相談は別々の操作先を持つため、同じ Session でも両方の欄に表示する。 */
 export function HomeMonitorContent({
   approvalEntries,
   providerQuota,
   runningEntries,
   nonRunningEntries,
+  unreadMentionSessionIds,
   auxiliaryDataState = "ready",
   auxiliaryRefreshing = false,
   sessionWindowsDataState = "loaded",
@@ -134,30 +137,17 @@ export function HomeMonitorContent({
   );
   const coordination = useCoordinationMonitor();
   const { entriesBySection, coordinationBySession } = useMemo(() => {
-    const entries = new Map(
-      [...approvalEntries, ...runningEntries, ...nonRunningEntries].map(
-        (entry) => [entry.session.id, entry],
-      ),
-    );
-    const attentionIds = new Set(
-      approvalEntries.map((entry) => entry.session.id),
-    );
-    const runningIds = new Set(runningEntries.map((entry) => entry.session.id));
     const pending = new Map(
       coordination.groups.map((group) => [group.mainSessionId, group]),
     );
-    const sections: HomeMonitorEntry[][] = [[], [], [], []];
-    for (const entry of entries.values()) {
-      const sessionId = entry.session.id;
-      const section = attentionIds.has(sessionId)
-        ? 0
-        : pending.has(sessionId)
-          ? 1
-          : runningIds.has(sessionId)
-            ? 2
-            : 3;
-      sections[section]!.push(entry);
-    }
+    const sections = [
+      approvalEntries,
+      [...approvalEntries, ...runningEntries, ...nonRunningEntries].filter(
+        (entry) => pending.has(entry.session.id),
+      ),
+      runningEntries.filter((entry) => !pending.has(entry.session.id)),
+      nonRunningEntries.filter((entry) => !pending.has(entry.session.id)),
+    ] as const;
     return { entriesBySection: sections, coordinationBySession: pending };
   }, [approvalEntries, runningEntries, nonRunningEntries, coordination.groups]);
   const [closedRows, setClosedRows] = useState([false, false, false]);
@@ -415,18 +405,17 @@ export function HomeMonitorContent({
   };
 
   /** 分類内の各 Session を、Main と Auxiliary の独立した移動先を持つカードにする。 */
-  const renderMonitorEntries = (entries: HomeMonitorEntry[]) =>
-    entries.map((entry) => {
-      const pending = coordinationBySession.get(entry.session.id);
-      const coordinationPrimary =
-        pending &&
-        !entriesBySection[0]!.some(
-          (candidate) => candidate.session.id === entry.session.id,
-        );
-      const entryKey = getEntryKey(entry);
-      /** 相談への対応が優先されるカードは相談を開き、それ以外は Main Session を開く。 */
+  const renderMonitorEntries = (section: 0 | 1 | 2 | 3) =>
+    entriesBySection[section].map((entry) => {
+      const pending =
+        section === 1 ? coordinationBySession.get(entry.session.id) : undefined;
+      const entryKey =
+        pending && entry.state.kind === "approval"
+          ? `coordination:${getEntryKey(entry)}`
+          : getEntryKey(entry);
+      /** Coordination 欄だけは親カードから相談を開く。 */
       const openParent = () => {
-        if (coordinationPrimary) void coordination.open(pending);
+        if (pending) void coordination.open(pending);
         else onOpenSession(entry.session.id);
       };
 
@@ -446,14 +435,21 @@ export function HomeMonitorContent({
               childIncarnationId: summary.createdAt,
             })
           }
-          coordinationPrimary={Boolean(coordinationPrimary)}
+          coordinationPrimary={Boolean(pending)}
+          hasUnreadMention={unreadMentionSessionIds?.has(entry.session.id)}
+          unreadMentionAuxiliaryIds={unreadMentionSessionIds}
           onToggleAuxiliary={() => toggleEntry(entryKey)}
           onOpenMain={openParent}
           onOpenAuxiliary={(auxiliarySessionId) =>
             onOpenSession(entry.session.id, auxiliarySessionId)
           }
           onShowContextMenu={(point) =>
-            onShowContextMenu(entry.kind, entry.session.id, point)
+            onShowContextMenu(
+              entry.kind,
+              entry.session.id,
+              point,
+              entry.session.incarnationId,
+            )
           }
         />
       );
@@ -479,15 +475,12 @@ export function HomeMonitorContent({
     sessionWindowsDataState !== "loading" &&
     sessionWindowsDataState !== "error";
   /** 一覧が空のときの案内は、取得中・取得失敗と区別して表示できる場合だけ出す。 */
-  const renderMonitorList = (
-    entries: HomeMonitorEntry[],
-    emptyMessage = "",
-  ) => {
+  const renderMonitorList = (section: 0 | 1 | 2 | 3, emptyMessage = "") => {
     return (
       <div className="home-monitor-list">
-        {entries.length > 0 ? (
+        {entriesBySection[section].length > 0 ? (
           <div className="home-monitor-list-items">
-            {renderMonitorEntries(entries)}
+            {renderMonitorEntries(section)}
           </div>
         ) : showEmptyState && emptyMessage ? (
           <p className="home-monitor-empty">{emptyMessage}</p>
@@ -593,7 +586,7 @@ export function HomeMonitorContent({
               inert={closedSections[0] || smallSections[0]}
               aria-hidden={closedSections[0] || smallSections[0]}
             >
-              {renderMonitorList(entriesBySection[0]!)}
+              {renderMonitorList(0)}
             </div>
           </section>
 
@@ -632,7 +625,7 @@ export function HomeMonitorContent({
                   onRetry={coordination.retry}
                 />
               ) : null}
-              {renderMonitorList(entriesBySection[1]!)}
+              {renderMonitorList(1)}
             </div>
           </section>
         </div>
@@ -653,7 +646,7 @@ export function HomeMonitorContent({
             inert={closedSections[2] || smallSections[2]}
             aria-hidden={closedSections[2] || smallSections[2]}
           >
-            {renderMonitorList(entriesBySection[2]!, runningEmptyMessage)}
+            {renderMonitorList(2, runningEmptyMessage)}
           </div>
         </section>
 
@@ -673,7 +666,7 @@ export function HomeMonitorContent({
             inert={closedSections[3] || smallSections[3]}
             aria-hidden={closedSections[3] || smallSections[3]}
           >
-            {renderMonitorList(entriesBySection[3]!, nonRunningEmptyMessage)}
+            {renderMonitorList(3, nonRunningEmptyMessage)}
           </div>
         </section>
       </div>

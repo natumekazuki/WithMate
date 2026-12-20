@@ -418,18 +418,18 @@ test("Monitorは保存済みCoordinationのグループ件数と項目別移動�
 
 // @test-value v2
 // kind = "contract"
-// claim = "SessionカードはAttention→Coordination→Running→Stoppedの一か所へ分類され、Attentionの通常Session移動とCoordinationの相談移動、解消後の再分類を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window; user: 未相談のAttention配置追加を戻しCoordination右ペインUI以外を修正" }
+// claim = "AttentionとCoordinationの併発時は両方から各対象に移動でき、解消後は残る対応待ちや実行状態に従って再分類する"
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor; user: 併発時も両方を確認可能にする" }
 // fault = "相談をStoppedやRunningにも重複表示する、AttentionのSession移動を相談移動へ替える、Coordinationの起票元を誤る、または相談解消後も分類が残る"
 // observable = "更新ごとの4分類内のカード名、共通カードからのSession/相談open引数、解消・再発時の表示先"
 // observation_boundary = "component-behavior"
 // scope = "HomeMonitorContentの保存相談通知と既存分類入力を統合した投影と移動"
 // lifecycle = "permanent"
-// impact = "対応対象を二重に数えず、両方の要求を見落とさず、解消したSessionの現在状態を把握できる"
-// distinction = "型検査や個別query testでは分類横断の一意性・通知による再分類・同時要求の操作接続を検出できない"
+// impact = "承認や相談を見落とすか、別の画面に誘導される"
+// distinction = "型検査や個別query testでは通知による再分類・同時要求の操作接続を検出できない"
 // @end-test-value
-/** 一つのSessionを優先度に従い唯一の分類へ載せ、状態に応じた通常移動と相談移動を分ける。 */
-test("MonitorはSessionを一か所に分類して分類に応じた移動先を保つ", async () => {
+/** 同じ Session の会話と相談に、それぞれの欄から直接移動できることを確認する。 */
+test("MonitorはAttentionとCoordinationを両立し、解消後に再分類する", async () => {
   await withMonitor(async ({ dom, root }) => {
     let pending = true;
     /** 購読登録されるまで相談の変更通知を無効にしておく。 */
@@ -479,7 +479,13 @@ test("MonitorはSessionを一か所に分類して分類に応じた移動先を
           ),
       );
     await act(async () => render("approval"));
-    assert.deepEqual(sections(), [["same"], [], [], []]);
+    assert.deepEqual(sections(), [["same"], ["same"], [], []]);
+    assert.deepEqual(
+      [...dom.window.document.querySelectorAll(".home-monitor-count")].map(
+        (node) => node.textContent,
+      ),
+      ["1", "1", "0", "0"],
+    );
     await act(async () =>
       dom.window.document
         .querySelector<HTMLButtonElement>('[aria-label="Open session: same"]')!
@@ -487,8 +493,6 @@ test("MonitorはSessionを一か所に分類して分類に応じた移動先を
     );
     assert.deepEqual(opened, [["same"]]);
     assert.deepEqual(consultations, []);
-    await act(async () => render("running"));
-    assert.deepEqual(sections(), [[], ["same"], [], []]);
     await act(async () =>
       dom.window.document
         .querySelector<HTMLButtonElement>(
@@ -499,6 +503,8 @@ test("MonitorはSessionを一か所に分類して分類に応じた移動先を
     assert.deepEqual(consultations, [
       { ...coordinationItem("question", "same").initiator, id: "question" },
     ]);
+    await act(async () => render("running"));
+    assert.deepEqual(sections(), [[], ["same"], [], []]);
     pending = false;
     await act(async () => changed());
     assert.deepEqual(sections(), [[], [], ["same"], []]);
@@ -1327,7 +1333,9 @@ test("Monitorは他Sessionの更新で操作中の行を再mountしない", asyn
       const list = card.querySelector<HTMLElement>(
         ".home-monitor-auxiliary-list",
       )!;
-      const child = list.querySelectorAll<HTMLButtonElement>("button")[11]!;
+      const child = list.querySelector<HTMLButtonElement>(
+        '[aria-label="Open Auxiliary: Child 11"]',
+      )!;
       const focused = focusTarget === "disclosure" ? disclosure : child;
       list.scrollTop = 80;
       focused.focus();
@@ -1376,7 +1384,7 @@ test("Monitorは他Sessionの更新で操作中の行を再mountしない", asyn
 // @test-value v2
 // kind = "contract"
 // claim = "Monitorは分類更新後もAuxiliary展開を維持し、親focus操作・stable child IDでの移動・keyboard context menuを区別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
 // fault = "分類移動で展開を失う、Auxiliary選択を親だけの移動へ変える、またはkeyboard menuで別親IDを渡す"
 // observable = "更新前後のdisclosure aria-expandedとAuxiliary button、およびopen/context menu callback引数"
 // observation_boundary = "component-behavior"
@@ -1410,6 +1418,7 @@ test("Monitorは分類更新を跨いでAuxiliary展開と移動先を維持す�
     mainState: { kind: "neutral", label: "Idle" },
     session: {
       id: "parent-1",
+      incarnationId: "parent-1-saved",
       taskTitle: "Task",
       status: "idle",
       runState: "idle",
@@ -1460,7 +1469,7 @@ test("Monitorは分類更新を跨いでAuxiliary展開と移動先を維持す�
         nonRunningEntries: [],
         /** 親と子を操作したときにそれぞれ渡る識別子を控える。 */
         onOpenSession: (...args) => opened.push(args),
-        /** キーボードで開いたメニューの種類・対象・位置を記録する。 */ onShowContextMenu:
+        /** キーボードで開いたメニューの種類・対象・位置・保存世代を記録する。 */ onShowContextMenu:
           (...args) => menus.push(args),
       }),
     );
@@ -1500,7 +1509,9 @@ test("Monitorは分類更新を跨いでAuxiliary展開と移動先を維持す�
         }),
       ),
     );
-    assert.deepEqual(menus, [["agent", "parent-1", { x: 0, y: 0 }]]);
+    assert.deepEqual(menus, [
+      ["agent", "parent-1", { x: 0, y: 0 }, "parent-1-saved"],
+    ]);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

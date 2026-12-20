@@ -473,7 +473,7 @@ test("visualize preview preserves its session read across streaming and exposes 
     await act(async () => rejectRead(new Error("HTML access denied.")));
     assert.equal(
       dom.window.document.querySelector('[role="alert"]')?.textContent,
-      "HTML access denied.",
+      "The HTML file could not be read.",
     );
     assert.equal(shell.querySelector(readStatus), null);
     assert.equal(reload.disabled, false);

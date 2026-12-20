@@ -241,6 +241,10 @@ export class MainSessionTurnQueueFacade {
         if (!source || source.id !== saved.id)
           throw new Error("The original acceptance could not be confirmed.");
         this.deps.service.reconcileKnownReceipt(source);
+        const sourceOrigin =
+          source.accepted?.retrySource?.origin ?? source.accepted?.origin;
+        if (sourceOrigin?.kind === "command-check-in")
+          throw new Error("Command check-ins cannot be retried.");
         const fixed = failedTurnRetryInput(source);
         if (!fixed || !source.accepted || source.turnId !== input.turnId)
           throw new Error(`Original receipt: ${source.state}.`);
@@ -282,15 +286,25 @@ export class MainSessionTurnQueueFacade {
           ) ||
           !isDeepStrictEqual(fixed.retrySource, original.retrySource) ||
           origin.operation !== "send" ||
-          !["gui", "session", "local-pr-ci", "schedule"].includes(
-            origin.kind,
-          ) ||
+          ![
+            "gui",
+            "session",
+            "local-pr-ci",
+            "local-pr-review",
+            "schedule",
+            "command",
+          ].includes(origin.kind) ||
           origin.targetSessionId !== sessionId ||
           origin.targetIncarnationId !== owner.incarnationId ||
           instructionOrigin.operation !== "send" ||
-          !["gui", "session", "local-pr-ci", "schedule"].includes(
-            instructionOrigin.kind,
-          ) ||
+          ![
+            "gui",
+            "session",
+            "local-pr-ci",
+            "local-pr-review",
+            "schedule",
+            "command",
+          ].includes(instructionOrigin.kind) ||
           instructionOrigin.targetSessionId !== sessionId ||
           instructionOrigin.targetIncarnationId !== owner.incarnationId ||
           (instructionOrigin.kind === "session" &&
@@ -310,6 +324,8 @@ export class MainSessionTurnQueueFacade {
             "The original fixed input or its sender is unavailable or inconsistent.",
           );
         }
+        if (instructionOrigin.kind === "local-pr-review" && input.edit)
+          throw new Error("Local PR notifications cannot be edited.");
         if (fixed.provider !== session.provider && !input.edit)
           throw new Error(`Provider: ${fixed.provider} is no longer selected.`);
         const text = (

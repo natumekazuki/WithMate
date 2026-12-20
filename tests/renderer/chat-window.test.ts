@@ -5134,6 +5134,7 @@ test("SessionSwitcher は検索・確定・取消操作とfocus復帰を扱う",
   });
   let root: Root | null = null;
   const selected: string[] = [];
+  const shared: string[] = [];
   try {
     await act(async () => {
       root = createRoot(
@@ -5146,6 +5147,13 @@ test("SessionSwitcher は検索・確定・取消操作とfocus復帰を扱う",
             {
               id: "a",
               label: "Alpha",
+              selectedLabel: "Saved Alpha",
+              shareTarget: {
+                kind: "session",
+                sessionKind: "auxiliary",
+                sessionId: "a",
+                incarnationId: "gen-a",
+              },
               preview: "first",
               isProcessing: true,
               hasUnreadResult: true,
@@ -5154,6 +5162,12 @@ test("SessionSwitcher は検索・確定・取消操作とfocus復帰を扱う",
             {
               id: "b",
               label: "Beta",
+              shareTarget: {
+                kind: "session",
+                sessionKind: "auxiliary",
+                sessionId: "b",
+                incarnationId: "gen-b",
+              },
               preview: "second",
               hasUnreadResult: true,
               icon: React.createElement("span", null, "B"),
@@ -5165,6 +5179,9 @@ test("SessionSwitcher は検索・確定・取消操作とfocus復帰を扱う",
           onMove() {},
           /** 確定された会話の ID を記録する。 */
           onSelect: (id: string) => selected.push(id),
+          /** クリックやフォーカスではなく、操作された名前の保存世代を控える。 */
+          onOptionContextMenu: (target) =>
+            shared.push(`${target.sessionId}:${target.incarnationId}`),
         }),
       );
     });
@@ -5199,7 +5216,7 @@ test("SessionSwitcher は検索・確定・取消操作とfocus復帰を扱う",
       [...trigger.querySelectorAll(".has-unread-result")].map(
         (item) => item.textContent,
       ),
-      ["Alpha"],
+      ["Saved Alpha"],
     );
     assert.ok(
       initialOptions[0]?.querySelector(
@@ -5228,6 +5245,35 @@ test("SessionSwitcher は検索・確定・取消操作とfocus復帰を扱う",
     }
     assert.equal(initialOptions[0]?.getAttribute("title"), "Processing");
     assert.equal(initialOptions[1]?.getAttribute("title"), null);
+    await act(async () => {
+      initialOptions[0].focus();
+      initialOptions[1].dispatchEvent(
+        new dom.window.MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      initialOptions[1].focus();
+      initialOptions[1].dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "F10",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      trigger.focus();
+      trigger.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "ContextMenu",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      search.focus();
+    });
+    assert.deepEqual(shared, ["b:gen-b", "b:gen-b", "a:gen-a"]);
+    assert.deepEqual(selected, []);
     await act(async () => {
       const valueSetter = Object.getOwnPropertyDescriptor(
         dom.window.HTMLInputElement.prototype,
@@ -5825,6 +5871,17 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
     getAuxiliarySession: async () => ({
       ...managedChildSummary,
       composerDraft: "",
+      characterRuntimeSnapshot: {
+        characterId: "char-1",
+        name: "Airi",
+        description: "",
+        iconFilePath: "",
+        theme: { main: "#123456", sub: "#abcdef" },
+        definitionMarkdown: "",
+        definitionSha256: "",
+        definitionByteSize: 0,
+        snapshotAt: "2026-12-11T01:00:00.000Z",
+      },
       messages: [
         { role: "assistant" as const, text: "Managed reply", historyIndex: 0 },
       ],
@@ -5981,6 +6038,18 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
     await settle();
     assert.equal(hasMainOverlay(), true);
     assert.equal(hasAuxOverlay(), false);
+    assert.equal(
+      auxiliaryColumn
+        .querySelector<HTMLElement>(".conversation-message-column")
+        ?.style.getPropertyValue("--character-main"),
+      "#123456",
+    );
+    assert.notEqual(
+      mainColumn
+        .querySelector<HTMLElement>(".conversation-message-column")
+        ?.style.getPropertyValue("--character-main"),
+      "#123456",
+    );
 
     columnWidth = 700;
     await act(async () => resizeCallbacks.get(columns)?.());

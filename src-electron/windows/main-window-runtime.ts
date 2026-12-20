@@ -1,16 +1,22 @@
 import { BrowserWindow, dialog } from "electron";
-import type { Session } from "../../src-shared/session/session-state.js";
+import { randomUUID } from "node:crypto";
+import type {
+  Session,
+  SessionSummary,
+} from "../../src-shared/session/session-state.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
 import type { DraftFlushResult } from "../platform/draft-flush-coordinator.js";
 import type { SessionFilePreviewWindowPayload } from "../../src-shared/file-explorer/file-explorer-contract.js";
 import { WITHMATE_SESSION_FILE_PREVIEW_WINDOWS_CHANGED_EVENT } from "../../src-shared/ipc/withmate-ipc-channels.js";
 import {
+  WITHMATE_LINK_READ_PAUSE_ACK_CHANNEL,
   WITHMATE_OPEN_AUXILIARY_SESSION_EVENT,
   WITHMATE_SESSION_DRAFT_FLUSH_RELEASE_EVENT,
   WITHMATE_SESSION_DRAFT_FLUSH_REQUEST_EVENT,
   WITHMATE_SESSION_FILE_PREVIEW_NAVIGATION_EVENT,
 } from "../../src-shared/ipc/withmate-ipc-channels.js";
 import type { MainWindowComposition } from "./main-window-composition.js";
+import type { AuxiliarySessionNavigationPayload } from "../../src-shared/window/withmate-window-types.js";
 import { WindowBroadcastService } from "./window-broadcast-service.js";
 import { WindowDialogService } from "./window-dialog-service.js";
 import { WindowEntryLoader } from "./window-entry-loader.js";
@@ -22,6 +28,63 @@ import {
   HOME_WINDOW_DEFAULT_BOUNDS,
   SESSION_WINDOW_DEFAULT_BOUNDS,
 } from "./window-defaults.js";
+
+/** 既存窓では読み取り監視が先に停止したことを確かめる。応答がなければ前面化しない。 */
+function sendAuxiliarySessionNavigation(
+  window: BrowserWindow,
+  payload: AuxiliarySessionNavigationPayload,
+): void | Promise<void> {
+  const contents = window.webContents;
+  if (!payload.linkedSession?.preserveConversation) {
+    contents.send(WITHMATE_OPEN_AUXILIARY_SESSION_EVENT, payload);
+    return;
+  }
+  const receiver = contents.ipc;
+  const frame = contents.mainFrame;
+  const url = frame.url;
+  const requestId = randomUUID();
+  return new Promise((resolve, reject) => {
+    /** 別の文書や破棄済みの renderer から、停止確認を流用できないようにする。 */
+    const fail = () => {
+      cleanup();
+      reject(
+        new Error("The Session renderer did not confirm read suppression."),
+      );
+    };
+    /** 要求元のウィンドウ・メイン文書・要求 ID が一致した応答だけを受理する。 */
+    const acknowledge = (event: Electron.IpcMainEvent, id: unknown) => {
+      if (
+        id !== requestId ||
+        event.sender !== contents ||
+        event.senderFrame !== frame ||
+        contents.mainFrame !== frame ||
+        frame.url !== url
+      )
+        return;
+      cleanup();
+      resolve();
+    };
+    /** 成功・失敗のどちらでも、その要求専用の待機を解除する。 */
+    const cleanup = () => {
+      clearTimeout(timeout);
+      receiver.removeListener(
+        WITHMATE_LINK_READ_PAUSE_ACK_CHANNEL,
+        acknowledge,
+      );
+      contents.removeListener("destroyed", fail);
+      contents.removeListener("render-process-gone", fail);
+    };
+    const timeout = setTimeout(fail, 10_000);
+    receiver.on(WITHMATE_LINK_READ_PAUSE_ACK_CHANNEL, acknowledge);
+    contents.once("destroyed", fail);
+    contents.once("render-process-gone", fail);
+    try {
+      contents.send(WITHMATE_OPEN_AUXILIARY_SESSION_EVENT, payload, requestId);
+    } catch {
+      fail();
+    }
+  });
+}
 
 /** Electron のウィンドウを、Main の実行状態・永続データ・閉鎖確認に接続する入力。 */
 export type MainWindowRuntimeDeps = {
@@ -36,8 +99,10 @@ export type MainWindowRuntimeDeps = {
   getSession(sessionId: string): Session | null;
   /** ウィンドウが現在のストレージ世代に属するか照合するための識別値を返す。 */
   getStorageGeneration(): object | null;
-  /** 復元対象の Session が保存先に残っているか、必要に応じて非同期に読み取る。 */
-  readSession(sessionId: string): Awaitable<Session | null>;
+  /** 復元対象の Session が保存先に残っているか、会話本文を読まずに要約だけで確認する。 */
+  readSessionSummary(sessionId: string): Awaitable<SessionSummary | null>;
+  /** 監視一覧へ復元した Session 群を Home へ知らせる。 */
+  onMonitorSessionsRestored?(sessionIds: readonly string[]): void;
   /** 実行詳細の宛先に使う所有 Main の ID を返す。Auxiliary の実行では親を解決する。 */
   getLiveSessionRunOwnerSessionId(sessionId: string): string | null;
   /** ウィンドウ閉鎖後も監視が必要になる進行中の実行があるか返す。 */
@@ -120,7 +185,6 @@ export class MainWindowRuntime {
               minHeight: options.minHeight,
               maxWidth: options.maxWidth,
               title: options.title,
-              alwaysOnTop: options.alwaysOnTop,
             })
           : deps.composition.createCursorPlacedWindow({
               width: options.width,
@@ -129,7 +193,6 @@ export class MainWindowRuntime {
               minHeight: options.minHeight,
               maxWidth: options.maxWidth,
               title: options.title,
-              alwaysOnTop: options.alwaysOnTop,
             }),
       /** Home 系ウィンドウの表示モードをエントリローダーへ渡す。 */
       loadHomeEntry: (window, mode) =>
@@ -192,9 +255,7 @@ export class MainWindowRuntime {
       loadChatEntry: (window, mode) =>
         this.windowEntryLoader.loadChatEntry(window, mode),
       /** 開いている会話ウィンドウに、選択する Auxiliary の切り替えを要求する。 */
-      sendAuxiliarySessionNavigation: (window, payload) => {
-        window.webContents.send(WITHMATE_OPEN_AUXILIARY_SESSION_EVENT, payload);
-      },
+      sendAuxiliarySessionNavigation,
       /** 閉鎖前の下書き保存要求を対象の renderer に送る。 */
       sendDraftFlushRequest: (window, request) => {
         window.webContents.send(
@@ -225,22 +286,28 @@ export class MainWindowRuntime {
       /** 次回起動時の復元候補に反映できるよう、現在の集合を復元サービスへ渡す。 */
       persistOpenSessionWindowIds: (sessionIds) =>
         this.sessionWindowRestoreService.saveSnapshot(sessionIds),
+      /** 明示的な閉鎖が確定した Session を未復元候補からも外す。 */
+      onSessionExplicitlyClosed: (sessionId) => {
+        void this.sessionWindowRestoreService.forgetSessions([sessionId]);
+      },
       onSnapshotPersistenceError: deps.persistSnapshotError,
     });
     this.sessionWindowRestoreService = new SessionWindowRestoreService({
       storage: new SessionWindowRestoreStorage(deps.userDataPath),
-      getSession: deps.readSession,
-      /** 復元開始時の照合に使う、現在の生成中・生成済みウィンドウの状態。 */
+      getSessionSummary: deps.readSessionSummary,
+      /** 復元開始時の照合に使う、現在のウィンドウと監視保持の状態。 */
       getSessionWindowRestoreStates: () =>
         this.sessionWindowBridge.getSessionWindowRestoreStates(),
-      /** 復元から開く場合も、通常と同じウィンドウ生成・再利用の経路を使う。 */
-      openSessionWindow: (sessionId, options) =>
-        this.sessionWindowBridge.openSessionWindow(sessionId, options),
+      /** ウィンドウを生成せずに対象を監視一覧へ復元し、次回の復元候補にも保持する。 */
+      restoreMonitorSession: (sessionId) =>
+        this.sessionWindowBridge.restoreMonitorSession(sessionId),
+      onMonitorSessionsRestored: deps.onMonitorSessionsRestored,
       /** 復元候補が変わったら、通知サービスから主 Home に知らせる。 */
       onRestoreSetChanged: (sessionIds) =>
         this.windowBroadcastService.broadcastSessionWindowRestoreSet(
           sessionIds,
         ),
+      onSnapshotPersistenceError: deps.persistSnapshotError,
     });
   }
 

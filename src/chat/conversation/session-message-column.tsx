@@ -39,6 +39,7 @@ import {
   type ConversationQueryOutcome,
   type ConversationQueryCancelRequest,
 } from "../../../src-shared/session/conversation-page.js";
+import { isCommandNotificationOriginKind } from "../../../src-shared/session/session-turn-queue.js";
 import { useConversationQueryPages } from "./use-conversation-query-pages.js";
 import { useStreamedResponseText } from "./use-streamed-response-text.js";
 
@@ -84,9 +85,11 @@ import {
   sentInstructionKey,
 } from "./use-sent-deliveries.js";
 import { SentDeliveryRow } from "./sent-delivery-row.js";
+import { CoordinationMarkdown } from "../../coordination/CoordinationMarkdown.js";
 import { ReplyQuote, replySelectionKey } from "./reply-quote.js";
 import type { SessionReply } from "../../../src-shared/session/session-reply.js";
 import { conversationPeerKey } from "../../../src-shared/session/conversation-threads.js";
+import { formatSystemNoticeDisplayText } from "../../../src-shared/session/conversation-page.js";
 import type { ConversationThread } from "../../../src-shared/session/conversation-threads.js";
 import type { SentInstruction } from "./use-sent-deliveries.js";
 import {
@@ -96,7 +99,16 @@ import {
 import { useIssuedCoordinations } from "./use-issued-coordinations.js";
 import { LocalPrChatNotice } from "./local-pr-chat-notice.js";
 import { useLocalPrChatLinks } from "./use-local-pr-chat-links.js";
+import { useSessionCommandAcceptances } from "./use-session-command-acceptances.js";
+import { TurnNotificationLink } from "./turn-notification-link.js";
+import { ComposerIcon } from "../composer/composer-icon.js";
 import { ErrorDetailsButton } from "../../ui/error-details.js";
+import { LoadError } from "../../ui/load-error.js";
+import {
+  ConversationWarnings,
+  type ConversationReadWarning,
+  type QueueOperationWarning,
+} from "./conversation-warnings.js";
 import type { SessionTurnQueueActionKind } from "./use-session-turn-queue.js";
 import { PendingRunIndicator } from "../runtime/pending-run-indicator.js";
 import {
@@ -210,6 +222,10 @@ function messageArtifactFoldKey(
 }
 /** 投影済みの履歴と実行中の表示入力、および閲覧・操作を所有側へ委譲するインターフェース。 */
 export type SessionMessageColumnProps = {
+  warningHeader?: { slot: HTMLElement | null; label: string };
+  conversationReadWarnings?: readonly ConversationReadWarning[];
+  queueOperationWarnings?: readonly QueueOperationWarning[];
+  queueWarningTailIds?: readonly string[];
   selectedReplyKey?: string;
   onSelectReply?: (key: string, reference: SessionReply) => void;
   inputReadContext?: TurnInputReadContext;
@@ -305,6 +321,7 @@ export type SessionMessageColumnProps = {
   elicitationActionRequestId: string | null;
   elicitationAction?: LiveElicitationResponse["action"] | null;
   liveRunAssistantText: string;
+  pendingMentionsUser?: boolean;
   hasLiveRunAssistantText: boolean;
   liveRunErrorMessage: string;
   pendingMessageText?: string;
@@ -697,6 +714,10 @@ function insertPendingRowValue<T>(
 
 /** 仮想化された会話行にライブ応答と操作を配置し、検索や選択を表示位置と同期する。 */
 export function SessionMessageColumn({
+  warningHeader,
+  conversationReadWarnings,
+  queueOperationWarnings,
+  queueWarningTailIds,
   selectedReplyKey,
   onSelectReply,
   inputReadContext,
@@ -755,6 +776,7 @@ export function SessionMessageColumn({
   elicitationActionRequestId,
   elicitationAction,
   liveRunAssistantText,
+  pendingMentionsUser,
   hasLiveRunAssistantText,
   liveRunErrorMessage,
   pendingMessageText = "",
@@ -812,11 +834,54 @@ export function SessionMessageColumn({
     suppliedSavedReplySourceIndexes,
     suppliedResponseExecutionTurnIds,
   );
+  const readWarnings: ConversationReadWarning[] = [
+    ...(conversationReadWarnings ?? []),
+    ...(sentDeliveries.error
+      ? [
+          {
+            label: "Sent Messages",
+            message: sentDeliveries.error,
+            retry: sentDeliveries.retry,
+            busy: sentDeliveries.busy,
+          },
+        ]
+      : []),
+    ...(issued.error
+      ? [
+          {
+            label: "Coordination",
+            message: issued.error,
+            retry: issued.retry,
+            busy: issued.busy,
+          },
+        ]
+      : []),
+  ];
+  const queueWarningRowIds = new Set(queueWarningTailIds);
+  if (queueOperationWarnings?.length) {
+    suppliedMessages.forEach((message, index) => {
+      const receipt = turnQueueMetadata?.get(
+        suppliedMessageKeys?.[index] ?? "",
+      );
+      if (
+        receipt?.state === "queued" &&
+        message.turnInput?.queueId !== receipt.id
+      )
+        queueWarningRowIds.add(receipt.id);
+    });
+  }
   const localPr = useLocalPrChatLinks(
     inputReadContext?.target,
     suppliedSavedReplySourceIndexes ??
       suppliedMessages.map((message) => message.historyIndex),
     sentTurnId,
+    artifactDetailsEnabled,
+  );
+  const commandAcceptances = useSessionCommandAcceptances(
+    inputReadContext?.target,
+    suppliedSavedReplySourceIndexes ??
+      suppliedMessages.map((message) => message.historyIndex),
+    liveWithMateTurnId,
     artifactDetailsEnabled,
   );
   const issuedWithoutReceipt = issued.items.filter(
@@ -1285,7 +1350,7 @@ export function SessionMessageColumn({
             ) ?? []),
           ].find((card) => card.dataset.sentInstructionKey === reply.sentKey)
         : row?.querySelector<HTMLElement>(
-            ":scope > .message-row > .message-card",
+            ":scope > .message-row > :is(.message-card, .managed-subagent-result-stack)",
           );
       if (!target) {
         if (!row && requestedMessageJumpRef.current !== messageJumpRequest) {
@@ -2162,7 +2227,9 @@ export function SessionMessageColumn({
         for (const richText of (
           managedResults ?? body
         ).querySelectorAll<HTMLElement>(
-          managedResults ? ":scope > div > .rich-text" : ":scope > .rich-text",
+          managedResults
+            ? ":scope > div > .rich-text, :scope > .message-row > .message-card > .rich-text"
+            : ":scope > .rich-text",
         )) {
           const index = createRenderedTextSearchIndex(
             richText,
@@ -2563,6 +2630,41 @@ export function SessionMessageColumn({
         ownerSessionId={inputReadContext.ownerSessionId}
       />
     ) : null;
+  /** コマンド名を優先し、名前をそのまま表示できない受付も印を残す。 */
+  const renderCommandAcceptance = (label: string | null) => (
+    <div className="coordination-notice command-acceptance-notice">
+      <ComposerIcon name="terminal" />
+      {label && <span className="visually-hidden">Command Accepted: </span>}
+      <span className="related-session-title">
+        {label ?? "Command Accepted"}
+      </span>
+    </div>
+  );
+  const commandAcceptanceRows = new Map<number, ReactNode>();
+  let commandAcceptanceTail: ReactNode;
+  for (const anchor of commandAcceptances.anchors) {
+    const index =
+      (anchor.assistantMessageSeq === null
+        ? undefined
+        : outgoingSavedRows.get(anchor.assistantMessageSeq)) ??
+      sourceRow({
+        sourceTurnId: anchor.turnId,
+        sourceMessageSeq: anchor.userMessageSeq,
+      });
+    if (index === undefined) {
+      if (anchor.turnId === liveWithMateTurnId)
+        commandAcceptanceTail = renderCommandAcceptance(anchor.commandLabel);
+    } else if (
+      !isSentOnly(
+        savedReplySourceIndexes?.[index] ?? messages[index].historyIndex,
+      )
+    ) {
+      commandAcceptanceRows.set(
+        index,
+        renderCommandAcceptance(anchor.commandLabel),
+      );
+    }
+  }
   /** 送信カードを応答内の記録済み位置へ割り当て、位置未確定または本文より先なら末尾に添える。 */
   const renderInlineSent = (items: typeof liveSent, text: string) =>
     !inputReadContext
@@ -2693,6 +2795,7 @@ export function SessionMessageColumn({
         )}
       </div>
     );
+  const userMentionLabel = <div className="message-character-name">@User</div>;
   /** 確定した応答行が到着するまで、応答の状態をアバター付きの行として表示する。 */
   const renderPendingResponse = (className = "") => (
     <article
@@ -2705,6 +2808,7 @@ export function SessionMessageColumn({
           className="message-avatar"
         />
       </div>
+      {pendingMentionsUser ? userMentionLabel : null}
       <div className="message-card assistant pending-message-card">
         {renderResponseStatus()}
       </div>
@@ -2718,13 +2822,26 @@ export function SessionMessageColumn({
     submissionError ||
     renderQueueTail ||
     liveSent.length ||
-    sentDeliveries.error,
+    (!warningHeader && readWarnings.length),
   );
 
   return (
     <div
       className={`session-message-column${conversationPaging ? " is-paged" : ""}`}
     >
+      {warningHeader?.slot
+        ? createPortal(
+            <ConversationWarnings
+              key={sessionId}
+              label={warningHeader.label}
+              reads={readWarnings}
+              operations={(queueOperationWarnings ?? []).filter(
+                ({ receiptId }) => !queueWarningRowIds.has(receiptId),
+              )}
+            />,
+            warningHeader.slot,
+          )
+        : null}
       <SessionContentFindBar
         open={findOpen}
         query={findQuery}
@@ -2904,6 +3021,13 @@ export function SessionMessageColumn({
                 const isAwaitingSavedResponse =
                   isAssistant &&
                   (queuedState === "completed" || queuedState === "canceled");
+                const mentionsUser =
+                  isAssistant &&
+                  (message.mentionsUser ||
+                    (pendingMentionsUser &&
+                      absoluteIndex === pendingResponseMessageIndex &&
+                      (absoluteIndex === sharedPendingIndex ||
+                        isAwaitingSavedResponse)));
                 const artifact = artifactExpanded
                   ? (loadedArtifactDetails.current.get(artifactKey) ??
                     message.artifact)
@@ -3021,9 +3145,16 @@ export function SessionMessageColumn({
                         const displayOrigin =
                           author?.kind === "session" ? author : undefined;
                         const isSessionOrigin = displayOrigin !== undefined;
-                        const senderTheme = displayOrigin
-                          ? read.senderTheme
-                          : null;
+                        const hasManagedResultGroup =
+                          (read.managedResults?.length ?? 0) > 1;
+                        const senderTheme =
+                          displayOrigin && !hasManagedResultGroup
+                            ? read.senderTheme
+                            : null;
+                        const displayedText =
+                          messageViewMode === "source"
+                            ? read.text
+                            : formatSystemNoticeDisplayText(read.text, author);
                         const messageSent = isAssistant
                           ? (outgoingRows.get(absoluteIndex) ?? [])
                           : [];
@@ -3040,12 +3171,16 @@ export function SessionMessageColumn({
                             ? projectMessagePlainText(
                                 read.coordination.consultation ?? read.text,
                               )
-                            : read.text === message.text
+                            : displayedText === message.text
                               ? messageCollapseTarget?.preview
-                              : projectMessagePlainText(read.text);
+                              : projectMessagePlainText(displayedText);
                         const displayedRole = isSessionOrigin
                           ? "session-origin"
                           : message.role;
+                        // 返信や折りたたみの対象は、保存された一つの入力のまま保つ。
+                        const splitManagedResults =
+                          shouldRenderFullMessage && hasManagedResultGroup;
+                        const messageCardClassName = `message-card ${displayedRole}${senderTheme ? " has-sender-theme" : ""}${message.accent ? " accent" : ""}${artifact ? " has-artifact" : ""}${isMessageCollapsed ? " is-collapsed" : ""}${isMessageCollapsed && shouldRenderFullMessage ? " is-find-temporary-expanded" : ""}${replySelected ? " is-reply-selected" : ""}${messageJumpHighlight?.reply && messageJumpHighlight.reply.isCurrent() && !messageJumpHighlight.reply.sentKey && messageJumpHighlight.reply.seq === savedReplySourceIndexes?.[absoluteIndex] ? " is-reply-jump-target" : ""}`;
                         return (
                           <article
                             className={`message-row ${displayedRole}${isAwaitingSavedResponse || absoluteIndex === sharedPendingIndex ? " pending-row" : ""}${message.accent ? " accent" : ""}${
@@ -3097,14 +3232,19 @@ export function SessionMessageColumn({
                                 ) : null}
                               </div>
                             ) : null}
-                            {displayOrigin ? (
+                            {author && !hasManagedResultGroup ? (
                               <TurnInputOriginAvatar
                                 read={read}
-                                origin={displayOrigin}
+                                origin={author}
                               />
                             ) : null}
+                            {mentionsUser ? userMentionLabel : null}
                             <div
-                              className={`message-card ${displayedRole}${senderTheme ? " has-sender-theme" : ""}${message.accent ? " accent" : ""}${artifact ? " has-artifact" : ""}${isMessageCollapsed ? " is-collapsed" : ""}${isMessageCollapsed && shouldRenderFullMessage ? " is-find-temporary-expanded" : ""}${replySelected ? " is-reply-selected" : ""}${messageJumpHighlight?.reply && messageJumpHighlight.reply.isCurrent() && !messageJumpHighlight.reply.sentKey && messageJumpHighlight.reply.seq === savedReplySourceIndexes?.[absoluteIndex] ? " is-reply-jump-target" : ""}`}
+                              className={
+                                splitManagedResults
+                                  ? "managed-subagent-result-stack"
+                                  : messageCardClassName
+                              }
                               style={
                                 senderTheme
                                   ? ({
@@ -3272,6 +3412,15 @@ export function SessionMessageColumn({
                                       displayOrigin && (
                                         <ManagedSubagentResultContent
                                           results={read.managedResults}
+                                          senders={
+                                            read.observed?.managedResultSenders
+                                          }
+                                          originTheme={read.senderTheme}
+                                          resultCardClassName={
+                                            splitManagedResults
+                                              ? messageCardClassName
+                                              : undefined
+                                          }
                                           origin={displayOrigin}
                                           context={inputReadContext}
                                           onError={read.setReadError}
@@ -3306,28 +3455,32 @@ export function SessionMessageColumn({
                                             read.coordination.consultation
                                           }
                                         >
-                                          <MessageRichText
+                                          <CoordinationMarkdown
                                             text={read.text}
                                             displayMode={messageViewMode}
-                                            onOpenPath={onOpenPath}
-                                            resolveImageSource={
-                                              resolveImageSource
+                                            ownerSessionId={
+                                              read.coordination.fileSessionId
                                             }
-                                            markdownImageContext={
-                                              markdownLinkFileContext
-                                            }
-                                            markdownLinkFileContext={
-                                              markdownLinkFileContext
+                                            fileSourceUnresolved={
+                                              message.isCoordinationAnswer &&
+                                              !read.coordination.fileSessionId
                                             }
                                           />
                                         </ReceivedCoordinationContent>
                                       </>
+                                    ) : shouldRenderFullMessage &&
+                                      message.isCoordinationAnswer ? (
+                                      <CoordinationMarkdown
+                                        text={read.text}
+                                        displayMode={messageViewMode}
+                                        fileSourceUnresolved
+                                      />
                                     ) : shouldRenderFullMessage ? (
                                       <InlineResponseContent
                                         sessionId={sessionId}
                                         workspacePath={workspacePath}
                                         disabled={elicitationDisabled}
-                                        text={read.text}
+                                        text={displayedText}
                                         responseProvider={
                                           message.role === "assistant"
                                             ? provider
@@ -3436,6 +3589,13 @@ export function SessionMessageColumn({
                                     ) : null}
                                   </div>
                                 </div>
+                                {author && shouldRenderFullMessage ? (
+                                  <TurnNotificationLink
+                                    origin={author}
+                                    text={read.text}
+                                    context={inputReadContext}
+                                  />
+                                ) : null}
                                 {shouldRenderFullMessage
                                   ? issuedRows
                                       .get(absoluteIndex)
@@ -3445,6 +3605,9 @@ export function SessionMessageColumn({
                                   ? localPrRows
                                       .get(absoluteIndex)
                                       ?.map(renderLocalPr)
+                                  : null}
+                                {shouldRenderFullMessage
+                                  ? commandAcceptanceRows.get(absoluteIndex)
                                   : null}
                                 <TurnInputStatus message={message} />
                                 {isSessionOrigin && read.readError ? (
@@ -3789,6 +3952,10 @@ export function SessionMessageColumn({
                                     onSendInput={onSendQueuedTurnInput}
                                     onMove={onMoveQueuedTurn}
                                     moveDisabled={queueReorderDisabled}
+                                    operationWarnings={queueOperationWarnings?.filter(
+                                      ({ receiptId }) =>
+                                        receiptId === queueReceipt.id,
+                                    )}
                                   />
                                 ) : null}
                                 {isAwaitingSavedResponse ? (
@@ -3847,6 +4014,26 @@ export function SessionMessageColumn({
                 {localPrTail.map(renderLocalPr)}
               </div>
             ) : null}
+            {commandAcceptanceTail ? (
+              <div className="issued-coordination-tail">
+                {commandAcceptanceTail}
+              </div>
+            ) : null}
+            {commandAcceptances.error ? (
+              <div className="coordination-notice">
+                <ErrorDetailsButton
+                  message={commandAcceptances.error}
+                  label="Command Acceptance Error"
+                />
+                <button
+                  type="button"
+                  className="related-session-route"
+                  onClick={commandAcceptances.retry}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
             {localPr.error ? (
               <div className="coordination-notice">
                 <ErrorDetailsButton
@@ -3863,34 +4050,25 @@ export function SessionMessageColumn({
               </div>
             ) : null}
             {renderQueueTail?.(resolveImageSource, markdownLinkFileContext)}
-            {sentDeliveries.error ? (
-              <p role="alert">
-                {sentDeliveries.error}{" "}
-                <button
-                  type="button"
-                  className="drawer-toggle compact secondary"
-                  disabled={sentDeliveries.busy}
-                  onClick={sentDeliveries.retry}
-                >
-                  Retry Sent Messages
-                </button>
-              </p>
-            ) : null}
-            {issued.busy ? (
+            {!warningHeader
+              ? readWarnings.map(
+                  ({ label, message, retry, busy, guidance }) => (
+                    <div key={label}>
+                      <LoadError
+                        label={label}
+                        message={message}
+                        onRetry={retry}
+                        retryBusy={busy}
+                      />
+                      {guidance ? (
+                        <p className="pending-run-error-note">{guidance}</p>
+                      ) : null}
+                    </div>
+                  ),
+                )
+              : null}
+            {issued.busy && !issued.error ? (
               <LoadingIndicator inline label="Loading Coordination" />
-            ) : null}
-            {issued.error ? (
-              <p role="alert">
-                {issued.error}{" "}
-                <button
-                  type="button"
-                  className="drawer-toggle compact secondary"
-                  disabled={issued.busy}
-                  onClick={issued.retry}
-                >
-                  Retry Coordination
-                </button>
-              </p>
             ) : null}
             {issued.nextCursor !== null ? (
               <button

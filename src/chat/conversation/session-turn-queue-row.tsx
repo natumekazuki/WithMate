@@ -1,10 +1,16 @@
 import { useLayoutEffect, useRef } from "react";
 import type { CSSProperties } from "react";
+import { ErrorDetailsButton } from "../../ui/error-details.js";
+import type { QueueOperationWarning } from "./conversation-warnings.js";
 import {
+  isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
+  localPrNotificationName,
   type SessionTurnQueueReceipt,
 } from "../../../src-shared/session/session-turn-queue.js";
+import { formatSystemNoticeDisplayText } from "../../../src-shared/session/conversation-page.js";
 import { MessageRichText } from "../../ui/markdown/MessageRichText.js";
+import { CoordinationMarkdown } from "../../coordination/CoordinationMarkdown.js";
 import type {
   MarkdownImageContext,
   MarkdownImageResolver,
@@ -27,6 +33,7 @@ import {
   type TurnInputReadContext,
 } from "./turn-input-details.js";
 import { ReplyQuote } from "./reply-quote.js";
+import { TurnNotificationLink } from "./turn-notification-link.js";
 import { getQueuedSourceWaitState } from "./queued-source-wait.js";
 import {
   CoordinationNotice,
@@ -90,6 +97,7 @@ export function SessionTurnQueueStatus(props: {
   queueSize?: number;
   moveDisabled?: boolean;
   busyKind?: SessionTurnQueueActionKind | null;
+  operationWarnings?: readonly QueueOperationWarning[];
   onCancel: (receipt: SessionTurnQueueReceipt) => void;
   onSendInput?: (receipt: SessionTurnQueueReceipt) => void;
   onMove?: (
@@ -112,13 +120,18 @@ function SessionTurnQueueControls({
   onSendInput,
   onMove,
   moveDisabled,
+  operationWarnings,
 }: Parameters<typeof SessionTurnQueueStatus>[0]) {
   const editor = useQueuedTurnEditContext();
   const editing = editor?.edits[receipt.sessionId];
-  const editableInput =
+  const hasStandardControls =
     !receipt.captured.coordination &&
-    receipt.captured.origin?.kind !== "local-pr-ci" &&
     !isManagedSubagentDelivery(receipt.captured.origin);
+  const editableInput =
+    hasStandardControls &&
+    !localPrNotificationName(receipt.captured.origin?.kind) &&
+    receipt.captured.retrySource?.origin.kind !== "local-pr-review" &&
+    !isCommandNotificationOriginKind(receipt.captured.origin?.kind);
   const statusRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef<HTMLButtonElement | null>(null);
   const steerFocus = useRef(false);
@@ -170,6 +183,30 @@ function SessionTurnQueueControls({
       {sourceWaitState === "unknown" ? (
         <span className="session-turn-queue-reason">
           Source Turn State Unknown
+        </span>
+      ) : null}
+      {operationWarnings ? (
+        <span className="queue-operation-warning-slot">
+          {operationWarnings?.length ? (
+            <ErrorDetailsButton
+              label={
+                operationWarnings.length === 1
+                  ? `${operationWarnings[0].label} Details`
+                  : "Queue Operation Details"
+              }
+              message={operationWarnings
+                .map(({ label, guidance, message }) =>
+                  [
+                    operationWarnings.length > 1 ? label : undefined,
+                    guidance,
+                    message,
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
+                )
+                .join("\n\n")}
+            />
+          ) : null}
         </span>
       ) : null}
       {receipt.state === "queued" &&
@@ -227,8 +264,9 @@ function SessionTurnQueueControls({
         </span>
       ) : null}
       {receipt.state === "queued" &&
-      editableInput &&
+      hasStandardControls &&
       receipt.captured.origin?.kind !== "schedule" &&
+      receipt.captured.origin?.kind !== "command-check-in" &&
       !receipt.captured.retrySource &&
       onSendInput ? (
         <button
@@ -310,9 +348,7 @@ export function SessionTurnQueueRow(
         className={`message-row ${role}`}
         data-message-source="turn-queue"
       >
-        {isSessionOrigin ? (
-          <TurnInputOriginAvatar read={read} origin={origin} />
-        ) : null}
+        <TurnInputOriginAvatar read={read} origin={origin} />
         <div
           className={`message-card ${role}${theme ? " has-sender-theme" : ""}`}
           style={
@@ -360,22 +396,25 @@ export function SessionTurnQueueRow(
                   text={read.text}
                   consultation={read.coordination.consultation}
                 >
-                  <MessageRichText
+                  <CoordinationMarkdown
                     text={read.text}
-                    resolveImageSource={props.resolveImageSource}
-                    markdownImageContext={props.markdownImageContext}
-                    markdownLinkFileContext={props.markdownImageContext}
+                    ownerSessionId={read.coordination.fileSessionId}
                   />
                 </ReceivedCoordinationContent>
               </>
             ) : (
               <MessageRichText
-                text={read.text}
+                text={formatSystemNoticeDisplayText(read.text, origin)}
                 resolveImageSource={props.resolveImageSource}
                 markdownImageContext={props.markdownImageContext}
                 markdownLinkFileContext={props.markdownImageContext}
               />
             )}
+            <TurnNotificationLink
+              origin={origin}
+              text={read.text}
+              context={props.inputReadContext}
+            />
             {read.readError ? (
               <p className="pending-run-error-note" role="alert">
                 {read.readError}

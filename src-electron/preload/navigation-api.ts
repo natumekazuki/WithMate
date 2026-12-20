@@ -11,6 +11,7 @@ import {
   HOME_LOCAL_PR_LIST,
   HOME_LOCAL_PR_OPEN,
   HOME_LOCAL_PR_CHANGED,
+  HOME_LOCAL_PR_ROWS,
 } from "../../src-shared/local-pr/local-pr-overview.js";
 import { subscribe, type IpcRendererLike } from "./ipc.js";
 
@@ -22,6 +23,10 @@ export function createWindowApi(
     /** 保存済み PR のリポジトリ別一覧を Home のメインフレームから取得する。 */
     listHomeLocalPrs() {
       return ipcRenderer.invoke(HOME_LOCAL_PR_LIST);
+    },
+    /** Home のリポジトリ選択先を読み取る。 */
+    listHomeLocalPrRows(input) {
+      return ipcRenderer.invoke(HOME_LOCAL_PR_ROWS, input);
     },
     /** Home から共通の PR 一覧または選択した PR を開く。 */
     openHomeLocalPr(target) {
@@ -44,6 +49,13 @@ export function createWindowApi(
     showHomeCrewContextMenu(request) {
       return ipcRenderer.invoke(
         channels.WITHMATE_SHOW_HOME_CREW_CONTEXT_MENU_CHANNEL,
+        request,
+      );
+    },
+    /** 操作した名前や行の Session に紐付けたネイティブメニューを開く。 */
+    showSessionShareMenu(request) {
+      return ipcRenderer.invoke(
+        WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL,
         request,
       );
     },
@@ -122,12 +134,6 @@ export function createWindowApi(
     /** アプリの主画面を表示するよう Main に要求する。 */
     openHomeWindow() {
       return ipcRenderer.invoke(channels.WITHMATE_OPEN_HOME_WINDOW_CHANNEL);
-    },
-    /** 会話とは別に稼働状況を見る Session Monitor を表示する。 */
-    openSessionMonitorWindow() {
-      return ipcRenderer.invoke(
-        channels.WITHMATE_OPEN_SESSION_MONITOR_WINDOW_CHANNEL,
-      );
     },
     /** アプリ設定を扱うウィンドウを表示する。 */
     openSettingsWindow() {
@@ -217,3 +223,4 @@ export function createCatalogApi(
     },
   };
 }
+import { WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL } from "../../src-shared/window/session-share-menu.js";

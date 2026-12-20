@@ -1,16 +1,93 @@
 import { z } from "zod";
 import {
   sessionScheduleRequestSchemas,
+  sessionScheduleSchema,
   type SessionScheduleChangeEvent,
   type SessionScheduleOperation,
   type SessionScheduleRequest,
   type SessionScheduleResponse,
 } from "./session-schedule.js";
 import { sessionTargetSchema, type SessionTarget } from "./session-target.js";
+import {
+  sessionCommandExecutionIdSchema,
+  sessionCommandRequestSchemas,
+  type SessionCommandResponse,
+  type SessionCommandResult,
+} from "./session-command.js";
+import type { ScheduleShareMenuRequest } from "../window/session-share-menu.js";
+import type { SessionMonitorContextMenuResult } from "../window/withmate-window-types.js";
 
 /** 予約管理の共通操作を Home メインフレームから実行する IPC チャンネル。 */
 export const SESSION_SCHEDULE_EXECUTE_CHANNEL =
   "withmate:session-schedule:execute";
+/** 同じ Home の管理面で、即時分も含む実行を参照・操作する。 */
+export const SESSION_SCHEDULE_COMMAND_CHANNEL =
+  "withmate:session-schedule:command";
+const commandControl = {
+  target: sessionTargetSchema,
+  executionId: sessionCommandExecutionIdSchema,
+};
+/** GUI は操作対象を示す。起点 Turn やファイルパスは受け取らない。 */
+export const sessionScheduleWindowCommandSchema = z.discriminatedUnion(
+  "operation",
+  [
+    sessionCommandRequestSchemas.command_run.extend({
+      operation: z.literal("run"),
+      target: sessionTargetSchema,
+    }),
+    z.strictObject({ operation: z.literal("get"), ...commandControl }),
+    z.strictObject({ operation: z.literal("cancel"), ...commandControl }),
+    z.strictObject({ operation: z.literal("stop"), ...commandControl }),
+    z.strictObject({ operation: z.literal("reveal"), ...commandControl }),
+    z.strictObject({ operation: z.literal("acknowledge"), ...commandControl }),
+    z.strictObject({ operation: z.literal("delete"), ...commandControl }),
+    sessionCommandRequestSchemas.command_retry.extend({
+      operation: z.literal("retry"),
+      target: sessionTargetSchema,
+    }),
+    z.strictObject({
+      operation: z.literal("list"),
+      target: sessionTargetSchema.optional(),
+      search: z.string().optional(),
+      offset: z.number().int().nonnegative().optional(),
+      unconfirmedOnly: z.boolean().optional(),
+      deletedOnly: z.boolean().optional(),
+    }),
+  ],
+);
+/** Home の実行一覧と詳細で共用する、待機順位付きのコマンド実行情報。 */
+export type SessionCommandWindowItem = {
+  result: SessionCommandResult;
+  /** 絞り込みやページ分割の前に、同じ実行元の待機分だけで数える。 */
+  waitingPosition: number | null;
+};
+/** Home の実行一覧ページ。待機順位は実行管理側で算出した値を保持する。 */
+export type SessionCommandWindowPage = {
+  items: SessionCommandWindowItem[];
+  nextOffset: number | null;
+};
+/** 再実行の受付は元と異なる実行 ID を返す。 */
+export type SessionCommandWindowAcceptance =
+  SessionCommandResponse<"command_retry">;
+/** 受付の未変更と応答不明を Home 側でも区別する。 */
+export type SessionCommandWindowResponse =
+  | {
+      ok: true;
+      data:
+        | SessionCommandWindowPage
+        | SessionCommandWindowItem
+        | SessionCommandWindowAcceptance
+        | void;
+    }
+  | { ok: false; effect: "none" | "unknown"; message: string };
+/** preload から使う GUI コマンド操作。 */
+export type SessionScheduleWindowCommand = z.input<
+  typeof sessionScheduleWindowCommandSchema
+>;
+/** 共有スキーマを通過した GUI コマンド操作。 */
+export type ParsedSessionScheduleWindowCommand = z.output<
+  typeof sessionScheduleWindowCommandSchema
+>;
 /** 予約対象にできる通常 Main / Auxiliary 候補一覧を取得する IPC チャンネル。 */
 export const SESSION_SCHEDULE_LIST_TARGETS_CHANNEL =
   "withmate:session-schedule:list-targets";
@@ -60,12 +137,22 @@ export const sessionScheduleWindowExecuteSchema = z
   })
   .strict();
 
-/** Home の Schedules タブを開く要求。Session からは正確な対象個体を渡す。 */
-export const openHomeSchedulesRequestSchema = z
-  .object({
-    target: sessionTargetSchema.optional(),
-  })
-  .strict();
+/** 実行結果へ直接移動する場合は、実行 ID と所有する Session 個体を両方指定する。 */
+export const openHomeSchedulesRequestSchema = z.union([
+  z.strictObject({ target: sessionTargetSchema.optional() }),
+  z.strictObject(commandControl),
+]);
+
+/** 検証済みの予約定義は Main からの通知でだけ渡し、renderer の起動要求には受け付けない。 */
+export const homeSchedulesNavigationSchema = z.union([
+  openHomeSchedulesRequestSchema,
+  z.strictObject({ schedule: sessionScheduleSchema }),
+]);
+
+/** Home が受け取る Schedules 遷移。 */
+export type HomeSchedulesNavigation = z.infer<
+  typeof homeSchedulesNavigationSchema
+>;
 
 /** 予約の実行履歴から、対応する Session の会話・Turn を開く要求。 */
 export const openScheduleRunConversationRequestSchema = z
@@ -129,6 +216,12 @@ export type SessionScheduleWindowExecuteResult<
 
 /** Home と Session ウィンドウが予約管理・画面遷移に使う preload API 契約。 */
 export type SessionScheduleWindowApi = {
+  /** 実行先の OS が使う非対話シェルの表示名。 */
+  sessionCommandShell?: "cmd.exe" | "/bin/sh";
+  /** 同じ Home メインフレームのコマンド実行・結果参照。 */
+  executeScheduledCommand?(
+    request: SessionScheduleWindowCommand,
+  ): Promise<SessionCommandWindowResponse>;
   /** Home のメインフレームから、共有契約の予約管理操作を user 権限で実行する。 */
   executeSessionSchedule<K extends SessionScheduleOperation>(
     operation: K,
@@ -146,9 +239,13 @@ export type SessionScheduleWindowApi = {
   ): () => void;
   /** Session ウィンドウから Home の Schedules 画面を対象個体で絞って開く。 */
   openHomeSchedules(request?: OpenHomeSchedulesRequest): Promise<void>;
+  /** 操作した予約定義の共有メニューを Home から要求する。 */
+  showScheduleShareMenu?(
+    request: ScheduleShareMenuRequest,
+  ): Promise<SessionMonitorContextMenuResult>;
   /** Home が他ウィンドウからの Schedules 画面遷移要求を受け取る。 */
   subscribeOpenHomeSchedules(
-    listener: (request: OpenHomeSchedulesRequest) => void,
+    listener: (request: HomeSchedulesNavigation) => void,
   ): () => void;
   /** 予約の試行履歴から、対応する Session ウィンドウと Turn を開く。 */
   openScheduleRunConversation(

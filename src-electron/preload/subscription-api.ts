@@ -50,6 +50,39 @@ type SessionContextTelemetryPayload = {
 export function createSubscriptionApi(
   ipcRenderer: IpcRendererLike,
 ): WithMateWindowSubscriptionApi {
+  /** 起動中の移動要求を共通の購読 API と同じ型で保持する。 */
+  type NavigationListener = Parameters<
+    WithMateWindowSubscriptionApi["subscribeAuxiliarySessionNavigation"]
+  >[0];
+  const navigationListeners = new Set<NavigationListener>();
+  let pendingNavigation: ((listener: NavigationListener) => void) | null = null;
+  // Window の起動中に同じ Window 宛ての要求が届いても、表示側の初回購読まで最後の要求を保持する。
+  subscribe(
+    ipcRenderer,
+    channels.WITHMATE_OPEN_AUXILIARY_SESSION_EVENT,
+    (payload: unknown, pauseRequestId: unknown) => {
+      const navigation = normalizeAuxiliarySessionNavigationPayload(payload);
+      if (!navigation) return;
+      /** 応答先と ID は preload が保持し、画面には停止を確認する関数だけを渡す。 */
+      const deliver = (listener: NavigationListener) => {
+        if (
+          navigation.linkedSession?.preserveConversation &&
+          typeof pauseRequestId === "string"
+        ) {
+          listener(navigation, () =>
+            ipcRenderer.send(
+              channels.WITHMATE_LINK_READ_PAUSE_ACK_CHANNEL,
+              pauseRequestId,
+            ),
+          );
+        } else {
+          listener(navigation);
+        }
+      };
+      if (!navigationListeners.size) pendingNavigation = deliver;
+      else for (const listener of navigationListeners) deliver(listener);
+    },
+  );
   return {
     /** 別ウィンドウで開いているファイルプレビューの一覧が変わったことを知らせる。 */
     subscribeSessionFilePreviewWindowsChanged(listener) {
@@ -132,17 +165,15 @@ export function createSubscriptionApi(
         listener,
       );
     },
-    /** 正規化できる Auxiliary の移動指示だけを、親と対象の識別情報付きで受け取る。 */
+    /** Window の初回表示と、表示中の会話の移動を同じ入口で受け取る。 */
     subscribeAuxiliarySessionNavigation(listener) {
-      return subscribe(
-        ipcRenderer,
-        channels.WITHMATE_OPEN_AUXILIARY_SESSION_EVENT,
-        (payload: unknown) => {
-          const normalized =
-            normalizeAuxiliarySessionNavigationPayload(payload);
-          if (normalized) listener(normalized);
-        },
-      );
+      navigationListeners.add(listener);
+      const pending = pendingNavigation;
+      pendingNavigation = null;
+      pending?.(listener);
+      return () => {
+        navigationListeners.delete(listener);
+      };
     },
     /** 有効な Session 概要の再取得範囲だけを画面に渡す。 */
     subscribeSessionInvalidation(listener) {

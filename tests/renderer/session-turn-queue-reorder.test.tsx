@@ -104,7 +104,7 @@ async function mount() {
     },
   };
   let current!: ReturnType<typeof useSessionTurnQueue>;
-  /** 現在の会話の待機項目、操作、通知と再取得エラーを DOM に反映する。 */
+  /** 現在の会話に対する並べ替えを本番の待機行から操作する。 */
   function View({ sessionId }: { sessionId: string }) {
     current = useSessionTurnQueue(api, sessionId, "inc", true);
     return (
@@ -123,12 +123,6 @@ async function mount() {
           />
         ))}
         <span role="status">{current.announcement}</span>
-        {current.error ? (
-          <div role="alert">
-            {current.error}
-            <button onClick={current.reload}>Retry Queue</button>
-          </div>
-        ) : null}
       </div>
     );
   }
@@ -169,8 +163,8 @@ async function mount() {
       await act(async () => finish({ outcome, receipts: items }));
     },
     /** 保存結果が確認できない通信断として応答を拒否する。 */
-    async reject() {
-      await act(async () => fail(new Error("reply lost")));
+    async reject(message = "reply lost") {
+      await act(async () => fail(new Error(message)));
     },
     /** 並べ替え応答を待つ間に表示対象だけを別 Session へ切り替える。 */
     async switchOwner() {
@@ -310,10 +304,10 @@ test("queue move keeps receipt focus and waits for the saved order", async () =>
 
 // @test-value v2
 // kind = "contract"
-// claim = "競合と応答不明は成功表示や自動再送をせず正本を再取得し、会話切替後の古い操作結果は新しい会話へ反映しない"
+// claim = "競合と応答不明は正本を再取得するだけで、会話切替後の結果は新しい会話に反映しない。同じ受付の再操作は方向が変わっても診断を置換し、成功で解消する"
 // oracle = { type = "contract", ref = "Issue #912: 競合時再取得と保存失敗・応答不明の扱い" }
 // fault = "競合を成功扱いする、返信喪失で再送して二重移動する、または旧ownerのerror/順序を新ownerへ適用する"
-// observable = "IPC回数、再取得後のID順、alert、成功status不在、切替先のreceiptとerror"
+// observable = "IPC回数、再取得後のID順、再操作中のボタンと診断、成功status、切替先のreceiptとerror"
 // observation_boundary = "component-behavior"
 // scope = "queue reorder conflict and uncertain acknowledgement"
 // lifecycle = "permanent"
@@ -338,7 +332,10 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
           view.current.queuedReceipts.map((item) => item.id),
           ["B", "C"],
         );
-        assert.match(view.current.error, /queue changed/);
+        assert.match(
+          view.current.actionFailures[0]?.guidance ?? "",
+          /queue changed/,
+        );
       } else {
         if (outcome === "lost-saved")
           view.setItems([
@@ -356,11 +353,43 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
               ? ["B", "A", "C"]
               : ["A", "B", "C"],
         );
-        if (outcome === "switched") assert.equal(view.current.error, "");
-        else assert.match(view.current.error, /could not be confirmed/);
+        if (outcome === "switched")
+          assert.deepEqual(view.current.actionFailures, []);
+        else {
+          assert.match(
+            view.current.actionFailures[0]?.guidance ?? "",
+            /could not be confirmed/,
+          );
+          assert.equal(
+            view.current.actionFailures[0]?.diagnostic,
+            "reply lost",
+          );
+        }
       }
       assert.equal(view.current.announcement, "");
       assert.equal(view.requests.length, 1);
+      if (outcome === "lost-saved") {
+        // B は先頭に移ったので、同じ受付にもう一度操作できる方向は下だけ。
+        await view.click(view.button(3, "up"));
+        view.setItems([receipt("B", 1), receipt("C", 2), receipt("A", 3)]);
+        await view.resolve("reordered");
+        assert.equal(view.current.actionFailures[0]?.diagnostic, "reply lost");
+        const down = view.button(1, "down");
+        await view.click(down);
+        assert.equal(down.getAttribute("aria-busy"), "true");
+        assert.equal(view.current.actionFailures[0]?.diagnostic, "reply lost");
+        await view.reject("second reply lost");
+        assert.equal(view.current.actionFailures.length, 1);
+        assert.equal(
+          view.current.actionFailures[0]?.diagnostic,
+          "second reply lost",
+        );
+        await view.click(view.button(1, "down"));
+        view.setItems([receipt("C", 1), receipt("B", 2), receipt("A", 3)]);
+        await view.resolve("reordered");
+        assert.deepEqual(view.current.actionFailures, []);
+        assert.equal(view.requests.length, 4);
+      }
     } finally {
       await view.close();
     }
@@ -372,8 +401,8 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
 // claim = "競合後の再取得失敗は保持した列が古い可能性と取得失敗を表示し、Retry Queueで最新列へ回復するが並べ替えは再送しない"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 並べ替え競合時の再取得と失敗時の本文保持・回復導線" }
 // fault = "競合のaction errorでread errorを隠し、古い列を更新済みとして案内する"
-// observable = "alertの失敗・古い列の説明、表示ID順、readとmutationの回数、Retry後のalert消去"
-// observation_boundary = "component-behavior"
+// observable = "取得・操作エラーと取得済み状態、表示ID順、readとmutationの回数、Retryでの取得エラー解消"
+// observation_boundary = "consumer"
 // scope = "queue conflict refresh failure and retry"
 // lifecycle = "permanent"
 // impact = "取得失敗時に消失済み項目を最新と誤認せず、再取得から操作へ戻れる"
@@ -391,24 +420,26 @@ test("queue conflict exposes refresh failure and retries the read without replay
       view.current.queuedReceipts.map((item) => item.id),
       ["A", "B", "C"],
     );
-    const alert = view.document.querySelector('[role="alert"]')!;
-    assert.match(alert.textContent ?? "", /queue changed/);
     assert.match(
-      alert.textContent ?? "",
-      /Queue refresh failed.*may be out of date.*queue read unavailable/,
+      view.current.actionFailures[0]?.guidance ?? "",
+      /queue changed/,
     );
+    assert.equal(view.current.readError, "queue read unavailable");
+    assert.equal(view.current.ready, true);
     assert.equal(view.current.announcement, "");
     assert.equal(view.reads, 2);
     assert.equal(view.requests.length, 1);
     view.setReadError(null);
-    const retry = alert.querySelector<HTMLButtonElement>("button")!;
-    assert.equal(retry.textContent, "Retry Queue");
-    await view.click(retry);
+    await act(async () => view.current.reload());
     assert.deepEqual(
       view.current.queuedReceipts.map((item) => item.id),
       ["B", "C"],
     );
-    assert.equal(view.document.querySelector('[role="alert"]'), null);
+    assert.equal(view.current.readError, "");
+    assert.match(
+      view.current.actionFailures[0]?.guidance ?? "",
+      /queue changed/,
+    );
     assert.equal(view.current.announcement, "");
     assert.equal(view.reads, 3);
     assert.equal(view.requests.length, 1);

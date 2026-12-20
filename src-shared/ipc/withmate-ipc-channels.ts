@@ -12,8 +12,6 @@ export const WITHMATE_RESTORE_SESSION_WINDOWS_CHANNEL =
 /** 別ウィンドウからでも Home の Session 一覧へ戻れるようにする。 */
 export const WITHMATE_OPEN_HOME_WINDOW_CHANNEL = "withmate:open-home-window";
 /** Session の稼働や状態を俯瞰する Monitor ウィンドウを表示する。 */
-export const WITHMATE_OPEN_SESSION_MONITOR_WINDOW_CHANNEL =
-  "withmate:open-session-monitor-window";
 /** アプリ全体の設定を編集する専用ウィンドウを表示する。 */
 export const WITHMATE_OPEN_SETTINGS_WINDOW_CHANNEL =
   "withmate:open-settings-window";
@@ -495,6 +493,9 @@ export const WITHMATE_SESSION_WINDOW_RESTORE_SET_CHANGED_EVENT =
 /** 既に開いている会話ウィンドウに、表示対象の Auxiliary を切り替えるよう要求する。 */
 export const WITHMATE_OPEN_AUXILIARY_SESSION_EVENT =
   "withmate:open-auxiliary-session";
+/** 相談リンクを開く前に、対象 renderer が既読監視を止めたことを返す。 */
+export const WITHMATE_LINK_READ_PAUSE_ACK_CHANNEL =
+  "withmate:link-read-pause-ack";
 /** 起動画面へ初期化の進捗や完了・失敗を配信し、表示を更新する。 */
 export const WITHMATE_APP_BOOT_STATUS_EVENT = "withmate:app-boot-status";
 /** ウィンドウの閉鎖や終了に先立ち、対象の会話ウィンドウに未送信の下書き保存を要求する。 */
