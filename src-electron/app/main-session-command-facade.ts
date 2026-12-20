@@ -106,7 +106,7 @@ type MainSessionCommandFacadeDeps = {
   /** 子 Session に割り当て可能な有効 Character の一覧を取得する。 */
   listActiveCharacters?(): Promise<readonly CharacterCatalogEntry[]>;
   /** 同じ Crew に保存された通常・補助会話の割当を取得する。 */
-  listCrewCharacterUsage?(
+  listCrewCharacterUsage(
     parent: MainSessionTarget,
   ): Promise<CrewCharacterUsage> | CrewCharacterUsage;
   /** 子 Session に保存する Character の実行時スナップショットを作成する。 */
