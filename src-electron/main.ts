@@ -6658,6 +6658,10 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         if (mainStoreContext.activePersistentStoreOwner === owner) {
           if (origin?.kind === "schedule") {
             sessionScheduleService?.notifyQueueChanged(origin.schedule?.id);
+          } else if (origin?.kind === "command") {
+            notifyHomeSchedulesChanged(
+              requireAuxWindowService().getHomeWindow(),
+            );
           }
           publishSentInputChanged(origin);
           void requireAuxiliarySessionService()
