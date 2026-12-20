@@ -1,4 +1,14 @@
 import { AuxiliarySessionService } from "../../../src-electron/auxiliary/auxiliary-session-service.js";
+import { AuxiliarySessionStorage } from "../../../src-electron/auxiliary/auxiliary-session-storage.js";
+import { SessionStorageV6 } from "../../../src-electron/session/session-storage-v6.js";
+
+/** 親をテスト側で与える作成テストでも、Crew の照会には本番と同じ V6 スキーマを使う。 */
+export function openAuxiliaryCreationStorage(
+  dbPath: string,
+): AuxiliarySessionStorage {
+  new SessionStorageV6(dbPath).close();
+  return new AuxiliarySessionStorage(dbPath);
+}
 
 /** Provider アダプターのテストで、実 Auxiliary 作成に固定の合成 Character を供給する。 */
 export function createAuxiliaryRuntimeFixture(

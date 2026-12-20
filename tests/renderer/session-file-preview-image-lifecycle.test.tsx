@@ -1031,6 +1031,8 @@ test("HTML File PreviewはReloadでviewを再生成し原文SourceとFindを保�
       async disposeHtmlPreview(id) {
         disposed.push(id);
       },
+      /** 再読み込みでのマウント確認では配色をゲストへ転送しない。 */
+      async setHtmlPreviewColorMode() {},
       /** このテストでは隔離ビューからの問い合わせに応答しない。 */
       async respondHtmlPreview() {},
       /** 隔離ビューのイベント配信は模擬せず、空の解除処理だけを返す。 */

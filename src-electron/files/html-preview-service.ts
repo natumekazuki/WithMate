@@ -14,6 +14,7 @@ import type {
   HtmlPreviewMountResult,
   HtmlPreviewPrompt,
 } from "../../src-shared/window/html-preview.js";
+import type { PreviewColorMode } from "../../src-shared/window/preview-color-mode.js";
 import {
   HTML_PREVIEW_EVENT,
   HTML_PREVIEW_SCHEME,
@@ -43,6 +44,7 @@ type Preview = {
   windows: Set<BrowserWindow>;
   prompts: Prompt[];
   attach: (contents: WebContents) => void;
+  setColorMode: (mode: PreviewColorMode) => Promise<void>;
   cleanup: () => void;
 };
 const mounts = new Map<string, Preview>();
@@ -197,6 +199,18 @@ export class HtmlPreviewService {
     });
   }
 
+  /** 別の窓やマウントからはゲストの配色を変更できない。 */
+  async setColorMode(
+    event: IpcMainInvokeEvent,
+    id: string,
+    mode: unknown,
+  ): Promise<void> {
+    const owner = this.owner(event);
+    if (typeof id !== "string" || (mode !== "light" && mode !== "dark"))
+      throw new TypeError("Invalid HTML preview color mode.");
+    await this.previews.get(this.key(owner, id))?.setColorMode(mode);
+  }
+
   /** マウント専用の非永続セッションを作り、配信時に参照元の認可を再確認するゲスト URL とパーティションを返す。 */
   mount(
     event: IpcMainInvokeEvent,
@@ -313,6 +327,41 @@ export class HtmlPreviewService {
       }
     };
 
+    let colorMode: PreviewColorMode = "light";
+    let colorDocument: { contents: WebContents; style?: string } | null = null;
+    let colorQueue: Promise<void> = Promise.resolve();
+    /** ナビゲーションで失効した文書には適用せず、連続操作は最新の配色に収束させる。 */
+    const updateColor = () => {
+      const current = colorDocument;
+      if (!current) return colorQueue;
+      colorQueue = colorQueue
+        .then(async () => {
+          const { contents } = current;
+          if (current !== colorDocument || !active() || contents.isDestroyed())
+            return;
+          if (colorMode === "dark" && !current.style) {
+            // UA のキャンバスと既定の文字色だけを切り替える。
+            // user origin の通常宣言なので author CSS が優先し、body 背景の伝播も妨げない。
+            current.style = await contents.insertCSS(
+              ':root:not(:has(> head > meta[name="color-scheme" i])) { color-scheme: dark; }',
+              { cssOrigin: "user" },
+            );
+          } else if (colorMode === "light" && current.style) {
+            await contents.removeInsertedCSS(current.style);
+            current.style = undefined;
+          }
+        })
+        .catch(() => {
+          if (
+            current === colorDocument &&
+            active() &&
+            !current.contents.isDestroyed()
+          )
+            warn("The HTML preview color could not be changed.");
+        });
+      return colorQueue;
+    };
+
     /** ゲストや子ウィンドウを登録し、文書単位でナビゲーション、確認、障害を扱う。 */
     const attach = (contents: WebContents) => {
       let document = new AbortController();
@@ -395,10 +444,19 @@ export class HtmlPreviewService {
         )
           this.cancelPrompts(preview);
       });
-      contents.on("dom-ready", () => {
-        if (active() && contents === preview.guest)
+      if (contents === preview.guest) {
+        contents.on("did-navigate", () => {
+          colorDocument = null;
+        });
+        contents.on("dom-ready", () => {
+          if (!active()) return;
+          if (contents.getURL().split("#", 1)[0] === preview.url) {
+            colorDocument = { contents };
+            void updateColor();
+          }
           this.report(preview, { id: preview.id, type: "ready" });
-      });
+        });
+      }
       /** ゲスト本体の停止ならマウントを終了し、子ウィンドウの停止ならそのコンテンツだけを閉じる。 */
       const stopped = () => {
         if (contents === preview.guest)
@@ -477,6 +535,11 @@ export class HtmlPreviewService {
       windows: new Set(),
       prompts: [],
       attach,
+      /** マウント中は、同じゲストの次の文書にも選択を保持する。 */
+      setColorMode: (mode) => {
+        colorMode = mode;
+        return updateColor();
+      },
       /** ゲスト・確認・ダウンロードを終了し、専用セッションの配信と通信を止めて状態を消去する。 */
       cleanup: () => {
         mounts.delete(partition);

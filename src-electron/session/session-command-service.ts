@@ -706,6 +706,8 @@ export class SessionCommandService {
           const { receipt, newlyAccepted } = notification;
           this.deps.notify(receipt, newlyAccepted);
           await this.deps.store.acknowledgeNotification(id, receipt.id);
+        } else {
+          this.deps.changed?.();
         }
       } catch (error) {
         retry = true;
