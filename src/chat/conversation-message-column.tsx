@@ -182,6 +182,7 @@ export type ConversationColumnSession = Pick<Session, "id"> &
       Session,
       | "messages"
       | "messageCount"
+      | "sessionRole"
       | "incarnationId"
       | "updatedAt"
       | "runState"

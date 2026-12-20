@@ -16,6 +16,7 @@ export type HomeMentionAuxiliaryGroup = {
 
 /** Mentions タブで親 Main Session ごとにまとめた未読メンションのカード。 */
 export type HomeMentionParentGroup = {
+  mainRole?: HomeUnreadUserMentionItem["mainRole"];
   key: string;
   mainSessionId: string;
   mainIncarnationId: string;
@@ -83,6 +84,7 @@ export function buildHomeMentionGroups(
     if (!group) {
       const isMain = item.target.kind === "main";
       group = {
+        mainRole: item.mainRole,
         key: parentKey,
         mainSessionId,
         mainIncarnationId,
@@ -109,6 +111,7 @@ export function buildHomeMentionGroups(
     if (item.target.kind === "main") {
       if (!group.hasMainMetadata) {
         group.parentTitle = item.chatTitle;
+        group.mainRole = item.mainRole;
         group.characterName = item.characterName;
         group.characterIconPath = item.characterIconPath;
         group.hasMainMetadata = true;

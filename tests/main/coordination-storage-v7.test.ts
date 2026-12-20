@@ -1046,6 +1046,19 @@ test("Coordination uses the Turn start receipt after reordered GUI Steer", async
         expectedCaller ?? { kind: "user" },
       );
       assert.equal(created.record.originReceiptId, initial.id);
+      const monitored = sessions.listSessionSummaryPage({
+        scope: "open",
+        sessionIds: [child.id, stranger.id],
+      }).entries;
+      const worker = monitored.find((item) => item.id === child.id);
+      assert.equal(worker?.sessionRole, "executor");
+      assert.equal(worker?.rootSessionTitle, parent.taskTitle);
+      assert.deepEqual(
+        monitored
+          .filter((item) => item.coordinationPending)
+          .map((item) => item.id),
+        [child.id],
+      );
       if (expectedCaller) {
         assert.ok("receipt" in created && created.receipt);
         assert.equal(created.receipt.sessionId, parent.id);

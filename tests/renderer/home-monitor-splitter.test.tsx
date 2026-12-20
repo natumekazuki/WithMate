@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { HomeMonitorContent } from "../../src/home/HomeMonitorContent.js";
 import type { HomeMonitorEntry } from "../../src/home/home-session-projection.js";
+import { buildHomeSessionProjection } from "../../src/home/home-session-projection.js";
 import type { CoordinationSummary } from "../../src-shared/coordination/coordination-contract.js";
 
 /** 指定Mainを起点とする未回答の保存相談を用意する。 */
@@ -111,6 +112,117 @@ async function withMonitor(
     });
   }
 }
+
+/** 検索結果と Crew の共通部分だけを各欄に載せ、相談中の Main は解除しない。 */
+test("監視外の全体統括を選択し、検索を重ねたまま停止済みの個体だけを解除する", async () => {
+  await withMonitor(async ({ dom, root }) => {
+    const doc = dom.window.document;
+    Object.defineProperty(dom.window, "withmate", {
+      value: {
+        /** 双方の Crew に対応待ちがある。 */
+        executeCoordination: async () => ({
+          items: ["red", "blue"].map((key) =>
+            coordinationItem(key, key + "-ask"),
+          ),
+          nextOffset: null,
+        }),
+        /** 一覧は試験中に変化させない。 */
+        subscribeCoordinationChanged: () => () => {},
+      },
+    });
+    const sessions = ["red", "blue"].flatMap((key) =>
+      ["ask", "busy", "attention", "done", "other", "waiting"].map((name) => ({
+        ...entry(key + "-" + name).session,
+        incarnationId: key + "-generation",
+        sessionRole: "executor" as const,
+        rootSessionId: key,
+        rootSessionTitle: "Crew " + key,
+        taskTitle: (name === "other" ? "" : "Match ") + key + "-" + name,
+        runState: name === "busy" ? "running" : "idle",
+        approvalPending: name === "attention",
+        coordinationPending: name === "waiting",
+      })),
+    );
+    const entries = [
+      ...sessions,
+      { ...entry("Match Solo").session, incarnationId: "solo" },
+    ];
+    let cleared: unknown;
+    /** 既存の検索と分類を通して Monitor に渡す。 */
+    const render = (search: string) => {
+      const result = buildHomeSessionProjection(
+        entries,
+        entries.map((item) => item.id),
+        search,
+      );
+      root.render(
+        createElement(HomeMonitorContent, {
+          approvalEntries: result.approvalMonitorEntries,
+          runningEntries: result.runningMonitorEntries,
+          nonRunningEntries: result.nonRunningMonitorEntries,
+          controls: {
+            entries,
+            clearing: false,
+            clearError: "",
+            searchPending: false,
+            /** 解除時の対象と世代を記録する。 */
+            clear: async (targets) => {
+              cleared = targets;
+            },
+          },
+          /** カードを開かず絞り込みを試す。 */
+          onOpenSession() {},
+          /** メニューは使わない。 */
+          onShowContextMenu() {},
+        }),
+      );
+    };
+    await act(async () => render(""));
+    const select = doc.querySelector("select")!;
+    assert.deepEqual(
+      [...select.options].map((option) => option.text),
+      ["All Crews", "Standalone", "Crew red", "Crew blue"],
+    );
+    /** 表示名を選び、実際の変更イベントを送る。 */
+    const choose = (label: string) =>
+      act(async () => {
+        select.value = [...select.options].find(
+          (option) => option.text === label,
+        )!.value;
+        select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      });
+    await choose("Crew red");
+    await act(async () => render("Match"));
+    assert.deepEqual(
+      [...doc.querySelectorAll(".home-monitor-parent-title")].map(
+        (title) => title.textContent,
+      ),
+      [
+        "Match red-attention",
+        "Match red-ask",
+        "Match red-busy",
+        "Match red-done",
+        "Match red-waiting",
+      ],
+    );
+    const clear = doc.querySelector<HTMLButtonElement>(
+      ".home-monitor-clear button",
+    )!;
+    assert.match(clear.textContent!, /Clear \(1\)/);
+    clear.click();
+    assert.deepEqual(cleared, [
+      { kind: "main", sessionId: "red-done", incarnationId: "red-generation" },
+    ]);
+    await act(async () => render("Solo"));
+    assert.equal(clear.disabled, true);
+    assert.equal(select.selectedOptions[0]?.text, "Crew red");
+    await choose("Standalone");
+    assert.equal(
+      doc.querySelector(".home-monitor-parent-title")?.textContent,
+      "Match Solo",
+    );
+  });
+});
 
 // @test-value v2
 // kind = "contract"

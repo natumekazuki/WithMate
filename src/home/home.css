@@ -493,7 +493,31 @@
 .home-page .home-monitor-quota {
   --session-dock-splitter-size: 20px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 0 0 auto;
+}
+
+.home-page .home-monitor-toolbar,
+.home-page .home-monitor-clear {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.home-page .home-monitor-toolbar > div {
+  min-width: 0;
+}
+
+.home-page .home-monitor-clear,
+.home-page .home-monitor-toolbar select {
+  margin-left: auto;
+}
+
+.home-page .home-monitor-toolbar select {
+  flex: 0 0 auto;
+  width: min(24%, 15rem);
+  padding: 5px 8px;
+  text-overflow: ellipsis;
 }
 
 .home-page .home-monitor-quota .provider-quota-overview {
@@ -1062,6 +1086,7 @@
 .home-page .has-unread-result .home-monitor-parent-title,
 .home-page .has-unread-result .home-monitor-auxiliary-preview,
 .home-page .home-monitor-disclosure.has-unread-result > .composer-icon,
+.home-page .home-monitor-disclosure.has-unread-result > .session-role-icon,
 .home-page
   .home-monitor-disclosure.has-unread-result
   .home-monitor-status-icon-count {
@@ -1150,17 +1175,9 @@
   color: #aab6c8;
 }
 
-.home-page .home-mentions-aux-icon {
-  display: inline-flex;
+.home-page .home-mentions-aux-head .session-role-icon {
   flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
   color: var(--muted);
-}
-
-.home-page .home-mentions-aux-icon .composer-icon {
-  width: 15px;
-  height: 15px;
 }
 
 .home-page .home-mentions-aux-title {

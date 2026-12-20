@@ -201,6 +201,7 @@ export type MainIpcWindowDepsArgs = {
     event: IpcMainInvokeEvent,
     request: SessionMonitorContextMenuRequest,
   ): Awaitable<SessionMonitorContextMenuResult>;
+  clearStoppedSessions: MainIpcWindowDeps["clearStoppedSessions"];
   /** 復元対象として保存されているセッション ID を取得する。 */
   getSessionWindowRestoreSet(): Promise<string[]>;
   /** 保存されたセッションウィンドウの復元を試み、開けた対象と失敗を返す。 */

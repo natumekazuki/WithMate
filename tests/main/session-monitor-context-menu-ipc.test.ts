@@ -6,6 +6,7 @@ import type { IpcMain } from "electron";
 import { registerMainIpcHandlers } from "../../src-electron/ipc/register-main-ipc.js";
 import {
   WITHMATE_OPEN_SESSION_CHANNEL,
+  WITHMATE_CLEAR_STOPPED_SESSIONS_CHANNEL,
   WITHMATE_SHOW_SESSION_MONITOR_CONTEXT_MENU_CHANNEL,
 } from "../../src-shared/ipc/withmate-ipc-channels.js";
 
@@ -99,6 +100,25 @@ function createDeps(
   } as never;
   return { deps, event, opened };
 }
+
+/** 窓をまとめて閉じる操作を Home と世代付き Main に限定する。 */
+test("Monitor Clear は別窓や世代のない要求と Auxiliary を拒否する", async () => {
+  const { ipcMain, handlers } = createIpcMainStub();
+  const home = createDeps([]);
+  registerMainIpcHandlers(ipcMain, home.deps);
+  const clear = handlers.get(WITHMATE_CLEAR_STOPPED_SESSIONS_CHANNEL)!;
+  const main = { kind: "main", sessionId: "a", incarnationId: "one" };
+  await assert.rejects(
+    async () => clear(createDeps([], "unauthorized").event, [main]),
+    /only available from the Home window/,
+  );
+  await assert.rejects(async () =>
+    clear(home.event, [main, { kind: "main", sessionId: "b" }]),
+  );
+  await assert.rejects(async () =>
+    clear(home.event, [{ ...main, kind: "auxiliary" }]),
+  );
+});
 
 // @test-value v2
 // kind = "contract"

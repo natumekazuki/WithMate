@@ -1227,6 +1227,7 @@ export function useAuxiliaryWorkspace(input: {
     () =>
       summaries.map((summary) => ({
         id: summary.id,
+        sessionRole: "auxiliary" as const,
         label: summary.preview?.trim() ?? "",
         selectedLabel: summary.title || undefined,
         searchText: [summary.title, summary.preview].filter(Boolean).join("\n"),

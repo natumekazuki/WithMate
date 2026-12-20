@@ -1518,6 +1518,7 @@ test("Main conversation frames keep only created children and preserve unattribu
     assert.deepEqual(untouched, {
       target: select(c),
       title: "Child C",
+      sessionRole: "executor",
       messageIndexes: [],
       inboundTurnIds: [],
       sentMessageIndexes: [],

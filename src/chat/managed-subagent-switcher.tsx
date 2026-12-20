@@ -173,6 +173,7 @@ export function ManagedSubagentSwitcher({
           return {
             id: item.id,
             label: item.title,
+            sessionRole: "subagent",
             shareTarget: {
               kind: "session",
               sessionKind: "managed",

@@ -172,7 +172,7 @@ export function readConversationThreads(
 ): ConversationThreads {
   const childRows = db
     .prepare(
-      `SELECT s.id, s.incarnation_id, s.title, ${MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS}
+      `SELECT s.id, s.incarnation_id, s.title, s.session_role, ${MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS}
     FROM sessions_v6 s JOIN sessions_v6 parent ON parent.id = s.parent_session_id
     WHERE parent.id = ? AND s.created_by_session_id = parent.id
       AND s.root_session_id = COALESCE(NULLIF(TRIM(parent.root_session_id), ''), parent.id)
@@ -183,6 +183,7 @@ export function readConversationThreads(
     id: string;
     incarnation_id: string;
     title: string;
+    session_role: "task-coordinator" | "executor";
     character_name: unknown;
     character_icon_path: unknown;
     run_state: unknown;
@@ -197,6 +198,7 @@ export function readConversationThreads(
           incarnationId: row.incarnation_id.trim() || `legacy:${row.id}`,
         },
         title: row.title,
+        sessionRole: row.session_role,
         character: {
           name:
             typeof row.character_name === "string" ? row.character_name : "",

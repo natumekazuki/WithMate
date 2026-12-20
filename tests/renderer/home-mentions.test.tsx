@@ -353,9 +353,9 @@ test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個�
       Array.from(auxSections, (section) => ({
         title: section.querySelector(".home-mentions-aux-title")?.textContent,
         iconLabel: section
-          .querySelector(".home-mentions-aux-icon")
+          .querySelector(".home-mentions-aux-head [role=img]")
           ?.getAttribute("aria-label"),
-        hasSvg: Boolean(section.querySelector(".home-mentions-aux-icon svg")),
+        hasSvg: Boolean(section.querySelector(".home-mentions-aux-head svg")),
       })),
       [
         { title: "Design Notes", iconLabel: "Auxiliary", hasSvg: true },

@@ -22,11 +22,14 @@ import { ButtonContent } from "../ui/button-content.js";
 import { ChatDockSplitter } from "../chat/chat-window.js";
 import { HomeSessionCard } from "./HomeSessionCard.js";
 import { useCoordinationMonitor } from "../coordination/use-coordination-monitor.js";
+import { canClearStoppedSession } from "../../src-shared/window/withmate-window-types.js";
+import type { MonitorControls } from "./use-home-session-monitor.js";
 
 /** 監視対象の分類と取得状態、利用枠や再試行、各 Session とメニューを開く操作。 */
 export type HomeMonitorContentProps = {
   approvalEntries: HomeMonitorEntry[];
   providerQuota?: ReactNode;
+  controls?: MonitorControls;
   runningEntries: HomeMonitorEntry[];
   nonRunningEntries: HomeMonitorEntry[];
   unreadMentionSessionIds?: ReadonlySet<string>;
@@ -119,6 +122,7 @@ function layoutMonitorCards(list: HTMLElement) {
 export function HomeMonitorContent({
   approvalEntries,
   providerQuota,
+  controls,
   runningEntries,
   nonRunningEntries,
   unreadMentionSessionIds,
@@ -136,20 +140,62 @@ export function HomeMonitorContent({
     () => new Set(),
   );
   const coordination = useCoordinationMonitor();
+  const [crew, setCrew] = useState({ value: "", label: "" });
+  const crews = new Map<string, string>();
+  for (const session of controls?.entries ?? []) {
+    if (session.rootSessionId && session.sessionRole !== "standalone") {
+      const title =
+        session.rootSessionTitle ||
+        (session.id === session.rootSessionId ? session.taskTitle : "");
+      if (title) crews.set(`crew:${session.rootSessionId}`, title);
+    }
+  }
+  // 空になった選択を勝手に All Crews に戻すと、次の Clear が別 Crew に及ぶ。
+  if (crew.value.startsWith("crew:") && !crews.has(crew.value))
+    crews.set(crew.value, crew.label);
+  /** 相談は Attention とだけ重複して表示し、Stopped の解除対象からは除く。 */
   const { entriesBySection, coordinationBySession } = useMemo(() => {
     const pending = new Map(
       coordination.groups.map((group) => [group.mainSessionId, group]),
     );
+    /** 検索済みの Main ごとに配下を含めて絞る。 */
+    const matches = ({ session }: HomeMonitorEntry) =>
+      !crew.value ||
+      (crew.value === "standalone"
+        ? !session.sessionRole || session.sessionRole === "standalone"
+        : `crew:${session.rootSessionId}` === crew.value);
+    const approval = approvalEntries.filter(matches);
+    const running = runningEntries.filter(matches);
+    const stopped = nonRunningEntries.filter(matches);
     const sections = [
-      approvalEntries,
-      [...approvalEntries, ...runningEntries, ...nonRunningEntries].filter(
-        (entry) => pending.has(entry.session.id),
+      approval,
+      [...approval, ...running, ...stopped].filter((entry) =>
+        pending.has(entry.session.id),
       ),
-      runningEntries.filter((entry) => !pending.has(entry.session.id)),
-      nonRunningEntries.filter((entry) => !pending.has(entry.session.id)),
+      running.filter((entry) => !pending.has(entry.session.id)),
+      stopped.filter((entry) => !pending.has(entry.session.id)),
     ] as const;
     return { entriesBySection: sections, coordinationBySession: pending };
-  }, [approvalEntries, runningEntries, nonRunningEntries, coordination.groups]);
+  }, [
+    approvalEntries,
+    runningEntries,
+    nonRunningEntries,
+    coordination.groups,
+    crew.value,
+  ]);
+  const targets = entriesBySection[3].flatMap(
+    ({ session, auxiliarySessions, managedSubagents }) =>
+      session.incarnationId &&
+      canClearStoppedSession(session, auxiliarySessions, managedSubagents)
+        ? [
+            {
+              kind: "main" as const,
+              sessionId: session.id,
+              incarnationId: session.incarnationId,
+            },
+          ]
+        : [],
+  );
   const [closedRows, setClosedRows] = useState([false, false, false]);
   const closedSections = [
     closedRows[0]!,
@@ -270,6 +316,7 @@ export function HomeMonitorContent({
     return () => observer.disconnect();
   }, [
     closedRows,
+    crew.value,
     approvalEntries,
     coordination.groups,
     runningEntries,
@@ -422,6 +469,7 @@ export function HomeMonitorContent({
       return (
         <HomeSessionCard
           key={entryKey}
+          monitor
           session={entry.session}
           mainState={entry.mainState}
           auxiliarySessions={entry.auxiliarySessions}
@@ -499,10 +547,32 @@ export function HomeMonitorContent({
       className="home-monitor-body"
       aria-busy={isBusy || coordination.loading || coordination.refreshing}
     >
-      {providerQuota ? (
+      {providerQuota || controls ? (
         <div className="home-monitor-quota">
-          <div id={`${id}-quota`} hidden={!isQuotaExpanded}>
-            {providerQuota}
+          <div className="home-monitor-toolbar">
+            <div id={`${id}-quota`} hidden={!isQuotaExpanded}>
+              {providerQuota}
+            </div>
+            {controls ? (
+              <select
+                aria-label="Filter by Crew"
+                value={crew.value}
+                onChange={({ currentTarget }) =>
+                  setCrew({
+                    value: currentTarget.value,
+                    label: currentTarget.selectedOptions[0]!.text,
+                  })
+                }
+              >
+                <option value="">All Crews</option>
+                <option value="standalone">Standalone</option>
+                {[...crews].map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            ) : null}
           </div>
           <ChatDockSplitter
             edge="top"
@@ -658,6 +728,36 @@ export function HomeMonitorContent({
         >
           <div className="home-monitor-section-head">
             <h3 id="home-monitor-inactive">Stopped</h3>
+            {controls ? (
+              <div className="home-monitor-clear">
+                {controls.clearError ? (
+                  <span role="status">{controls.clearError}</span>
+                ) : null}
+                <button
+                  type="button"
+                  className="launch-toggle compact"
+                  disabled={
+                    !targets.length ||
+                    controls.clearing ||
+                    controls.searchPending ||
+                    isBusy ||
+                    hasReadError ||
+                    !coordination.hasSnapshot ||
+                    coordination.refreshing ||
+                    !!coordination.error
+                  }
+                  aria-busy={controls.clearing}
+                  onClick={() => void controls.clear(targets)}
+                >
+                  <ButtonContent
+                    busy={controls.clearing}
+                    busyLabel="Clearing Stopped Sessions"
+                  >
+                    Clear ({targets.length.toLocaleString("en-US")})
+                  </ButtonContent>
+                </button>
+              </div>
+            ) : null}
             <span className="home-monitor-count">{sectionCounts[3]}</span>
           </div>
           <div

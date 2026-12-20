@@ -39,7 +39,7 @@ import { reasoningEffortLabel } from "../../../src-shared/settings/model-catalog
 import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provider-runtime-options.js";
 import { codexSandboxModeOptions } from "../../../src-shared/settings/codex-sandbox-mode.js";
 import { getQueuedSourceWaitState } from "./queued-source-wait.js";
-import { ManagedSubagentIcon } from "../managed-subagent-icon.js";
+import { SessionRoleIcon } from "../../ui/session-role-icon.js";
 import { SessionHeaderIcon } from "../shell/session-header-icon.js";
 import { ComposerIcon } from "../composer/composer-icon.js";
 import { MonitorStatusIcon } from "../../home/HomeSessionCard.js";
@@ -692,11 +692,16 @@ export function SessionOriginRoute({
       : origin.actorSessionId
         ? ([origin.actorSessionId] as const)
         : null;
+  const role = managed
+    ? "subagent"
+    : (target?.kind ?? origin.actorKind) === "auxiliary"
+      ? "auxiliary"
+      : snapshot?.sessionRole;
   const routeLabel = (
     <>
       <span className="session-delivery-symbol" aria-hidden="true">
-        {managed ? (
-          <ManagedSubagentIcon size={20} />
+        {role && role !== "standalone" ? (
+          <SessionRoleIcon role={role} size={20} />
         ) : (
           <SessionHeaderIcon name="external-window" />
         )}

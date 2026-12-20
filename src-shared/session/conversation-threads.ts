@@ -22,6 +22,7 @@ export const conversationThreadsResultSchema = z.object({
     z.object({
       target: sessionTargetSchema,
       title: z.string(),
+      sessionRole: z.enum(["task-coordinator", "executor"]).optional(),
       character: z
         .object({ name: z.string(), iconPath: z.string() })
         .optional(),

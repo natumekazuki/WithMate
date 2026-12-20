@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type { LiveSessionRunStatus } from "../../src-shared/session/live-session-run-status.js";
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
+import type { MainSessionTarget } from "../../src-shared/session/session-target.js";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { SessionMonitorManagedSubagent } from "../../src-shared/window/withmate-window-types.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
@@ -59,10 +60,30 @@ export function useHomeSessionMonitor(
   );
   const [feedback, setFeedback] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState("");
   const refreshRef = useRef<() => void>(() => {});
   const refresh = useCallback(() => refreshRef.current(), []);
   const retryRef = useRef<() => void>(() => {});
   const retry = useCallback(() => retryRef.current(), []);
+
+  /** タブを切り替えても進行中の一括解除は重ねず、対象は操作時点の個体に固定する。 */
+  const clear = async (targets: MainSessionTarget[]) => {
+    const api = getWithMateApi();
+    if (!api || clearing || !targets.length) return;
+    setClearing(true);
+    setClearError("");
+    try {
+      const remaining = await api.clearStoppedSessions(targets);
+      if (remaining)
+        setClearError(`Not Cleared (${remaining.toLocaleString("en-US")})`);
+    } catch (error) {
+      setClearError(error instanceof Error ? error.message : "Clear Failed");
+    } finally {
+      setClearing(false);
+      refresh();
+    }
+  };
 
   useEffect(() => {
     if (!enabled) return;
@@ -137,6 +158,7 @@ export function useHomeSessionMonitor(
       },
     );
     const unsubscribeSession = api.subscribeSessionInvalidation(refresh);
+    const unsubscribeCoordination = api.subscribeCoordinationChanged?.(refresh);
     const unsubscribeTurn = api.onSessionTurnUpdated(refresh);
     window.addEventListener("focus", refresh);
     return () => {
@@ -145,6 +167,7 @@ export function useHomeSessionMonitor(
       retryRef.current = () => {};
       unsubscribeLive();
       unsubscribeSession();
+      unsubscribeCoordination?.();
       unsubscribeTurn();
       window.removeEventListener("focus", refresh);
     };
@@ -155,5 +178,21 @@ export function useHomeSessionMonitor(
     if (enabled) refresh();
   }, [enabled, openIdsKey, refresh]);
 
-  return { ...snapshot, status, feedback, refreshing, refresh, retry };
+  return {
+    ...snapshot,
+    status,
+    feedback,
+    refreshing,
+    refresh,
+    retry,
+    clearing,
+    clear,
+    clearError,
+  };
 }
+
+/** Crew 候補は検索前の一覧から取り、検索入力の適用待ちは解除を受け付けない。 */
+export type MonitorControls = Pick<
+  ReturnType<typeof useHomeSessionMonitor>,
+  "entries" | "clear" | "clearing" | "clearError"
+> & { searchPending: boolean };

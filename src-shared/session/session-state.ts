@@ -175,6 +175,10 @@ export type SessionDetail = Session;
 export type HomeSessionSummary = {
   id: string;
   incarnationId?: string;
+  sessionRole?: SessionRole;
+  rootSessionId?: string;
+  rootSessionTitle?: string;
+  coordinationPending?: boolean;
   taskTitle: string;
   status: Session["status"];
   updatedAt: string;
@@ -892,6 +896,16 @@ function normalizeHomeSessionSummaryShape(
       : "Character";
   return {
     id,
+    ...(candidate.sessionRole && candidate.sessionRole !== "standalone"
+      ? {
+          sessionRole: candidate.sessionRole,
+          rootSessionId: candidate.rootSessionId || id,
+          ...(candidate.rootSessionTitle
+            ? { rootSessionTitle: candidate.rootSessionTitle }
+            : {}),
+        }
+      : {}),
+    ...(candidate.coordinationPending ? { coordinationPending: true } : {}),
     ...(typeof candidate.incarnationId === "string" &&
     candidate.incarnationId.trim()
       ? { incarnationId: candidate.incarnationId.trim() }

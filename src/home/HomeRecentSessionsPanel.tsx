@@ -12,6 +12,7 @@ import {
 import type { SessionSummariesLoadStatus } from "../chat/runtime/session-summary-subscription.js";
 import type { HomeSessionState } from "./home-session-projection.js";
 import { buildCardThemeStyle, CharacterAvatar } from "../ui/ui-utils.js";
+import { SessionRoleIcon } from "../ui/session-role-icon.js";
 
 /** 最近の Session とピンの状態、ページ追加・再取得・Session を開く操作を受け取る。 */
 export type HomeRecentSessionsPanelProps = {
@@ -209,7 +210,10 @@ export function HomeRecentSessionsPanel({
                   className="home-session-card-avatar"
                 />
                 <div className="session-card-copy">
-                  <strong>{session.taskTitle}</strong>
+                  <strong>
+                    <SessionRoleIcon role={session.sessionRole} inline />
+                    {session.taskTitle}
+                  </strong>
                   <div className="session-card-subline home-session-card-meta">
                     <span>{`Workspace: ${session.workspacePath || session.workspaceLabel}`}</span>
                     <span>{`Updated ${formatHomeSessionUpdatedAt(session.updatedAt)}`}</span>

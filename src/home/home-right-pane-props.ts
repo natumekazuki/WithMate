@@ -44,6 +44,7 @@ export type HomeRightPanePropsInput = {
   searchInputText: string;
   canCreateSession: boolean;
   providerQuota?: ReactNode;
+  monitorControls?: HomeRightPaneProps["monitorControls"];
   rightPaneView: HomeRightPaneProps["rightPaneView"];
   scheduleTargetFilter?: SessionTarget | null;
   scheduleNavigationToken?: number;
@@ -80,6 +81,7 @@ export function buildHomeRightPaneProps({
   searchInputText,
   canCreateSession,
   providerQuota,
+  monitorControls,
   rightPaneView,
   scheduleTargetFilter,
   scheduleNavigationToken,
@@ -118,6 +120,7 @@ export function buildHomeRightPaneProps({
     onSearchCompositionEnd: handlers.onSearchCompositionEnd,
     onOpenLaunchDialog: handlers.onOpenLaunchDialog,
     providerQuota,
+    monitorControls,
     rightPaneView,
     scheduleTargetFilter,
     scheduleNavigationToken,

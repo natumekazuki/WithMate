@@ -344,6 +344,7 @@ export async function resolveHomeUnreadUserMentions(
         continue;
       }
       resolved.push({
+        mainRole: summary.sessionRole,
         target: entry.target,
         turnId: entry.turnId,
         assistantMessageSeq: entry.assistantMessageSeq,
@@ -386,6 +387,7 @@ export async function resolveHomeUnreadUserMentions(
     const fallbackPreview =
       projectAuxiliarySessionSummary(auxiliary).preview?.trim() ?? "";
     resolved.push({
+      mainRole: parent.sessionRole,
       target: entry.target,
       turnId: entry.turnId,
       assistantMessageSeq: entry.assistantMessageSeq,
