@@ -19,6 +19,7 @@ import type {
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { ButtonContent } from "../ui/button-content.js";
+import { SessionRoleIcon } from "../ui/session-role-icon.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import type { CharacterVisual } from "../../src-shared/character/character-state.js";
 import { ChatDockSplitter } from "../chat/chat-window.js";
@@ -220,19 +221,21 @@ export function HomeMonitorContent({
     coordination.groups,
     crew.value,
   ]);
-  const targets = entriesBySection[3].flatMap(
+  const clearableEntries = entriesBySection[3].filter(
     ({ session, auxiliarySessions, managedSubagents }) =>
-      session.incarnationId &&
-      canClearStoppedSession(session, auxiliarySessions, managedSubagents)
-        ? [
-            {
-              kind: "main" as const,
-              sessionId: session.id,
-              incarnationId: session.incarnationId,
-            },
-          ]
-        : [],
+      Boolean(session.incarnationId) &&
+      canClearStoppedSession(session, auxiliarySessions, managedSubagents),
   );
+  /** 監視解除の対象となる Main Session の識別子と世代を取り出す。 */
+  const toClearTarget = ({ session }: HomeMonitorEntry) => ({
+    kind: "main" as const,
+    sessionId: session.id,
+    incarnationId: session.incarnationId!,
+  });
+  const clearAllTargets = clearableEntries.map(toClearTarget);
+  const clearExceptTargets = clearableEntries
+    .filter(({ session }) => session.sessionRole !== "overall-coordinator")
+    .map(toClearTarget);
   const [closedRows, setClosedRows] = useState([false, false, false]);
   const closedSections = [
     closedRows[0]!,
@@ -578,6 +581,24 @@ export function HomeMonitorContent({
     closedRows,
     availableHeight,
   );
+  const clearBlocked = Boolean(
+    controls?.clearing ||
+    controls?.searchPending ||
+    isBusy ||
+    hasReadError ||
+    !coordination.hasSnapshot ||
+    coordination.refreshing ||
+    coordination.error,
+  );
+  const clearingExcept = Boolean(
+    controls?.clearing && controls.clearingAction === "except",
+  );
+  const clearingAll = Boolean(
+    controls?.clearing && controls.clearingAction !== "except",
+  );
+  const exceptCount = clearExceptTargets.length.toLocaleString("en-US");
+  const allCount = clearAllTargets.length.toLocaleString("en-US");
+  const clearExceptLabel = `Clear Except Overall Coordinator (${exceptCount})`;
 
   return (
     <div
@@ -776,24 +797,44 @@ export function HomeMonitorContent({
                 <button
                   type="button"
                   className="launch-toggle compact"
-                  disabled={
-                    !targets.length ||
-                    controls.clearing ||
-                    controls.searchPending ||
-                    isBusy ||
-                    hasReadError ||
-                    !coordination.hasSnapshot ||
-                    coordination.refreshing ||
-                    !!coordination.error
+                  disabled={!clearExceptTargets.length || clearBlocked}
+                  aria-busy={clearingExcept || undefined}
+                  aria-label={
+                    clearingExcept
+                      ? "Clearing Stopped Sessions Except Overall Coordinator"
+                      : clearExceptLabel
                   }
-                  aria-busy={controls.clearing}
-                  onClick={() => void controls.clear(targets)}
+                  title={clearExceptLabel}
+                  onClick={() =>
+                    void controls.clear(clearExceptTargets, "except")
+                  }
                 >
                   <ButtonContent
-                    busy={controls.clearing}
+                    busy={clearingExcept}
+                    busyLabel="Clearing Stopped Sessions Except Overall Coordinator"
+                  >
+                    <span>Clear Except</span>
+                    <span
+                      className="home-monitor-clear-icon"
+                      aria-hidden="true"
+                    >
+                      <SessionRoleIcon role="overall-coordinator" />
+                    </span>
+                    <span>({exceptCount})</span>
+                  </ButtonContent>
+                </button>
+                <button
+                  type="button"
+                  className="launch-toggle compact"
+                  disabled={!clearAllTargets.length || clearBlocked}
+                  aria-busy={clearingAll || undefined}
+                  onClick={() => void controls.clear(clearAllTargets, "all")}
+                >
+                  <ButtonContent
+                    busy={clearingAll}
                     busyLabel="Clearing Stopped Sessions"
                   >
-                    Clear ({targets.length.toLocaleString("en-US")})
+                    Clear All ({allCount})
                   </ButtonContent>
                 </button>
               </div>

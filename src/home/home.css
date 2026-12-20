@@ -504,6 +504,21 @@
   gap: 12px;
 }
 
+.home-page .home-monitor-clear {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.home-page .home-monitor-clear .button-content-label {
+  gap: 5px;
+}
+
+.home-page .home-monitor-clear-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
 .home-page .home-monitor-toolbar > div {
   min-width: 0;
 }
