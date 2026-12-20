@@ -613,7 +613,9 @@ export class SessionCommandStorage {
     this.transaction(() => {
       // 未確認の印は起動ごとに破棄する。前回から持ち越した通知も、今回失敗が確定すれば再び対象になる。
       this.db.exec(
-        "UPDATE session_commands SET error_acknowledged = 1 WHERE error_acknowledged = 0",
+        `UPDATE session_commands SET error_acknowledged = 1 WHERE error_acknowledged = 0;
+         UPDATE session_schedule_runs_v9 SET error_acknowledged = 1
+         WHERE command_rejected = 1 AND error_acknowledged = 0;`,
       );
       const queue = new SessionTurnQueueStorageV6(this.db);
       for (const row of this.db

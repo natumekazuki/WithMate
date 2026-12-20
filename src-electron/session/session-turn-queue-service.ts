@@ -15,6 +15,7 @@ import {
   ProviderOrchestrationDeniedError,
 } from "../settings/provider-orchestration.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
+import { ProviderSteerNotSentError } from "../providers/provider-runtime.js";
 import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
 import type { SessionCommandSource } from "../../src-shared/session/session-command.js";
@@ -689,8 +690,11 @@ export class SessionTurnQueueService {
               return settled;
             }
             if (
-              error instanceof ProviderOrchestrationDeniedError &&
-              !(error instanceof ManagedReturnOrchestrationChangedError)
+              (error instanceof ProviderOrchestrationDeniedError &&
+                !(error instanceof ManagedReturnOrchestrationChangedError)) ||
+              (delivery === "manual" &&
+                receipt.captured.origin?.kind === "command" &&
+                error instanceof ProviderSteerNotSentError)
             ) {
               // 未送出が確定している。元の受付と入力は残し、別 Turn への繰越や再許可による再実行は行わない。
               const settled = await this.deps.store

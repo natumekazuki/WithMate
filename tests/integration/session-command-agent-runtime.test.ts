@@ -18,6 +18,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { physicalFs } from "../../src-electron/files/physical-fs.js";
 import { ProviderOrchestrationDeniedError } from "../../src-electron/settings/provider-orchestration.js";
+import { ProviderSteerNotSentError } from "../../src-electron/providers/provider-runtime.js";
 import { CrewMaintenanceCoordinator } from "../../src-electron/session/crew-maintenance-coordinator.js";
 import { readHomeCommandRunItem } from "../../src-electron/session/home-command-detail-read.js";
 import {
@@ -1325,9 +1326,12 @@ test(
       },
       /** Provider の結果だけを切り替え、成功した入力は本番と同じストアに保存する。 */
       sendInput: async (receipt, nativeTurnId, source) => {
-        assert.ok(source);
         const command = receipt.dispatched?.origin?.command;
         assert.ok(command);
+        if (!source) {
+          assert.equal(command.source, null);
+          throw new ProviderSteerNotSentError("Turn closed before Send Input");
+        }
         assert.deepEqual(command.source, source);
         assert.equal(receipt.turnId, source.turnId);
         assert.equal(nativeTurnId, `native-${source.turnId}`);
@@ -1549,6 +1553,19 @@ test(
         (await stores.queue.getReceiptById(main.target, fromGui.id))?.state,
         "queued",
       );
+      await assert.rejects(
+        service.sendQueuedInput(
+          main.target,
+          fromGui.id,
+          `native-${main.turnId}`,
+        ),
+        ProviderSteerNotSentError,
+      );
+      assert.equal(
+        (await stores.queue.getReceiptById(main.target, fromGui.id))?.state,
+        "failed",
+      );
+      assert.equal((await main.get(guiRun.executionId)).unconfirmedError, true);
       const differentTurnId = randomUUID();
       const delivery = Promise.withResolvers<void>();
       task.delayDelivery(differentTurnId, delivery.promise);
@@ -1577,7 +1594,7 @@ test(
       live.clear();
       service.wake(main.target.sessionId);
       await service.waitForPending();
-      assert.deepEqual(dispatched, [fallback.id, fromGui.id, differentTurn.id]);
+      assert.deepEqual(dispatched, [fallback.id, differentTurn.id]);
       assert.deepEqual(sent.slice(2), [notSentId, unknownId, rejectedId]);
     } finally {
       await service.close();
@@ -2899,6 +2916,90 @@ test(
     assert.equal((await task.store().command.list()).items.length, 1);
   },
 );
+
+for (const legacy of [false, true]) {
+  /** 実行行のない拒否は、再起動時の予約定義ではなく拒否された試行の種類で扱う。 */
+  test(`restart clears only rejected command attempts (${legacy ? "legacy paused schedules" : "changed inputs"})`, async (t) => {
+    const task = await setup(t);
+    const { schedule } = task.store();
+    const actor = { kind: "user" } as const;
+    const at = "2030-01-01T00:01:00.000Z";
+    const command = {
+      command: shellResult(0),
+      cwd: task.directory,
+      resume: "both",
+      checkInMinutes: 5,
+    } as const;
+    const turn = { userMessage: "Ordinary Turn" };
+    const commandId = randomUUID();
+    const turnId = randomUUID();
+    for (const id of [commandId, turnId]) {
+      await schedule.create(
+        actor,
+        {
+          id,
+          target: task.target,
+          trigger: { kind: "cron", expression: "* * * * *" },
+          input: id === commandId ? command : turn,
+        },
+        "2030-01-01T00:00:00.000Z",
+      );
+    }
+    const executionId = randomUUID();
+    await mkdir(
+      join(
+        task.directory,
+        "session-files",
+        task.target.sessionId,
+        "commands",
+        executionId,
+      ),
+      { recursive: true },
+    );
+    for (const run of (await schedule.listDue(at)).due) {
+      if (run.command)
+        await schedule.fire(
+          run,
+          { executionId, recipient: task.recipient },
+          at,
+        );
+      else await schedule.reject(run, "Invalid Turn input", at);
+      const saved = legacy
+        ? await schedule.get(actor, { id: run.scheduleId })
+        : await schedule.update(
+            actor,
+            {
+              id: run.scheduleId,
+              input: run.command ? turn : command,
+            },
+            at,
+          );
+      assert.equal(saved.unconfirmedRun?.status, "rejected");
+      assert.equal(saved.unconfirmedRun.executionId, undefined);
+    }
+    if (legacy) {
+      // 隔離した DB から発火時の種別だけを除いて、旧版の履歴を再現する。
+      const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+      try {
+        db.exec(
+          "ALTER TABLE session_schedule_runs_v9 DROP COLUMN command_rejected",
+        );
+      } finally {
+        db.close();
+      }
+    }
+    await task.reopen();
+    await task.start();
+    const after = task.store().schedule;
+    const rejected = await after.get(actor, { id: commandId });
+    assert.match(rejected.latestRun?.reason ?? "", /initial command result/);
+    assert.equal(rejected.unconfirmedRun, undefined);
+    assert.equal(
+      (await after.get(actor, { id: turnId })).unconfirmedRun?.status,
+      "rejected",
+    );
+  });
+}
 
 /** 既に投入済みの単発を変えず、更新した期限を別の実行として FIFO へ入れる。 */
 test("rescheduling a one-shot command preserves both queued executions", async (t) => {
