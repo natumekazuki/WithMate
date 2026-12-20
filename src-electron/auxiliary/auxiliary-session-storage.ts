@@ -39,7 +39,13 @@ import type {
   SavedCrewSubagent,
   SessionOperationRequest,
 } from "../../src-shared/session/session-management-contract.js";
-import { readCrew, readCrewAuxiliaries } from "../storage/saved-crew-scope.js";
+import {
+  readCrew,
+  readCrewAuxiliaries,
+  readCrewAuxiliaryMembers,
+} from "../storage/saved-crew-scope.js";
+import type { MainSessionTarget } from "../../src-shared/session/session-target.js";
+import type { CrewCharacterUsage } from "../session/crew-character-selection.js";
 import { DEFAULT_CODEX_SPEED } from "../../src-shared/settings/codex-speed.js";
 import { DEFAULT_CODEX_REVIEWER } from "../../src-shared/settings/codex-reviewer.js";
 import {
@@ -542,6 +548,34 @@ export class AuxiliarySessionStorage {
       return rows
         .map(parseAuxiliarySessionSummaryRow)
         .filter((child): child is AuxiliarySessionSummary => child !== null);
+    });
+  }
+
+  /** 公開前でも保存済みの Main は、初期 Auxiliary や他の作成要求から使用中と見なす。 */
+  listCrewCharacterUsage(parent: MainSessionTarget): CrewCharacterUsage {
+    return this.withDb((db) => {
+      const crew = readCrew(db, parent.sessionId, true);
+      const scope = crew.some(
+        ({ target }) =>
+          target.sessionId === parent.sessionId &&
+          target.incarnationId === parent.incarnationId,
+      )
+        ? crew
+        : [];
+      const mains = new Map(
+        scope.map(({ target }) => [target.sessionId, target]),
+      );
+      mains.set(parent.sessionId, parent);
+      return {
+        mains: scope.map(({ target, parentId, characterId }) => ({
+          id: target.sessionId,
+          parentId,
+          characterId,
+        })),
+        auxiliaryCharacterIds: readCrewAuxiliaryMembers(db, mains).flatMap(
+          ({ characterId }) => (characterId ? [characterId] : []),
+        ),
+      };
     });
   }
 

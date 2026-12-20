@@ -3948,7 +3948,7 @@ export function SessionMessageColumn({
                                         ? queueBusyKind
                                         : null
                                     }
-                                    onCancel={onCancelQueuedTurn ?? (() => {})}
+                                    onCancel={onCancelQueuedTurn}
                                     onSendInput={onSendQueuedTurnInput}
                                     onMove={onMoveQueuedTurn}
                                     moveDisabled={queueReorderDisabled}
