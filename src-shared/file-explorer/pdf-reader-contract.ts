@@ -12,6 +12,7 @@ export const PDF_READER_THEME_TOKENS = [
   "--surface",
   "--surface-strong",
   "--surface-deep",
+  "--preview-paper",
   "--line",
   "--ink",
   "--muted",

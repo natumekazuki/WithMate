@@ -44,6 +44,40 @@ function readThemeTokens(element: HTMLElement): PdfReaderThemeTokens {
   );
 }
 
+/** リーダーの再取得中も、選択が使えない状態で同じヘッダー操作を表示する。 */
+export function PdfPreviewSelectionActions({
+  disabled,
+  showQuote,
+  onSelectionAction,
+}: {
+  disabled: boolean;
+  showQuote: boolean;
+  onSelectionAction?: (action: "copy" | "quote") => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        disabled={disabled}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => onSelectionAction?.("copy")}
+      >
+        Copy Text
+      </button>
+      {showQuote ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onSelectionAction?.("quote")}
+        >
+          Quote
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 /** PDFを隔離したフレームで表示し、選択内容の利用とリンク遷移はホストの操作を通して扱う。 */
 export function PdfFilePreview({
   ref,
@@ -256,26 +290,11 @@ export function PdfFilePreview({
     >
       {actionsContainer
         ? createPortal(
-            <>
-              <button
-                type="button"
-                disabled={!hasSelection || state !== "ready"}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => actOnSelection("copy")}
-              >
-                Copy Text
-              </button>
-              {onQuoteText ? (
-                <button
-                  type="button"
-                  disabled={!hasSelection || state !== "ready"}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => actOnSelection("quote")}
-                >
-                  Quote
-                </button>
-              ) : null}
-            </>,
+            <PdfPreviewSelectionActions
+              disabled={!hasSelection || state !== "ready"}
+              showQuote={Boolean(onQuoteText)}
+              onSelectionAction={actOnSelection}
+            />,
             actionsContainer,
           )
         : null}
