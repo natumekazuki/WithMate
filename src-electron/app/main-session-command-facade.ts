@@ -1,10 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { physicalFs } from "../files/physical-fs.js";
-import type {
-  ProviderQuotaTelemetry,
-  RunSessionTurnRequest,
-} from "../../src-shared/session/runtime-state.js";
+import type { RunSessionTurnRequest } from "../../src-shared/session/runtime-state.js";
 import {
   parseSetSessionPinnedRequest,
   type CreateSessionInput,
@@ -75,16 +72,6 @@ type MainSessionCommandFacadeDeps = {
   getSessionPersistenceService(): SessionPersistenceService;
   /** 現在の Session 実行サービスを取得する。 */
   getSessionRuntimeService(): SessionRuntimeService;
-  /** 外部取得せず、Provider の利用枠を読む。 */
-  getProviderQuotaTelemetry(providerId: string): ProviderQuotaTelemetry | null;
-  /** 利用枠が未取得または期限切れかを判定する。 */
-  isProviderQuotaTelemetryStale(
-    telemetry: ProviderQuotaTelemetry | null,
-  ): boolean;
-  /** Provider に利用枠の更新を要求する。 */
-  refreshProviderQuotaTelemetry(
-    providerId: string,
-  ): Promise<ProviderQuotaTelemetry | null>;
   /** 保存済み Session を公開できるよう初期化する。 */
   initializeCreatedSession(session: Session): Promise<void>;
   /** 新規 Session 用の ID を発行する。 */
@@ -984,7 +971,7 @@ export class MainSessionCommandFacade {
       .steerSessionTurn(sessionId, request);
   }
 
-  /** ワークスペースを確認し、Copilot の利用枠が古ければ更新を待たずに実行を委譲する。 */
+  /** ワークスペースを確認してターンの実行を委譲する。 */
   async runSessionTurn(
     sessionId: string,
     request: RunSessionTurnRequest,
@@ -1002,17 +989,6 @@ export class MainSessionCommandFacade {
         );
       }
     }
-    if (
-      session?.provider === "copilot" &&
-      this.deps.isProviderQuotaTelemetryStale(
-        this.deps.getProviderQuotaTelemetry(session.provider),
-      )
-    ) {
-      void this.deps
-        .refreshProviderQuotaTelemetry(session.provider)
-        .catch(() => undefined);
-    }
-
     return this.deps
       .getSessionRuntimeService()
       .runSessionTurn(sessionId, request);

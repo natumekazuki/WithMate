@@ -140,12 +140,6 @@ function lifecycleFacade(
     getSessionPersistenceService: () => harness.persistence,
     /** Turn実行を伴わないライフサイクル用のランタイム参照を置く。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** Provider使用量の既存値を設定しない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 使用量の再取得がライフサイクル検証へ割り込まないようにする。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 外部Providerへのquota照会は行わない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 初期Auxiliaryが必要なケースごとに初期化経路を差し替える。 */
     initializeCreatedSession: async () => {},
     /** 予約された子IDをストレージで追跡できる固定値にする。 */
@@ -930,12 +924,6 @@ it("retries child creation without redrawing its Character or replacing requeste
     getSessionPersistenceService: () => persistence,
     /** 子の準備だけを検証し、実Providerは起動しない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 使用量の初期キャッシュを持たない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 作成中にquota更新を要求しない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 再試行中の外部quota通信を行わない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 初回の初期Auxiliary保存だけ失敗させ、後の再試行で子の実体を完成する。 */
     initializeCreatedSession: async (session) => {
       if (auxiliaryFail) {

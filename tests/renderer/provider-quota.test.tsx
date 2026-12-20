@@ -90,7 +90,7 @@ function deferred<T>() {
 // kind = "contract"
 // claim = "残率は使用率だけを反転し、非有限・範囲外値を不明として扱い、標準窓と追加窓を分離し未返却窓を補わない"
 // oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md#共通の残量表示" }
-// fault = "remainingPercentageを再反転する、不正値を0/100にする、追加枠をsummaryへ混ぜるか架空の期間を追加する"
+// fault = "不正値を0/100にする、追加枠をsummaryへ混ぜるか架空の期間を追加する"
 // observable = "projectionの期間label・残率・summary区分・resetと返却件数"
 // observation_boundary = "public-boundary"
 // scope = "共通quota残率projection"
@@ -103,6 +103,8 @@ test("quotaは残率に統一し未知値と追加枠を分離する", () => {
   for (const [used, expected] of [
     [0, "100%"],
     [100, "0%"],
+    [99.9, "0.1%"],
+    [99.91, "<0.1%"],
     [25.5, "74.5%"],
     [NaN, "—"],
     [Infinity, "—"],
@@ -166,32 +168,6 @@ test("quotaは残率に統一し未知値と追加枠を分離する", () => {
     })[0]?.summary,
     false,
   );
-  const snapshot = {
-    entitlementRequests: 300,
-    usedRequests: 60,
-    overage: 0,
-    overageAllowedWithExhaustedQuota: false,
-  };
-  assert.deepEqual(
-    projectQuotaRemaining({
-      provider: "copilot",
-      updatedAt: null,
-      snapshots: [
-        {
-          ...snapshot,
-          quotaKey: "premium_interactions",
-          remainingPercentage: 80,
-        },
-        { ...snapshot, quotaKey: "aiu", remainingPercentage: 65 },
-        { ...snapshot, quotaKey: "chat", remainingPercentage: NaN },
-      ],
-    }).map(({ remaining, summary }) => [remaining, summary]),
-    [
-      ["80%", false],
-      ["65%", true],
-      ["—", false],
-    ],
-  );
   assert.deepEqual(projectQuotaRemaining(null), []);
   assert.deepEqual(
     projectQuotaRemaining({
@@ -224,6 +200,91 @@ test("quotaは残率に統一し未知値と追加枠を分離する", () => {
       ["Monthly", "100%", true],
     ],
   );
+});
+
+/** 月間を固定日数に換算せず、未取得や丸め誤差を使い切った枠と混同しない。 */
+test("Monitor は最長の実残量ゼロ、次に取得済み最短の枠を選ぶ", () => {
+  const go = quota("opencode");
+  const monthly = {
+    quotaKey: "monthly",
+    label: "Monthly",
+    usedPercentage: 100,
+  };
+  const weekly = {
+    quotaKey: "weekly",
+    windowDurationMinutes: 10080,
+    usedPercentage: 100,
+  };
+  const rolling = {
+    quotaKey: "rolling",
+    windowDurationMinutes: 300,
+    usedPercentage: 100,
+  };
+  go.rateLimits = [weekly, monthly, rolling];
+  /** 詳細は受信順を維持し、代表枠だけを選び出す。 */
+  const summary = () =>
+    projectQuotaRemaining(go, "monitor")
+      .filter((row) => row.summary)
+      .map((row) => [row.key, row.remaining]);
+  assert.deepEqual(summary(), [["monthly", "0%"]]);
+  monthly.usedPercentage = 99.99;
+  assert.deepEqual(summary(), [["weekly", "0%"]]);
+  weekly.usedPercentage = 0;
+  rolling.usedPercentage = 42;
+  assert.deepEqual(summary(), [["rolling", "58%"]]);
+  rolling.usedPercentage = NaN;
+  assert.deepEqual(summary(), [["weekly", "100%"]]);
+  go.rateLimits = [monthly];
+  assert.deepEqual(summary(), [["monthly", "<0.1%"]]);
+  go.rateLimits = [rolling];
+  assert.deepEqual(summary(), []);
+});
+
+/** Monitor で代表候補をモデル群で限定するのは Antigravity だけ。 */
+test("Monitor は Antigravity の Gemini 枠と他社の追加枠を代表候補に含める", () => {
+  const data = quota("antigravity");
+  const thirdParty = {
+    quotaKey: "3p-weekly",
+    usedPercentage: 100,
+    windowDurationMinutes: 10080,
+  };
+  data.rateLimits = [
+    thirdParty,
+    { ...thirdParty, quotaKey: "gemini-weekly", usedPercentage: 25 },
+  ];
+  assert.deepEqual(
+    projectQuotaRemaining(data, "monitor").map((row) => [
+      row.remaining,
+      row.summary,
+    ]),
+    [
+      ["0%", false],
+      ["75%", true],
+    ],
+  );
+  data.rateLimits = [thirdParty];
+  assert.equal(projectQuotaRemaining(data, "monitor")[0].summary, false);
+  const claude = quota("claude");
+  const opus = { ...thirdParty, quotaKey: "model_scoped:Opus" };
+  claude.rateLimits!.push(opus);
+  assert.deepEqual(
+    projectQuotaRemaining(claude, "monitor").map((row) => row.summary),
+    [false, true],
+  );
+  assert.deepEqual(
+    projectQuotaRemaining(claude).map((row) => row.summary),
+    [true, false],
+  );
+  opus.usedPercentage = 99.9;
+  assert.deepEqual(
+    projectQuotaRemaining(claude, "monitor").map((row) => row.summary),
+    [true, false],
+  );
+  const codex = quota("codex");
+  codex.rateLimits = [{ quotaKey: "extra:primary", usedPercentage: 99.9 }];
+  const [extra] = projectQuotaRemaining(codex, "monitor");
+  assert.equal(extra.summary, true);
+  assert.equal(extra.remaining, "0.1%");
 });
 
 // @test-value v2
@@ -509,6 +570,10 @@ test("quota一覧は有効provider集合へ追従する", async () => {
       element.querySelector('[aria-label="Provider settings loading"]'),
     );
     const settings = createDefaultAppSettings();
+    settings.codingProviderSettings.copilot = {
+      ...settings.codingProviderSettings.codex,
+      enabled: true,
+    };
     settings.codingProviderSettings.claude = {
       ...settings.codingProviderSettings.codex,
       enabled: true,
@@ -610,7 +675,7 @@ test("Monitorの残量要約は開閉中も購読と一覧を維持する", asyn
     assert.ok(region);
     assert.equal(
       region.querySelector(".provider-quota-values")?.textContent,
-      "5h 80%",
+      "80%",
     );
     const list = element.querySelector<HTMLDivElement>(".home-monitor-list")!;
     list.scrollTop = 42;
@@ -629,7 +694,7 @@ test("Monitorの残量要約は開閉中も購読と一覧を維持する", asyn
     });
     assert.equal(
       region.querySelector(".provider-quota-values")?.textContent,
-      "5h 55%",
+      "55%",
     );
     await act(async () => {
       for (const listener of listeners)
@@ -638,7 +703,7 @@ test("Monitorの残量要約は開閉中も購読と一覧を維持する", asyn
     assert.ok(region.querySelector('[aria-label="Codex quota update failed"]'));
     assert.equal(
       region.querySelector(".provider-quota-values")?.textContent,
-      "5h 55%",
+      "55%",
     );
     await act(async () => toggle.click());
     assert.equal(quotaPanel.hidden, false);
@@ -648,7 +713,7 @@ test("Monitorの残量要約は開閉中も購読と一覧を維持する", asyn
     );
     assert.equal(
       region.querySelector(".provider-quota-values")?.textContent,
-      "5h 55%",
+      "55%",
     );
     assert.ok(region.querySelector('[aria-label="Codex quota update failed"]'));
     assert.equal(element.querySelector(".home-monitor-list"), list);

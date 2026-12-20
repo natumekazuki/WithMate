@@ -131,8 +131,6 @@ function makeService(
     waitForApprovalDecision: () => "deny",
     /** Elicitation が来ても応答 UI を開かず取消にする。 */
     waitForElicitationResponse: () => ({ action: "cancel" }),
-    /** Quota の更新で外部テレメトリを変更しない。 */
-    setProviderQuotaTelemetry() {},
     /** セッションコンテキストのテレメトリは保存しない。 */
     setSessionContextTelemetry() {},
     /** Provider のスレッドを実際には無効化しない。 */

@@ -957,48 +957,6 @@
   );
 }
 
-.provider-usage-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.provider-usage-strip-copy {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.provider-usage-strip-copy strong {
-  color: var(--ink);
-  font-size: 0.92rem;
-}
-
-.provider-usage-label {
-  color: var(--muted);
-  font-size: 0.74rem;
-  letter-spacing: 0.02em;
-}
-
-.provider-usage-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: fit-content;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-}
-
-.provider-usage-pill {
-  background: rgba(56, 189, 248, 0.16);
-  color: #c8f1ff;
-  white-space: nowrap;
-}
-
 .provider-context-details {
   min-width: 0;
 }

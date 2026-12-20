@@ -37,20 +37,12 @@ export class ProviderQuotaHistoryStorage {
         observed_at,
         provider_id,
         quota_key,
-        source_quota_id,
         quota_label,
-        metric_kind,
-        unit,
         plan_type,
         used_percentage,
         window_duration_minutes,
-        entitlement_requests,
-        used_requests,
-        remaining_percentage,
-        overage,
-        overage_allowed_with_exhausted_quota,
         reset_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     this.db.exec("BEGIN IMMEDIATE TRANSACTION;");
@@ -64,51 +56,17 @@ export class ProviderQuotaHistoryStorage {
         const planType = normalizeOptionalText(entry.planType);
         const resetAt = normalizeUtcTimestamp(entry.resetAt);
 
-        if (entry.metricKind === "rate_limit") {
-          insert.run(
-            observationId,
-            observedAt,
-            providerId,
-            quotaKey,
-            null,
-            quotaLabel,
-            "rate_limit",
-            null,
-            planType,
-            entry.usedPercentage,
-            entry.windowDurationMinutes,
-            null,
-            null,
-            null,
-            null,
-            null,
-            resetAt,
-          );
-        } else {
-          insert.run(
-            observationId,
-            observedAt,
-            providerId,
-            quotaKey,
-            normalizeOptionalText(entry.sourceQuotaId),
-            quotaLabel,
-            "request_snapshot",
-            normalizeOptionalText(entry.unit),
-            planType,
-            null,
-            null,
-            entry.entitlementRequests,
-            entry.usedRequests,
-            entry.remainingPercentage,
-            entry.overage,
-            entry.overageAllowedWithExhaustedQuota === null
-              ? null
-              : entry.overageAllowedWithExhaustedQuota
-                ? 1
-                : 0,
-            resetAt,
-          );
-        }
+        insert.run(
+          observationId,
+          observedAt,
+          providerId,
+          quotaKey,
+          quotaLabel,
+          planType,
+          entry.usedPercentage,
+          entry.windowDurationMinutes,
+          resetAt,
+        );
       }
       this.db.exec("COMMIT;");
     } catch (error) {

@@ -358,8 +358,6 @@ test(
       live: {
         setLiveSessionRun: live.setLiveSessionRun.bind(live),
         getLiveSessionRun: live.getLiveSessionRun.bind(live),
-        /** この検証では利用枠の測定結果を別に保存しない。 */
-        setProviderQuotaTelemetry() {},
         /** この検証では会話の使用量状態を変更しない。 */ setSessionContextTelemetry() {},
         /** 実行前後に利用枠の更新処理を別途起動させない。 */ scheduleProviderQuotaTelemetryRefresh() {},
         /** 配信の正本を状態変更のコールバックに限定する。 */ broadcastLiveSessionRun() {},
@@ -420,12 +418,6 @@ test(
           () => persistence,
         /** 作成コマンドが使うランタイムをキューと共有させる。 */ getSessionRuntimeService:
           () => runtime,
-        /** 子の作成判断に利用枠の測定値を与えない。 */
-        getProviderQuotaTelemetry: () => null,
-        /** 利用枠の情報の古さを理由に外部更新を発生させない。 */ isProviderQuotaTelemetryStale:
-          () => false,
-        /** 検証用プロバイダーは利用枠を更新しても測定値を返さない。 */ refreshProviderQuotaTelemetry:
-          async () => null,
         /** 子の初期 Auxiliary を保存し、指定時だけ中断して次の復旧を試せるようにする。 */
         initializeCreatedSession: async (session) => {
           if (interruptAuxiliary) {
@@ -1028,8 +1020,6 @@ test("Main queued runtimeは実Worker保存でFIFO捕捉とthread継承を結合
           live = next;
         },
         /** 直近に設定した実行中の状態を返す。 */ getLiveSessionRun: () => live,
-        /** 受け取った利用枠の測定情報を外部へ反映しない。 */
-        setProviderQuotaTelemetry() {},
         /** 使用量の測定情報を画面状態に反映しない。 */ setSessionContextTelemetry() {},
         /** 検証中に利用枠を別途取得しない。 */ scheduleProviderQuotaTelemetryRefresh() {},
         /** 検証中の実行状態を画面へ配信しない。 */ broadcastLiveSessionRun() {},

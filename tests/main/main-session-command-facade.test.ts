@@ -253,12 +253,6 @@ test("MainSessionCommandFacade は削除結果に含まれるAuxiliary通知も�
       }) as never,
     /** 削除後の通知判定にランタイム固有の処理を介在させない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 通知撤去の検査では利用枠データを返さない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の古さを通知撤去の条件に加えない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 利用枠の更新経路は空値で満たす。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 削除では使用しない新規 ID を固定する。 */
     createSessionId: () => "launch-test",
     /** 作成されないディレクトリの既定パスを返す。 */
@@ -338,12 +332,6 @@ test("MainSessionCommandFacade は create/update/pin/delete を各 service に�
           return false;
         },
       }) as never,
-    /** コマンド配送に利用枠を混ぜない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の再取得条件は成立させない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 外部の利用枠問い合わせは発生させない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 作成と保存の履歴を照合するため ID を固定する。 */
     createSessionId: () => "launch-test",
     /** 作成されるセッションフォルダーのパスを固定する。 */
@@ -422,12 +410,6 @@ test("MainSessionCommandFacade は Session 削除失敗時に通知を撤去し�
       }) as never,
     /** 保存処理の失敗を他のランタイム動作と切り離す。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 削除検査に影響する残量スナップショットは返さない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 残量キャッシュの期限切れを模擬しない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 失敗する削除とは無関係な残量更新を空の結果にする。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 作成されないセッションの既定 ID。 */
     createSessionId: () => "launch-test",
     /** この削除経路では使用しないフォルダーパス。 */
@@ -503,12 +485,6 @@ test("MainSessionCommandFacade は SessionFolder を作成してから同じ ID 
       }) as never,
     /** 新しいセッションの作成に既存ランタイムの状態を追加しない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 保存入力の確認に無関係な利用枠は空とする。 */
-    getProviderQuotaTelemetry: () => null,
-    /** モデル選択を利用枠の期限切れに依存させない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 利用枠の更新には外部処理を割り当てない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 採番がディレクトリ作成より前に行われたか記録する。 */
     createSessionId: () => {
       calls.push("issue-id");
@@ -612,12 +588,6 @@ test("MainSessionCommandFacade は Main Session 作成後の初期化を provide
       }) as never,
     /** 初期化と排他の検査にターン実行を導入しない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 既存の利用枠観測値を参照させない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠が古いことによる更新を発生させない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 利用枠の取得があっても外部へ接続しない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 同じ排他を再取得し、初期化の始点・取得・終点を記録する。 */
     initializeCreatedSession: async (session) => {
       events.push(`initialize:start:${session.id}`);
@@ -703,12 +673,6 @@ test("MainSessionCommandFacade は保存後の初期化失敗時に Main Session
       }) as never,
     /** ランタイムの実処理ではなく作成後のフックだけを失敗させる。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 初期化失敗の経路に既存の利用枠を与えない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の経過時間を失敗の原因にしない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 外部の利用枠問い合わせを代替する。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 親保存後の既定補助セッション作成だけを失敗させる。 */
     initializeCreatedSession: async () => {
       calls.push("initialize");
@@ -812,12 +776,6 @@ test("MainSessionCommandFacade は並行操作中の初期化失敗でも保存�
       }) as never,
     /** 競合の対象を作成と保存更新に絞るため、ターン実行機能を用いない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 並行更新に関係しない残量キャッシュは空とする。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 枠の再取得が必要という状態にはしない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 並行処理の計測に利用枠更新を加えない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 初期化開始を通知し、並行更新が終わるまで例外の送出を止める。 */
     initializeCreatedSession: async () => {
       initializationStarted.resolve();
@@ -897,12 +855,6 @@ test("MainSessionCommandFacade は空の Character ID を SessionFolder 作成�
       }) as never,
     /** 既存ターンの情報を入力エラーの判断に使わない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 残量情報なしでキャラクター ID の検証を行う。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の更新が要らない状態にする。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** この経路では照会先のない利用枠更新を用意する。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 不正入力でも採番した場合に履歴を残す。 */
     createSessionId: () => {
       calls.push("issue-id");
@@ -974,12 +926,6 @@ test("MainSessionCommandFacade は Character owner ID と snapshot owner ID を 
       }) as never,
     /** 所有者の正規化にランタイム依存を追加しない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** この作成ケースには利用枠情報を与えない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 枠の鮮度による副作用を抑える。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 利用枠の外部取得を空の結果で代替する。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 正規化を観測するための新規セッション ID を固定する。 */
     createSessionId: () => "launch-normalized-owner",
     /** 所有者を保存するセッションの作業場所を返す。 */
@@ -1053,12 +999,6 @@ test("MainSessionCommandFacade は Character ID と runtime snapshot owner の�
       }) as never,
     /** 所有者確認にランタイム情報を提供しない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 利用枠はスナップショット所有者の判定に使わない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠再取得の条件を成立させない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 利用枠の取得先を空の応答で代替する。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 誤って作成に進んだ場合のセッション ID を用意する。 */
     createSessionId: () => "launch-mismatch",
     /** 不一致の要求が専用フォルダー準備まで進めば記録する。 */
@@ -1162,12 +1102,6 @@ test("Session 作成中は Settings 更新を同じ runtime 選択境界の完�
       }) as never,
     /** 排他の競合を設定更新とセッション保存に絞る。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 利用枠テレメトリーを設定更新の順序に加えない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 古い利用枠に対する非同期更新は誘発しない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 利用枠の取得には外部 I/O を導入しない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 作成中のセッションに固定 ID を割り当てる。 */
     createSessionId: () => "launch-serialized",
     /** フォルダー準備を一時停止し、その間に設定変更が完了できるか観測する。 */
@@ -1272,12 +1206,6 @@ test("Character authoring Session も SessionFolder 準備後に provider 排他
       }) as never,
     /** 保存中のロックをアクティブなターンの有無と切り離す。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 利用枠はキャラクター作成で使わない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の時刻に基づく更新を発生させない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** キャラクター作成が外部の枠サービスを必要としないようにする。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** フォルダーと保存レコードの照合用に同じ ID を発行する。 */
     createSessionId: () => "launch-authoring",
     /** フォルダー用の ID を記録し、作業場所とは別の準備を一時停止する。 */
@@ -1387,12 +1315,6 @@ test("SessionFolder のcommit前再検証は selection と storage の変更を�
         }) as never,
       /** 設定比較にランタイム側の条件を追加しない。 */
       getSessionRuntimeService: () => ({}) as never,
-      /** 利用枠スナップショットなしで選択値を再検証する。 */
-      getProviderQuotaTelemetry: () => null,
-      /** キャッシュの鮮度による条件分岐は起こさない。 */
-      isProviderQuotaTelemetryStale: () => false,
-      /** 再検証中の残量更新を外部につながない。 */
-      refreshProviderQuotaTelemetry: async () => null,
       /** 各変更条件で同じ識別子を用意する。 */
       createSessionId: () => "launch-selection-changed",
       /** 選択値の再検証より先に準備されたフォルダーを表す。 */
@@ -1449,12 +1371,6 @@ test("SessionFolder のcommit前再検証は selection と storage の変更を�
         }) as never,
       /** ストレージの同一性を実行中のターンと切り離す。 */
       getSessionRuntimeService: () => ({}) as never,
-      /** 検査する保存先に利用枠テレメトリーを供給しない。 */
-      getProviderQuotaTelemetry: () => null,
-      /** 利用枠の期限切れによる更新を発生させない。 */
-      isProviderQuotaTelemetryStale: () => false,
-      /** 利用枠更新が外部に依存しないようにする。 */
-      refreshProviderQuotaTelemetry: async () => null,
       /** ストレージ再検証で使う作成 ID を固定する。 */
       createSessionId: () => "launch-storage-changed",
       /** フォルダー準備の途中で保存先が別物に切り替わるケースを作る。 */
@@ -1525,12 +1441,6 @@ test("MainSessionCommandFacade は Browse で選んだ directory をそのまま
       }) as never,
     /** ディレクトリ選択ではセッションのランタイムを稼働させない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 作業場所の選択から利用枠情報を切り離す。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の再取得が必要な条件を作らない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** ディレクトリ選択検査に外部の利用枠更新を導入しない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** フォルダー準備と保存より先に ID を発行したか記録する。 */
     createSessionId: () => {
       calls.push("issue-id");
@@ -1624,12 +1534,6 @@ test("MainSessionCommandFacade は IPC payload のMain-owned fieldsを無視す�
       }) as never,
     /** 新規作成の IPC に既存ランタイム情報を与えない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 選択された実行設定に利用枠を混ぜない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の鮮度に伴う再取得は誘発しない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 利用枠取得が必要でも外部通信は行わない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 呼出元の入力ではなくメインで決まる ID を返す。 */
     createSessionId: () => {
       return "launch-directory";
@@ -1731,12 +1635,6 @@ test("MainSessionCommandFacade は起動設定の取得失敗時にSessionを永
       }) as never,
     /** 起動候補の取得とは関係のないランタイム操作を代替する。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 利用枠を候補取得の前提にしない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠不足や古さによる追加の分岐を設けない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 候補取得そのものの失敗に検査を限定する。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 候補取得に失敗する前の採番を記録する。 */
     createSessionId: () => {
       calls.push("issue-id");
@@ -1800,12 +1698,6 @@ test("MainSessionCommandFacade は SessionFolder 作成失敗時に session を�
       }) as never,
     /** フォルダー失敗にセッションの実行状態を関与させない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 利用枠なしでフォルダー準備の失敗を見る。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の鮮度がエラー経路を変えないようにする。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 利用枠の外部更新なしで検査を完結させる。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** フォルダー作成を試みるための ID を発行する。 */
     createSessionId: () => "launch-managed",
     /** 専用フォルダー作成の失敗を注入する。 */
@@ -1852,12 +1744,6 @@ test("MainSessionCommandFacade は session 永続化失敗後に作成済み Ses
       }) as never,
     /** 永続化の失敗をターンの状態と切り離す。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 保存結果の判定に利用枠を使わない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の再取得を誘発しない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 利用枠更新には値を返さず外部への問い合わせもしない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 保存例外より前に発行した ID を順序に記録する。 */
     createSessionId: () => {
       calls.push("issue-id");
@@ -1885,132 +1771,6 @@ test("MainSessionCommandFacade は session 永続化失敗後に作成済み Ses
   assert.deepEqual(calls, ["issue-id", "mkdir", "persist"]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "staleなCopilot quotaはrun開始前に非同期refreshされ、その後Session turnがruntime serviceへ委譲される"
-// oracle = { type = "contract", ref = "provider quota telemetry refresh" }
-// fault = "stale quotaを更新せずrunする、Copilot以外を更新する、またはruntime turnを委譲しない"
-// observable = "refreshProviderQuotaTelemetryのprovider ID、runtime run call、両者の呼出し順、返却Session ID"
-// observation_boundary = "public-boundary"
-// scope = "main-session-command-facade-copilot-quota"
-// lifecycle = "permanent"
-// @end-test-value
-/** Copilot の古い利用枠を対象プロバイダーへ更新要求してから、同じセッションのターンを委譲する。 */
-test("MainSessionCommandFacade は stale な Copilot quota を非同期更新して run を委譲する", async () => {
-  const calls: string[] = [];
-  let refreshedProviderId: string | null = null;
-  const facade = createMainSessionCommandFacade({
-    /** 送信対象として Copilot のセッションを返す。 */
-    getSession: () => ({ id: "s-1", provider: "copilot" }) as never,
-    /** 送信対象以外のメモリ一覧は空とする。 */
-    getSessions: () => [],
-    /** 要約一覧を使わず単件検索結果でプロバイダーを決める。 */
-    getStoredSessionSummaries: () => [],
-    runProviderRuntimeOperationExclusive,
-    /** 既存のターン送信では新規作成用候補を使わない。 */
-    resolveSessionLaunchSelection: async () => createLaunchSelection(),
-    /** 送信を新規保存の処理と分離する。 */
-    getSessionPersistenceService: () => ({}) as never,
-    /** 送信と利用枠の更新順を観測するランタイムを返す。 */
-    getSessionRuntimeService: () =>
-      ({
-        /** ランタイムに渡された ID と、ターン開始の時点を記録する。 */
-        async runSessionTurn(sessionId: string) {
-          calls.push(`run:${sessionId}`);
-          return { id: sessionId } as never;
-        },
-        /** 先行ターンがない状態から送信を開始する。 */
-        isRunInFlight() {
-          return false;
-        },
-      }) as never,
-    /** 更新時刻が古い Copilot の利用枠を用意する。 */
-    getProviderQuotaTelemetry: () =>
-      ({ providerId: "copilot", updatedAt: "old" }) as never,
-    /** 利用枠を期限切れと判断させる。 */
-    isProviderQuotaTelemetryStale: () => true,
-    /** 更新要求のプロバイダーと開始順を記録する。 */
-    refreshProviderQuotaTelemetry: async (providerId) => {
-      refreshedProviderId = providerId;
-      calls.push(`refresh:${providerId}`);
-      return null;
-    },
-    /** 既存セッションへの送信で使わない新規 ID を固定する。 */
-    createSessionId: () => "launch-test",
-    /** 送信時に新規フォルダーを作らないケースの既定パス。 */
-    createSessionFilesDirectory: () => "C:/session-files/launch-test",
-    /** 作業場所を専用フォルダーとして扱わない。 */
-    isSessionFilesWorkspace: () => false,
-  });
-
-  const result = await facade.runSessionTurn("s-1", {
-    userMessage: "hello",
-  } as never);
-
-  assert.equal(result.id, "s-1");
-  assert.equal(refreshedProviderId, "copilot");
-  assert.deepEqual(calls, ["refresh:copilot", "run:s-1"]);
-});
-
-// @test-value v2
-// kind = "invariant"
-// claim = "non-Copilot SessionのrunではCopilot quota refreshを実行しない"
-// oracle = { type = "contract", ref = "provider quota telemetry refresh" }
-// fault = "provider種別を無視してquota refreshを実行し、不要な外部更新を発生させる"
-// observable = "refreshProviderQuotaTelemetryが呼ばれたかどうか"
-// observation_boundary = "public-boundary"
-// scope = "main-session-command-facade-non-copilot-quota"
-// lifecycle = "permanent"
-// @end-test-value
-/** 利用枠の期限切れ判定が真でも、Copilot 以外のターンでは更新しない。 */
-test("MainSessionCommandFacade は non-Copilot session では quota refresh を行わない", async () => {
-  let refreshed = false;
-  const facade = createMainSessionCommandFacade({
-    /** 同じ送信 ID を Copilot ではなく Codex に割り当てる。 */
-    getSession: () => ({ id: "s-1", provider: "codex" }) as never,
-    /** 対象以外のメモリ上のセッションを列挙しない。 */
-    getSessions: () => [],
-    /** 永続化要約ではなく取得したセッションから送信先を決める。 */
-    getStoredSessionSummaries: () => [],
-    runProviderRuntimeOperationExclusive,
-    /** 既存セッションに対して新規作成の起動選択は不要とする。 */
-    resolveSessionLaunchSelection: async () => createLaunchSelection(),
-    /** 新規作成する保存レコードはない。 */
-    getSessionPersistenceService: () => ({}) as never,
-    /** 利用枠の取得なしでも送信できるランタイムを返す。 */
-    getSessionRuntimeService: () =>
-      ({
-        /** 代替ランタイムは受け取ったセッション ID を返して完了する。 */
-        async runSessionTurn(sessionId: string) {
-          return { id: sessionId } as never;
-        },
-        /** 送信を既存ターンでブロックしない。 */
-        isRunInFlight() {
-          return false;
-        },
-      }) as never,
-    /** Codex 側には利用枠のキャッシュ値がない状態を作る。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠が古い場合でもプロバイダーの条件が優先されるようにする。 */
-    isProviderQuotaTelemetryStale: () => true,
-    /** 非 Copilot で誤って呼ばれた利用枠更新を検出する。 */
-    refreshProviderQuotaTelemetry: async () => {
-      refreshed = true;
-      return null;
-    },
-    /** ターン実行では発行しないセッション ID の既定値。 */
-    createSessionId: () => "launch-test",
-    /** この送信では未使用の作成用フォルダーパス。 */
-    createSessionFilesDirectory: () => "C:/session-files/launch-test",
-    /** 既存送信時に作業場所を特例とみなさない。 */
-    isSessionFilesWorkspace: () => false,
-  });
-
-  await facade.runSessionTurn("s-1", { userMessage: "hello" } as never);
-
-  assert.equal(refreshed, false);
-});
-
 /** 作業ディレクトリを検証し、見つからなければプロバイダーでターンを実行しない。 */
 test("MainSessionCommandFacade は Workspace が利用不可なら provider runtime の前で送信を拒否する", async () => {
   const calls: string[] = [];
@@ -2036,12 +1796,6 @@ test("MainSessionCommandFacade は Workspace が利用不可なら provider runt
           return { id: "s-1" } as never;
         },
       }) as never,
-    /** 作業場所の検証より先に利用枠情報を与えない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 利用枠の再取得をこの失敗経路に混ぜない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 外部の利用枠更新を必要としない設定にする。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 既存セッションへの送信で参照しない新規 ID。 */
     createSessionId: () => "launch-test",
     /** ワークスペースの検証とは無関係な新規フォルダーパス。 */

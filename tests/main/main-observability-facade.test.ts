@@ -74,7 +74,6 @@ test("OpenCode Go枠なしを実adapterからMain cacheへ投影する", async (
     getSessionObservabilityService: () => service,
     /** OpenCode の有効化を変更する設定オブジェクトを供給する。 */
     getAppSettings: () => settings,
-    providerQuotaStaleTtlMs: 1,
     /** 呼び出し回数を観測する実 OpenCode アダプターを返す。 */
     getProviderCodingAdapter: () => adapter,
   });
@@ -92,10 +91,7 @@ test("OpenCode Go枠なしを実adapterからMain cacheへ投影する", async (
     snapshots: [],
     status: "unsupported",
   };
-  assert.deepEqual(
-    await facade.getOrRefreshProviderQuotaTelemetry("opencode"),
-    unsupported,
-  );
+  assert.deepEqual(facade.getProviderQuotaTelemetry("opencode"), unsupported);
   assert.equal(fetchQuota.mock.callCount(), 1);
   t.mock.timers.tick(300000);
   await flush();
@@ -106,86 +102,7 @@ test("OpenCode Go枠なしを実adapterからMain cacheへ投影する", async (
   t.mock.timers.tick(600000);
   await flush();
   assert.equal(fetchQuota.mock.callCount(), 2);
-  assert.equal(
-    await facade.getOrRefreshProviderQuotaTelemetry("opencode"),
-    null,
-  );
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "共通残量UIのcacheOnly読取はCopilotもremote取得せず、既存の通常読取はstale時に更新できる"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md#共通の残量表示" }
-// fault = "cacheOnlyを無視してWindow追加でprovider取得を増やすか、通常のCopilot読取までcacheOnlyにする"
-// observable = "cache空時・stale時の返値とadapter呼出回数、通常読取後の返値"
-// observation_boundary = "public-boundary"
-// scope = "Main quota cacheOnly / Copilot refresh boundary"
-// lifecycle = "permanent"
-// impact = "Window数に比例したproviderアクセス、または既存Copilot残量更新の停止を招く"
-// distinction = "renderer mockではMainのremote取得抑止と通常経路の維持を観測できない"
-// @end-test-value
-/** キャッシュ専用読取は空または古い値を返すだけで、通常の Copilot 読取では取得できる。 */
-test("quota cacheOnlyはCopilotのremote更新を増やさず通常readを維持する", async (t) => {
-  const service = createService();
-  /** キャッシュの検査で使ったサービスを破棄する。 */
-  t.after(() => service.dispose());
-  let calls = 0;
-  const fresh = {
-    provider: "copilot",
-    updatedAt: new Date().toISOString(),
-    snapshots: [],
-  };
-  const facade = new MainObservabilityFacade({
-    /** キャッシュ直接操作とファサードの参照先を揃える。 */
-    getSessionObservabilityService: () => service,
-    /** Copilot の通常取得に既定設定を渡す。 */
-    getAppSettings: () => createDefaultAppSettings(),
-    /** 利用枠読取以外のプロバイダー機能を切り離す。 */
-    getProviderCodingAdapter: () =>
-      ({
-        /** 残量読取がプロンプト合成に踏み込めば検査を失敗させる。 */
-        composePrompt() {
-          throw new Error("not used");
-        },
-        /** 個別スレッドの無効化は残量取得では扱わない。 */
-        async invalidateSessionThread() {},
-        /** 残量取得で一括無効化の副作用を作らない。 */
-        async invalidateAllSessionThreads() {},
-        /** キャッシュ読取でターンが実行されることを許さない。 */
-        async runSessionTurn() {
-          throw new Error("not used");
-        },
-        /** 外部取得相当の呼び出しだけを数え、新しいキャッシュ候補を返す。 */
-        getProviderQuotaTelemetry: async () => {
-          calls++;
-          return { telemetry: fresh, observation: null };
-        },
-      }) satisfies ProviderCodingAdapter,
-    providerQuotaStaleTtlMs: 0,
-  });
-  assert.equal(
-    await facade.getOrRefreshProviderQuotaTelemetry("copilot", {
-      cacheOnly: true,
-    }),
-    null,
-  );
-  const stale = { ...fresh, updatedAt: "2000-01-01T00:00:00Z" };
-  facade.setProviderQuotaTelemetry("copilot", {
-    telemetry: stale,
-    observation: null,
-  });
-  assert.deepEqual(
-    await facade.getOrRefreshProviderQuotaTelemetry("copilot", {
-      cacheOnly: true,
-    }),
-    stale,
-  );
-  assert.equal(calls, 0);
-  assert.deepEqual(
-    await facade.getOrRefreshProviderQuotaTelemetry("copilot"),
-    fresh,
-  );
-  assert.equal(calls, 1);
+  assert.equal(facade.getProviderQuotaTelemetry("opencode"), null);
 });
 
 // @test-value v2
@@ -252,7 +169,6 @@ test("Main quotaは有効化と認証変更を反映しWindowから再取得し�
           };
         },
       }) satisfies ProviderCodingAdapter,
-    providerQuotaStaleTtlMs: 1,
   });
   /** 偽時計を進めた後、取得結果の反映に必要な非同期処理を進める。 */
   const flush = async () => {
@@ -268,10 +184,7 @@ test("Main quotaは有効化と認証変更を反映しWindowから再取得し�
   );
   t.mock.timers.tick(100);
   const cached = service.getProviderQuotaTelemetry("codex");
-  assert.equal(
-    await facade.getOrRefreshProviderQuotaTelemetry("codex"),
-    cached,
-  );
+  assert.equal(facade.getProviderQuotaTelemetry("codex"), cached);
   facade.configureProviderQuotaPolling(settings);
   t.mock.timers.tick(1);
   await flush();
@@ -293,7 +206,7 @@ test("Main quotaは有効化と認証変更を反映しWindowから再取得し�
   t.mock.timers.tick(600000);
   await flush();
   assert.equal(calls.length, 3);
-  assert.equal(await facade.getOrRefreshProviderQuotaTelemetry("codex"), null);
+  assert.equal(facade.getProviderQuotaTelemetry("codex"), null);
   service.clearAllProviderQuotaTelemetry();
   settings.codingProviderSettings.codex.enabled = true;
   facade.configureProviderQuotaPolling(settings);
@@ -358,7 +271,6 @@ test("MainObservabilityFacade は observability service を透過し quota refre
       adapterProviderIds.push(providerId);
       return adapter;
     },
-    providerQuotaStaleTtlMs: 1000,
   });
 
   const refreshed = await facade.refreshProviderQuotaTelemetry("codex");

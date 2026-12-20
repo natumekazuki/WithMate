@@ -4793,8 +4793,6 @@ test(
           throw new Error("Unexpected elicitation request");
         },
         /** 検証対象外。 */
-        setProviderQuotaTelemetry: () => undefined,
-        /** 検証対象外。 */
         setSessionContextTelemetry: () => undefined,
         /** 検証対象外。 */
         invalidateProviderSessionThread: () => undefined,
@@ -5293,8 +5291,6 @@ test(
         waitForElicitationResponse: async () => {
           throw new Error("Unexpected elicitation request");
         },
-        /** 検証対象外。 */
-        setProviderQuotaTelemetry: () => undefined,
         /** 検証対象外。 */
         setSessionContextTelemetry: () => undefined,
         /** 検証対象外。 */
@@ -5875,8 +5871,6 @@ test(
         waitForElicitationResponse: async () => {
           throw new Error("Unexpected elicitation request");
         },
-        /** 検証対象外。 */
-        setProviderQuotaTelemetry: () => undefined,
         /** 検証対象外。 */
         setSessionContextTelemetry: () => undefined,
         /** 検証対象外。 */

@@ -270,12 +270,6 @@ async function fixture(provider = "codex", childProvider = provider) {
     getSessionRuntimeService: () => {
       throw new Error("Unexpected GUI runtime");
     },
-    /** 利用枠を観測していない状態を返す。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 未測定値を古い観測として扱わない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 外部への問い合わせなしで利用枠の更新を終える。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 作成済み Main 用の補助 Session を、親の世代とともに保存する。 */
     initializeCreatedSession: async (session) => {
       await bundle.stores.auxiliary.upsertAuxiliarySession({
@@ -695,8 +689,6 @@ async function fixture(provider = "codex", childProvider = provider) {
         waitForApprovalDecision: () => "deny",
         /** 追加入力を求められてもユーザー応答を待たない。 */
         waitForElicitationResponse: () => ({ action: "cancel" }),
-        /** 計測していない利用枠を記録しない。 */
-        setProviderQuotaTelemetry() {},
         /** 画面向けのコンテキスト利用状況を記録しない。 */
         setSessionContextTelemetry() {},
         /** 実スレッドの無効化を行わない。 */

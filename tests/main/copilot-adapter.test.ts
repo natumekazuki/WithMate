@@ -55,11 +55,7 @@ import {
   buildLiveElicitationRequestFromCopilotUserInput,
 } from "../../src-electron/providers/copilot/copilot-elicitation.js";
 import { buildLiveElicitationFieldFromMcpSchema } from "../../src-electron/providers/mcp-elicitation.js";
-import {
-  buildCopilotProviderQuotaTelemetry,
-  buildCopilotSessionContextTelemetry,
-  toProviderQuotaSnapshots,
-} from "../../src-electron/providers/copilot/copilot-quota-telemetry.js";
+import { buildCopilotSessionContextTelemetry } from "../../src-electron/providers/copilot/copilot-context-telemetry.js";
 import { toProviderMetadataLogData } from "../../src-electron/providers/provider-metadata-log.js";
 import {
   PROVIDER_AGENT_RUNTIME_BINDING_REDACTED_MARKER,
@@ -1309,16 +1305,16 @@ describe("CopilotAdapter env", () => {
 
   // @test-value v2
   // kind = "invariant"
-  // claim = "Copilot clients are separated by runtime owner selector and settings-only clients are unbound"
+  // claim = "Copilot clients are separated by runtime owner selector"
   // oracle = { type = "contract", ref = "multi-instance-runtime-discovery" }
-  // fault = "Copilot client cache reuses a client across owners or passes Session binding to settings-only clients"
-  // observable = "client identity and cache keys across retries/owners, and resolved environment of bound and settings-only clients"
+  // fault = "Copilot client cache reuses a client across owners"
+  // observable = "client identity, keys and environment across retries and owners"
   // observation_boundary = "component-behavior"
   // scope = "copilot-provider-adapter"
   // lifecycle = "permanent"
   // @end-test-value
-  /** runtime 所有者と世代が一致する場合だけ client を再利用し、設定参照用 client と親プロセスには Session の参照を残さない。 */
-  it("Session generationごとのclientを分離しsettings-only clientをunboundに保つ", () => {
+  /** runtime 所有者と世代が一致する場合だけ client を再利用し、親プロセスには Session の参照を残さない。 */
+  it("Session generation ごとに実行 client を分離する", () => {
     const adapter = new CopilotAdapter() as unknown as {
       /** 実行用 client とキーを取り出し、所有者による分離を照合する。 */
       getClient(
@@ -1327,13 +1323,6 @@ describe("CopilotAdapter env", () => {
       ): {
         client: { resolvedEnv: Record<string, string | undefined> };
         clientKey: string;
-      };
-      /** Session binding を持たない設定用 client の環境を調べる。 */
-      getOrCreateClientByAppSettings(
-        providerId: string,
-        appSettings: RunSessionTurnInput["appSettings"],
-      ): {
-        resolvedEnv: Record<string, string | undefined>;
       };
     };
     const before = process.env[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV];
@@ -1365,10 +1354,6 @@ describe("CopilotAdapter env", () => {
     const clientA = adapter.getClient("copilot", inputA);
     const clientARetry = adapter.getClient("copilot", inputA);
     const clientB = adapter.getClient("copilot", inputB);
-    const backgroundClient = adapter.getOrCreateClientByAppSettings(
-      "copilot",
-      inputA.appSettings,
-    );
 
     assert.equal(clientA.client, clientARetry.client);
     assert.notEqual(clientA.client, clientB.client);
@@ -1400,32 +1385,6 @@ describe("CopilotAdapter env", () => {
     assert.equal(
       clientB.client.resolvedEnv[WITHMATE_AGENT_RUNTIME_GENERATION_ID_ENV],
       "memory-generation-b",
-    );
-    assert.equal(
-      backgroundClient.resolvedEnv[
-        WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV
-      ],
-      undefined,
-    );
-    assert.equal(
-      backgroundClient.resolvedEnv[
-        WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID_ENV
-      ],
-      undefined,
-    );
-    assert.equal(
-      backgroundClient.resolvedEnv[WITHMATE_AGENT_RUNTIME_GENERATION_ID_ENV],
-      undefined,
-    );
-    assert.equal(
-      Object.keys(backgroundClient.resolvedEnv).some(
-        (key) =>
-          key.toLowerCase() ===
-            WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID_ENV.toLowerCase() ||
-          key.toLowerCase() ===
-            WITHMATE_AGENT_RUNTIME_GENERATION_ID_ENV.toLowerCase(),
-      ),
-      false,
     );
     assert.equal(
       process.env[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV],
@@ -2475,66 +2434,6 @@ describe("CopilotAdapter env", () => {
     assert.deepEqual(prompt.imagePaths, []);
   });
 
-  /** 利用枠の百分率残量（0.5% や 1% を含む）をそのまま保持し、件数・超過・更新日の情報を引き継ぐ。 */
-  it("quota snapshot は Copilot の百分率 percentage をそのまま保持する", () => {
-    const snapshots = toProviderQuotaSnapshots({
-      premium_interactions: {
-        entitlementRequests: 500,
-        usedRequests: 497.5,
-        remainingPercentage: 0.5,
-        overage: 0,
-        overageAllowedWithExhaustedQuota: false,
-        resetDate: "2026-04-01T00:00:00.000Z",
-      },
-    });
-
-    assert.deepEqual(snapshots, [
-      {
-        quotaKey: "premium_interactions",
-        entitlementRequests: 500,
-        usedRequests: 497.5,
-        remainingPercentage: 0.5,
-        overage: 0,
-        overageAllowedWithExhaustedQuota: false,
-        resetDate: "2026-04-01T00:00:00.000Z",
-      },
-    ]);
-  });
-
-  /** 測定時刻とプロバイダー識別子を付け、百分率の利用枠をテレメトリーに載せる。 */
-  it("quota snapshot から provider telemetry を組み立てる", () => {
-    const telemetry = buildCopilotProviderQuotaTelemetry(
-      "copilot",
-      {
-        premium_interactions: {
-          entitlementRequests: 420,
-          usedRequests: 118,
-          remainingPercentage: 71.9,
-          overage: 0,
-          overageAllowedWithExhaustedQuota: false,
-          resetDate: "2026-04-01T00:00:00.000Z",
-        },
-      },
-      "2026-03-25T08:00:00.000Z",
-    );
-
-    assert.deepEqual(telemetry, {
-      provider: "copilot",
-      updatedAt: "2026-03-25T08:00:00.000Z",
-      snapshots: [
-        {
-          quotaKey: "premium_interactions",
-          entitlementRequests: 420,
-          usedRequests: 118,
-          remainingPercentage: 71.9,
-          overage: 0,
-          overageAllowedWithExhaustedQuota: false,
-          resetDate: "2026-04-01T00:00:00.000Z",
-        },
-      ],
-    });
-  });
-
   /** SDK の usage_info を Session 別のコンテキスト使用量に写し、総量と内訳を保持する。 */
   it("session usage_info から context telemetry を組み立てる", () => {
     const telemetry = buildCopilotSessionContextTelemetry(
@@ -2974,6 +2873,15 @@ it("Copilot 多数eventでもnative metadataと全本文を保持する", async 
           },
         });
       emit({
+        type: "session.quota_observation",
+        data: { observation: { quotaId: "chat" } },
+      });
+      emit({
+        type: "session.usage_info",
+        timestamp: "2026-10-05T00:00:00.000Z",
+        data: { tokenLimit: 10000, currentTokens: 1200, messagesLength: 8 },
+      });
+      emit({
         type: "native.unsupported",
         timestamp: "2026-10-05T00:00:00.000Z",
         data: { irrelevant: "not retained" },
@@ -2990,8 +2898,6 @@ it("Copilot 多数eventでもnative metadataと全本文を保持する", async 
   const adapter = new CopilotAdapter() as unknown as {
     /** イベントを生成する native Session をテストへ差し替える。 */
     getSession(): Promise<unknown>;
-    /** 外部の利用枠問い合わせをテストから除外する。 */
-    fetchProviderQuotaTelemetry(): Promise<null>;
     /** 再接続を介さず、実イベント取り込みと結果生成を一回実行する。 */
     runSessionTurnOnce(
       input: RunSessionTurnInput,
@@ -3007,11 +2913,22 @@ it("Copilot 多数eventでもnative metadataと全本文を保持する", async 
       resolvedReasoningEffort: "high",
     },
   });
-  adapter.fetchProviderQuotaTelemetry = async () => null;
-  const completed = await adapter.runSessionTurnOnce(
-    createRunSessionInput(),
-    EMPTY_PROMPT,
-  );
+  const input = createRunSessionInput();
+  const contexts: unknown[] = [];
+  input.onSessionContextTelemetry = (telemetry) => {
+    contexts.push(telemetry);
+  };
+  const completed = await adapter.runSessionTurnOnce(input, EMPTY_PROMPT);
+  assert.deepEqual(contexts, [
+    {
+      provider: "copilot",
+      sessionId: input.session.id,
+      updatedAt: "2026-10-05T00:00:00.000Z",
+      tokenLimit: 10000,
+      currentTokens: 1200,
+      messagesLength: 8,
+    },
+  ]);
   assert.equal(completed.assistantText, body);
   const unsupported = completed.providerMetadata?.filter(
     (metadata) => metadata.kind === "unsupported_event",
@@ -3455,95 +3372,6 @@ it("Copilot 長文でもmetadataと正常・cancel partialを保持する", asyn
       },
     ]);
   }
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "Copilotのturn完了は背景quota取得の完了を待たない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "完了経路でquota取得をawaitしてturnが停止する"
-// observable = "quota取得未完了でも返るturn resultとquota取得回数"
-// observation_boundary = "public-boundary"
-// scope = "Copilot turn completion"
-// lifecycle = "permanent"
-// @end-test-value
-/** native Session の完了後、実行結果が背景の利用枠取得を始めずに返ることを確認する。 */
-it("Session完了後のquota telemetry停止はturn resultを待たせない", async () => {
-  const input = createRunSessionInput();
-  const prompt = EMPTY_PROMPT;
-  const listeners = new Set<
-    (event: { type: string; data: Record<string, unknown> }) => void
-  >();
-  const session = {
-    sessionId: "thread-quota-background",
-    rpc: createInteractionRpc(),
-    /** idle を受け取るテスト用 listener を登録・解除する。 */
-    on(
-      listener: (event: {
-        type: string;
-        data: Record<string, unknown>;
-      }) => void,
-    ) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    /** 送信直後に idle を通知し、利用枠取得と独立した完了を再現する。 */
-    async send() {
-      for (const listener of listeners) {
-        listener({ type: "session.idle", data: {} });
-      }
-    },
-    /** 正常終了だけのフィクスチャなので abort は副作用を起こさない。 */
-    async abort() {},
-  };
-  let quotaFetchCalls = 0;
-  const adapter = new CopilotAdapter() as unknown as {
-    /** idle を直ちに通知する SDK Session に実接続を差し替える。 */
-    getSession(): Promise<{
-      session: typeof session;
-      selection: ResolvedModelSelection;
-    }>;
-    /** 呼び出した場合は完了しない利用枠取得を注入する。 */
-    fetchProviderQuotaTelemetry(): Promise<never>;
-    /** 正常終了時に確認できる固定の Turn 結果を供給する。 */
-    buildTurnResult(): Promise<RunSessionTurnResult>;
-    /** 再試行を経由せず一回の adapter 実行を完了まで進める。 */
-    runSessionTurnOnce(
-      inputValue: RunSessionTurnInput,
-      promptValue: ProviderPromptComposition,
-    ): Promise<RunSessionTurnResult>;
-  };
-  adapter.getSession = async () => ({
-    session,
-    selection: {
-      requestedModel: "gpt-4.1",
-      requestedReasoningEffort: "high",
-      resolvedModel: "gpt-4.1",
-      resolvedReasoningEffort: "high",
-      modelFallbackApplied: false,
-      reasoningFallbackApplied: false,
-    },
-  });
-  adapter.fetchProviderQuotaTelemetry = () => {
-    quotaFetchCalls += 1;
-    return new Promise<never>(() => undefined);
-  };
-  adapter.buildTurnResult = async () =>
-    createPartialResult({
-      threadId: session.sessionId,
-      assistantText: "完了",
-    });
-
-  const outcome = await Promise.race([
-    adapter.runSessionTurnOnce(input, prompt),
-    new Promise<"timeout">((resolve) =>
-      setTimeout(() => resolve("timeout"), 50),
-    ),
-  ]);
-
-  assert.notEqual(outcome, "timeout");
-  assert.equal(quotaFetchCalls, 0);
-  assert.equal((outcome as RunSessionTurnResult).assistantText, "完了");
 });
 
 /** Copilot SDK の実行設定、許可の判断、設定変更に伴う接続の再利用を確認する。 */

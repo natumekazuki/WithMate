@@ -1024,6 +1024,25 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
         db.exec(`ALTER TABLE sessions_v6 ADD COLUMN ${name} ${definition}`);
     }
   }
+  if (tableColumnNames(db, "provider_quota_history").has("metric_kind")) {
+    // 旧版で件数枠を持つのは Copilot だけ。別 Provider の未知の枠は絞り込まず、NOT NULL 違反で移行全体を戻す。
+    db.exec(`
+      ALTER TABLE provider_quota_history RENAME TO provider_quota_history_legacy;
+      ${CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL}
+      INSERT INTO provider_quota_history (
+        id, observation_id, observed_at, provider_id, quota_key, quota_label,
+        plan_type, used_percentage, window_duration_minutes, reset_at
+      )
+      SELECT id, observation_id, observed_at, provider_id, quota_key, quota_label,
+        plan_type, used_percentage, window_duration_minutes, reset_at
+      FROM provider_quota_history_legacy WHERE provider_id <> 'copilot';
+      UPDATE sqlite_sequence SET seq = (
+        SELECT seq FROM sqlite_sequence WHERE name = 'provider_quota_history_legacy'
+      ) WHERE name = 'provider_quota_history'
+        AND EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'provider_quota_history_legacy');
+      DROP TABLE provider_quota_history_legacy;
+    `);
+  }
   for (const statement of CREATE_V6_SCHEMA_SQL) {
     if (
       statement === CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL ||
