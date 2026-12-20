@@ -2167,11 +2167,54 @@
   gap: 8px;
 }
 
+.home-launch-directory-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.home-launch-directory-toggle:disabled {
+  cursor: default;
+}
+
+.home-launch-directory-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+
+.home-launch-directory-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.home-launch-directory-list:not([hidden]) {
+  --directory-row-height: 2.875rem;
+  --directory-row-gap: 8px;
+  display: grid;
+  grid-auto-rows: var(--directory-row-height);
+  gap: var(--directory-row-gap);
+  box-sizing: content-box;
+  max-block-size: calc(
+    3 * var(--directory-row-height) + 2 * var(--directory-row-gap)
+  );
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 3px;
+}
+
 .home-launch-directory-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
+}
+
+.home-launch-directory-row .launch-field-input {
+  block-size: 100%;
+  padding-block: 0;
 }
 
 .home-launch-dialog .workspace-picker-actions {

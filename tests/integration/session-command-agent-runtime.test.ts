@@ -1310,8 +1310,29 @@ test(
     const notSentId = randomUUID();
     const unknownId = randomUUID();
     const rejectedId = randomUUID();
+    const differentTurnId = randomUUID();
+    const homeChanges: string[] = [];
+    const queueChanges = new Set<string>();
     queue = new SessionTurnQueueService({
-      store: stores.queue,
+      store: new Proxy(stores.queue, {
+        /** 開始前の拒否を保存した直後に応答を失わせ、正本の再取得で確定させる。 */
+        get: (store, method) => {
+          if (method !== "settle") return Reflect.get(store, method);
+          return async (...args: Parameters<typeof store.settle>) => {
+            const saved = await store.settle(...args);
+            if (
+              saved.accepted?.origin?.command?.executionId === differentTurnId
+            )
+              throw new StorageWorkerUnknownOutcomeError();
+            return saved;
+          };
+        },
+      }),
+      /** 通常のキュー変更と Home の未確認の更新対象を区別する。 */
+      onChanged: (_owner, origin, failedId) => {
+        if (origin?.command) queueChanges.add(origin.command.executionId);
+        if (failedId) homeChanges.push(failedId);
+      },
       /** Provider のライブ Turn が開いている間は通常配送を始めない。 */
       isRunInFlight: (id) => live.has(id),
       /** 保存 Turn とは別に、Provider 側で入力可能な Turn を指定する。 */
@@ -1320,8 +1341,11 @@ test(
           ? `native-${source.turnId}`
           : null,
       /** 通常配送へ進んだ受付を記録し、実 Provider に接続しない。 */
-      dispatch: async (receipt) => {
+      dispatch: async (receipt, onStarted) => {
         dispatched.push(receipt.id);
+        if (receipt.accepted?.origin?.command?.executionId === differentTurnId)
+          return { state: "failed", reason: "Turn rejected" };
+        await onStarted({ turnId: "3", userMessageSeq: 1 });
         return { state: "completed" };
       },
       /** Provider の結果だけを切り替え、成功した入力は本番と同じストアに保存する。 */
@@ -1566,7 +1590,6 @@ test(
         "failed",
       );
       assert.equal((await main.get(guiRun.executionId)).unconfirmedError, true);
-      const differentTurnId = randomUUID();
       const delivery = Promise.withResolvers<void>();
       task.delayDelivery(differentTurnId, delivery.promise);
       try {
@@ -1596,6 +1619,20 @@ test(
       await service.waitForPending();
       assert.deepEqual(dispatched, [fallback.id, differentTurn.id]);
       assert.deepEqual(sent.slice(2), [notSentId, unknownId, rejectedId]);
+      assert.ok(queueChanges.has(immediateId));
+      assert.ok(queueChanges.has(notSentId));
+      assert.deepEqual(homeChanges, [
+        rejectedId,
+        guiRun.executionId,
+        differentTurnId,
+      ]);
+      const unconfirmed = await stores.command.list(undefined, "", 0, {
+        unconfirmedOnly: true,
+      });
+      assert.deepEqual(
+        new Set(unconfirmed.items.map(({ result }) => result.executionId)),
+        new Set([guiRun.executionId, differentTurnId]),
+      );
     } finally {
       await service.close();
     }

@@ -307,6 +307,21 @@ export function isPreStartTurnFailure(receipt: SessionTurnQueueReceipt) {
   );
 }
 
+/** 既存 Turn への入力は claim 時点で turnId が付く。入力確定前の拒否だけを開始前失敗と同じ扱いにする。 */
+export function failedCommandNotificationExecutionId(
+  receipt: SessionTurnQueueReceipt,
+) {
+  const origin = receipt.accepted?.origin;
+  if (
+    origin?.kind === "command" &&
+    receipt.state === "failed" &&
+    receipt.userMessageSeq === null &&
+    (receipt.turnId === null || receipt.inputTurnId)
+  )
+    return origin.command?.executionId;
+  return undefined;
+}
+
 /** 開始前は保存済みの現在の入力、開始後は実際に固定した入力を再送元にする。時限通知のコマンド定期確認は再送対象外。 */
 export function failedTurnRetryInput(receipt: SessionTurnQueueReceipt) {
   if (!receipt.accepted || receipt.inputTurnId) return null;

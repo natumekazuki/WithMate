@@ -1326,6 +1326,9 @@ export default function HomeApp() {
         /** ダイアログの参照操作を、ディレクトリ選択と候補反映を扱う起動処理へ渡す。 */
         onBrowseWorkspace: () => void homeLaunchHandlers.onBrowseWorkspace(),
         onSelectSessionFolder: homeLaunchHandlers.onSelectSessionFolder,
+        onAddAdditionalDirectory: homeLaunchHandlers.onAddAdditionalDirectory,
+        onBrowseAdditionalDirectory:
+          homeLaunchHandlers.onBrowseAdditionalDirectory,
         onEditAdditionalDirectory: homeLaunchHandlers.onEditAdditionalDirectory,
         onSelectProvider: homeLaunchHandlers.onSelectLaunchProvider,
         onSelectCharacter: homeLaunchHandlers.onSelectLaunchCharacter,

@@ -96,6 +96,62 @@ async function cli(
 
 // @test-value v2
 // kind = "contract"
+// claim = "配布CLIとMCPは子Main・管理SubagentのCharacterを自動選定し、指名できないことを同じ内容で案内する"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
+// fault = "Characterの指名可否が案内から消えるか、配布CLIとMCPで案内が食い違う"
+// observable = "配布CLIのhelp出力とSDKのtools/listに含まれる公開説明"
+// observation_boundary = "public-boundary"
+// scope = "child-creation-character-help"
+// lifecycle = "permanent"
+// @end-test-value
+/** 配布CLIとMCPで、指名できないことが子の作成前に分かるようにする。 */
+test("bundled CLI and MCP describe automatic Character assignment", async () => {
+  const bundle = (await import(
+    new URL("../../resources/cli/withmate-session.mjs", import.meta.url).href
+  )) as { runWithMateSessionCli: typeof runWithMateSessionCli };
+  let help = "";
+  assert.equal(
+    await bundle.runWithMateSessionCli(["help"], {
+      stdout: {
+        /** 配布CLIの公開案内を比較できるように保存する。 */
+        write: (value) => {
+          help += String(value);
+          return true;
+        },
+      },
+    }),
+    0,
+  );
+  const server = createWithMateSessionMcpServer({ env, connection });
+  const client = new Client({ name: "crew-character-help", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(b);
+    await client.connect(a);
+    const { tools } = await client.listTools();
+    for (const operation of ["create_child", "start_subagent"]) {
+      const description = tools.find(
+        (entry) => entry.name === `session.${operation}`,
+      )?.description;
+      assert.ok(description, operation);
+      assert.ok(
+        help
+          .split(/\r?\n/)
+          .includes(`${operation.replaceAll("_", "-")}: ${description}`),
+      );
+      assert.match(
+        description,
+        /Character is assigned automatically and cannot be specified\./,
+      );
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
 // claim = "配布CLIとMCPは同じMainの確定スレッドで保存メッセージ・実行・操作を絞り、無効な相手や世代を全履歴へ戻さない"
 // oracle = { type = "contract", ref = "docs/design/session-history.md#通常sessionの保存実行読取" }
 // fault = "配布側だけthreadを失う、他枠や所属不明のログを混ぜる、相手自身の履歴に置き換える、または相手が不一致でも全履歴を返す"

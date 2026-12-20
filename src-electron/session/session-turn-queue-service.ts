@@ -1,4 +1,5 @@
 import {
+  failedCommandNotificationExecutionId,
   isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
   localPrNotificationName,
@@ -96,6 +97,7 @@ export type SessionTurnQueueServiceDeps = {
   onChanged?(
     owner: SessionTurnQueueOwner,
     origin?: SessionTurnQueueOrigin,
+    notificationFailedForExecutionId?: string,
   ): void;
 };
 
@@ -1144,13 +1146,11 @@ export class SessionTurnQueueService {
   /** 受付時の出所を優先して変更を表示側へ伝える。監視側の失敗はキューへ伝えない。 */
   private notify(owner: SessionTurnQueueOwner | SessionTurnQueueReceipt): void {
     try {
-      const origin =
-        "captured" in owner
-          ? (owner.accepted ?? owner.captured).origin
-          : undefined;
+      const receipt = "captured" in owner ? owner : undefined;
       this.deps.onChanged?.(
         { sessionId: owner.sessionId, incarnationId: owner.incarnationId },
-        origin,
+        (receipt?.accepted ?? receipt?.captured)?.origin,
+        receipt && failedCommandNotificationExecutionId(receipt),
       );
     } catch {
       // 永続的な受付とキューの進行は、表示反映の監視側に依存しない。
