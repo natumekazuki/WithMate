@@ -109,7 +109,6 @@ export async function clearStoppedSessions(
     seen.add(sessionId);
     /** 確認待ちの間に再作成された個体や新たな実行、相談を除外する。 */
     const validate = async () => {
-      if (!deps.listMonitorSessionIds().includes(sessionId)) return false;
       const page = await readSessionMonitorPage({
         ...deps,
         /** 表示ページの境界をまたいでも、確認対象だけを読み直す。 */

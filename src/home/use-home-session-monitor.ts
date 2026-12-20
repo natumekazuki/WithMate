@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type { LiveSessionRunStatus } from "../../src-shared/session/live-session-run-status.js";
@@ -174,9 +180,13 @@ export function useHomeSessionMonitor(
   }, [enabled, refresh]);
 
   const openIdsKey = JSON.stringify(openSessionWindowIds);
+  // 一括解除による窓の連続閉鎖は finally でまとめて反映する。実行・相談などの通知は止めない。
+  const onOpenWindowsChanged = useEffectEvent(() => {
+    if (!clearing) refresh();
+  });
   useEffect(() => {
-    if (enabled) refresh();
-  }, [enabled, openIdsKey, refresh]);
+    if (enabled) onOpenWindowsChanged();
+  }, [enabled, openIdsKey]);
 
   return {
     ...snapshot,

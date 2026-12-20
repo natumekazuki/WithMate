@@ -4428,7 +4428,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** Home の Crew 項目に対する操作メニューを要求元 Window で開く。 */
                 showHomeCrewContextMenu: (home, request) =>
                   createHomeCrewContextMenuService().show(home, request),
-                /** 通常の Window 確認を経て、窓がない場合の解除だけ個別に通知する。 */
+                /** 解除後の再取得は要求元の Home にまとめ、監視だけの変更で未読一覧まで失効させない。 */
                 clearStoppedSessions: (targets) =>
                   clearStoppedSessions(
                     monitorQuery,
@@ -4448,8 +4448,6 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                         sessionId,
                         validate,
                       );
-                      if (result === "hidden")
-                        broadcastMonitorSessions([sessionId]);
                       return result !== "dismissed";
                     },
                   ),

@@ -290,7 +290,8 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     const window = this.getWindow(sessionId);
     if (
       stillStopped &&
-      (!(await stillStopped()) ||
+      ((!window && !this.retainedMonitorSessions.has(sessionId)) ||
+        !(await stillStopped()) ||
         this.deps.isRunInFlight(sessionId) ||
         this.getWindow(sessionId) !== window)
     )
