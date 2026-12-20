@@ -79,6 +79,7 @@ type DefaultMainSessionCommandFacadeDep =
   | "dismissSessionTurnNotification"
   | "validateWorkspaceDirectory"
   | "initializeCreatedSession"
+  | "listCrewCharacterUsage"
   | "getSessionStorageIdentity";
 /** 既定値のある依存関係だけ省略できる、テスト用ファサードの入力。 */
 type MainSessionCommandFacadeTestDeps = Omit<
@@ -159,6 +160,9 @@ function createMainSessionCommandFacade(
     validateWorkspaceDirectory: async () => ({ valid: true }),
     /** ストレージ切替を模擬しないケースでは同じ識別子を返す。 */
     getSessionStorageIdentity: () => defaultStorageIdentity,
+    /** 子の作成を検証しない場合、Crew の抽選を想定していない。 */
+    listCrewCharacterUsage: () =>
+      assert.fail("Unexpected child Character draw"),
     ...deps,
     getSessionPersistenceService: getPersistence,
     /** 既存資源を再利用し、未作成ならディレクトリを作って資源記録を永続化する。 */

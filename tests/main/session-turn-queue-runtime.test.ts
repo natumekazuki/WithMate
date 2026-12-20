@@ -450,6 +450,7 @@ test(
         /** 指定した一時作業領域を有効として受け付ける。 */ validateWorkspaceDirectory:
           async () => ({ valid: true }),
         listActiveCharacters: bundle.stores.character.listCharacters,
+        listCrewCharacterUsage: bundle.stores.auxiliary.listCrewCharacterUsage,
         createCharacterRuntimeSnapshot:
           bundle.stores.character.createRuntimeSnapshot,
       });
