@@ -1184,16 +1184,18 @@ test("Main/Auxの順変更は原子的に保存し競合と履歴を保持する
       ids: string[];
       receipts: SessionTurnQueueReceipt[];
     }> = [];
+    const requests = ["one", "two", "three"].map(f.captured);
     for (const owner of owners) {
       const rows = [];
-      for (const text of ["one", "two", "three"])
+      // 同じ要求キーを親と子で使っても、お互いの受付が一覧・個別照会に混ざらない。
+      for (const captured of requests)
         rows.push(
           await f.bundle.stores.queue.enqueue(owner, {
-            ...f.captured(text),
-            request: { ...f.captured(text).request, submitSource: "retry" },
+            ...captured,
+            request: { ...captured.request, submitSource: "retry" },
             attachments: [
               {
-                id: text,
+                id: captured.request.userMessage,
                 kind: "file",
                 source: "text",
                 absolutePath: "C:/workspace/input.txt",
@@ -1289,6 +1291,17 @@ test("Main/Auxの順変更は原子的に保存し競合と履歴を保持する
         await reopened.stores.queue.listActive(snapshot.owner),
         snapshot.receipts,
       );
+      for (const receipt of snapshot.receipts) {
+        assert.equal(
+          (
+            await reopened.stores.queue.getReceipt(
+              snapshot.owner,
+              receipt.requestId,
+            )
+          )?.id,
+          receipt.id,
+        );
+      }
       const extra = await reopened.stores.queue.enqueue(snapshot.owner, {
         ...f.captured("extra"),
         request: { ...f.captured("extra").request, submitSource: "retry" },

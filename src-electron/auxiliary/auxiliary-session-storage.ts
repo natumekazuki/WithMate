@@ -555,7 +555,7 @@ export class AuxiliarySessionStorage {
   /** 公開前の Main と再送で確定する準備済みの子 Main も、同じ Crew の割当として返す。 */
   listCrewCharacterUsage(parent: MainSessionTarget): CrewCharacterUsage {
     return this.withDb((db) => {
-      const crew = readCrew(db, parent.sessionId, true);
+      const crew = readCrew(db, parent.sessionId, "character-usage");
       const scope = crew.some(
         ({ target }) =>
           target.sessionId === parent.sessionId &&
