@@ -31,9 +31,11 @@ export function usePreviewColorMode(identity?: object) {
 export function PreviewColorToggle({
   mode,
   onToggle,
+  disabled,
 }: {
   mode: PreviewColorMode;
   onToggle: () => void;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -42,6 +44,7 @@ export function PreviewColorToggle({
       aria-label="Dark Preview"
       aria-pressed={mode === "dark"}
       title="Dark Preview"
+      disabled={disabled}
       onClick={onToggle}
     >
       <svg

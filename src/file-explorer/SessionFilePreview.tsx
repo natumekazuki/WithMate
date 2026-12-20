@@ -14,7 +14,11 @@ import {
 } from "react";
 
 import { MessageRichText } from "../ui/markdown/MessageRichText.js";
-import { PdfFilePreview, type PdfFilePreviewHandle } from "./PdfFilePreview.js";
+import {
+  PdfFilePreview,
+  PdfPreviewSelectionActions,
+  type PdfFilePreviewHandle,
+} from "./PdfFilePreview.js";
 import { MermaidDiagram } from "../ui/markdown/markdown-code.js";
 import { openMarkdownPathTarget } from "../ui/markdown/markdown-links.js";
 import { HtmlPreview } from "../ui/html-preview/HtmlPreview.js";
@@ -29,6 +33,7 @@ import {
   ImageZoomControls,
   resolveVisibleImageCopyPoint,
   useImageViewport,
+  type ImageViewportController,
 } from "../ui/image-viewport.js";
 import { SelectionTextActionSurface } from "../chat/conversation/session-message-column.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
@@ -153,6 +158,15 @@ type FileLoadState =
       descriptor: SessionFileDescriptor;
     }
   | { status: "error"; message: string };
+
+/** 再取得中も旧本文は使わず、同じ対象の操作欄に必要な表示情報だけを保つ。 */
+type ReloadToolbar = {
+  source: SessionFilePreviewResourceRequest;
+  name: string | undefined;
+  kind: SessionFileDescriptor["kind"] | "html" | "mermaid" | undefined;
+  structuredText: boolean;
+  imageZoom: Pick<ImageViewportController, "effectiveZoom" | "zoom">;
+};
 
 /** プレビューツールバーなどで同時実行を制限する操作の種類。 */
 type PreviewAction =
@@ -814,7 +828,10 @@ export function SessionFilePreview({
     imageContext,
     `${reloadRevision}:${encoding}:${markdownMode}`,
   );
-  const [reloadPending, setReloadPending] = useState(false);
+  const [reloadToolbar, setReloadToolbar] = useState<ReloadToolbar | null>(
+    null,
+  );
+  const reloadPending = reloadToolbar?.source === source;
   const [busyAction, setBusyAction] = useState<PreviewAction | null>(null);
   const actionRevisionRef = useRef(0);
   const busyActionRef = useRef<PreviewAction | null>(null);
@@ -933,7 +950,7 @@ export function SessionFilePreview({
 
     if (!api) {
       setLoadState({ status: "error", message: "File API is unavailable." });
-      setReloadPending(false);
+      setReloadToolbar(null);
       return () => {
         loadRevisionRef.current += 1;
       };
@@ -973,7 +990,7 @@ export function SessionFilePreview({
       })
       .finally(() => {
         if (loadRevisionRef.current === revision) {
-          setReloadPending(false);
+          setReloadToolbar(null);
         }
       });
 
@@ -1626,6 +1643,14 @@ export function SessionFilePreview({
   ].filter(Boolean);
   const contentLoading =
     loadState.status === "inspecting" || loadState.status === "loading";
+  const toolbarKind = reloadPending ? reloadToolbar.kind : previewKind;
+  const toolbarDocument =
+    toolbarKind === "html" ||
+    toolbarKind === "markdown" ||
+    toolbarKind === "mermaid";
+  const toolbarStructuredText = reloadPending
+    ? reloadToolbar.structuredText
+    : structuredTextEligible;
 
   return (
     <section
@@ -1648,7 +1673,7 @@ export function SessionFilePreview({
         ) : null}
         <div className="session-file-preview-title">
           <strong>
-            {descriptor?.name ??
+            {(reloadPending ? reloadToolbar.name : descriptor?.name) ??
               getSessionFileResourceDisplayPath(request).split(/[\\/]/).at(-1)}
           </strong>
           {isSessionFileGitCommitResource(request) ? (
@@ -1656,24 +1681,33 @@ export function SessionFilePreview({
           ) : null}
         </div>
         <div className="session-file-preview-actions">
-          {previewKind && previewKind !== "binary" ? (
+          {toolbarKind && toolbarKind !== "binary" ? (
             <PreviewColorToggle
               mode={appearance.mode}
               onToggle={appearance.toggle}
+              disabled={contentLoading || reloadPending}
             />
           ) : null}
-          {previewKind === "pdf" ? (
+          {toolbarKind === "pdf" ? (
             <span
               ref={setPdfActionsContainer}
               className="session-pdf-selection-actions"
               role="group"
               aria-label="Selected PDF Text"
-            />
+            >
+              {reloadPending ? (
+                <PdfPreviewSelectionActions
+                  disabled
+                  showQuote={Boolean(onQuoteText)}
+                />
+              ) : null}
+            </span>
           ) : null}
-          {descriptor && (previewKind === "text" || isDocumentPreview) ? (
+          {toolbarKind === "text" || toolbarDocument ? (
             <select
               aria-label="Text encoding"
               value={encoding}
+              disabled={reloadPending}
               onChange={(event) => {
                 setScrollToFindMatch(true);
                 setStructuredTextMode("formatted");
@@ -1689,16 +1723,17 @@ export function SessionFilePreview({
               ))}
             </select>
           ) : null}
-          {isDocumentPreview ? (
+          {toolbarDocument ? (
             <div
               className="session-file-preview-segmented"
               role="group"
-              aria-label={`${previewKind === "html" ? "HTML" : previewKind === "mermaid" ? "Mermaid" : "Markdown"} display mode`}
+              aria-label={`${toolbarKind === "html" ? "HTML" : toolbarKind === "mermaid" ? "Mermaid" : "Markdown"} display mode`}
             >
               <button
                 type="button"
                 className={markdownMode === "preview" ? "is-active" : ""}
                 aria-pressed={markdownMode === "preview"}
+                disabled={reloadPending}
                 onClick={() => {
                   setScrollToFindMatch(true);
                   if (previewKind === "html") {
@@ -1713,6 +1748,7 @@ export function SessionFilePreview({
                 type="button"
                 className={markdownMode === "source" ? "is-active" : ""}
                 aria-pressed={markdownMode === "source"}
+                disabled={reloadPending}
                 onClick={() => {
                   setScrollToFindMatch(true);
                   setMarkdownMode("source");
@@ -1722,7 +1758,7 @@ export function SessionFilePreview({
               </button>
             </div>
           ) : null}
-          {structuredTextFormat && structuredTextEligible ? (
+          {toolbarStructuredText ? (
             <div
               className="session-file-preview-segmented"
               role="group"
@@ -1734,7 +1770,7 @@ export function SessionFilePreview({
                   structuredTextMode === "formatted" ? "is-active" : ""
                 }
                 aria-pressed={structuredTextMode === "formatted"}
-                disabled={!currentStructuredTextProjection}
+                disabled={reloadPending || !currentStructuredTextProjection}
                 onClick={() => setStructuredTextMode("formatted")}
               >
                 Formatted
@@ -1743,18 +1779,21 @@ export function SessionFilePreview({
                 type="button"
                 className={structuredTextMode === "raw" ? "is-active" : ""}
                 aria-pressed={structuredTextMode === "raw"}
+                disabled={reloadPending}
                 onClick={() => setStructuredTextMode("raw")}
               >
                 Raw
               </button>
             </div>
           ) : null}
-          {descriptor && (previewKind === "image" || previewKind === "svg") ? (
+          {toolbarKind === "image" || toolbarKind === "svg" ? (
             <>
               <button
                 type="button"
                 aria-busy={busyAction === "copy-image" || undefined}
-                disabled={!imageObjectUrl || busyAction !== null}
+                disabled={
+                  reloadPending || !imageObjectUrl || busyAction !== null
+                }
                 onClick={() => void copyPreviewImage()}
               >
                 <ButtonContent
@@ -1765,7 +1804,12 @@ export function SessionFilePreview({
                 </ButtonContent>
               </button>
               <ImageZoomControls
-                controller={imageViewport}
+                controller={
+                  reloadPending
+                    ? { ...imageViewport, ...reloadToolbar.imageZoom }
+                    : imageViewport
+                }
+                disabled={reloadPending}
                 className="session-file-preview-segmented"
                 fitAriaLabel="Fit image to preview"
               />
@@ -1808,9 +1852,10 @@ export function SessionFilePreview({
               </ButtonContent>
             </button>
           ) : null}
-          {previewKind === "text" || isDocumentPreview ? (
+          {toolbarKind === "text" || toolbarDocument ? (
             <button
               type="button"
+              disabled={reloadPending}
               onClick={openFind}
               title={getShortcutTooltip(
                 SHORTCUT_COMMAND_IDS.filePreviewFind,
@@ -1838,7 +1883,16 @@ export function SessionFilePreview({
                 setScrollToFindMatch(false);
                 setCurrentMatch(activeCurrentMatch);
               }
-              setReloadPending(true);
+              setReloadToolbar({
+                source,
+                name: descriptor?.name,
+                kind: previewKind,
+                structuredText: structuredTextEligible,
+                imageZoom: {
+                  effectiveZoom: imageViewport.effectiveZoom,
+                  zoom: imageViewport.zoom,
+                },
+              });
               setReloadRevision((current) => current + 1);
             }}
           >
@@ -2042,7 +2096,10 @@ export function SessionFilePreview({
         </div>
       ) : null}
 
-      {loadState.status === "ready" && loaded && previewKind === "pdf" ? (
+      {!reloadPending &&
+      loadState.status === "ready" &&
+      loaded &&
+      previewKind === "pdf" ? (
         <PdfFilePreview
           ref={pdfPreviewRef}
           key={`${loadRevisionRef.current}:${descriptor?.revision}`}
