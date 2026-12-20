@@ -232,9 +232,9 @@ export const sessionOperatingPolicySuccessSchemas = {
     .strict(),
 } as const;
 
-/** Session MCP の利用者に、実行設定の選び直しや Worktree 作成の前に照会する項目と照会結果の限界を伝える。 */
+/** MCP と CLI の利用者に、実行設定の選び直しや Worktree 作成の前に照会する項目と照会結果の限界を伝える。 */
 export const SESSION_OPERATING_POLICY_READ_NOTICE =
-  "Before creating a child or choosing its Provider, Model, Depth or Speed, read get_selection_policy and get_catalog for the intended Provider/Workspace; use get_provider_quota when relevant. Follow the same steps when reselecting execution settings for an existing Session. Policy is guidance, not availability, free access, permission or authority. An existing Session's Provider is fixed; enqueue selects only its next Turn's options and Steer retains running settings. Before creating a Git Worktree, read resolve_worktree for the repository and branch; distinguish an existing Worktree from a planned destination. Unconfigured policy is explicit; never substitute Session/Crew Folders. One-off instructions do not change saved policies. Git operations and external Provider rule files remain the caller's responsibility under existing user authority.";
+  "Before creating children or reselecting settings, read get_selection_policy and destination get_catalog; check get_provider_quota as needed. Policy grants no authority. Session Provider is fixed. Before Git Worktree creation use resolve_worktree, never Session/Crew Folders.";
 
 /** 公開ツールの操作別説明。永続設定の更新に必要な明示依頼や、未観測の利用枠・未設定の配置方針の扱いを示す。 */
 export const SESSION_OPERATING_POLICY_DESCRIPTIONS: Record<
@@ -242,23 +242,23 @@ export const SESSION_OPERATING_POLICY_DESCRIPTIONS: Record<
   string
 > = {
   get_selection_policy:
-    "Read this device's saved selection criteria, execution guidelines and ordered contract routes; policy:null means unset. Read before child creation or execution-option reselection, then validate against the actual catalog. Reading never changes settings or external rules.",
+    "Read device selection guidelines and ordered routes (null if unset); verify choices in get_catalog.",
   set_selection_policy:
-    "Register/replace the complete device selection policy, or clear it with policy:null. Only use on the user's explicit request to change persistent configuration; never from a one-off instruction, evaluation or agent suggestion. Do not store API keys or authentication data. Does not change Session defaults, running Turns, catalog availability, permissions or external Provider rule files.",
+    "Only on explicit user request for persistent change: replace device policy or clear with policy:null. No credentials. Does not change Session settings, permissions or external rules.",
   get_provider_quota:
-    "Read cached Provider quota telemetry without polling or saving policy. Omit provider for all registered Providers (Codex, Copilot, Claude, OpenCode and Antigravity). Only observed telemetry is returned; telemetry:null means not observed. Preserve status, updatedAt, snapshots and rateLimits. An old success with error/loading is not fresh; unsupported/null/empty/unknown must not be interpreted as zero usage, unlimited quota or authorization to spend.",
+    "Cached usage for one or all Providers. Check status, updatedAt, snapshots and rateLimits. Error/loading may be stale; missing data means unknown, not free or unlimited.",
   get_worktree_policy:
-    "Read the device root and repository-specific category/name/layout. Select workspacePath or an existing repositoryId from repository_list; omit both to use the bound actor's Workspace. The fixed repositoryId is shared by linked Worktrees and is null if unregistered. This read does not register a repository or change Git or settings.",
+    "Read device root and repo layout by workspacePath (default: own Workspace) or fixed repositoryId (shared across linked Worktrees, null if unregistered).",
   set_worktree_root:
-    "Register/replace this device's absolute Worktree root, or clear with rootPath:null. Only on an explicit user request for persistent configuration. Does not create/move/delete directories or Worktrees, and preserves all repository rules.",
+    "Only on explicit user request: persist absolute root or clear with rootPath:null. No directory or repo rule changes.",
   set_worktree_repository:
-    "Replace this repository's complete categoryPath/repositoryName/layout rule, or clear it with rule:null. Only on explicit user request for persistent configuration. Select workspacePath or repositoryId; omit both to use the bound actor's Workspace. Applies across its linked Worktrees, not unrelated clones. Does not change the root or perform Git/filesystem mutations.",
+    "Only on explicit user request: replace layout rule across linked Worktrees or clear with rule:null. Use repositoryId or workspacePath (default: own). No root or file changes.",
   repository_register:
-    "Only on explicit user request: register the Git repository at workspacePath, or use the bound actor's Workspace if omitted. An existing registration returns its fixed ID. Does not change Git or grant permissions.",
+    "Only on explicit user request: register workspacePath (default: own Workspace) or return existing ID. No Git or permission changes.",
   repository_list:
-    "Search saved Git repository registrations by path or fixed ID, even when the recorded path is unavailable. Use query, offset and limit; follow nextOffset for another page. Does not discover or register repositories.",
+    "Search registered paths or IDs, including unavailable ones. Page via nextOffset.",
   repository_move:
-    "Only on explicit user request: update the recorded location of repositoryId from repository_list to the Git repository at workspacePath. Does not move files or merge registrations. A destination registered to another ID is rejected. If the result is unknown, read repository_list before acting again.",
+    "Only on explicit user request: repoint repositoryId to workspacePath, not another registration. No file move. If unsure, check repository_list first.",
   resolve_worktree:
-    "Read the applicable Worktree destination for a literal branch name. Existing registered Worktrees take precedence and return status:existing/source:git. Otherwise return status:planned from saved policy or an explicit one-off absolute destinationPath, never saving the override. Missing settings return status:unconfigured/missing with no Folder fallback. Planned is not created or guaranteed unoccupied; the caller checks Git/base/Workspace and obtains any required authority before creation. No configuration or Git mutations.",
+    "Check literal branch: existing Git Worktree wins, else planned via policy or one-off absolute destinationPath, else unconfigured. No creation or reservation; verify path, base and authority.",
 };
