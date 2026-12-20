@@ -85,7 +85,6 @@ const CHARACTER_COLUMNS = [
   "theme_main",
   "theme_sub",
   "state",
-  "is_default",
   "created_at",
   "updated_at",
   "archived_at",

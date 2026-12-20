@@ -3602,12 +3602,12 @@ test("Auxiliary draft migration はactive/closedを移行しmalformed payloadを
         2,
       );
       assert.equal(
-        (
-          rollback
-            .prepare("SELECT COUNT(*) AS count FROM auxiliary_session_drafts")
-            .get() as { count: number }
-        ).count,
-        0,
+        rollback
+          .prepare(
+            "SELECT name FROM sqlite_schema WHERE name = 'auxiliary_session_drafts'",
+          )
+          .get(),
+        undefined,
       );
       const row = rollback
         .prepare("SELECT payload_json FROM auxiliary_sessions WHERE id = ?")

@@ -41,6 +41,7 @@ import {
   assertV4SchemaInitializationAllowed,
 } from "../storage/database-schema-v4.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
+import { CREATE_V6_CHARACTERS_TABLE_SQL } from "../storage/database-schema-v6.js";
 
 const CHARACTER_ROOT_DIRECTORY = "characters";
 const CHARACTER_DEFINITION_FILE = "character.md";
@@ -48,30 +49,6 @@ const CHARACTER_NOTES_FILE = "character-notes.md";
 const CHARACTER_ICON_FILE_BASE = "icon";
 const CHARACTER_ICON_MAX_BYTE_SIZE = 10 * 1024 * 1024;
 const CHARACTER_ID_MAX_LENGTH = 80;
-
-const CREATE_CHARACTER_TABLE_SQL = `
-  CREATE TABLE IF NOT EXISTS characters (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    icon_file_path TEXT NOT NULL DEFAULT '',
-    theme_main TEXT NOT NULL DEFAULT '#6f8cff',
-    theme_sub TEXT NOT NULL DEFAULT '#6fb8c7',
-    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'archived')),
-    -- Legacy metadata retained until a future table-rebuild migration; runtime code does not read or write it.
-    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    archived_at TEXT
-  );
-
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_characters_single_default
-    ON characters(is_default)
-    WHERE is_default = 1;
-
-  CREATE INDEX IF NOT EXISTS idx_characters_state_updated
-    ON characters(state, updated_at DESC);
-`;
 
 /** Character カタログの SQLite 行。定義とノートの本文はこの行に含まれない。 */
 type CharacterRow = {
@@ -235,7 +212,7 @@ export class CharacterStorage {
 
   /** 既存のカタログ行を維持したまま、必要なテーブルと索引を作る。 */
   private ensureSchema(): void {
-    this.db.exec(CREATE_CHARACTER_TABLE_SQL);
+    this.db.exec(CREATE_V6_CHARACTERS_TABLE_SQL);
   }
 
   /** 識別子が単一の許可済みパス要素か検証し、Character の専用パスを求める。 */
