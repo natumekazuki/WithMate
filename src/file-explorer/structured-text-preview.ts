@@ -1,4 +1,4 @@
-import { createHighlighterCore, type ThemedToken } from "@shikijs/core";
+import { createHighlighterCore } from "@shikijs/core";
 import { createJavaScriptRegexEngine } from "@shikijs/engine-javascript";
 
 /** プレビューで構造化テキストを整形・着色する対象の最大バイト数。 */
@@ -6,6 +6,9 @@ export const STRUCTURED_TEXT_PREVIEW_MAX_BYTES = 256 * 1024;
 
 /** プレビューで整形と構文着色を扱うファイル形式。 */
 export type StructuredTextFormat = "json" | "jsonc" | "yaml";
+
+/** Preview / Source の切替がある文書の原文着色に使う文法。 */
+export type DocumentSourceFormat = "html" | "markdown" | "mermaid";
 
 /** プレビューへ渡す文字列断片と、設定がある場合の色・書体情報。 */
 export type PreviewSyntaxToken = {
@@ -30,13 +33,25 @@ const FORMAT_BY_EXTENSION: Readonly<Record<string, StructuredTextFormat>> = {
 
 let highlighterPromise: ReturnType<typeof createHighlighterCore> | null = null;
 
+const sourceGrammars = {
+  /** HTML の原文表示を開いた場合にだけ文法を解決する。 */
+  html: () => import("@shikijs/langs/html"),
+  /** Markdown の原文表示を開いた場合にだけ文法を解決する。 */
+  markdown: () => import("@shikijs/langs/markdown"),
+  /** Mermaid の原文表示を開いた場合にだけ文法を解決する。 */
+  mermaid: () => import("@shikijs/langs/mermaid"),
+};
+
 /** 対応文法とテーマを遅延ロードして共有する。初期化が失敗した場合は次の要求で再試行する。 */
 function getStructuredTextHighlighter(): ReturnType<
   typeof createHighlighterCore
 > {
   if (!highlighterPromise) {
     const createdHighlighter = createHighlighterCore({
-      themes: [import("@shikijs/themes/github-dark-default")],
+      themes: [
+        import("@shikijs/themes/github-light-default"),
+        import("@shikijs/themes/github-dark-default"),
+      ],
       langs: [
         import("@shikijs/langs/json"),
         import("@shikijs/langs/jsonc"),
@@ -77,29 +92,29 @@ export function canProjectStructuredText(byteLength: number): boolean {
   return byteLength >= 0 && byteLength <= STRUCTURED_TEXT_PREVIEW_MAX_BYTES;
 }
 
-/** 行の区切りを保ったまま、ハイライターの結果を描画に必要な情報へ絞る。 */
-function toPreviewTokens(lines: ThemedToken[][]): PreviewSyntaxToken[][] {
-  return lines.map((line) =>
-    line.map((token) => ({
-      content: token.content,
-      ...(token.color ? { color: token.color } : {}),
-      ...(token.fontStyle === undefined ? {} : { fontStyle: token.fontStyle }),
-    })),
-  );
-}
-
-/** 指定文法でテキストの色と書体を決め、プレビュー用の行別トークンを返す。 */
-async function highlightStructuredText(
+/** 両配色の着色を行単位で保持し、切替時に本文の再解析や整形を必要としない。 */
+export async function highlightPreviewSource(
   text: string,
-  format: StructuredTextFormat,
+  format: StructuredTextFormat | DocumentSourceFormat,
 ): Promise<PreviewSyntaxToken[][]> {
   const highlighter = await getStructuredTextHighlighter();
-  return toPreviewTokens(
-    highlighter.codeToTokensBase(text, {
+  if (format === "html" || format === "markdown" || format === "mermaid") {
+    if (!highlighter.getLoadedLanguages().includes(format)) {
+      await highlighter.loadLanguage(sourceGrammars[format]());
+    }
+  }
+  return highlighter
+    .codeToTokensWithThemes(text, {
       lang: format,
-      theme: "github-dark-default",
-    }),
-  );
+      themes: { light: "github-light-default", dark: "github-dark-default" },
+    })
+    .map((line) =>
+      line.map(({ content, variants: { light, dark } }) => ({
+        content,
+        color: `light-dark(${light.color ?? "currentColor"}, ${dark.color ?? "currentColor"})`,
+        fontStyle: light.fontStyle,
+      })),
+    );
 }
 
 /** 形式に応じたパーサーで整形する。厳密なJSONは整形前にも構文を検査し、不正な入力は失敗として伝える。 */
@@ -130,11 +145,11 @@ export async function projectStructuredText(
   format: StructuredTextFormat,
 ): Promise<StructuredTextProjection> {
   const formattedText = await formatStructuredText(text, format);
-  const formattedTokensPromise = highlightStructuredText(formattedText, format);
+  const formattedTokensPromise = highlightPreviewSource(formattedText, format);
   const rawTokensPromise =
     formattedText === text
       ? formattedTokensPromise
-      : highlightStructuredText(text, format);
+      : highlightPreviewSource(text, format);
   const [formattedTokens, rawTokens] = await Promise.all([
     formattedTokensPromise,
     rawTokensPromise,
@@ -144,12 +159,4 @@ export async function projectStructuredText(
     formattedTokens,
     rawTokens: formattedText === text ? formattedTokens : rawTokens,
   };
-}
-
-/** 整形を実行せず、原文表示だけに使う行別の着色情報を作る。 */
-export async function highlightRawStructuredText(
-  text: string,
-  format: StructuredTextFormat,
-): Promise<PreviewSyntaxToken[][]> {
-  return highlightStructuredText(text, format);
 }

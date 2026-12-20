@@ -200,6 +200,7 @@ type ImageZoomControlsProps = {
     "effectiveZoom" | "setZoom" | "zoom"
   >;
   className?: string;
+  disabled?: boolean;
   fitAriaLabel?: string;
   target?: "image" | "diagram";
 };
@@ -208,6 +209,7 @@ type ImageZoomControlsProps = {
 export function ImageZoomControls({
   controller,
   className,
+  disabled = false,
   fitAriaLabel = "Fit image to viewport",
   target = "image",
 }: ImageZoomControlsProps) {
@@ -222,7 +224,7 @@ export function ImageZoomControls({
         type="button"
         aria-label={`Zoom ${target} out`}
         title={`Zoom ${target} out`}
-        disabled={effectiveZoom <= IMAGE_ZOOM_MIN}
+        disabled={disabled || effectiveZoom <= IMAGE_ZOOM_MIN}
         onClick={() => setZoom(stepImageZoom(effectiveZoom, -1))}
       >
         −
@@ -231,6 +233,7 @@ export function ImageZoomControls({
         type="button"
         aria-label={`Reset ${target} zoom to 100%`}
         title={`Reset ${target} zoom to 100%`}
+        disabled={disabled}
         onClick={() => setZoom(100)}
       >
         {effectiveZoom}%
@@ -239,7 +242,7 @@ export function ImageZoomControls({
         type="button"
         aria-label={`Zoom ${target} in`}
         title={`Zoom ${target} in`}
-        disabled={effectiveZoom >= IMAGE_ZOOM_MAX}
+        disabled={disabled || effectiveZoom >= IMAGE_ZOOM_MAX}
         onClick={() => setZoom(stepImageZoom(effectiveZoom, 1))}
       >
         ＋
@@ -249,6 +252,7 @@ export function ImageZoomControls({
         aria-label={fitAriaLabel}
         title={fitAriaLabel}
         aria-pressed={zoom === "fit"}
+        disabled={disabled}
         className={zoom === "fit" ? "is-active" : ""}
         onClick={() => setZoom("fit")}
       >
