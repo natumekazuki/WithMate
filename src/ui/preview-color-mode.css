@@ -83,7 +83,7 @@
   border-color: var(--preview-line);
 }
 
-.session-file-markdown .message-table-cell {
+.session-file-markdown :is(.message-heading, .message-table-cell) {
   color: var(--preview-ink);
 }
 
