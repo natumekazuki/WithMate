@@ -2448,7 +2448,7 @@ describe("SessionWindowBridge", () => {
   // distinction = "idle closeの副作用境界を確認し、running closeやsnapshot persistenceとは分ける"
   // @end-test-value
   /** 実行中でなく確認を要する Terminal もない窓を閉じると、確認を発生させず開窓一覧を空にすることを確認する。 */
-  it("idle の window close では Memory hook を起動せず window registry だけ更新する", async () => {
+  it("idle の window close では確認経路を起動せず window registry だけ更新する", async () => {
     const session = createSession();
     const broadcasts: string[][] = [];
     let confirmCount = 0;

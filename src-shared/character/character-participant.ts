@@ -23,7 +23,7 @@ export const conversationParticipantSchema = z.discriminatedUnion("type", [
     })
     .strict(),
 ]);
-/** 会話上の発話や記憶を紐付ける、ユーザーまたはCharacterの識別情報。 */
+/** 会話上の発話を紐付ける、ユーザーまたはCharacterの識別情報。 */
 export type ConversationParticipant = z.infer<
   typeof conversationParticipantSchema
 >;
@@ -54,24 +54,4 @@ export function projectCharacterPublicProfile(session: {
       session.characterDescription ??
       "",
   };
-}
-
-/** 参加者の種別をタグ名に、固定IDを値にして記憶に紐付ける。 */
-export function participantMemoryTag(participant: ConversationParticipant) {
-  return { type: `participant-${participant.type}`, value: participant.id };
-}
-
-/** ユーザー宛先は種別で、Character宛先は個体IDで照合し、個別宛先でないものは通す。 */
-export function affectMatchesParticipant(
-  component: { targetType: string; targetId: string },
-  participant: ConversationParticipant | null,
-): boolean {
-  // 旧形式のユーザー宛先 ID は任意の文字列だったが、すべてこのインストールを使う一人のユーザーを指す。
-  if (component.targetType === "user") return participant?.type === "user";
-  return (
-    (component.targetType !== "user" && component.targetType !== "character") ||
-    (participant !== null &&
-      component.targetType === participant.type &&
-      component.targetId === participant.id)
-  );
 }

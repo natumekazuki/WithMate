@@ -55,8 +55,6 @@ function createDeps(
       resolveHomeWindow: () => homeWindow,
       /** どのスタブも設定Windowとして分類しない。 */
       isSettingsWindow: () => false,
-      /** どのスタブもMemoryレビューWindowとして分類しない。 */
-      isMemoryV6ReviewWindow: () => false,
       /** 要求に使ったWindowを通常のファイルプレビューには分類しない。 */
       isFilePreviewWindow: () => false,
       /** プレビューWindowに対応するリソースはないものとする。 */
