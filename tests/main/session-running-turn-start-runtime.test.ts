@@ -123,8 +123,6 @@ function createRuntimeDeps(
       "approve",
     /** 対話が必要な要求には固定の取消結果を返す。 */
     waitForElicitationResponse: async () => ({ action: "cancel" }),
-    /** Provider使用量の保存を実行開始の検証から切り離す。 */
-    setProviderQuotaTelemetry: () => undefined,
     /** コンテキスト使用量の更新を外部状態へ送らない。 */
     setSessionContextTelemetry: () => undefined,
     /** 既定では外部スレッドを持たず、無効化を必要なケースだけで観測する。 */

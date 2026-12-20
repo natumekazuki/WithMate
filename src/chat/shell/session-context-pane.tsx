@@ -100,9 +100,6 @@ export type SessionContextPaneProps = {
   selectedSessionLiveRunErrorMessage: string;
   isSelectedSessionRunning: boolean;
   isCopilotSession: boolean;
-  selectedCopilotRemainingPercentLabel: string;
-  selectedCopilotRemainingRequestsLabel: string;
-  selectedCopilotQuotaResetLabel: string;
   selectedSessionContextTelemetry: SessionContextTelemetry | null;
   selectedSessionContextTelemetryProjection: SessionContextTelemetryProjection;
   messageNavigatorEntries?: readonly MessageNavigatorEntry[];
@@ -428,9 +425,6 @@ export function SessionContextPane({
   selectedSessionLiveRunErrorMessage,
   isSelectedSessionRunning,
   isCopilotSession,
-  selectedCopilotRemainingPercentLabel,
-  selectedCopilotRemainingRequestsLabel,
-  selectedCopilotQuotaResetLabel,
   selectedSessionContextTelemetry,
   selectedSessionContextTelemetryProjection,
   messageNavigatorEntries = [],
@@ -1060,17 +1054,7 @@ export function SessionContextPane({
       </section>
 
       {isCopilotSession ? (
-        <section className="provider-usage-shell" aria-label="Copilot usage">
-          <div className="provider-usage-strip">
-            <div className="provider-usage-strip-copy">
-              <span className="provider-usage-label">Copilot Usage</span>
-              <strong>{selectedCopilotRemainingPercentLabel}</strong>
-            </div>
-            <span className="provider-usage-pill">
-              {selectedCopilotRemainingRequestsLabel}
-            </span>
-          </div>
-
+        <section className="provider-usage-shell" aria-label="Copilot context">
           <details className="provider-context-details">
             <summary>
               <span>Context</span>
@@ -1117,10 +1101,6 @@ export function SessionContextPane({
                       selectedSessionContextTelemetryProjection.conversationTokensLabel
                     }
                   </strong>
-                </div>
-                <div className="provider-context-item wide">
-                  <span>Reset</span>
-                  <strong>{selectedCopilotQuotaResetLabel}</strong>
                 </div>
               </div>
             ) : null}

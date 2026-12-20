@@ -517,8 +517,6 @@ function createProgressRuntime(
     waitForApprovalDecision: () => "approve",
     /** 質問を表示せず、既定ではエリシテーションを取り消す。 */
     waitForElicitationResponse: () => ({ action: "cancel" }),
-    /** 進捗以外の利用枠投影は、この fixture では保存しない。 */
-    setProviderQuotaTelemetry() {},
     /** コンテキスト計測値を扱うケースだけがこの依存先を差し替える。 */ setSessionContextTelemetry() {},
     /** プロバイダースレッド破棄の副作用を既定経路から切り離す。 */
     invalidateProviderSessionThread() {},
@@ -1155,7 +1153,6 @@ function assembleBackgroundEventRuntime(
   const live = {
     setLiveSessionRun: deps.setLiveSessionRun,
     getLiveSessionRun: deps.getLiveSessionRun,
-    setProviderQuotaTelemetry: deps.setProviderQuotaTelemetry,
     setSessionContextTelemetry: deps.setSessionContextTelemetry,
     scheduleProviderQuotaTelemetryRefresh:
       deps.scheduleProviderQuotaTelemetryRefresh,
@@ -2661,9 +2658,9 @@ it("承認の本文位置を受信時に固定してFIFOの交代まで保持す
 
 // @test-value v2
 // kind = "contract"
-// claim = "Codex・Claude・OpenCode・Antigravityの正常・失敗turn終端で3秒後のquota更新を依頼し、Copilotの既存周期を維持する"
+// claim = "Codex・Claude・OpenCode・Antigravityの正常・失敗turn終端で3秒後のquota更新を依頼し、Copilotでは予約しない"
 // oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "対象providerの終端で更新予約が欠けるかCopilotの予約周期を置き換える"
+// fault = "対象providerの終端で更新予約が欠けるかCopilotでも更新を予約する"
 // observable = "provider実行後にMainへ渡されるprovider IDとdelay配列"
 // observation_boundary = "consumer"
 // scope = "session runtime terminal quota refresh"
@@ -2718,9 +2715,10 @@ it("turn終端でprovider別のquota更新を予約する", async () => {
         executionOptions: captureSessionExecutionOptions(session),
       });
       assert.equal(result.runState, fails ? "error" : "idle");
-      assert.deepEqual(calls, [
-        [provider, provider === "copilot" ? [0, 3000, 10000] : [3000]],
-      ]);
+      assert.deepEqual(
+        calls,
+        provider === "copilot" ? [] : [[provider, [3000]]],
+      );
     }
   }
 });
@@ -3898,8 +3896,6 @@ describe("SessionRuntimeService", () => {
           /** 質問への返答を、所有者と AbortSignal を保ったまま本番サービスから得る。 */ waitForElicitationResponse:
             (id, request, signal) =>
               questions.waitForLiveElicitationResponse(id, request, signal),
-          /** 利用枠を副作用として保存しない。 */
-          setProviderQuotaTelemetry() {},
           /** ライブ質問の検証にコンテキスト計測を混ぜない。 */ setSessionContextTelemetry() {},
           /** 終了時にスレッド無効化を実プロバイダーへ送信しない。 */ async invalidateProviderSessionThread() {},
           /** 質問が完了しても利用枠再取得は起動しない。 */ scheduleProviderQuotaTelemetryRefresh() {},
@@ -4082,8 +4078,6 @@ describe("SessionRuntimeService", () => {
         /** 質問への実回答を、指定されたエリシテーションサービスから取得する。 */ waitForElicitationResponse:
           (id, request, signal) =>
             questions.waitForLiveElicitationResponse(id, request, signal),
-        /** 質問 ACK を調べる間、利用枠は別途記録しない。 */
-        setProviderQuotaTelemetry() {},
         /** 質問履歴以外のコンテキストテレメトリーを保持しない。 */ setSessionContextTelemetry() {},
         /** 質問が無効になっても、実プロバイダーのスレッド消去は行わない。 */ async invalidateProviderSessionThread() {},
         /** 実行終端後の利用枠計測処理を起動しない。 */ scheduleProviderQuotaTelemetryRefresh() {},
@@ -4797,8 +4791,6 @@ describe("SessionRuntimeService", () => {
       waitForApprovalDecision: () => "deny",
       /** 閉鎖との競合に無関係な質問は自動で取り消す。 */
       waitForElicitationResponse: () => ({ action: "cancel" }),
-      /** Window の閉鎖テストでは利用枠値を永続化しない。 */
-      setProviderQuotaTelemetry() {},
       /** 閉鎖テストではコンテキスト計測を投影しない。 */
       setSessionContextTelemetry() {},
       /** Window が利用不可でも実プロバイダーのスレッドを操作しない。 */
@@ -4964,8 +4956,6 @@ describe("SessionRuntimeService", () => {
       waitForApprovalDecision: () => "deny",
       /** 外部質問を待たず、取消で返す。 */
       waitForElicitationResponse: () => ({ action: "cancel" }),
-      /** 再送と quit の順序を検証する間は利用枠を保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** 掃除終了待ちのケースでコンテキスト投影の状態を持たない。 */
       setSessionContextTelemetry() {},
       /** スレッド無効化と Provider cleanup の完了を別の境界にする。 */
@@ -5177,8 +5167,6 @@ describe("SessionRuntimeService", () => {
       waitForApprovalDecision: () => "deny",
       /** Steer 以外の対話入力をなくすため、質問への回答は取り消す。 */
       waitForElicitationResponse: () => ({ action: "cancel" }),
-      /** Steer の結果と独立した利用枠の測定結果は保持しない。 */
-      setProviderQuotaTelemetry() {},
       /** 追加入力の保存と別のコンテキスト通知を記録しない。 */
       setSessionContextTelemetry() {},
       /** Steer の ACK 後に実スレッドの消去を実行しない。 */
@@ -5436,8 +5424,6 @@ describe("SessionRuntimeService", () => {
       waitForApprovalDecision: () => "deny",
       /** キュー Steer に無関係な質問は取り消す。 */
       waitForElicitationResponse: () => ({ action: "cancel" }),
-      /** キュー追記の検証で利用枠投影を行わない。 */
-      setProviderQuotaTelemetry() {},
       /** 追記の成否とコンテキスト計測を分け、計測値は保持しない。 */
       setSessionContextTelemetry() {},
       /** キュー受付の状態確認を実プロバイダースレッド操作へ波及させない。 */
@@ -5625,8 +5611,6 @@ describe("SessionRuntimeService", () => {
       waitForApprovalDecision: () => "deny",
       /** テスト対象外の質問に対しては取消を返す。 */
       waitForElicitationResponse: () => ({ action: "cancel" }),
-      /** 添付ゲートの検証では利用枠計測を保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** コンテキスト計測を更新せず、追加入力の有無だけを観測する。 */
       setSessionContextTelemetry() {},
       /** 取消で実スレッドに対する無効化を起動しない。 */
@@ -5743,8 +5727,6 @@ describe("SessionRuntimeService", () => {
       resetProviderSessionThread: () => {
         resets += 1;
       },
-      /** 復帰失敗時の利用枠は観測対象にしない。 */
-      setProviderQuotaTelemetry() {},
       /** コンテキスト計測値を持たないエラー fixture にする。 */
       setSessionContextTelemetry() {},
       /** 外部スレッドの無効化を起動せず、復帰リセットの回数を別に観測する。 */
@@ -5963,8 +5945,6 @@ describe("SessionRuntimeService", () => {
       /** 個別 AbortSignal と質問 ID を維持して、本番質問サービスで返答を待つ。 */
       waitForElicitationResponse: (id, request, signal) =>
         questions.waitForLiveElicitationResponse(id, request, signal),
-      /** Claude 個別取消時の利用枠を保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** 個別取消と別のコンテキスト計測の状態は持たない。 */
       setSessionContextTelemetry() {},
       /** 個別要求の取消に、外部のプロバイダースレッド無効化を追加しない。 */
@@ -6113,8 +6093,6 @@ describe("SessionRuntimeService", () => {
       waitForApprovalDecision: () => "deny",
       /** Character 更新の過程で質問があれば取消として扱う。 */
       waitForElicitationResponse: () => ({ action: "cancel" }),
-      /** 利用枠の保存をプロンプト差分に混ぜない。 */
-      setProviderQuotaTelemetry() {},
       /** Context 計測を保存せず、Character 定義のスナップショットだけを比較する。 */
       setSessionContextTelemetry() {},
       /** 実行時の定義差替えが外部スレッド無効化を呼ぶことを前提にしない。 */
@@ -6334,8 +6312,6 @@ describe("SessionRuntimeService", () => {
           async waitForElicitationResponse() {
             return { action: "cancel" } as const;
           },
-          /** 取消後に利用枠を保存する副作用を作らない。 */
-          setProviderQuotaTelemetry() {},
           /** コンテキスト計測を持たない取消 fixture とする。 */
           setSessionContextTelemetry() {},
           /** 停止の前後に実プロバイダースレッドを変更しない。 */
@@ -6540,8 +6516,6 @@ describe("SessionRuntimeService", () => {
       waitForApprovalDecision: () => "deny",
       /** 未対応 Provider に届くエリシテーションは作らない。 */
       waitForElicitationResponse: () => ({ action: "cancel" }),
-      /** 事前拒否する Run に利用枠記録を持たせない。 */
-      setProviderQuotaTelemetry: () => {},
       /** 事前拒否でコンテキスト公開を作らない。 */
       setSessionContextTelemetry: () => {},
       /** 仮に無効化依頼が来た場合も、指定 ID を本番ファサードで照合する。 */
@@ -6698,8 +6672,6 @@ describe("SessionRuntimeService", () => {
       waitForElicitationResponse() {
         return { action: "cancel" };
       },
-      /** 終端通知順の計測には利用枠テレメトリーを含めない。 */
-      setProviderQuotaTelemetry() {},
       /** 通知・保存順を観測する間、コンテキストの計測記録は持たない。 */
       setSessionContextTelemetry() {},
       /** 終端保存後の実スレッド無効化は検証の外に置く。 */
@@ -6900,8 +6872,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** Character の再解決とは独立した利用枠は保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** Character の差替えにコンテキスト計測の永続化を追加しない。 */
       setSessionContextTelemetry() {},
       /** Authoring の定義更新を実スレッドの無効化と結び付けない。 */
@@ -7045,8 +7015,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** テスト用 Provider の利用枠は保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** Character 不在をコンテキスト計測に書き出さない。 */
       setSessionContextTelemetry() {},
       /** この成功 fixture で外部スレッドを無効化しない。 */
@@ -7169,8 +7137,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** セットアップ失敗を利用枠値として保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** コンテキスト状態を準備しないため、セットアップ掃除だけを観測する。 */
       setSessionContextTelemetry() {},
       /** 失敗後の実プロバイダー通信に依存せず、掃除の順序を調べる。 */
@@ -7283,21 +7249,6 @@ describe("SessionRuntimeService", () => {
           assistantText: "完了したよ。",
 
           usage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 220 },
-          providerQuotaTelemetry: {
-            provider: "copilot",
-            updatedAt: "2026-03-29T04:10:00.000Z",
-            snapshots: [
-              {
-                quotaKey: "premium_interactions",
-                entitlementRequests: 500,
-                usedRequests: 120,
-                remainingPercentage: 76.4,
-                overage: 0,
-                overageAllowedWithExhaustedQuota: false,
-                resetDate: "2026-04-01T00:00:00.000Z",
-              },
-            ],
-          },
         };
       },
     };
@@ -7363,8 +7314,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** アダプターが返した利用枠を外部ストアへは書かない。 */
-      setProviderQuotaTelemetry() {},
       /** 正常経路の主なアサーションはコンテキスト計測を必要としない。 */
       setSessionContextTelemetry(_telemetry: SessionContextTelemetry) {},
       /** 正常完了を実プロバイダーのスレッド破棄へ波及させない。 */
@@ -7527,8 +7476,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** 背景処理の維持を利用枠保存の副作用から切り離す。 */
-      setProviderQuotaTelemetry() {},
       /** 終了時に残すライブ表示をコンテキスト計測とは分ける。 */
       setSessionContextTelemetry() {},
       /** ライブに残った背景処理のスレッドを、外部無効化で消去しない。 */
@@ -7901,8 +7848,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** キャンセル検証では割当量の更新を保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** キャンセル検証ではコンテキスト情報の更新を記録しない。 */
       setSessionContextTelemetry() {},
       /** 対象 Session のスレッド切断をキャンセル用アダプターへ渡す。 */
@@ -8051,8 +7996,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** 実行中フラグに関係しない割当量の書き込みを保持しない。 */
-      setProviderQuotaTelemetry() {},
       /** 実行中フラグの検証ではコンテキスト情報を保存しない。 */
       setSessionContextTelemetry() {},
       /** 正常完了する検証なのでスレッドの切断を発生させない。 */
@@ -8192,8 +8135,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** キャンセル期限を確認するケースでは割当量を保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** 準備中にキャンセルするケースではコンテキスト情報の更新は扱わない。 */
       setSessionContextTelemetry() {},
       /** 準備中のキャンセルではアダプターのスレッド切断を実行しない。 */
@@ -8386,8 +8327,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** Provider の終了順序の検証に割当量の保存を混ぜない。 */
-      setProviderQuotaTelemetry() {},
       /** 再送の検証ではコンテキスト情報の更新を保持しない。 */
       setSessionContextTelemetry() {},
       /** スレッドの切断によって Provider の完了を早めない。 */
@@ -8626,8 +8565,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** 完了通知の有無を調べるケースなので割当量の更新を保持しない。 */
-      setProviderQuotaTelemetry() {},
       /** 成功時の通知の検証にコンテキスト情報の更新を混ぜない。 */
       setSessionContextTelemetry() {},
       /** キャンセルによるスレッド切断は模擬実行の成功結果を変えない。 */
@@ -8766,8 +8703,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** 失敗状態の反映と別に割当量が更新されても保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** 通知の検証に不要なコンテキスト情報は保持しない。 */
       setSessionContextTelemetry() {},
       /** キャンセルによるスレッド切断で模擬 Provider の失敗を早めない。 */
@@ -8984,8 +8919,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** このスレッド失効ケースでは割当量を保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** 再実行の有無を確認するケースにコンテキスト情報を保持しない。 */
       setSessionContextTelemetry() {},
       /** 古いスレッドを無効化した Provider と Session の組を記録する。 */
@@ -9165,8 +9098,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** 制限理由の検証と別に割当量が更新されても保持しない。 */
-      setProviderQuotaTelemetry() {},
       /** 制限理由の永続化の検証にコンテキスト情報を混ぜない。 */
       setSessionContextTelemetry() {},
       /** 割当量制限エラーが発生した Session に対するスレッド切断は実行しない。 */
@@ -9320,8 +9251,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** スレッド失効と途中応答の検証では割当量の更新を保持しない。 */
-      setProviderQuotaTelemetry() {},
       /** 途中応答とスレッド失効の検証ではコンテキスト情報を保存しない。 */
       setSessionContextTelemetry() {},
       /** 途中応答付きエラーの処理で無効化した Provider と Session を控える。 */
@@ -9473,8 +9402,6 @@ describe("SessionRuntimeService", () => {
         async waitForElicitationResponse() {
           return { action: "cancel" } as const;
         },
-        /** Provider 間の再実行方針を比べる際に割当量は更新しない。 */
-        setProviderQuotaTelemetry() {},
         /** この比較ではコンテキスト情報の更新を保持しない。 */
         setSessionContextTelemetry() {},
         /** 各 Provider の失敗処理で無効化したスレッドの対象を記録する。 */
@@ -9614,8 +9541,6 @@ describe("SessionRuntimeService", () => {
       async waitForElicitationResponse() {
         return { action: "cancel" } as const;
       },
-      /** 保存した応答と通知を比べる検証に割当量を書き込まない。 */
-      setProviderQuotaTelemetry() {},
       /** 成功通知の確認にコンテキスト情報の更新を混ぜない。 */
       setSessionContextTelemetry() {},
       /** 通知の失敗をアダプターの失敗として扱わず、スレッド切断も行わない。 */

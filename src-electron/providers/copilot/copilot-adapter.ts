@@ -26,7 +26,6 @@ import type {
   LiveBackgroundTask,
   LiveElicitationResponse,
   LiveRunStep,
-  ProviderQuotaTelemetry,
 } from "../../../src-shared/session/runtime-state.js";
 import type { Session } from "../../../src-shared/session/session-state.js";
 import type { SessionExecutionOptions } from "../../../src-shared/session/session-execution-options.js";
@@ -75,12 +74,7 @@ import {
 } from "../provider-agent-runtime-binding.js";
 import type { ProviderAgentRuntimeBindingProjection } from "../agent-runtime-binding.js";
 import { buildManagedHttpMcpServers } from "../managed-http-mcp.js";
-import {
-  buildCopilotSessionContextTelemetry as buildSessionContextTelemetryProjection,
-  projectCopilotRpcQuotaObservation,
-  projectCopilotSessionQuotaObservation,
-} from "./copilot-quota-telemetry.js";
-import type { ProviderQuotaObservationResult } from "../../provider-usage/provider-quota-observation.js";
+import { buildCopilotSessionContextTelemetry as buildSessionContextTelemetryProjection } from "./copilot-context-telemetry.js";
 import {
   buildLiveElicitationRequestFromCopilotEvent as buildElicitationRequestProjection,
   buildLiveElicitationRequestFromCopilotUserInput,
@@ -201,6 +195,7 @@ const COPILOT_DROPPED_RAW_EVENT_TYPES = new Set([
   "hook.end",
   "session.tools_updated",
   "session.usage_info",
+  "session.quota_observation",
   "assistant.intent",
   "assistant.reasoning",
   "assistant.turn_start",
@@ -452,7 +447,6 @@ function applyCopilotTurnEvent(args: {
   providerId: string;
   sessionId: string;
   workspacePath: string;
-  onProviderQuotaTelemetry?: RunSessionTurnInput["onProviderQuotaTelemetry"];
   onSessionContextTelemetry?: RunSessionTurnInput["onSessionContextTelemetry"];
 }): void {
   const { event, state, providerId, sessionId, workspacePath } = args;
@@ -469,14 +463,6 @@ function applyCopilotTurnEvent(args: {
     }
     case "assistant.usage":
       state.usage = normalizeCopilotTokenUsage(event.data);
-      break;
-    case "session.quota_observation":
-      if (args.onProviderQuotaTelemetry) {
-        const result = projectCopilotSessionQuotaObservation(event, providerId);
-        if (result) {
-          void args.onProviderQuotaTelemetry(result);
-        }
-      }
       break;
     case "assistant.reasoning_delta": {
       const currentDraft =
@@ -1054,7 +1040,6 @@ const SUPPORTED_COPILOT_EVENT_TYPES = new Set<string>([
   "assistant.message",
   "assistant.message_start",
   "assistant.usage",
-  "session.quota_observation",
   "session.error",
   "session.auto_tier_switch_failed",
   "session.idle",
@@ -2081,15 +2066,9 @@ export class CopilotAdapter implements ProviderTurnAdapter {
     ]);
   }
 
-  /** 特定のターンの実行主体に結び付かない接続で、利用枠を取得する。 */
-  async getProviderQuotaTelemetry({
-    providerId,
-    appSettings,
-  }: {
-    providerId: string;
-    appSettings: RunSessionTurnInput["appSettings"];
-  }): Promise<ProviderQuotaObservationResult | null> {
-    return this.fetchProviderQuotaTelemetry(providerId, appSettings);
+  /** Copilot では契約枠を計測せず、会話ごとの Context だけを扱う。 */
+  async getProviderQuotaTelemetry(): Promise<null> {
+    return null;
   }
 
   /** 実行主体の環境バインディングを先に検証し、同じ認証設定と主体を持つクライアントだけを再利用する。 */
@@ -2128,35 +2107,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
     });
     this.clients.set(clientKey, client);
     return { client, clientKey };
-  }
-
-  /** アプリ設定だけで認証する照会用クライアントを、ターン用の接続とは別のキーで管理する。 */
-  private getOrCreateClientByAppSettings(
-    providerId: string,
-    appSettings: RunSessionTurnInput["appSettings"],
-  ): CopilotClient {
-    const clientKey = buildCopilotClientKeyFromAppSettings(
-      providerId,
-      appSettings,
-    );
-    const cached = this.clients.get(clientKey);
-    if (cached) {
-      return cached;
-    }
-
-    const apiKey = getProviderAppSettings(
-      appSettings,
-      providerId,
-    ).apiKey.trim();
-    const client = (
-      this.options.createClient ?? ((options) => new CopilotClient(options))
-    )({
-      connection: RuntimeConnection.forStdio({ path: resolveCopilotCliPath() }),
-      env: buildCopilotClientEnv(process.env),
-      ...(apiKey ? { gitHubToken: apiKey, useLoggedInUser: false } : {}),
-    });
-    this.clients.set(clientKey, client);
-    return client;
   }
 
   /** セッションの登録を外してバックグラウンド表示を消し、保持していた SDK 接続を切断する。 */
@@ -2512,7 +2462,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
     executionOptions: SessionExecutionOptions,
     providerCatalog: RunSessionTurnInput["providerCatalog"],
     selection: ResolvedModelSelection,
-    providerQuotaTelemetry: ProviderQuotaTelemetry | null,
     outputProjection?: CopilotOutputProjection,
   ): RunSessionTurnResult {
     const redactor =
@@ -2546,7 +2495,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
       artifact: redactor.sanitize(artifact),
       providerMetadata,
       usage,
-      providerQuotaTelemetry,
     };
   }
 
@@ -2606,7 +2554,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
             },
           ],
           usage: null,
-          providerQuotaTelemetry: null,
         },
         Boolean(input.signal?.aborted) || isCanceledProviderMessage(message),
       );
@@ -2666,7 +2613,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
         providerId: input.providerCatalog.id,
         sessionId: input.session.id,
         workspacePath,
-        onProviderQuotaTelemetry: input.onProviderQuotaTelemetry,
         onSessionContextTelemetry: input.onSessionContextTelemetry,
       });
       if (
@@ -2857,7 +2803,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
           input.executionOptions,
           input.providerCatalog,
           selection,
-          null,
           streamState.outputProjection,
         );
         throw new ProviderTurnError(
@@ -2880,7 +2825,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
         input.executionOptions,
         input.providerCatalog,
         selection,
-        null,
         streamState.outputProjection,
       );
     } catch (error) {
@@ -2905,7 +2849,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
         input.executionOptions,
         input.providerCatalog,
         selection,
-        null,
         streamState.outputProjection,
       );
       if (cancellationFailures.length > 0) {
@@ -2997,20 +2940,5 @@ export class CopilotAdapter implements ProviderTurnAdapter {
       await this.resetRecoverableConnection(input);
       return this.runSessionTurnOnce(input, prompt, onProgress);
     }
-  }
-
-  /** 照会用クライアントを起動し、SDK のアカウント利用枠を公開投影と履歴観測へ変換する。 */
-  private async fetchProviderQuotaTelemetry(
-    providerId: string,
-    appSettings: RunSessionTurnInput["appSettings"],
-  ): Promise<ProviderQuotaObservationResult | null> {
-    const client = this.getOrCreateClientByAppSettings(providerId, appSettings);
-    await client.start();
-    const quota = await client.rpc.account.getQuota({});
-    return projectCopilotRpcQuotaObservation(
-      providerId,
-      quota.quotaSnapshots,
-      new Date().toISOString(),
-    );
   }
 }

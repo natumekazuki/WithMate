@@ -419,8 +419,6 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
       waitForApprovalDecision: () => "deny",
       /** 入力フォームが要求された場合も追加回答は供給しない。 */ waitForElicitationResponse:
         () => ({ action: "cancel" }),
-      /** この検証では計測値を書き戻さない。 */
-      setProviderQuotaTelemetry() {},
       /** 会話コンテキストの計測を保存しない。 */ setSessionContextTelemetry() {},
       /** キャッシュ済みスレッドの操作は検証範囲外とする。 */ invalidateProviderSessionThread() {},
       /** 次の利用枠確認を予約せず、キュー配送の完了だけを待つ。 */ scheduleProviderQuotaTelemetryRefresh() {},

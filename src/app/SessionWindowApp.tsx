@@ -4473,7 +4473,8 @@ export default function AgentSessionWindowApp() {
               scheduleRunJump={scheduleRunJump}
               userMentionJump={userMentionJump}
               providerQuota={
-                isAuxiliaryTargetUnavailable ? null : (
+                isAuxiliaryTargetUnavailable ||
+                renderedSession.provider === "copilot" ? null : (
                   <ProviderQuota
                     key={renderedSession.provider}
                     api={withmateApi}

@@ -1154,8 +1154,6 @@ test("GUI Coordination replies retain original thread and accepted text through 
           () => ({ action: "cancel" }),
         /** 保留中の承認結果を画面へ送らない。 */ resolvePendingApprovalRequest() {},
         /** 保留中の追加質問の結果通知を発生させない。 */ resolvePendingElicitationRequest() {},
-        /** 利用枠の計測結果を検証外の状態に保存しない。 */
-        setProviderQuotaTelemetry() {},
         /** 会話の使用量を外部の表示に反映しない。 */ setSessionContextTelemetry() {},
         /** 実行に伴う利用枠の再取得を起動しない。 */ scheduleProviderQuotaTelemetryRefresh() {},
         /** プロバイダーのスレッド無効化を外部に伝播しない。 */ invalidateProviderSessionThread() {},

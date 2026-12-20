@@ -9,7 +9,6 @@ import type {
   LiveElicitationRequest,
   LiveElicitationResponse,
   LiveSessionRunState,
-  ProviderQuotaTelemetry,
   SessionContextTelemetry,
 } from "../../src-shared/session/runtime-state.js";
 import type { CharacterProfile } from "../../src-shared/character/character-state.js";
@@ -86,7 +85,6 @@ export type RunSessionTurnInput = {
   onApprovalRequest?: RunSessionTurnApprovalRequestHandler;
   onElicitationRequest?: RunSessionTurnElicitationRequestHandler;
   onElicitationDelivered?: (requestId: string) => void;
-  onProviderQuotaTelemetry?: RunSessionTurnProviderQuotaTelemetryHandler;
   onSessionContextTelemetry?: RunSessionTurnSessionContextTelemetryHandler;
 };
 
@@ -149,11 +147,6 @@ export type RunSessionTurnElicitationRequestHandler = (
   signal?: AbortSignal,
 ) => Promise<LiveElicitationResponse> | LiveElicitationResponse;
 
-/** プロバイダー全体の利用枠の成功観測結果（公開投影と履歴観測）を受け取る。 */
-export type RunSessionTurnProviderQuotaTelemetryHandler = (
-  result: ProviderQuotaObservationResult,
-) => Promise<void> | void;
-
 /** 対象 Session のコンテキスト使用量の観測結果を受け取る。 */
 export type RunSessionTurnSessionContextTelemetryHandler = (
   telemetry: SessionContextTelemetry,
@@ -189,7 +182,6 @@ export type RunSessionTurnResult = {
   artifact?: MessageArtifact;
   providerMetadata?: ProviderDiagnosticMetadata[];
   usage: ProviderUsage | null;
-  providerQuotaTelemetry?: ProviderQuotaTelemetry | null;
 };
 
 /** Turn の失敗を利用上の制限、認証、接続、提供元の利用可否、中断などに分ける共通分類。 */
