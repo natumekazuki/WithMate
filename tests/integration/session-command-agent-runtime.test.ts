@@ -966,6 +966,7 @@ test(
       string,
       { target: SessionTarget; turnId: string; code: number }
     >();
+    const acceptedIds = { main: [] as string[], auxiliary: [] as string[] };
     task.loseResponses();
     for (const code of [0, 71]) {
       for (const resume of ["success", "failure", "both", undefined] as const) {
@@ -1005,14 +1006,18 @@ test(
           join(task.directory, "session-files", task.target.sessionId),
         );
         assert.equal(accepted.executionId, requestId);
-        assert.deepEqual(await readAnchors(actor.target, actor.turnId), [
-          {
+        const ids = acceptedIds[actor.target.kind];
+        ids.push(requestId);
+        assert.deepEqual(
+          await readAnchors(actor.target, actor.turnId),
+          ids.map((executionId) => ({
+            executionId,
             turnId: actor.turnId,
             userMessageSeq: null,
             assistantMessageSeq: null,
             commandLabel: windows ? "echo …" : "printf …",
-          },
-        ]);
+          })),
+        );
         assert.deepEqual(
           await readAnchors(
             actor === main ? aux.target : main.target,
@@ -3115,7 +3120,7 @@ test("rescheduling a one-shot command preserves both queued executions", async (
   );
 });
 
-/** 同じターンの受付表示は最初のコマンド名に留め、ディレクトリや引数、環境変数の値を返さない。 */
+/** 同じターンの全実行を受付順に返し、ディレクトリや引数、環境変数の値を返さない。 */
 test("chat shows a bounded command label without exposing paths or arguments", async (t) => {
   const task = await setup(t);
   const first = await task.begin(task.target);
@@ -3137,8 +3142,11 @@ test("chat shows a bounded command label without exposing paths or arguments", a
   const executable = windows
     ? "C:\\private folder\\formatter.exe"
     : "/private folder/formatter";
-  await accept(first.turnId, `"${executable}" --key "private fixture value"`);
-  await accept(first.turnId, "git status");
+  const formatter = await accept(
+    first.turnId,
+    `"${executable}" --key "private fixture value"`,
+  );
+  const git = await accept(first.turnId, "git status");
   assert.deepEqual(
     await store.readAcceptanceAnchors({
       target: task.target,
@@ -3150,13 +3158,24 @@ test("chat shows a bounded command label without exposing paths or arguments", a
         turnId: first.turnId,
         userMessageSeq: null,
         assistantMessageSeq: null,
+        executionId: formatter.executionId,
         commandLabel: windows ? "formatter.exe …" : "formatter …",
+      },
+      {
+        executionId: git.executionId,
+        turnId: first.turnId,
+        userMessageSeq: null,
+        assistantMessageSeq: null,
+        commandLabel: "git …",
       },
     ],
   );
   task.turns.end(first.turn);
   const second = await task.begin(task.target);
-  await accept(second.turnId, "PRIVATE_SETTING=still-private npm run test");
+  const masked = await accept(
+    second.turnId,
+    "PRIVATE_SETTING=still-private npm run test",
+  );
   assert.deepEqual(
     await store.readAcceptanceAnchors({
       target: task.target,
@@ -3168,6 +3187,7 @@ test("chat shows a bounded command label without exposing paths or arguments", a
         turnId: second.turnId,
         userMessageSeq: null,
         assistantMessageSeq: null,
+        executionId: masked.executionId,
         commandLabel: null,
       },
     ],
@@ -3241,6 +3261,7 @@ test(
           turnId: first.turnId,
           userMessageSeq: null,
           assistantMessageSeq: null,
+          executionId: run.executionId,
           commandLabel: windows ? "node.exe …" : "exec …",
         },
       ],

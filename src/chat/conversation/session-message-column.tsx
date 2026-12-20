@@ -100,8 +100,10 @@ import { useIssuedCoordinations } from "./use-issued-coordinations.js";
 import { LocalPrChatNotice } from "./local-pr-chat-notice.js";
 import { useLocalPrChatLinks } from "./use-local-pr-chat-links.js";
 import { useSessionCommandAcceptances } from "./use-session-command-acceptances.js";
-import { TurnNotificationLink } from "./turn-notification-link.js";
-import { ComposerIcon } from "../composer/composer-icon.js";
+import {
+  CommandExecutionLink,
+  TurnNotificationLink,
+} from "./turn-notification-link.js";
 import { ErrorDetailsButton } from "../../ui/error-details.js";
 import { LoadError } from "../../ui/load-error.js";
 import {
@@ -2596,31 +2598,47 @@ export function SessionMessageColumn({
     if (row) row.push(record);
     else issuedRows.set(index, [record]);
   }
-  const localPrRows = new Map<number, typeof localPr.links>();
-  const localPrTail: typeof localPr.links = [];
-  for (const link of localPr.links) {
-    const savedAssistant =
-      link.assistantMessageSeq === null
-        ? undefined
-        : outgoingSavedRows.get(link.assistantMessageSeq);
-    const index =
-      savedAssistant ??
-      sourceRow({
-        sourceTurnId: link.turnId,
-        sourceMessageSeq: link.userMessageSeq,
-      });
-    if (index === undefined) {
-      if (link.turnId === liveWithMateTurnId) localPrTail.push(link);
-    } else if (
-      !isSentOnly(
-        savedReplySourceIndexes?.[index] ?? messages[index].historyIndex,
-      )
-    ) {
-      const row = localPrRows.get(index);
-      if (row) row.push(link);
-      else localPrRows.set(index, [link]);
+  /** 保存済み応答を優先し、応答前は入力または実行中の末尾に受付順で並べる。 */
+  function groupTurnLinks<
+    T extends {
+      turnId: string;
+      assistantMessageSeq: number | null;
+      userMessageSeq: number | null;
+    },
+  >(links: T[]) {
+    const rows = new Map<number, T[]>();
+    const tail: T[] = [];
+    for (const link of links) {
+      const savedAssistant =
+        link.assistantMessageSeq === null
+          ? undefined
+          : outgoingSavedRows.get(link.assistantMessageSeq);
+      const index =
+        savedAssistant ??
+        sourceRow({
+          sourceTurnId: link.turnId,
+          sourceMessageSeq: link.userMessageSeq,
+        });
+      if (index === undefined) {
+        if (link.turnId === liveWithMateTurnId) tail.push(link);
+      } else if (
+        !isSentOnly(
+          savedReplySourceIndexes?.[index] ?? messages[index].historyIndex,
+        )
+      ) {
+        const row = rows.get(index);
+        if (row) row.push(link);
+        else rows.set(index, [link]);
+      }
     }
+
+    return { rows, tail };
   }
+  const { rows: localPrRows, tail: localPrTail } = groupTurnLinks(
+    localPr.links,
+  );
+  const { rows: commandAcceptanceRows, tail: commandAcceptanceTail } =
+    groupTurnLinks(commandAcceptances.anchors);
   /** 開く操作には現在の Window の所有 Session を渡す。 */
   const renderLocalPr = (link: (typeof localPr.links)[number]) =>
     inputReadContext ? (
@@ -2630,41 +2648,23 @@ export function SessionMessageColumn({
         ownerSessionId={inputReadContext.ownerSessionId}
       />
     ) : null;
-  /** コマンド名を優先し、名前をそのまま表示できない受付も印を残す。 */
-  const renderCommandAcceptance = (label: string | null) => (
-    <div className="coordination-notice command-acceptance-notice">
-      <ComposerIcon name="terminal" />
-      {label && <span className="visually-hidden">Command Accepted: </span>}
-      <span className="related-session-title">
-        {label ?? "Command Accepted"}
-      </span>
-    </div>
-  );
-  const commandAcceptanceRows = new Map<number, ReactNode>();
-  let commandAcceptanceTail: ReactNode;
-  for (const anchor of commandAcceptances.anchors) {
-    const index =
-      (anchor.assistantMessageSeq === null
-        ? undefined
-        : outgoingSavedRows.get(anchor.assistantMessageSeq)) ??
-      sourceRow({
-        sourceTurnId: anchor.turnId,
-        sourceMessageSeq: anchor.userMessageSeq,
-      });
-    if (index === undefined) {
-      if (anchor.turnId === liveWithMateTurnId)
-        commandAcceptanceTail = renderCommandAcceptance(anchor.commandLabel);
-    } else if (
-      !isSentOnly(
-        savedReplySourceIndexes?.[index] ?? messages[index].historyIndex,
-      )
-    ) {
-      commandAcceptanceRows.set(
-        index,
-        renderCommandAcceptance(anchor.commandLabel),
-      );
-    }
-  }
+  /** 安全に名前を表示できない実行も、受付から詳細へ辿れるようにする。 */
+  const renderCommandAcceptance = (
+    anchor: (typeof commandAcceptances.anchors)[number],
+  ) =>
+    inputReadContext ? (
+      <CommandExecutionLink
+        key={anchor.executionId}
+        accessibleLabel={
+          anchor.commandLabel
+            ? `Command Accepted: ${anchor.commandLabel}`
+            : undefined
+        }
+        target={inputReadContext.target}
+        executionId={anchor.executionId}
+        label={anchor.commandLabel ?? "Command Accepted"}
+      />
+    ) : null;
   /** 送信カードを応答内の記録済み位置へ割り当て、位置未確定または本文より先なら末尾に添える。 */
   const renderInlineSent = (items: typeof liveSent, text: string) =>
     !inputReadContext
@@ -3607,7 +3607,9 @@ export function SessionMessageColumn({
                                       ?.map(renderLocalPr)
                                   : null}
                                 {shouldRenderFullMessage
-                                  ? commandAcceptanceRows.get(absoluteIndex)
+                                  ? commandAcceptanceRows
+                                      .get(absoluteIndex)
+                                      ?.map(renderCommandAcceptance)
                                   : null}
                                 <TurnInputStatus message={message} />
                                 {isSessionOrigin && read.readError ? (
@@ -4014,9 +4016,9 @@ export function SessionMessageColumn({
                 {localPrTail.map(renderLocalPr)}
               </div>
             ) : null}
-            {commandAcceptanceTail ? (
+            {commandAcceptanceTail.length ? (
               <div className="issued-coordination-tail">
-                {commandAcceptanceTail}
+                {commandAcceptanceTail.map(renderCommandAcceptance)}
               </div>
             ) : null}
             {commandAcceptances.error ? (

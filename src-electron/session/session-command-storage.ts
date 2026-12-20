@@ -400,7 +400,7 @@ export class SessionCommandStorage {
     });
   }
 
-  /** 各起点で最初の受付だけを読み、チャットには本文でなく省略表示を返す。 */
+  /** 表示中の起点に紐づく実行を受付順に読み、チャットには本文でなく省略表示を返す。 */
   readAcceptanceAnchors({
     target,
     messageSeqs,
@@ -414,7 +414,7 @@ export class SessionCommandStorage {
         WITH visible_seqs AS (SELECT value FROM json_each($messageSeqs))
         SELECT CAST(t.id AS TEXT) AS turnId,
           t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq,
-          json_extract(first.result_json, '$.command') AS command
+          c.execution_id AS executionId, json_extract(c.result_json, '$.command') AS command
         FROM session_turns_v6 t
         ${
           auxiliary
@@ -422,25 +422,22 @@ export class SessionCommandStorage {
                JOIN sessions_v6 m ON m.id = a.parent_session_id`
             : "JOIN sessions_v6 m ON m.id = t.session_id"
         }
-        JOIN session_commands first ON first.position = (
-            SELECT c.position FROM session_commands c
-            WHERE c.main_id = m.id
-              AND json_extract(c.result_json, '$.source.turnId') = CAST(t.id AS TEXT)
-              AND json_extract(c.result_json, '$.source.target.kind') = $kind
-              AND json_extract(c.result_json, '$.source.target.sessionId') = $sessionId
-              AND json_extract(c.result_json, '$.source.target.incarnationId') = $incarnationId
-              ${
-                auxiliary
-                  ? `AND json_extract(c.result_json, '$.source.target.mainSessionId') = $mainId
-                     AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = $mainIncarnationId`
-                  : ""
-              }
-            ORDER BY c.position LIMIT 1
-        )
+        JOIN session_commands c ON c.main_id = m.id
+          AND json_extract(c.result_json, '$.source.turnId') = CAST(t.id AS TEXT)
+          AND json_extract(c.result_json, '$.source.target.kind') = $kind
+          AND json_extract(c.result_json, '$.source.target.sessionId') = $sessionId
+          AND json_extract(c.result_json, '$.source.target.incarnationId') = $incarnationId
+          ${
+            auxiliary
+              ? `AND json_extract(c.result_json, '$.source.target.mainSessionId') = $mainId
+                 AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = $mainIncarnationId`
+              : ""
+          }
         WHERE m.id = $mainId AND m.incarnation_id = $mainIncarnationId
           ${auxiliary ? "AND a.id = $sessionId AND a.created_at = $incarnationId" : ""}
           AND (t.id = $liveTurnId OR t.user_message_seq IN visible_seqs
             OR t.assistant_message_seq IN visible_seqs)
+        ORDER BY c.position
         `,
       )
       .all({

@@ -46,7 +46,6 @@ export function TurnNotificationLink({
   text: string;
   context: TurnInputReadContext | undefined;
 }) {
-  const [failure, setFailure] = useState("");
   const api = getWithMateApi();
   if (
     !api ||
@@ -81,20 +80,67 @@ export function TurnNotificationLink({
       : origin.kind === "local-pr-ci"
         ? getCiPrId(text)
         : undefined;
-  const open = commandNotification
-    ? () =>
-        api.openHomeSchedules({
-          target: context.target,
-          executionId: commandNotification.executionId,
-        })
-    : prId
-      ? () => api.openSessionLocalPr(context.ownerSessionId, prId)
-      : null;
-  if (!open) return null;
+  if (commandNotification)
+    return (
+      <CommandExecutionLink target={context.target} {...commandNotification} />
+    );
+  if (!prId) return null;
+  return (
+    <NotificationLink
+      label="Open Pull Request"
+      errorLabel="Could Not Open Pull Request"
+      open={() => api.openSessionLocalPr(context.ownerSessionId, prId)}
+    />
+  );
+}
+
+/** 受付・経過・結果のいずれからも同じ実行の詳細を開く。 */
+export function CommandExecutionLink({
+  accessibleLabel,
+  target,
+  executionId,
+  label,
+  errorLabel = "Could Not Open Command Details",
+}: {
+  accessibleLabel?: string;
+  target: TurnInputReadContext["target"];
+  executionId: string;
+  label: string;
+  errorLabel?: string;
+}) {
+  const api = getWithMateApi();
+  if (!api) return null;
+  return (
+    <NotificationLink
+      command
+      accessibleLabel={accessibleLabel}
+      label={label}
+      errorLabel={errorLabel}
+      open={() => api.openHomeSchedules({ target, executionId })}
+    />
+  );
+}
+
+/** 詳細を開けなかった場合は、操作した行にだけエラーを表示する。 */
+function NotificationLink({
+  accessibleLabel,
+  command,
+  label,
+  errorLabel,
+  open,
+}: {
+  accessibleLabel?: string;
+  command?: boolean;
+  label: string;
+  errorLabel: string;
+  open: () => Promise<unknown>;
+}) {
+  const [failure, setFailure] = useState("");
   return (
     <div className="coordination-notice">
       <button
         type="button"
+        aria-label={accessibleLabel}
         className="related-session-route coordination-notice-link"
         onClick={() => {
           setFailure("");
@@ -103,28 +149,15 @@ export function TurnNotificationLink({
           );
         }}
       >
-        {commandNotification ? (
+        {command ? (
           <ComposerIcon name="terminal" />
         ) : (
           <LocalPrIcon name="comment" />
         )}
-        <span className="related-session-title">
-          {commandNotification
-            ? commandNotification.label
-            : "Open Pull Request"}
-        </span>
+        <span className="related-session-title">{label}</span>
         <span aria-hidden="true">›</span>
       </button>
-      {failure && (
-        <ErrorDetailsButton
-          message={failure}
-          label={
-            commandNotification
-              ? commandNotification.errorLabel
-              : "Could Not Open Pull Request"
-          }
-        />
-      )}
+      {failure && <ErrorDetailsButton message={failure} label={errorLabel} />}
     </div>
   );
 }
