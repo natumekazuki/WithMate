@@ -283,8 +283,6 @@ export type AuxiliaryRuntimeMetadataPatchResult = Pick<
   | "updatedAt"
 >;
 
-/** スキーマ初期化で列の有無を調べるために SQLite から取得する列名。 */
-
 /** 対象所有者と一致する有効な Character スナップショットからだけ、公開用の説明を取り出す SQL 式。 */
 export const AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION = `CASE WHEN json_valid(a.character_snapshot_json) THEN CASE WHEN a.character_snapshot_invalid = 0 AND json_extract(a.character_snapshot_json, '$.characterId') = a.character_id
   THEN json_extract(a.character_snapshot_json, '$.description') ELSE '' END ELSE '' END`;

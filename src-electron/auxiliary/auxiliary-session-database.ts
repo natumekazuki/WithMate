@@ -17,11 +17,13 @@ import {
 } from "../storage/conversation-query.js";
 import { writeSandboxSelection } from "../storage/provider-sandbox-selection.js";
 
+const AUXILIARY_RUN_STATE_CHECK =
+  "CHECK (run_state IN ('idle', 'running', 'error'))";
+
 const AUXILIARY_METADATA_COLUMNS = {
   title: "TEXT NOT NULL DEFAULT ''",
   description: "TEXT NOT NULL DEFAULT ''",
-  run_state:
-    "TEXT NOT NULL DEFAULT 'idle' CHECK (run_state IN ('idle', 'running', 'error'))",
+  run_state: `TEXT NOT NULL DEFAULT 'idle' ${AUXILIARY_RUN_STATE_CHECK}`,
   preview: "TEXT NOT NULL DEFAULT ''",
   provider_id: "TEXT NOT NULL DEFAULT 'codex'",
   catalog_revision: "INTEGER NOT NULL DEFAULT 1",
@@ -101,6 +103,22 @@ export function ensureAuxiliarySessionSchema(db: DatabaseSync): void {
       db.exec(
         `ALTER TABLE auxiliary_sessions ADD COLUMN ${name} ${definition}`,
       );
+  }
+  if (columns.has("run_state")) {
+    const schema = db
+      .prepare(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'auxiliary_sessions'",
+      )
+      .get();
+    if (!String(schema?.sql).includes(AUXILIARY_RUN_STATE_CHECK)) {
+      // 旧版のpayload移行で追加された列だけがCHECKを持たない。子の履歴を保持するため親表は作り直さない。
+      db.exec(`
+        ALTER TABLE auxiliary_sessions RENAME COLUMN run_state TO previous_run_state;
+        ALTER TABLE auxiliary_sessions ADD COLUMN run_state ${AUXILIARY_METADATA_COLUMNS.run_state};
+        UPDATE auxiliary_sessions SET run_state = previous_run_state;
+        ALTER TABLE auxiliary_sessions DROP COLUMN previous_run_state;
+      `);
+    }
   }
   db.exec("DROP INDEX IF EXISTS idx_auxiliary_sessions_parent_created");
   if (columns.has("payload_json")) migrateAuxiliaryPayloads(db, columns);

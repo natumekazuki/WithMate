@@ -288,49 +288,36 @@ export function isValidV6Database(dbPath: string): boolean {
   let db: DatabaseSync | null = null;
   try {
     db = openAppDatabaseReadOnly(dbPath);
-    const row = db.prepare("PRAGMA user_version").get() as
-      { user_version?: number } | undefined;
-    if (row?.user_version !== APP_DATABASE_V6_SCHEMA_VERSION) {
-      return false;
-    }
-
-    const existingTables = new Set(
-      (
-        db
-          .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
-          .all() as Array<{ name?: unknown }>
-      )
-        .map((table) => table.name)
-        .filter((name): name is string => typeof name === "string"),
-    );
-    if (
-      !REQUIRED_V6_TABLES.every((tableName) => existingTables.has(tableName))
-    ) {
-      return false;
-    }
-    if (
-      FORBIDDEN_V6_TABLES.some((tableName) => existingTables.has(tableName))
-    ) {
-      return false;
-    }
-    if (!hasRequiredColumns(db)) {
-      return false;
-    }
-    if (!hasRequiredIndexes(db)) {
-      return false;
-    }
-    if (!hasRequiredForeignKeys(db)) {
-      return false;
-    }
-    if (!hasRequiredCheckConstraints(db)) {
-      return false;
-    }
-    return hasNoForeignKeyViolations(db);
+    return hasValidV6Schema(db);
   } catch {
     return false;
   } finally {
     db?.close();
   }
+}
+
+/** 起動前の読み取り検査と、スキーマ更新を確定する直前の検査で、同じV6の条件を使う。 */
+function hasValidV6Schema(db: DatabaseSync): boolean {
+  if (
+    db.prepare("PRAGMA user_version").get()?.user_version !==
+    APP_DATABASE_V6_SCHEMA_VERSION
+  )
+    return false;
+  const tables = new Set(
+    db
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+      .all()
+      .map(({ name }) => name),
+  );
+  return (
+    REQUIRED_V6_TABLES.every((name) => tables.has(name)) &&
+    !FORBIDDEN_V6_TABLES.some((name) => tables.has(name)) &&
+    hasRequiredColumns(db) &&
+    hasRequiredIndexes(db) &&
+    hasRequiredForeignKeys(db) &&
+    hasRequiredCheckConstraints(db) &&
+    !db.prepare("PRAGMA foreign_key_check").get()
+  );
 }
 
 /** V6のファイル名と版番号、必須・禁止テーブルだけを調べる簡易判定。列・索引・格納行の整合性は検証しない。 */
@@ -565,12 +552,6 @@ function hasRequiredCheckConstraints(db: DatabaseSync): boolean {
       "NOT (session_id IS NOT NULL AND auxiliary_session_id IS NOT NULL)",
     )
   );
-}
-
-/** 定義の有無とは別に、保存済み行が外部キーに違反していないことをSQLiteで確認する。 */
-function hasNoForeignKeyViolations(db: DatabaseSync): boolean {
-  const violations = db.prepare("PRAGMA foreign_key_check").all();
-  return violations.length === 0;
 }
 
 /** アプリ共通設定をキー・値・更新時刻で保持するV6のDDL。 */
@@ -1153,5 +1134,23 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
 
 /** V6の作成・更新・廃止テーブル整理を同じセーブポイントで実施し、失敗時は更新を巻き戻す。 */
 export function ensureV6Schema(db: DatabaseSync): void {
-  runWithSavepoint(db, "ensure_v6_schema", () => ensureV6SchemaUnsafe(db));
+  runWithSavepoint(db, "ensure_v6_schema", () => {
+    const schemaState =
+      db.prepare(`SELECT schema_version, user_version, total_changes() AS row_changes
+      FROM pragma_schema_version(), pragma_user_version()`);
+    const before = schemaState.get();
+    ensureV6SchemaUnsafe(db);
+    const after = schemaState.get();
+    // 各ストアの再オープンで変更がなければ、同じ外部キー検査を繰り返さない。
+    if (
+      (before?.schema_version !== after?.schema_version ||
+        before?.user_version !== after?.user_version ||
+        before?.row_changes !== after?.row_changes) &&
+      !hasValidV6Schema(db)
+    ) {
+      throw new Error(
+        "Updated V6 database does not match the V6 foundation schema or contains foreign key violations.",
+      );
+    }
+  });
 }

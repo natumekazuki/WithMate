@@ -1281,6 +1281,66 @@ describe("database-schema-v6", () => {
     }
   });
 
+  /** 旧版で正規化した補助会話に制約を追加し、既存履歴の外部キー違反が解消されるまでは更新を確定しない。 */
+  it("既存の外部キー違反で更新を巻き戻し、修復後に旧run_stateを値ごと制約付きへ移す", () => {
+    const db = createV6Schema();
+    try {
+      db.exec(`
+        ALTER TABLE auxiliary_sessions DROP COLUMN run_state;
+        ALTER TABLE auxiliary_sessions ADD COLUMN run_state TEXT NOT NULL DEFAULT 'idle';
+        INSERT INTO auxiliary_sessions (id, parent_session_id, created_at, updated_at, run_state)
+          VALUES ('aux', 'main', 'now', 'now', 'running');
+        INSERT INTO auxiliary_session_messages (auxiliary_session_id, seq, role, body, created_at)
+          VALUES ('aux', 0, 'assistant', '{"text":"aux history"}', 'now');
+        PRAGMA foreign_keys = OFF;
+        INSERT INTO session_messages_v6 (session_id, seq, role, body, created_at)
+          VALUES ('main', 0, 'assistant', '{"text":"main history"}', 'now');
+        PRAGMA foreign_keys = ON;
+      `);
+      const schema = db.prepare(
+        "SELECT sql FROM sqlite_schema WHERE name = 'auxiliary_sessions'",
+      );
+      const original = schema.get();
+      assert.throws(() => ensureV6Schema(db), /foreign key violations/i);
+      assert.deepEqual(schema.get(), original);
+      assert.equal(
+        db
+          .prepare("SELECT run_state FROM auxiliary_sessions WHERE id = 'aux'")
+          .get()?.run_state,
+        "running",
+      );
+
+      db.exec(`
+        INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision,
+          model_id, approval_mode, created_at, updated_at, last_active_at)
+          VALUES ('main', 'Main', 'active', 'codex', 1, 'model', 'never', 'now', 'now', 'now');
+      `);
+      ensureV6Schema(db);
+      ensureV6Schema(db);
+      assert.equal(
+        db
+          .prepare("SELECT run_state FROM auxiliary_sessions WHERE id = 'aux'")
+          .get()?.run_state,
+        "running",
+      );
+      assert.throws(
+        () => db.exec("UPDATE auxiliary_sessions SET run_state = 'invalid'"),
+        /CHECK constraint failed/,
+      );
+      assert.equal(
+        db.prepare("SELECT body FROM auxiliary_session_messages").get()?.body,
+        '{"text":"aux history"}',
+      );
+      assert.equal(
+        db.prepare("SELECT body FROM session_messages_v6").get()?.body,
+        '{"text":"main history"}',
+      );
+      assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+    } finally {
+      db.close();
+    }
+  });
+
   /** 旧Auxiliaryの会話と下書きの移行を、旧監査イベントの失敗ごと巻き戻して同じDBで再試行する。 */
   it("旧Auxiliaryの会話をTurnに紐付け、失敗時は旧データを残して再試行できる", () => {
     const db = new DatabaseSync(":memory:");
