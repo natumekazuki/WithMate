@@ -137,6 +137,7 @@ test("監視外の全体統括を選択し、検索を重ねたまま停止済�
         sessionRole: "executor" as const,
         rootSessionId: key,
         rootSessionTitle: "Crew " + key,
+        rootSessionCharacter: { name: key, iconPath: `file:///${key}.png` },
         taskTitle: (name === "other" ? "" : "Match ") + key + "-" + name,
         runState: name === "busy" ? "running" : "idle",
         approvalPending: name === "attention",
@@ -180,19 +181,29 @@ test("監視外の全体統括を選択し、検索を重ねたまま停止済�
     await act(async () => render(""));
     const select = doc.querySelector("select")!;
     assert.deepEqual(
-      [...select.options].map((option) => option.text),
+      [...select.options].map((option) => option.getAttribute("aria-label")),
       ["All Crews", "Standalone", "Crew red", "Crew blue"],
     );
     /** 表示名を選び、実際の変更イベントを送る。 */
     const choose = (label: string) =>
       act(async () => {
         select.value = [...select.options].find(
-          (option) => option.text === label,
+          (option) => option.getAttribute("aria-label") === label,
         )!.value;
         select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
       });
     await choose("Crew red");
     await act(async () => render("Match"));
+    assert.equal(
+      select.querySelector("button img")?.getAttribute("src"),
+      "file:///red.png",
+    );
+    assert.equal(
+      select
+        .querySelector('option[value="crew:blue"] img')
+        ?.getAttribute("src"),
+      "file:///blue.png",
+    );
     assert.deepEqual(
       [...doc.querySelectorAll(".home-monitor-parent-title")].map(
         (title) => title.textContent,
@@ -215,8 +226,9 @@ test("監視外の全体統括を選択し、検索を重ねたまま停止済�
     ]);
     await act(async () => render("Solo"));
     assert.equal(clear.disabled, true);
-    assert.equal(select.selectedOptions[0]?.text, "Crew red");
+    assert.equal(select.title, "Crew red");
     await choose("Standalone");
+    assert.equal(select.querySelector("button img"), null);
     assert.equal(
       doc.querySelector(".home-monitor-parent-title")?.textContent,
       "Match Solo",

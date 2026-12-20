@@ -841,7 +841,7 @@ test("Coordination uses the Turn start receipt after reordered GUI Steer", async
         branch: "main",
         characterId: "unknown",
         character: "Unknown",
-        characterIconPath: "",
+        characterIconPath: `C:/icons/${id}.png`,
         characterThemeColors: { main: "#123456", sub: "#234567" },
         approvalMode: DEFAULT_APPROVAL_MODE,
       }),
@@ -1051,6 +1051,10 @@ test("Coordination uses the Turn start receipt after reordered GUI Steer", async
       const worker = monitored.find((item) => item.id === child.id);
       assert.equal(worker?.sessionRole, "executor");
       assert.equal(worker?.rootSessionTitle, parent.taskTitle);
+      assert.deepEqual(worker?.rootSessionCharacter, {
+        name: parent.character,
+        iconPath: parent.characterIconPath,
+      });
       assert.deepEqual(
         monitored
           .filter((item) => item.coordinationPending)

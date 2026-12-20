@@ -213,6 +213,8 @@ type HomeSessionSummaryV6Row = {
   session_role: string;
   root_session_id: string;
   root_title?: string;
+  root_character_name?: string | null;
+  root_character_icon_path?: string | null;
   coordination_pending?: number;
   incarnation_id: string;
   task_title: string;
@@ -996,9 +998,16 @@ export class SessionStorageV6 {
       params.push(...search.params);
     }
 
-    // 監視外の全体統括もタイトルを引き、手動・管理を問わず配下の相談を解除判定に含める。
+    // 監視外の全体統括も同じ一覧クエリで識別し、手動・管理を問わず配下の相談を解除判定に含める。
+    const monitorJoin = isOpenScope
+      ? `LEFT JOIN (SELECT s.id, s.title, ${MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS}
+          FROM sessions_v6 AS s) AS root
+        ON root.id=s.root_session_id AND s.session_role <> 'standalone'`
+      : "";
     const monitorColumns = isOpenScope
-      ? `, (SELECT title FROM sessions_v6 WHERE id=s.root_session_id) AS root_title,
+      ? `, root.title AS root_title,
+        root.character_name AS root_character_name,
+        root.character_icon_path AS root_character_icon_path,
         EXISTS (SELECT 1 FROM coordination_records_v7 c
           WHERE c.crew_root_session_id=s.root_session_id AND c.state='open' AND (
             (c.initiator_kind='main' AND c.initiator_session_id=s.id)
@@ -1013,6 +1022,7 @@ export class SessionStorageV6 {
         `
       SELECT ${HOME_SESSION_SUMMARY_SELECT_COLUMNS}${monitorColumns}
       FROM sessions_v6 AS s
+      ${monitorJoin}
       ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY s.last_active_at DESC, s.id DESC
       LIMIT ?
@@ -3475,6 +3485,12 @@ export class SessionStorageV6 {
       sessionRole: row.session_role,
       rootSessionId: row.root_session_id,
       rootSessionTitle: row.root_title,
+      rootSessionCharacter: row.root_title
+        ? {
+            name: row.root_character_name ?? "",
+            iconPath: row.root_character_icon_path ?? "",
+          }
+        : undefined,
       coordinationPending: row.coordination_pending === 1,
       incarnationId: row.incarnation_id,
       taskTitle: row.task_title,

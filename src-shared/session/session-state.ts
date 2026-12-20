@@ -23,6 +23,7 @@ import {
 import {
   normalizeCharacterThemeColors,
   type CharacterThemeColors,
+  type CharacterVisual,
 } from "../character/character-state.js";
 import type { CharacterRuntimeSnapshot } from "../character/character-catalog.js";
 import {
@@ -178,6 +179,7 @@ export type HomeSessionSummary = {
   sessionRole?: SessionRole;
   rootSessionId?: string;
   rootSessionTitle?: string;
+  rootSessionCharacter?: CharacterVisual;
   coordinationPending?: boolean;
   taskTitle: string;
   status: Session["status"];
@@ -902,6 +904,9 @@ function normalizeHomeSessionSummaryShape(
           rootSessionId: candidate.rootSessionId || id,
           ...(candidate.rootSessionTitle
             ? { rootSessionTitle: candidate.rootSessionTitle }
+            : {}),
+          ...(candidate.rootSessionCharacter
+            ? { rootSessionCharacter: candidate.rootSessionCharacter }
             : {}),
         }
       : {}),
