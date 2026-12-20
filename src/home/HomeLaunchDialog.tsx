@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from "react";
+import { useId, useRef } from "react";
 
 import { focusRovingItemByKey, useDialogA11y } from "../ui/a11y.js";
 import {
@@ -18,6 +18,7 @@ import type { HomeCharacterLoadStatus } from "./home-launch-state.js";
 import type { HomeLaunchDraft } from "./home-launch-state.js";
 import type { resolveRandomHomeLaunchReadiness } from "./home-launch-actions.js";
 import { HomeLaunchCharacterPicker } from "./HomeLaunchCharacterPicker.js";
+import { HomeLaunchAdditionalDirectories } from "./HomeLaunchAdditionalDirectories.js";
 
 /** 起動の下書きと候補の取得状態、結果確認用の通知、および所有元で実行する入力・開始操作。 */
 export type HomeLaunchDialogProps = {
@@ -105,11 +106,6 @@ export function HomeLaunchDialog({
   onStartSession,
 }: HomeLaunchDialogProps) {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const workspaceInputRef = useRef<HTMLInputElement | null>(null);
-  const addPathButtonRef = useRef<HTMLButtonElement | null>(null);
-  const lastDirectoryInputRef = useRef<HTMLInputElement | null>(null);
-  const focusAddedDirectoryRef = useRef(false);
-  const additionalDirectoriesLabelId = useId();
   const providerLabelId = useId();
   const roleLabelId = useId();
   const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
@@ -118,13 +114,6 @@ export function HomeLaunchDialog({
     initialFocusRef: titleInputRef,
     closeOnEscape: false,
   });
-
-  useLayoutEffect(() => {
-    if (open && focusAddedDirectoryRef.current) {
-      lastDirectoryInputRef.current?.focus();
-      focusAddedDirectoryRef.current = false;
-    }
-  }, [open, additionalDirectories.length]);
 
   if (!open) {
     return null;
@@ -245,85 +234,18 @@ export function HomeLaunchDialog({
           errorMessage={workspaceValidationMessage}
           checkingLabel="Checking workspace path…"
           readOnly={launchStarting}
-          inputRef={workspaceInputRef}
           onChange={onChangeWorkspacePath}
         />
       </section>
 
       {onAddAdditionalDirectory || additionalDirectories.length > 0 ? (
-        <section
-          className="launch-section launch-field"
-          aria-labelledby={additionalDirectoriesLabelId}
-        >
-          <div className="launch-field-heading launch-field-heading-has-actions">
-            <span
-              className="launch-field-label"
-              id={additionalDirectoriesLabelId}
-            >
-              Additional Directories
-            </span>
-            <div className="workspace-picker-actions">
-              <button
-                className="browse-button compact"
-                type="button"
-                aria-label="Browse for an Additional Directory"
-                disabled={launchStarting}
-                onClick={() => void onBrowseAdditionalDirectory?.()}
-              >
-                Browse
-              </button>
-              <button
-                ref={addPathButtonRef}
-                className="browse-button compact"
-                type="button"
-                disabled={launchStarting}
-                onClick={() => {
-                  focusAddedDirectoryRef.current = true;
-                  onAddAdditionalDirectory?.();
-                }}
-              >
-                Add Path
-              </button>
-            </div>
-          </div>
-          {additionalDirectories.map(({ id, path }, index) => (
-            <div className="home-launch-directory-row" key={id}>
-              <input
-                ref={
-                  index === additionalDirectories.length - 1
-                    ? lastDirectoryInputRef
-                    : undefined
-                }
-                className="launch-field-input"
-                type="text"
-                aria-label={`Additional Directory ${index + 1}`}
-                value={path}
-                readOnly={launchStarting}
-                onChange={(event) =>
-                  onEditAdditionalDirectory?.(id, event.target.value)
-                }
-              />
-              <button
-                className="surface-close-button"
-                type="button"
-                aria-label={`Remove Additional Directory ${index + 1}`}
-                disabled={launchStarting}
-                onClick={(event) => {
-                  const row = event.currentTarget.parentElement;
-                  const nextInput =
-                    row?.nextElementSibling?.querySelector("input") ??
-                    row?.previousElementSibling?.querySelector("input") ??
-                    addPathButtonRef.current ??
-                    workspaceInputRef.current;
-                  onEditAdditionalDirectory?.(id, null);
-                  nextInput?.focus();
-                }}
-              >
-                <span aria-hidden="true">×</span>
-              </button>
-            </div>
-          ))}
-        </section>
+        <HomeLaunchAdditionalDirectories
+          directories={additionalDirectories}
+          readOnly={launchStarting}
+          onAdd={onAddAdditionalDirectory}
+          onBrowse={onBrowseAdditionalDirectory}
+          onEdit={onEditAdditionalDirectory}
+        />
       ) : null}
 
       <section className="launch-section minimal">
