@@ -103,6 +103,8 @@ test("quotaは残率に統一し未知値と追加枠を分離する", () => {
   for (const [used, expected] of [
     [0, "100%"],
     [100, "0%"],
+    [99.9, "0.1%"],
+    [99.91, "<0.1%"],
     [25.5, "74.5%"],
     [NaN, "—"],
     [Infinity, "—"],
@@ -238,8 +240,8 @@ test("Monitor は最長の実残量ゼロ、次に取得済み最短の枠を選
   assert.deepEqual(summary(), []);
 });
 
-/** モデル別の枠が尽きても全体の残量とは見なさない。 */
-test("Monitor は Gemini 以外の Antigravity 枠と追加枠を詳細に残す", () => {
+/** Monitor で代表候補をモデル群で限定するのは Antigravity だけ。 */
+test("Monitor は Antigravity の Gemini 枠と他社の追加枠を代表候補に含める", () => {
   const data = quota("antigravity");
   const thirdParty = {
     quotaKey: "3p-weekly",
@@ -263,13 +265,26 @@ test("Monitor は Gemini 以外の Antigravity 枠と追加枠を詳細に残す
   data.rateLimits = [thirdParty];
   assert.equal(projectQuotaRemaining(data, "monitor")[0].summary, false);
   const claude = quota("claude");
-  claude.rateLimits!.push({ ...thirdParty, quotaKey: "model_scoped:Opus" });
+  const opus = { ...thirdParty, quotaKey: "model_scoped:Opus" };
+  claude.rateLimits!.push(opus);
   assert.deepEqual(
-    projectQuotaRemaining(claude, "monitor")
-      .filter((row) => row.summary)
-      .map((row) => row.key),
-    ["five_hour"],
+    projectQuotaRemaining(claude, "monitor").map((row) => row.summary),
+    [false, true],
   );
+  assert.deepEqual(
+    projectQuotaRemaining(claude).map((row) => row.summary),
+    [true, false],
+  );
+  opus.usedPercentage = 99.9;
+  assert.deepEqual(
+    projectQuotaRemaining(claude, "monitor").map((row) => row.summary),
+    [true, false],
+  );
+  const codex = quota("codex");
+  codex.rateLimits = [{ quotaKey: "extra:primary", usedPercentage: 99.9 }];
+  const [extra] = projectQuotaRemaining(codex, "monitor");
+  assert.equal(extra.summary, true);
+  assert.equal(extra.remaining, "0.1%");
 });
 
 // @test-value v2

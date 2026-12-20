@@ -26,12 +26,11 @@ export function providerQuotaName(providerId: string): string {
   );
 }
 
-/** 0〜100 の有限値を小数1桁に丸め、範囲外や不明な値はダッシュで示す。 */
-function percentage(value: number): string {
-  if (value > 0 && value < 0.1) return "<0.1%";
-  return Number.isFinite(value) && value >= 0 && value <= 100
-    ? `${Number(value.toFixed(1))}%`
-    : "—";
+/** 100 − 99.9 の誤差で残量 0.1% を過小表示しないよう、減算前の使用率で判定する。 */
+function remainingPercentage(used: number): string {
+  if (!Number.isFinite(used) || used < 0 || used > 100) return "—";
+  if (used > 99.9 && used < 100) return "<0.1%";
+  return `${Number((100 - used).toFixed(1))}%`;
 }
 
 /** 正の期間を割り切れる最大単位（日・時・分）で表し、不明な期間は省く。 */
@@ -71,9 +70,8 @@ function selectMonitorWindow(
       Number.isFinite(window.usedPercentage) &&
       window.usedPercentage >= 0 &&
       window.usedPercentage <= 100 &&
-      (telemetry.provider === "antigravity"
-        ? /^gemini(?:-|$)/i.test(window.quotaKey)
-        : isPrimaryWindow(telemetry.provider, window)),
+      (telemetry.provider !== "antigravity" ||
+        /^gemini(?:-|$)/i.test(window.quotaKey)),
   );
   const exhausted = candidates.filter(
     (window) => window.usedPercentage === 100,
@@ -118,7 +116,7 @@ export function projectQuotaRemaining(
                   .join(" · ")
               : (window.label ??
                 [window.quotaKey, period].filter(Boolean).join(" · ")),
-      remaining: percentage(100 - window.usedPercentage),
+      remaining: remainingPercentage(window.usedPercentage),
       resetDate: window.resetDate,
       summary: surface === "monitor" ? window === representative : primary,
     };
