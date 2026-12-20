@@ -1,6 +1,7 @@
 import { StorageWorkerClient } from "./storage-worker-client.js";
 import type { StorageWorkerCommandHandlers } from "./storage-worker-dispatcher.js";
 import { inspectAppDatabase } from "./app-database-diagnostics.js";
+import { resetExistingV6Database } from "./app-database-v6-bootstrap.js";
 import {
   prepareAppDatabase,
   type AppDatabaseBootstrapProgress,
@@ -10,6 +11,7 @@ import {
 export const APP_DATABASE_RESOLVE_COMMAND = "app-database.prepare";
 /** 指定した保存先の診断結果を取得する Worker コマンド。 */
 export const APP_DATABASE_INSPECT_COMMAND = "app-database.inspect";
+const APP_DATABASE_RESET_COMMAND = "app-database.reset";
 
 /** 保存先を解決する Worker に渡すユーザーデータの位置と、保存先上書きの適用状態。 */
 export type AppDatabaseBootstrapRequest = {
@@ -82,6 +84,13 @@ export function createStorageWorkerCommandHandlers(): StorageWorkerCommandHandle
         payload.userDataPathOverrideApplied,
       );
     },
+    /** 明示 Reset では既存の稼働DBを空にする。旧ファイルを引き継ぐ処理は経由しない。 */
+    [APP_DATABASE_RESET_COMMAND]: async (payload) => {
+      if (typeof payload !== "string" || !payload) {
+        throw new Error("App database reset request is invalid.");
+      }
+      await resetExistingV6Database(payload);
+    },
   };
 }
 
@@ -96,6 +105,8 @@ export type AppDatabaseBootstrapWorker = {
   inspect(
     request: AppDatabaseInspectRequest,
   ): Promise<ReturnType<typeof inspectAppDatabase>>;
+  /** 検証済みの空DBで現在の保存内容を初期化する。 */
+  reset(userDataPath: string): Promise<void>;
   /** 起動時処理を担った Worker 接続を閉じる。 */
   close(): Promise<void>;
 };
@@ -134,6 +145,12 @@ export function createAppDatabaseBootstrapWorker(): AppDatabaseBootstrapWorker {
         APP_DATABASE_INSPECT_COMMAND,
         request,
       );
+    },
+    /** Reset はストレージの更新として実行する。 */
+    reset(userDataPath) {
+      return client.call<void>(APP_DATABASE_RESET_COMMAND, userDataPath, {
+        mutation: true,
+      });
     },
     /** クライアントを閉じ、起動時処理用の Worker を終了する。 */
     close() {

@@ -52,7 +52,7 @@ export async function backupInactiveAppDatabase<T>(
   sourcePath: string,
   snapshotPath: string,
   verify: (snapshot: DatabaseSync) => void,
-  publish: () => T,
+  publish: () => Promise<T>,
 ): Promise<T> {
   assertStorageOwner();
   const sourceUrl = pathToFileURL(sourcePath);
@@ -82,9 +82,39 @@ export async function backupInactiveAppDatabase<T>(
     } finally {
       snapshot.close();
     }
-    return publish();
+    return await publish();
   } finally {
     source.close();
+  }
+}
+
+/** Reset で検証済みの空DBを既存ファイルに書き込み、現用ファイルが不在になる隙間を作らない。 */
+export async function replaceAppDatabaseContents(
+  dbPath: string,
+  prepare: (empty: DatabaseSync) => void,
+): Promise<void> {
+  assertManagedDatabaseFile(dbPath);
+  const current = openAppDatabaseReadOnly(dbPath);
+  let pageSize: number;
+  try {
+    const row = current.prepare("PRAGMA page_size").get();
+    if (typeof row?.page_size !== "number")
+      throw new Error("Cannot determine the current database page size.");
+    pageSize = row.page_size;
+  } finally {
+    current.close();
+  }
+
+  const existing = pathToFileURL(dbPath);
+  existing.searchParams.set("mode", "rw");
+  const snapshot = new DatabaseSync(":memory:");
+  try {
+    // WAL の稼働DBを置換する際は、SQLite がコピー元と先に同じページサイズを要求する。
+    snapshot.exec(`PRAGMA page_size = ${pageSize}; PRAGMA foreign_keys = ON;`);
+    prepare(snapshot);
+    await backup(snapshot, existing);
+  } finally {
+    snapshot.close();
   }
 }
 

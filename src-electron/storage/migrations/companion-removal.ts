@@ -31,7 +31,7 @@ function resolveLegacyMemoryObjectPath(root: string, id: string): string {
 
 const COMPLETED_KEY = "companion_removal_completed_at";
 /** 進捗には元ファイルのパスと同一性を記録するため、処理中の DB を別名に引き継げない。 */
-export const COMPANION_REMOVAL_PENDING_KEY = "companion_removal_pending";
+const COMPANION_REMOVAL_PENDING_KEY = "companion_removal_pending";
 const DATABASE_NAME =
   /^withmate-v6\.db(?:\.migration-backup-\d+-\d+|\.migration-\d+-\d+\.tmp)$/;
 
@@ -222,8 +222,8 @@ function writeSetting(db: DatabaseSync, key: string, value: string): void {
   ).run(key, value, new Date().toISOString());
 }
 
-/** 管理下のアプリDB・移行バックアップ等を列挙し、旧名のサイドカーを衝突がない場合だけ元の位置へ戻す。未対応の新版は拒否する。 */
-async function listDatabasePaths(root: string): Promise<string[]> {
+/** 引継ぎ前の照会と削除計画で同じ管理対象を列挙する。ファイルの移動・更新はしない。 */
+async function collectManagedDatabases(root: string) {
   const entries = await readdir(root, { withFileTypes: true });
   const result: string[] = [];
   for (const entry of entries) {
@@ -249,6 +249,37 @@ async function listDatabasePaths(root: string): Promise<string[]> {
       }
     }
   }
+  return { entries, paths: result };
+}
+
+/** 元ファイルの集合に結び付いた整理計画があれば、別名への引継ぎを止める。 */
+export function assertNoPendingCompanionRemoval(db: DatabaseSync): void {
+  if (readSetting(db, COMPANION_REMOVAL_PENDING_KEY)) {
+    throw new Error(
+      "Companion data removal is incomplete. Finish it in the previous WithMate version before updating.",
+    );
+  }
+}
+
+/** 旧ランタイムのコピーだけでなく、残る管理バックアップが持つ整理計画も確認する。 */
+export async function assertNoPendingCompanionBackupRemoval(
+  userDataPath: string,
+): Promise<void> {
+  const { paths } = await collectManagedDatabases(path.resolve(userDataPath));
+  for (const candidate of paths) {
+    if (path.basename(candidate) === APP_DATABASE_V6_FILENAME) continue;
+    const db = openAppDatabaseReadOnly(candidate);
+    try {
+      assertNoPendingCompanionRemoval(db);
+    } finally {
+      db.close();
+    }
+  }
+}
+
+/** 旧名のサイドカーを衝突がない場合だけ元の位置へ戻し、未対応の新版を拒否する。 */
+async function listDatabasePaths(root: string): Promise<string[]> {
+  const { entries, paths: result } = await collectManagedDatabases(root);
   // 中断された旧移行処理では、ベース名の変更より先にサイドカーファイルを移動していた。
   // SQLite の通常のサイドカー名にその場で戻す。別ファイルを上書きしない。
   for (const databasePath of result) {

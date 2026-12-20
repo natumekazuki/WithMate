@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -142,4 +149,52 @@ test("rejects a version-only database before schema repair can initialize it", a
     /does not have a supported, readable V6 schema/,
   );
   assert.deepEqual(await readdir(profile), ["withmate-v6.db"]);
+});
+
+/** 有効な旧データがあっても、V6 を名乗るだけの移行先を補修して空DBで起動しない。 */
+test("rejects a version-only destination without overwriting either database", async (t) => {
+  const { profile, previous, active } = await fixture(t);
+  const db = new DatabaseSync(active);
+  try {
+    db.exec("PRAGMA user_version=6;");
+  } finally {
+    db.close();
+  }
+  const before = await readFile(active);
+  await assert.rejects(
+    handoffV6Database(profile),
+    /withmate\.sqlite does not have a supported/,
+  );
+  await assert.rejects(
+    prepareAppDatabase(profile),
+    /withmate\.sqlite does not have a supported/,
+  );
+  assert.deepEqual(await readFile(active), before);
+  assert.equal(setting(previous, "baseline"), "old");
+});
+
+/** 本体ではなく管理バックアップに残った退役計画も、次版が引き継げないまま公開しない。 */
+test("blocks handoff while a managed V6 backup has pending Companion removal", async (t) => {
+  const { profile, previous, active } = await fixture(t);
+  const backup = `${previous}.migration-backup-123-456`;
+  await copyFile(previous, backup);
+  const db = new DatabaseSync(backup);
+  const key = "companion_removal_pending";
+  const saved = JSON.stringify({ databasePaths: [previous, backup] });
+  try {
+    db.prepare("INSERT INTO app_settings VALUES (?, ?, 'now')").run(key, saved);
+    await assert.rejects(
+      handoffV6Database(profile),
+      /Finish it in the previous WithMate version/,
+    );
+    assert.equal(existsSync(active), false);
+    assert.equal(setting(backup, key), saved);
+    assert.equal(setting(previous, "baseline"), "old");
+
+    db.prepare("DELETE FROM app_settings WHERE setting_key = ?").run(key);
+  } finally {
+    db.close();
+  }
+  assert.equal(await prepareAppDatabase(profile), active);
+  assert.equal(setting(active, "baseline"), "old");
 });

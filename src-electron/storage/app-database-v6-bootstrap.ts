@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import {
   APP_DATABASE_V6_FILENAME,
   ensureV6Schema,
+  hasValidV6DatabaseSchema,
   isValidV6Database,
   readV6DatabaseUserVersion,
   resolveV6FreshDatabasePath,
@@ -12,6 +13,7 @@ import {
 import {
   assertManagedDatabaseFile,
   openAppDatabase,
+  replaceAppDatabaseContents,
 } from "./sqlite-connection.js";
 
 /** 確定した V6 DB のパスと、この呼び出しで新規作成したかどうかを示す。 */
@@ -102,4 +104,19 @@ export async function createOrVerifyV6FreshDatabase(
   } finally {
     rmSync(tempDirectoryPath, { recursive: true, force: true });
   }
+}
+
+/** 明示 Reset では検証済みの空スキーマを使い、稼働ファイルと旧名の引継ぎ状態を保つ。 */
+export async function resetExistingV6Database(
+  userDataPath: string,
+): Promise<void> {
+  const dbPath = resolveV6FreshDatabasePath(userDataPath);
+  await replaceAppDatabaseContents(dbPath, (empty) => {
+    ensureV6Schema(empty);
+    if (!hasValidV6DatabaseSchema(empty)) {
+      throw new Error(
+        `Failed to create a valid ${APP_DATABASE_V6_FILENAME} foundation database.`,
+      );
+    }
+  });
 }

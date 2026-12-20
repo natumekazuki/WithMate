@@ -9,13 +9,16 @@ import {
   ensureV6Schema,
   hasValidV6DatabaseSchema,
   LEGACY_V6_DATABASE_FILENAME,
-  readV6DatabaseUserVersion,
   resolveV6FreshDatabasePath,
 } from "./database-schema-v6.js";
-import { COMPANION_REMOVAL_PENDING_KEY } from "./migrations/companion-removal.js";
+import {
+  assertNoPendingCompanionRemoval,
+  assertNoPendingCompanionBackupRemoval,
+} from "./migrations/companion-removal.js";
 import {
   assertManagedDatabaseFile,
   backupInactiveAppDatabase,
+  openAppDatabaseReadOnly,
 } from "./sqlite-connection.js";
 
 const RETIRED_DATABASE_FILENAMES = [
@@ -48,15 +51,39 @@ function pathEntryExists(filePath: string): boolean {
   return lstatSync(filePath, { throwIfNoEntry: false }) !== undefined;
 }
 
+/** 更新前でも必ず存在する表で、版番号だけのファイルと旧 V6 を区別する。 */
+function isRecognizedV6Database(db: DatabaseSync): boolean {
+  return (
+    db.prepare("PRAGMA user_version").get()?.user_version ===
+      APP_DATABASE_V6_SCHEMA_VERSION &&
+    db
+      .prepare(
+        `SELECT count(*) AS count FROM sqlite_schema
+      WHERE type = 'table' AND name IN ('app_settings', 'characters', 'sessions_v6')`,
+      )
+      .get()?.count === 3
+  );
+}
+
 /** 既存の稼働DBは未更新のV6も許容するが、別形式や読めないファイルを成功扱いしない。 */
 function acceptExistingDatabase(dbPath: string): string {
   assertManagedDatabaseFile(dbPath);
-  if (readV6DatabaseUserVersion(dbPath) !== APP_DATABASE_V6_SCHEMA_VERSION) {
+  try {
+    const db = openAppDatabaseReadOnly(dbPath);
+    try {
+      if (isRecognizedV6Database(db)) return dbPath;
+    } finally {
+      db.close();
+    }
+  } catch (cause) {
     throw new Error(
       `${APP_DATABASE_V6_FILENAME} does not have a supported V6 schema.`,
+      { cause },
     );
   }
-  return dbPath;
+  throw new Error(
+    `${APP_DATABASE_V6_FILENAME} does not have a supported V6 schema.`,
+  );
 }
 
 /** 本体を失った WAL 等を残したまま同じ名前で新規作成しない。 */
@@ -75,31 +102,15 @@ function checkSidecars(dbPath: string, databaseExists: boolean): void {
 
 /** 旧 V6 のコピーが、起動時に必要なスキーマまで更新可能であることを確認する。 */
 function verifySnapshot(db: DatabaseSync): void {
-  const coreTables = db
-    .prepare(
-      `SELECT count(*) AS count FROM sqlite_schema
-      WHERE type = 'table' AND name IN ('app_settings', 'characters', 'sessions_v6')`,
-    )
-    .get();
   if (
-    db.prepare("PRAGMA user_version").get()?.user_version !==
-      APP_DATABASE_V6_SCHEMA_VERSION ||
-    coreTables?.count !== 3 ||
+    !isRecognizedV6Database(db) ||
     db.prepare("PRAGMA quick_check(1)").get()?.quick_check !== "ok"
   ) {
     throw new Error(
       `${LEGACY_V6_DATABASE_FILENAME} does not have a supported, readable V6 schema.`,
     );
   }
-  if (
-    db
-      .prepare("SELECT 1 FROM app_settings WHERE setting_key = ?")
-      .get(COMPANION_REMOVAL_PENDING_KEY)
-  ) {
-    throw new Error(
-      "Companion data removal is incomplete. Finish it in the previous WithMate version before updating.",
-    );
-  }
+  assertNoPendingCompanionRemoval(db);
 
   if (
     db.prepare("PRAGMA journal_mode = DELETE").get()?.journal_mode !== "delete"
@@ -171,7 +182,8 @@ export async function handoffV6Database(
       legacyPath,
       snapshotPath,
       verifySnapshot,
-      () => {
+      async () => {
+        await assertNoPendingCompanionBackupRemoval(userDataPath);
         try {
           linkSync(snapshotPath, dbPath);
         } catch (error) {
