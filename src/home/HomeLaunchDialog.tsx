@@ -15,6 +15,7 @@ import {
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
 import type { HomeCharacterLoadStatus } from "./home-launch-state.js";
+import type { HomeLaunchDraft } from "./home-launch-state.js";
 import type { resolveRandomHomeLaunchReadiness } from "./home-launch-actions.js";
 import { HomeLaunchCharacterPicker } from "./HomeLaunchCharacterPicker.js";
 
@@ -28,6 +29,7 @@ export type HomeLaunchDialogProps = {
   workspacePathInput: string;
   workspaceValidation: DirectoryPathValidationState;
   workspaceValidationMessage: string;
+  additionalDirectories?: HomeLaunchDraft["additionalDirectories"];
   enabledLaunchProviders: Array<{ id: string; label: string }>;
   providerLoadStatus?: ProviderLaunchLoadStatus;
   providerLoadError?: string;
@@ -49,6 +51,7 @@ export type HomeLaunchDialogProps = {
   onChangeWorkspacePath: (value: string) => void;
   onBrowseWorkspace: () => void;
   onSelectSessionFolder: () => void;
+  onEditAdditionalDirectory?: (id: number, value: string | null) => void;
   onSelectProvider: (providerId: string) => void;
   onSelectCharacter: (characterId: string) => void;
   onSelectRandomCharacter: () => void;
@@ -67,6 +70,7 @@ export function HomeLaunchDialog({
   workspacePathInput,
   workspaceValidation,
   workspaceValidationMessage,
+  additionalDirectories = [],
   enabledLaunchProviders,
   providerLoadStatus = "loaded",
   providerLoadError = "",
@@ -88,6 +92,7 @@ export function HomeLaunchDialog({
   onChangeWorkspacePath,
   onBrowseWorkspace,
   onSelectSessionFolder,
+  onEditAdditionalDirectory,
   onSelectProvider,
   onSelectCharacter,
   onSelectRandomCharacter,
@@ -96,6 +101,8 @@ export function HomeLaunchDialog({
   onStartSession,
 }: HomeLaunchDialogProps) {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const workspaceInputRef = useRef<HTMLInputElement | null>(null);
+  const additionalDirectoriesLabelId = useId();
   const providerLabelId = useId();
   const roleLabelId = useId();
   const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
@@ -224,9 +231,55 @@ export function HomeLaunchDialog({
           errorMessage={workspaceValidationMessage}
           checkingLabel="Checking workspace path…"
           readOnly={launchStarting}
+          inputRef={workspaceInputRef}
           onChange={onChangeWorkspacePath}
         />
       </section>
+
+      {additionalDirectories.length > 0 ? (
+        <section
+          className="launch-section launch-field"
+          aria-labelledby={additionalDirectoriesLabelId}
+        >
+          <span
+            className="launch-field-label"
+            id={additionalDirectoriesLabelId}
+          >
+            Additional Directories
+          </span>
+          {additionalDirectories.map(({ id, path }, index) => (
+            <div className="home-launch-directory-row" key={id}>
+              <input
+                className="launch-field-input"
+                type="text"
+                aria-label={`Additional Directory ${index + 1}`}
+                value={path}
+                readOnly={launchStarting}
+                onChange={(event) =>
+                  onEditAdditionalDirectory?.(id, event.target.value)
+                }
+              />
+              <button
+                className="surface-close-button"
+                type="button"
+                aria-label={`Remove Additional Directory ${index + 1}`}
+                disabled={launchStarting}
+                onClick={(event) => {
+                  const row = event.currentTarget.parentElement;
+                  const nextInput =
+                    row?.nextElementSibling?.querySelector("input") ??
+                    row?.previousElementSibling?.querySelector("input") ??
+                    workspaceInputRef.current;
+                  onEditAdditionalDirectory?.(id, null);
+                  nextInput?.focus();
+                }}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
+          ))}
+        </section>
+      ) : null}
 
       <section className="launch-section minimal">
         <div className="launch-field">

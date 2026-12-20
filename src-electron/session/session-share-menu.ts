@@ -11,7 +11,9 @@ import {
   WITHMATE_SHOW_COORDINATION_SHARE_MENU_CHANNEL,
   WITHMATE_SHOW_SCHEDULE_SHARE_MENU_CHANNEL,
   WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL,
+  type SessionShareMenuResult,
   type SessionShareMenuTarget,
+  type SessionWorkLocation,
 } from "../../src-shared/window/session-share-menu.js";
 import {
   formatWithMateMarkdownLink,
@@ -45,13 +47,24 @@ export function sessionShareMenuHeading(
 }
 
 /** メニュー表示とコピーを実行する前に、同じ文書と保存済み対象を照合する。 */
-function registerSavedMarkdownShareMenu<T extends WithMateOpenLinkTarget>(
+function registerSavedMarkdownShareMenu<
+  T extends WithMateOpenLinkTarget,
+  ActionResult = never,
+>(
   ipc: IpcHandleRegistrar,
   channel: string,
   parse: (input: unknown) => { target: T; point: { x: number; y: number } },
   heading: (target: T, title: string) => MenuItemConstructorOptions,
   failureMessage: string,
   deps: ShareMenuDeps<T>,
+  prepareAction?: (
+    window: BrowserWindow,
+    target: T,
+  ) => Promise<{
+    label: string;
+    failureMessage: string;
+    select: () => Promise<ActionResult | null>;
+  } | null>,
 ): void {
   const failure = { status: "failed", message: failureMessage } as const;
   ipc.handle(channel, async (event, input) => {
@@ -75,40 +88,63 @@ function registerSavedMarkdownShareMenu<T extends WithMateOpenLinkTarget>(
       const title = await deps.readTitle(window, target);
       assertCurrent();
       if (title === null) return failure;
-      return await new Promise<SessionMonitorContextMenuResult>((resolve) => {
-        let active = true;
-        const menu = deps.buildMenu([
-          heading(target, title),
-          { type: "separator" },
-          {
-            label: COPY_SESSION_MARKDOWN_LINK_LABEL,
-            /** 選んだ項目を別世代や、ヘッダーと異なる保存名のリンクに差し替えない。 */
-            click: async () => {
+      const action = await prepareAction?.(window, target);
+      assertCurrent();
+      return await new Promise<SessionMonitorContextMenuResult | ActionResult>(
+        (resolve) => {
+          let active = true;
+          const items: MenuItemConstructorOptions[] = [
+            heading(target, title),
+            { type: "separator" },
+            {
+              label: COPY_SESSION_MARKDOWN_LINK_LABEL,
+              /** 選んだ項目を別世代や、ヘッダーと異なる保存名のリンクに差し替えない。 */
+              click: async () => {
+                if (!active) return;
+                active = false;
+                try {
+                  const latest = await deps.readTitle(window, target);
+                  assertCurrent();
+                  if (latest !== title) return resolve(failure);
+                  deps.writeText(formatWithMateMarkdownLink(title, target));
+                  resolve({ status: "copied" });
+                } catch {
+                  resolve(failure);
+                }
+              },
+            },
+          ];
+          if (action)
+            items.push({
+              label: action.label,
+              /** 選択後にも同じアプリ文書であることを確認してから結果を返す。 */
+              click: async () => {
+                if (!active) return;
+                active = false;
+                try {
+                  assertCurrent();
+                  const result = await action.select();
+                  assertCurrent();
+                  if (result !== null) return resolve(result);
+                } catch {
+                  // 選択中に対象または要求元が失われたら、同じ失敗として返す。
+                }
+                resolve({ status: "failed", message: action.failureMessage });
+              },
+            });
+          const menu = deps.buildMenu(items);
+          menu.popup({
+            window,
+            ...point,
+            /** 操作なしで閉じた場合はクリップボードに触れない。 */
+            callback: () => {
               if (!active) return;
               active = false;
-              try {
-                const latest = await deps.readTitle(window, target);
-                assertCurrent();
-                if (latest !== title) return resolve(failure);
-                deps.writeText(formatWithMateMarkdownLink(title, target));
-                resolve({ status: "copied" });
-              } catch {
-                resolve(failure);
-              }
+              resolve({ status: "dismissed" });
             },
-          },
-        ]);
-        menu.popup({
-          window,
-          ...point,
-          /** 操作なしで閉じた場合はクリップボードに触れない。 */
-          callback: () => {
-            if (!active) return;
-            active = false;
-            resolve({ status: "dismissed" });
-          },
-        });
-      });
+          });
+        },
+      );
     } catch {
       return failure;
     }
@@ -130,9 +166,17 @@ type ShareMenuDeps<T> = {
 /** Session 名の共有操作を登録する。 */
 export function registerSessionShareMenuHandler(
   ipc: IpcHandleRegistrar,
-  deps: ShareMenuDeps<SessionShareMenuTarget>,
+  deps: ShareMenuDeps<SessionShareMenuTarget> & {
+    readWorkLocation?: (
+      window: BrowserWindow,
+      target: SessionShareMenuTarget,
+    ) => Promise<SessionWorkLocation | null>;
+  },
 ): void {
-  registerSavedMarkdownShareMenu(
+  registerSavedMarkdownShareMenu<
+    SessionShareMenuTarget,
+    Extract<SessionShareMenuResult, { status: "use-work-location" }>
+  >(
     ipc,
     WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL,
     sessionShareMenuRequestSchema.parse,
@@ -140,6 +184,22 @@ export function registerSessionShareMenuHandler(
       sessionShareMenuHeading(target.sessionKind, title, target.sessionId),
     "Session link could not be copied.",
     deps,
+    async (window, target) => {
+      if (
+        target.sessionKind !== "main" ||
+        !(await deps.readWorkLocation?.(window, target))
+      )
+        return null;
+      return {
+        label: "New Session With Work Location",
+        failureMessage: "The Session work location could not be loaded.",
+        /** メニュー表示後に更新された場合は、同じ個体の最新の登録を使う。 */
+        select: async () => {
+          const location = await deps.readWorkLocation?.(window, target);
+          return location ? { status: "use-work-location", location } : null;
+        },
+      };
+    },
   );
 }
 

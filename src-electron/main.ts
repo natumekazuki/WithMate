@@ -397,6 +397,7 @@ import {
   registerSessionShareMenuHandler,
 } from "./session/session-share-menu.js";
 import type { SessionShareMenuTarget } from "../src-shared/window/session-share-menu.js";
+import { resolveSessionWorkLocation } from "./session/session-work-location.js";
 import {
   formatSessionMarkdownLink,
   type CoordinationOpenLinkTarget,
@@ -3215,6 +3216,23 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return BrowserWindow.fromWebContents(event.sender)!;
                 },
                 readTitle: readSessionShareTitle,
+                /** 履歴の作業場所は Home だけに返し、保存中や別世代の対象は渡さない。 */
+                readWorkLocation: async (window, target) => {
+                  if (requireAuxWindowService().getHomeWindow() !== window)
+                    return null;
+                  const store = getSavedSessionLinkStore();
+                  if (!store) return null;
+                  const session = await store.lookup.readMain(target.sessionId);
+                  assertPersistentStoreOwnerIsActive(
+                    store.owner,
+                    "Session work location",
+                  );
+                  return resolveSessionWorkLocation(
+                    session,
+                    target.incarnationId,
+                    app.getPath("userData"),
+                  );
+                },
                 /** 会話名と Home 行で同じネイティブ popup を使う。 */
                 buildMenu: (template) => Menu.buildFromTemplate(template),
                 /** 一覧と同じシステムクリップボードへ書く。 */

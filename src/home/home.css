@@ -2085,6 +2085,13 @@
   gap: 8px;
 }
 
+.home-launch-directory-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
 .home-launch-dialog .workspace-picker-actions {
   display: inline-flex;
   flex-wrap: wrap;
