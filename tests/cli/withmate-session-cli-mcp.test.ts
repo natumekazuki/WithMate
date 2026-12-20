@@ -96,16 +96,16 @@ async function cli(
 
 // @test-value v2
 // kind = "contract"
-// claim = "配布CLIとMCPは子Main・管理SubagentのCrew内抽選の順位を同じ内容で案内する"
+// claim = "配布CLIとMCPは子Main・管理SubagentのCharacterを自動選定し、指名できないことを同じ内容で案内する"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
-// fault = "旧来のMainだけの使用回数を説明するか、配布CLIの案内だけ更新されない"
+// fault = "Characterの指名可否が案内から消えるか、配布CLIとMCPで案内が食い違う"
 // observable = "配布CLIのhelp出力とSDKのtools/listに含まれる公開説明"
 // observation_boundary = "public-boundary"
 // scope = "child-creation-character-help"
 // lifecycle = "permanent"
 // @end-test-value
-/** 子作成の実際の優先順と、配布CLI・MCPの案内の一致を確認する。 */
-test("bundled CLI and MCP describe the same Crew Character fallback", async () => {
+/** 配布CLIとMCPで、指名できないことが子の作成前に分かるようにする。 */
+test("bundled CLI and MCP describe automatic Character assignment", async () => {
   const bundle = (await import(
     new URL("../../resources/cli/withmate-session.mjs", import.meta.url).href
   )) as { runWithMateSessionCli: typeof runWithMateSessionCli };
@@ -141,11 +141,7 @@ test("bundled CLI and MCP describe the same Crew Character fallback", async () =
       );
       assert.match(
         description,
-        /not already assigned in this Crew.*pending child assignments.*used only by Auxiliaries.*other Main branches.*ancestors from farthest to nearest.*actual caller are reused last/,
-      );
-      assert.match(
-        description,
-        /Skip candidates without a usable runtime snapshot/,
+        /Character is assigned automatically and cannot be specified\./,
       );
     }
   } finally {

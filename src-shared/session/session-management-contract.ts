@@ -628,7 +628,7 @@ export const SESSION_ENQUEUE_PERMISSION_HELP =
 
 /** CLI と MCP の子作成に共通する Character の自動選定を案内する。 */
 const CREW_CHARACTER_SELECTION_HELP =
-  "Character selection is automatic, never caller-selected. Prefer active Characters not already assigned in this Crew; pending child assignments also count as in use. If all are in use, prefer Characters used only by Auxiliaries or managed Subagents, then by other Main branches, then by ancestors from farthest to nearest. The direct parent (the owning Main for a managed Subagent) and the actual caller are reused last. Draw uniformly among candidates with the same priority. Skip candidates without a usable runtime snapshot. If none remain, Character selection fails.";
+  "Character is assigned automatically and cannot be specified.";
 
 /** Session CLI と MCP に表示する操作別の説明。対象の指定方法、受理と完了の違い、応答不明時の回復手順などを示す。 */
 export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
