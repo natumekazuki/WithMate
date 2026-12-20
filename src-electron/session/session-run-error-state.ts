@@ -1,14 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import {
-  isSessionCommandFailure,
-  SESSION_COMMAND_FAILURE_STATES,
-  type SessionCommandResult,
-} from "../../src-shared/session/session-command.js";
-
-/** 永続ストアのエラー絞り込みも、共有の失敗状態と実終了コードに従う。 */
-export const commandRunFailedSql = (alias: string) =>
-  `(${alias}.state IN (${SESSION_COMMAND_FAILURE_STATES.map((state) => `'${state}'`).join(",")})
-    OR (${alias}.state = 'completed' AND json_extract(${alias}.result_json, '$.exitCode') <> 0))`;
+import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
 
 /** Home の履歴には旧世代が残るが、未確認の対象は現行の Main と通常 Auxiliary の個体だけ。 */
 const currentOwnerSql = (
@@ -57,10 +48,7 @@ export function projectCommandRun(
   return {
     ...result,
     ...(row.deleted ? { deleted: true } : {}),
-    ...(!row.deleted &&
-    !row.error_acknowledged &&
-    row.current_owner !== 0 &&
-    isSessionCommandFailure(result)
+    ...(!row.deleted && !row.error_acknowledged && row.current_owner !== 0
       ? { unconfirmedError: true }
       : {}),
     ...(row.retry_of ? { retryOf: row.retry_of } : {}),
@@ -70,7 +58,7 @@ export function projectCommandRun(
 /** 予約履歴からの参照とコマンド一覧で、同じ実行行の確認状態を判定する。 */
 export const commandRunUnconfirmedSql = (alias: string) =>
   `(${alias}.deleted = 0 AND ${alias}.error_acknowledged = 0
-    AND ${commandRunFailedSql(alias)} AND ${commandRunCurrentOwnerSql(alias)})`;
+    AND ${commandRunCurrentOwnerSql(alias)})`;
 
 /** 予約から発火したコマンドの確認状態の正本は、その executionId の行に置く。 */
 export const scheduleRunUnconfirmedSql = `(
@@ -130,7 +118,7 @@ function acknowledgeScheduleRuns(
     `UPDATE session_commands SET error_acknowledged = 1 WHERE execution_id IN (
       SELECT execution_id FROM session_schedule_runs_v9 r
       WHERE ${scope}
-    ) AND ${commandRunFailedSql("session_commands")}`,
+    ) AND error_acknowledged = 0`,
   ).run(...args);
   db.prepare(
     `UPDATE session_schedule_runs_v9 AS r SET error_acknowledged = 1

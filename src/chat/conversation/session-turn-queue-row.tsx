@@ -98,7 +98,7 @@ export function SessionTurnQueueStatus(props: {
   moveDisabled?: boolean;
   busyKind?: SessionTurnQueueActionKind | null;
   operationWarnings?: readonly QueueOperationWarning[];
-  onCancel: (receipt: SessionTurnQueueReceipt) => void;
+  onCancel?: (receipt: SessionTurnQueueReceipt) => void;
   onSendInput?: (receipt: SessionTurnQueueReceipt) => void;
   onMove?: (
     receipt: SessionTurnQueueReceipt,
@@ -177,6 +177,7 @@ function SessionTurnQueueControls({
           : `Queued turn ${position}${queueSize === undefined ? "" : ` of ${queueSize}`}`
       }
     >
+      {!onCancel ? <span>Queued</span> : null}
       {receipt.reason ? (
         <span className="session-turn-queue-reason">{receipt.reason}</span>
       ) : null}
@@ -289,7 +290,7 @@ function SessionTurnQueueControls({
           <ButtonContent busy={busyKind === "input"}>Steer</ButtonContent>
         </button>
       ) : null}
-      {receipt.state === "queued" && editableInput && editor ? (
+      {receipt.state === "queued" && editableInput && editor && onCancel ? (
         <button
           className="drawer-toggle compact secondary"
           type="button"
@@ -300,7 +301,7 @@ function SessionTurnQueueControls({
           Edit
         </button>
       ) : null}
-      {receipt.state === "queued" ? (
+      {receipt.state === "queued" && onCancel ? (
         <button
           className="drawer-toggle compact secondary"
           type="button"
