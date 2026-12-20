@@ -186,8 +186,6 @@ it("queue準備中のAuxiliary取消はquit中止後のcloseでも親を監視�
       waitForApprovalDecision: unexpected,
       waitForElicitationResponse: unexpected,
 
-      /** 実行準備の試験では Provider 利用枠を保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** 文脈のテレメトリ保存はこの試験に含めない。 */
       setSessionContextTelemetry() {},
       /** Provider ネイティブスレッドは終了試験で変更しない。 */
@@ -995,7 +993,6 @@ describe("SessionWindowBridge", () => {
         getLiveSessionRun: () => null,
         waitForApprovalDecision: unexpected,
         waitForElicitationResponse: unexpected,
-        setProviderQuotaTelemetry: unexpected,
         setSessionContextTelemetry: unexpected,
         invalidateProviderSessionThread: unexpected,
         scheduleProviderQuotaTelemetryRefresh: unexpected,

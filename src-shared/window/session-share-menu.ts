@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { coordinationIdentitySchema } from "../coordination/coordination-contract.js";
 import { scheduleOpenLinkTargetSchema } from "./withmate-open-link.js";
+import type { SessionMonitorContextMenuResult } from "./withmate-window-types.js";
 
 const menuPoint = z.strictObject({
   x: z.number().int().nonnegative(),
@@ -25,6 +26,17 @@ export type SessionShareMenuRequest = z.infer<
 
 /** コピーを確定するまで、名前や行で選んだ保存世代を照合する。 */
 export type SessionShareMenuTarget = SessionShareMenuRequest["target"];
+
+/** 新規起動に渡せる作業場所だけを、複製元の識別情報から切り離す。 */
+export type SessionWorkLocation = {
+  workspace: { kind: "directory"; path: string } | { kind: "session-folder" };
+  additionalDirectories: string[];
+};
+
+/** Home の作業場所の選択と、既存の共有操作の結果を区別する。 */
+export type SessionShareMenuResult =
+  | SessionMonitorContextMenuResult
+  | { status: "use-work-location"; location: SessionWorkLocation };
 
 /** 保存済み Session の共有メニューを、操作したアプリ文書から要求する。 */
 export const WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL =

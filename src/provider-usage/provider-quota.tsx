@@ -28,7 +28,10 @@ export function ProviderQuota({
   const id = useId();
   const [position, setPosition] = useState<CSSProperties>({});
   const name = providerQuotaName(providerId);
-  const windows = projectQuotaRemaining(telemetry);
+  const windows = projectQuotaRemaining(
+    telemetry,
+    showProviderName ? "monitor" : "session",
+  );
   const summary = windows.filter((window) => window.summary);
   const loading = readStatus === "loading" || telemetry?.status === "loading";
   const failed = readStatus === "error" || telemetry?.status === "error";
@@ -83,12 +86,18 @@ export function ProviderQuota({
           summary.map((window, index) => (
             <span key={window.key}>
               {index ? <span aria-hidden="true"> · </span> : null}
-              {window.label} {window.remaining}
+              {showProviderName
+                ? window.remaining
+                : `${window.label} ${window.remaining}`}
             </span>
           ))
         ) : (
           <span title={status || "See Details"}>
-            {loading ? null : windows.length ? "See Details" : "—"}
+            {loading
+              ? null
+              : !showProviderName && windows.length
+                ? "See Details"
+                : "—"}
           </span>
         )}
       </span>
@@ -191,7 +200,7 @@ export function ProviderQuotaOverview({ api }: { api: OverviewApi | null }) {
       applyAppSettings(settings) {
         setProviders(
           Object.entries(settings.codingProviderSettings)
-            .filter(([, value]) => value.enabled)
+            .filter(([id, value]) => id !== "copilot" && value.enabled)
             .map(([id]) => id),
         );
         setStatus("ready");

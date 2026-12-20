@@ -177,8 +177,6 @@ function createCopilotReadRuntime(workspacePath: string) {
       approvals.waitForLiveApprovalDecision(...args),
     /** 承認経路と無関係な追加質問にはキャンセルを返す。 */
     waitForElicitationResponse: () => ({ action: "cancel" }),
-    /** このフィクスチャでは利用枠の測定値を保存しない。 */
-    setProviderQuotaTelemetry() {},
     /** コンテキストの測定値は合成権限通知の結果に使わないため保存しない。 */
     setSessionContextTelemetry() {},
     /** 利用枠のバックグラウンド更新は起動しない。 */

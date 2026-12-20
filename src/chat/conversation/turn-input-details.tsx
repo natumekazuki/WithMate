@@ -264,9 +264,17 @@ export function useTurnInputRead(
   const execution = currentRead?.execution ?? null;
   const captured = receipt?.dispatched ?? receipt?.captured;
   // 直接送った追加入力は、Turn の開始入力でなく、その追加入力自体の送信者に属する。
+  const direct = input?.origin;
+  const saved = observed?.origin;
   const origin =
     input && !receiptId
-      ? input.origin
+      ? direct &&
+        saved?.operation === "steer" &&
+        saved.actorSessionId === direct.actorSessionId &&
+        saved.actorIncarnationId === direct.actorIncarnationId &&
+        saved.actorTurnId === direct.actorTurnId
+        ? saved
+        : direct
       : (observed?.origin ??
         execution?.origin ??
         receipt?.accepted?.origin ??

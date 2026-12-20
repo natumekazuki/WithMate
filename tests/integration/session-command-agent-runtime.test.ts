@@ -17,6 +17,8 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { physicalFs } from "../../src-electron/files/physical-fs.js";
+import { ProviderOrchestrationDeniedError } from "../../src-electron/settings/provider-orchestration.js";
+import { ProviderSteerNotSentError } from "../../src-electron/providers/provider-runtime.js";
 import { CrewMaintenanceCoordinator } from "../../src-electron/session/crew-maintenance-coordinator.js";
 import { readHomeCommandRunItem } from "../../src-electron/session/home-command-detail-read.js";
 import {
@@ -649,6 +651,26 @@ async function setup(
   };
 }
 
+/** 実際の通知受付を開始前に拒否し、実行結果だけでは未確認にならないことも確かめる。 */
+async function rejectCompletion(
+  task: Awaited<ReturnType<typeof setup>>,
+  executionId: string,
+  target: SessionTarget = task.target,
+): Promise<void> {
+  const { command, queue } = task.store();
+  const receipt = await until(
+    async () => (await queue.claimNext(target)) ?? undefined,
+  );
+  assert.equal(receipt.captured.origin?.command?.executionId, executionId);
+  const actor = { target, turnId: null };
+  assert.equal(
+    (await command.get(actor, executionId)).unconfirmedError,
+    undefined,
+  );
+  await queue.settle(target, receipt.id, "failed", "Turn rejected");
+  assert.equal((await command.get(actor, executionId)).unconfirmedError, true);
+}
+
 /** 定期回・手動再実行・他の実行を、公開入口と実シェルを通して区別する。 */
 test(
   "a scheduled command shares its error with Command Runs without acknowledging a different execution",
@@ -662,7 +684,7 @@ test(
     const originalInput = {
       command: `node -e "const fs = require('node:fs'); console.error('stderr-tail'); if (!fs.existsSync('hold-retry')) process.exit(23); setInterval(() => { if (fs.existsSync('release-retry')) process.exit(23) }, 25);"`,
       cwd: task.directory,
-      resume: "success",
+      resume: "failure",
       checkInMinutes: 5,
     };
     await main.cli("schedule_create", {
@@ -677,9 +699,7 @@ test(
         await main.mcp("schedule_list_runs", { id }),
       ).result.items;
     const original = (await history())[0]!.executionId!;
-    await until(
-      async () => (await main.get(original)).unconfirmedError || undefined,
-    );
+    await rejectCompletion(task, original);
     const first = await main.get(original);
     assert.equal((await history())[0]!.unconfirmedError, true);
     assert.match(await readFile(first.stderrPath, "utf8"), /stderr-tail/);
@@ -690,9 +710,7 @@ test(
 
     const independent = randomUUID();
     await main.mcp("command_run", { requestId: independent, ...originalInput });
-    await until(
-      async () => (await main.get(independent)).unconfirmedError || undefined,
-    );
+    await rejectCompletion(task, independent);
     const successful = randomUUID();
     await main.cli("command_run", {
       ...originalInput,
@@ -781,10 +799,8 @@ test(
     );
     assert.equal((await main.get(requestId)).state, "running");
     await writeFile(join(task.directory, "release-retry"), "");
-    const failedAgain = await until(async () => {
-      const result = await main.get(requestId);
-      return result.unconfirmedError ? result : undefined;
-    });
+    await rejectCompletion(task, requestId);
+    const failedAgain = await main.get(requestId);
     assert.equal(failedAgain.retryOf, original);
     assert.equal(failedAgain.exitCode, first.exitCode);
     assert.notEqual(failedAgain.stderrPath, first.stderrPath);
@@ -817,9 +833,7 @@ test(
     ).result;
     const manualId = manual.executionId!;
     assert.notEqual(manualId, original);
-    await until(
-      async () => (await main.get(manualId)).unconfirmedError || undefined,
-    );
+    await rejectCompletion(task, manualId);
     assert.equal(
       sessionScheduleAgentSuccessSchemas.schedule_retry.parse(
         await main.mcp("schedule_retry", once),
@@ -836,9 +850,7 @@ test(
     const regularId = (await history()).find(
       (run) => run.occurrenceAt === "2030-01-01T00:02:00.000Z",
     )!.executionId!;
-    await until(
-      async () => (await main.get(regularId)).unconfirmedError || undefined,
-    );
+    await rejectCompletion(task, regularId);
     assert.equal((await main.get(manualId)).unconfirmedError, true);
     await main.mcp("schedule_acknowledge", {
       id,
@@ -848,6 +860,19 @@ test(
     assert.equal((await main.get(manualId)).unconfirmedError, undefined);
     assert.equal((await main.get(independent)).unconfirmedError, true);
     assert.equal((await main.get(regularId)).unconfirmedError, true);
+    await task.reopen();
+    await task.start();
+    assert.deepEqual(await getPage({}), []);
+    const latest = (await history())[0]!;
+    assert.equal(latest.status, "failed");
+    assert.equal(latest.unconfirmedError, undefined);
+    assert.equal(latest.commandResult?.exitCode, 23);
+    assert.equal(latest.commandResult?.unconfirmedError, undefined);
+    const retried = await main.cli("command_retry", {
+      executionId: regularId,
+      requestId: randomUUID(),
+    });
+    assert.equal(retried.ok, true);
   },
 );
 
@@ -866,7 +891,7 @@ test(
       input: {
         command: `node -e "const fs = require('node:fs'); console.log('started'); setInterval(() => { if (fs.existsSync('finish-schedule-command')) process.exit(43) }, 25);"`,
         cwd: task.directory,
-        resume: "success",
+        resume: "failure",
         checkInMinutes: 5,
       },
     });
@@ -891,10 +916,8 @@ test(
     ).result;
     assert.equal((await owner.get(manual.executionId!)).state, "waiting");
     await writeFile(join(task.directory, "finish-schedule-command"), "");
-    await until(
-      async () =>
-        (await owner.get(manual.executionId!)).unconfirmedError || undefined,
-    );
+    await rejectCompletion(task, first);
+    await rejectCompletion(task, manual.executionId!);
     const remaining = sessionCommandSuccessSchemas.command_list.parse(
       await owner.cli("command_list", {}),
     ).result.items;
@@ -1008,6 +1031,7 @@ test(
         });
         assert.equal(result.state, "completed", JSON.stringify(result));
         assert.equal(result.exitCode, code);
+        assert.equal(result.unconfirmedError, undefined);
         assert.equal(result.resume, resume ?? "both");
         assert.equal(
           (await readFile(result.stdoutPath, "utf8")).trim(),
@@ -1285,6 +1309,7 @@ test(
     const dispatched: string[] = [];
     const notSentId = randomUUID();
     const unknownId = randomUUID();
+    const rejectedId = randomUUID();
     queue = new SessionTurnQueueService({
       store: stores.queue,
       /** Provider のライブ Turn が開いている間は通常配送を始めない。 */
@@ -1301,9 +1326,12 @@ test(
       },
       /** Provider の結果だけを切り替え、成功した入力は本番と同じストアに保存する。 */
       sendInput: async (receipt, nativeTurnId, source) => {
-        assert.ok(source);
         const command = receipt.dispatched?.origin?.command;
         assert.ok(command);
+        if (!source) {
+          assert.equal(command.source, null);
+          throw new ProviderSteerNotSentError("Turn closed before Send Input");
+        }
         assert.deepEqual(command.source, source);
         assert.equal(receipt.turnId, source.turnId);
         assert.equal(nativeTurnId, `native-${source.turnId}`);
@@ -1312,6 +1340,8 @@ test(
           throw new QueuedInputPreDispatchError("Turn no longer accepts input");
         if (command.executionId === unknownId)
           throw new Error("Provider acknowledgement lost");
+        if (command.executionId === rejectedId)
+          throw new ProviderOrchestrationDeniedError("Input rejected");
         const input = {
           turnId: Number(source.turnId),
           expectedMessageCount: 1,
@@ -1465,7 +1495,7 @@ test(
         3,
       );
       useReceipt = undefined;
-      for (const requestId of [notSentId, unknownId]) {
+      for (const requestId of [notSentId, unknownId, rejectedId]) {
         await main.cli("command_run", {
           requestId,
           command: shellResult(0),
@@ -1485,6 +1515,15 @@ test(
         (await stores.queue.getReceiptById(main.target, unknown.id))?.state,
         "interrupted",
       );
+      for (const id of [notSentId, unknownId, cancelId, collectId])
+        assert.equal((await main.get(id)).unconfirmedError, undefined);
+      assert.equal((await main.get(rejectedId)).unconfirmedError, true);
+      const acknowledged =
+        sessionCommandSuccessSchemas.command_acknowledge.parse(
+          await main.cli("command_acknowledge", { executionId: rejectedId }),
+        ).result;
+      assert.equal(acknowledged.exitCode, 0);
+      assert.equal(acknowledged.unconfirmedError, undefined);
       const gui = { kind: "user" } as const;
       const guiSchedule = randomUUID();
       const dueAt = "2030-01-01T00:02:00Z";
@@ -1514,6 +1553,19 @@ test(
         (await stores.queue.getReceiptById(main.target, fromGui.id))?.state,
         "queued",
       );
+      await assert.rejects(
+        service.sendQueuedInput(
+          main.target,
+          fromGui.id,
+          `native-${main.turnId}`,
+        ),
+        ProviderSteerNotSentError,
+      );
+      assert.equal(
+        (await stores.queue.getReceiptById(main.target, fromGui.id))?.state,
+        "failed",
+      );
+      assert.equal((await main.get(guiRun.executionId)).unconfirmedError, true);
       const differentTurnId = randomUUID();
       const delivery = Promise.withResolvers<void>();
       task.delayDelivery(differentTurnId, delivery.promise);
@@ -1542,9 +1594,8 @@ test(
       live.clear();
       service.wake(main.target.sessionId);
       await service.waitForPending();
-      assert.deepEqual(dispatched, [fallback.id, fromGui.id, differentTurn.id]);
-      assert.deepEqual(sent.slice(2), [notSentId, unknownId]);
-      assert.equal(sent.length, 4);
+      assert.deepEqual(dispatched, [fallback.id, differentTurn.id]);
+      assert.deepEqual(sent.slice(2), [notSentId, unknownId, rejectedId]);
     } finally {
       await service.close();
     }
@@ -1706,6 +1757,78 @@ test("command list rank and eligibility use the saved owner incarnation", async 
   );
 });
 
+/** 起動をまたいだ通知は、コマンドの完了時刻ではなく配送失敗の確定時点を基準にする。 */
+test("Home only counts newly rejected command notifications, not failed Turns", async (t) => {
+  const task = await setup(t);
+  const { target, recipient } = task;
+  const store = task.store().command;
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  for (const executionId of ids) {
+    await store.accept({
+      target,
+      executionId,
+      source: null,
+      recipient,
+      input: {
+        command: shellResult(0),
+        cwd: task.directory,
+        resume: "success",
+        checkInMinutes: 5,
+      },
+    });
+    await store.claim();
+    await store.finish(executionId, {
+      state: "completed",
+      exitCode: 0,
+      error: null,
+    });
+  }
+  const [rejected, started, queued] = ids;
+  // 受付時は書き込み可能だった宛先が、完了通知の前に読み取り専用になった。
+  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  try {
+    const changeAccess = db.prepare(
+      "UPDATE sessions_v6 SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', ?) WHERE id = ?",
+    );
+    changeAccess.run("legacy_readonly", target.sessionId);
+    assert.equal(await store.deliverNotification(rejected), null);
+    changeAccess.run("active", target.sessionId);
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(await store.pendingNotifications(), [started, queued]);
+  assert.deepEqual(
+    (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items.map(
+      ({ result }) => result.executionId,
+    ),
+    [rejected],
+  );
+  for (const id of [started, queued]) {
+    const notice = await store.deliverNotification(id);
+    assert.ok(notice);
+    await store.acknowledgeNotification(id, notice.receipt.id);
+  }
+  await task.reopen();
+  await task.start();
+  const { command, queue } = task.store();
+  const receipt = await queue.claimNext(target);
+  assert.equal(receipt?.captured.origin?.command?.executionId, started);
+  await queue.markStarted(target, receipt!.id, {
+    turnId: "1",
+    userMessageSeq: 1,
+  });
+  await queue.settle(target, receipt!.id, "failed");
+  assert.deepEqual(
+    (await command.list(undefined, "", 0, { unconfirmedOnly: true })).items,
+    [],
+  );
+  await rejectCompletion(task, queued);
+  assert.equal(
+    (await command.getHomeHistory(target, queued)).unconfirmedError,
+    true,
+  );
+});
+
 /** 同じ ID の別世代と区別して、Home の未確認一覧だけから旧個体を除く。 */
 test("Home keeps historical Auxiliary result and logs without counting its errors", async (t) => {
   const task = await setup(t);
@@ -1717,7 +1840,7 @@ test("Home keeps historical Auxiliary result and logs without counting its error
     input: {
       command: "echo old",
       cwd: task.directory,
-      resume: "success",
+      resume: "failure",
       checkInMinutes: 15,
     },
     recipient: task.recipient,
@@ -1729,6 +1852,8 @@ test("Home keeps historical Auxiliary result and logs without counting its error
     exitCode: 47,
     error: null,
   });
+  await store.deliverNotification(prior.executionId);
+  await rejectCompletion(task, prior.executionId, prior.target);
   assert.equal(
     (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items
       .length,
@@ -1769,7 +1894,7 @@ test("Home keeps historical Auxiliary result and logs without counting its error
     input: {
       command: "echo new",
       cwd: task.directory,
-      resume: "success",
+      resume: "failure",
       checkInMinutes: 15,
     },
     recipient: task.recipient,
@@ -1780,6 +1905,8 @@ test("Home keeps historical Auxiliary result and logs without counting its error
     exitCode: 48,
     error: null,
   });
+  await store.deliverNotification(current.executionId);
+  await rejectCompletion(task, current.executionId, current.target);
   assert.deepEqual(
     (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items.map(
       ({ result }) => result.executionId,
@@ -2185,6 +2312,7 @@ test(
       return value.finishedAt ? value : undefined;
     });
     assert.equal(failed.state, "save_failed");
+    assert.equal(failed.unconfirmedError, true);
     assert.equal(failed.exitCode, 0);
     const noCwd = await run(
       shellResult(71),
@@ -2197,6 +2325,7 @@ test(
       },
     );
     assert.equal(startFailure.state, "start_failed");
+    assert.equal(startFailure.unconfirmedError, true);
     assert.equal(startFailure.exitCode, null);
     assert.deepEqual(
       task.notified.map(
@@ -2787,6 +2916,90 @@ test(
     assert.equal((await task.store().command.list()).items.length, 1);
   },
 );
+
+for (const legacy of [false, true]) {
+  /** 実行行のない拒否は、再起動時の予約定義ではなく拒否された試行の種類で扱う。 */
+  test(`restart clears only rejected command attempts (${legacy ? "legacy paused schedules" : "changed inputs"})`, async (t) => {
+    const task = await setup(t);
+    const { schedule } = task.store();
+    const actor = { kind: "user" } as const;
+    const at = "2030-01-01T00:01:00.000Z";
+    const command = {
+      command: shellResult(0),
+      cwd: task.directory,
+      resume: "both",
+      checkInMinutes: 5,
+    } as const;
+    const turn = { userMessage: "Ordinary Turn" };
+    const commandId = randomUUID();
+    const turnId = randomUUID();
+    for (const id of [commandId, turnId]) {
+      await schedule.create(
+        actor,
+        {
+          id,
+          target: task.target,
+          trigger: { kind: "cron", expression: "* * * * *" },
+          input: id === commandId ? command : turn,
+        },
+        "2030-01-01T00:00:00.000Z",
+      );
+    }
+    const executionId = randomUUID();
+    await mkdir(
+      join(
+        task.directory,
+        "session-files",
+        task.target.sessionId,
+        "commands",
+        executionId,
+      ),
+      { recursive: true },
+    );
+    for (const run of (await schedule.listDue(at)).due) {
+      if (run.command)
+        await schedule.fire(
+          run,
+          { executionId, recipient: task.recipient },
+          at,
+        );
+      else await schedule.reject(run, "Invalid Turn input", at);
+      const saved = legacy
+        ? await schedule.get(actor, { id: run.scheduleId })
+        : await schedule.update(
+            actor,
+            {
+              id: run.scheduleId,
+              input: run.command ? turn : command,
+            },
+            at,
+          );
+      assert.equal(saved.unconfirmedRun?.status, "rejected");
+      assert.equal(saved.unconfirmedRun.executionId, undefined);
+    }
+    if (legacy) {
+      // 隔離した DB から発火時の種別だけを除いて、旧版の履歴を再現する。
+      const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+      try {
+        db.exec(
+          "ALTER TABLE session_schedule_runs_v9 DROP COLUMN command_rejected",
+        );
+      } finally {
+        db.close();
+      }
+    }
+    await task.reopen();
+    await task.start();
+    const after = task.store().schedule;
+    const rejected = await after.get(actor, { id: commandId });
+    assert.match(rejected.latestRun?.reason ?? "", /initial command result/);
+    assert.equal(rejected.unconfirmedRun, undefined);
+    assert.equal(
+      (await after.get(actor, { id: turnId })).unconfirmedRun?.status,
+      "rejected",
+    );
+  });
+}
 
 /** 既に投入済みの単発を変えず、更新した期限を別の実行として FIFO へ入れる。 */
 test("rescheduling a one-shot command preserves both queued executions", async (t) => {
@@ -4543,8 +4756,6 @@ test(
           throw new Error("Unexpected elicitation request");
         },
         /** 検証対象外。 */
-        setProviderQuotaTelemetry: () => undefined,
-        /** 検証対象外。 */
         setSessionContextTelemetry: () => undefined,
         /** 検証対象外。 */
         invalidateProviderSessionThread: () => undefined,
@@ -5043,8 +5254,6 @@ test(
         waitForElicitationResponse: async () => {
           throw new Error("Unexpected elicitation request");
         },
-        /** 検証対象外。 */
-        setProviderQuotaTelemetry: () => undefined,
         /** 検証対象外。 */
         setSessionContextTelemetry: () => undefined,
         /** 検証対象外。 */
@@ -5625,8 +5834,6 @@ test(
         waitForElicitationResponse: async () => {
           throw new Error("Unexpected elicitation request");
         },
-        /** 検証対象外。 */
-        setProviderQuotaTelemetry: () => undefined,
         /** 検証対象外。 */
         setSessionContextTelemetry: () => undefined,
         /** 検証対象外。 */

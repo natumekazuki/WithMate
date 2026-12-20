@@ -199,7 +199,7 @@ export type WithMateWindowNavigationApi = HomeLocalPrApi & {
   /** 会話名や行で指定した保存済み Session のコピー用メニューを開く。 */
   showSessionShareMenu(
     request: SessionShareMenuRequest,
-  ): Promise<SessionMonitorContextMenuResult>;
+  ): Promise<SessionShareMenuResult>;
   /** Home からプレビュー単体または所有 Session 全体を閉じるメニューを開き、選択と取り消しを区別して返す。 */
   showSessionFilePreviewContextMenu(
     request: SessionFilePreviewContextMenuRequest,
@@ -960,4 +960,7 @@ export type WithMateWindowTerminalApi = {
   /** ウィンドウが所有する端末の出力、状態、終了や操作エラーを、端末 ID 付きで受け取る。 */
   subscribeTerminalEvents(listener: (event: TerminalEvent) => void): () => void;
 };
-import type { SessionShareMenuRequest } from "../window/session-share-menu.js";
+import type {
+  SessionShareMenuRequest,
+  SessionShareMenuResult,
+} from "../window/session-share-menu.js";

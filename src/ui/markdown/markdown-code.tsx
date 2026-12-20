@@ -12,6 +12,8 @@ import {
   type ReactNode,
 } from "react";
 import { ButtonContent } from "../button-content.js";
+import { PreviewColorContext } from "../preview-color-mode.js";
+import type { PreviewColorMode } from "../../../src-shared/window/preview-color-mode.js";
 
 import {
   MarkdownRenderContext,
@@ -19,6 +21,7 @@ import {
 } from "./markdown-context.js";
 import { MermaidViewport } from "./mermaid-viewport.js";
 import {
+  initializePreviewMermaid,
   renderMermaidWithImages,
   type MermaidImageError,
   type MermaidImageResolver,
@@ -56,12 +59,7 @@ let mermaidModulePromise: Promise<typeof import("mermaid")> | null = null;
 /** 必要になったときだけMermaidを読み込み、自動描画を無効にしてstrictで初期化した結果を再利用する。 */
 function loadMermaid() {
   mermaidModulePromise ??= import("mermaid").then((module) => {
-    module.default.initialize({
-      startOnLoad: false,
-      suppressErrorRendering: true,
-      securityLevel: "strict",
-      theme: "base",
-    });
+    initializePreviewMermaid(module.default);
     return module;
   });
   return mermaidModulePromise;
@@ -181,6 +179,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
   sourceAttributes?: MarkdownSourceAttributes;
 }) {
   const context = useContext(MarkdownRenderContext);
+  const colorMode = useContext(PreviewColorContext);
   const imageResolver = resolveImageSource ?? context.resolveImageSource;
   const reactId = useId();
   const diagramId = useMemo(
@@ -192,6 +191,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
   const renderSequence = useRef(0);
   const completed = useRef<{
     source: string;
+    colorMode: PreviewColorMode | undefined;
     resolver: MermaidImageResolver | undefined;
     state: MermaidRenderState;
   } | null>(null);
@@ -228,6 +228,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
     const cached = completed.current;
     if (
       cached?.source === diagramSource &&
+      cached.colorMode === colorMode &&
       cached.resolver === imageResolver &&
       (cached.state.status !== "ready" ||
         !cached.state.result.controller.signal.aborted)
@@ -259,6 +260,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
             diagramSource,
             imageResolver,
             controller.signal,
+            colorMode,
           );
         })
         .then(({ svg, imageErrors }) => {
@@ -271,6 +273,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
           };
           completed.current = {
             source: diagramSource,
+            colorMode,
             resolver: imageResolver,
             state,
           };
@@ -284,6 +287,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
               : "Failed to render Mermaid diagram.";
           completed.current = {
             source: diagramSource,
+            colorMode,
             resolver: imageResolver,
             state: { status: "error", source: diagramSource, message },
           };
@@ -302,7 +306,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
       if (timer !== null) window.clearTimeout(timer);
       if (!succeeded) controller.abort();
     };
-  }, [diagramId, diagramSource, imageResolver, isStreaming]);
+  }, [colorMode, diagramId, diagramSource, imageResolver, isStreaming]);
   const busy =
     renderState.status === "pending" ||
     displayed?.source !== diagramSource ||

@@ -1372,6 +1372,9 @@ export function ChatWindow({
         getConversationPage: managedApi.getConversationPage,
         getLiveSessionRun: managedApi.getLiveSessionRun,
         subscribeLiveSessionRun: managedApi.subscribeLiveSessionRun,
+        listSessionTurnQueue: managedApi.listSessionTurnQueue,
+        getSessionTurnQueueReceipt: managedApi.getSessionTurnQueueReceipt,
+        onSessionTurnQueueChanged: managedApi.onSessionTurnQueueChanged,
         resolveLiveApproval: managedApi.resolveLiveApproval,
         resolveLiveElicitation: managedApi.resolveLiveElicitation,
         getSessionMessageArtifact: managedApi.getSessionMessageArtifact,
@@ -1450,6 +1453,7 @@ export function ChatWindow({
                 managedSubagents.onSelect(managedCaller, null),
             },
             turnSubmissions: undefined,
+            onTurnReceiptsObserved: undefined,
             conversationPaging:
               !detail || detailError
                 ? {

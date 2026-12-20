@@ -19,7 +19,6 @@ import type {
   SteerSessionTurnRequest,
   SteerSessionTurnResult,
 } from "../../src-shared/session/runtime-state.js";
-import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-observation.js";
 import type {
   MessageArtifact,
   TurnInputDeliveryState,
@@ -273,8 +272,6 @@ export type SessionRuntimeServiceDeps = {
     signal: AbortSignal,
     turn: LiveRequestTurn,
   ): Promise<LiveElicitationResponse> | LiveElicitationResponse;
-  /** Provider から報告された利用枠の成功観測結果を反映する。 */
-  setProviderQuotaTelemetry(result: ProviderQuotaObservationResult): void;
   /** Provider から報告された Session のコンテキスト使用状況を反映する。 */
   setSessionContextTelemetry(telemetry: SessionContextTelemetry): void;
   /** Session に紐づく Provider 側の実行スレッドを無効化する。 */
@@ -392,7 +389,6 @@ function buildCanceledPartialResult(
         }
       : undefined,
     usage: liveState?.usage ?? null,
-    providerQuotaTelemetry: null,
   };
 }
 
@@ -1506,7 +1502,9 @@ export class SessionRuntimeService {
     const preflightError = (message: string) =>
       restoreQueueOnPreparationFailure
         ? new QueuedInputPreDispatchError(message)
-        : new Error(message);
+        : queued?.captured.origin?.kind === "command"
+          ? new ProviderSteerNotSentError(message)
+          : new Error(message);
     if (
       !request ||
       typeof request.expectedTurnId !== "string" ||
@@ -2790,10 +2788,6 @@ export class SessionRuntimeService {
             return response;
           },
           onElicitationDelivered: recordQuestionAnswer,
-          /** この実行から届いた Provider の利用枠データを、共通のテレメトリ管理側へ渡す。 */
-          onProviderQuotaTelemetry: (telemetry) => {
-            this.deps.setProviderQuotaTelemetry(telemetry);
-          },
           /** 実行中に報告された Session のコンテキスト使用状況を反映する。 */
           onSessionContextTelemetry: (telemetry) => {
             this.deps.setSessionContextTelemetry(telemetry);
@@ -3125,12 +3119,7 @@ export class SessionRuntimeService {
       if (providerAgentRuntimeTurnHandle !== undefined) {
         this.deps.endProviderAgentRuntimeTurn?.(providerAgentRuntimeTurnHandle);
       }
-      if (runningSession.provider === "copilot") {
-        this.deps.scheduleProviderQuotaTelemetryRefresh(
-          runningSession.provider,
-          [0, 3000, 10000],
-        );
-      } else if (
+      if (
         runningSession.provider === "codex" ||
         runningSession.provider === "claude" ||
         runningSession.provider === "opencode" ||

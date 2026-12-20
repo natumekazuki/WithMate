@@ -8563,9 +8563,6 @@ test("SessionContextPane は latest command がないとき empty shell を維�
       selectedSessionLiveRunErrorMessage: "",
       isSelectedSessionRunning: false,
       isCopilotSession: false,
-      selectedCopilotRemainingPercentLabel: "",
-      selectedCopilotRemainingRequestsLabel: "",
-      selectedCopilotQuotaResetLabel: "",
       selectedSessionContextTelemetry: null,
       selectedSessionContextTelemetryProjection: {
         summaryLabel: "",

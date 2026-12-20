@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import { isReadOnlySession } from "../../src-shared/session/session-state.js";
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
+import type { SessionWorkLocation } from "../../src-shared/window/session-share-menu.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { ButtonContent } from "../ui/button-content.js";
@@ -22,6 +23,7 @@ export type HomeRecentSessionsPanelProps = {
   }>;
   onOpenSession: (sessionId: string) => void;
   onSetSessionPinned: (sessionId: string, isPinned: boolean) => void;
+  onUseWorkLocation?: (location: SessionWorkLocation) => void;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -82,6 +84,7 @@ export function HomeRecentSessionsPanel({
   filteredSessionEntries,
   onOpenSession,
   onSetSessionPinned,
+  onUseWorkLocation,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -185,6 +188,7 @@ export function HomeRecentSessionsPanel({
                       incarnationId,
                     },
                     point,
+                    onUseWorkLocation,
                   ),
                 )
               : undefined;

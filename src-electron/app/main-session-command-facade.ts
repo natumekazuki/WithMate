@@ -1,10 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { physicalFs } from "../files/physical-fs.js";
-import type {
-  ProviderQuotaTelemetry,
-  RunSessionTurnRequest,
-} from "../../src-shared/session/runtime-state.js";
+import type { RunSessionTurnRequest } from "../../src-shared/session/runtime-state.js";
 import {
   parseSetSessionPinnedRequest,
   type CreateSessionInput,
@@ -46,6 +43,11 @@ import {
 } from "../session/session-lifecycle-operation.js";
 import { ChildSessionCreationRejectedError } from "../session/session-storage-errors.js";
 import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
+import type { MainSessionTarget } from "../../src-shared/session/session-target.js";
+import {
+  resolveCrewCharacter,
+  type CrewCharacterUsage,
+} from "../session/crew-character-selection.js";
 
 /** Session の作成・更新・削除と実行委譲に必要な Main 側の依存。 */
 type MainSessionCommandFacadeDeps = {
@@ -70,16 +72,6 @@ type MainSessionCommandFacadeDeps = {
   getSessionPersistenceService(): SessionPersistenceService;
   /** 現在の Session 実行サービスを取得する。 */
   getSessionRuntimeService(): SessionRuntimeService;
-  /** 外部取得せず、Provider の利用枠を読む。 */
-  getProviderQuotaTelemetry(providerId: string): ProviderQuotaTelemetry | null;
-  /** 利用枠が未取得または期限切れかを判定する。 */
-  isProviderQuotaTelemetryStale(
-    telemetry: ProviderQuotaTelemetry | null,
-  ): boolean;
-  /** Provider に利用枠の更新を要求する。 */
-  refreshProviderQuotaTelemetry(
-    providerId: string,
-  ): Promise<ProviderQuotaTelemetry | null>;
   /** 保存済み Session を公開できるよう初期化する。 */
   initializeCreatedSession(session: Session): Promise<void>;
   /** 新規 Session 用の ID を発行する。 */
@@ -100,11 +92,15 @@ type MainSessionCommandFacadeDeps = {
   ): Promise<WorkspaceDirectoryValidationResult>;
   /** 子 Session に割り当て可能な有効 Character の一覧を取得する。 */
   listActiveCharacters?(): Promise<readonly CharacterCatalogEntry[]>;
+  /** 同じ Crew に保存された通常・補助会話の割当を取得する。 */
+  listCrewCharacterUsage?(
+    parent: MainSessionTarget,
+  ): Promise<CrewCharacterUsage> | CrewCharacterUsage;
   /** 子 Session に保存する Character の実行時スナップショットを作成する。 */
   createCharacterRuntimeSnapshot?(
     characterId: string,
   ): Promise<CharacterRuntimeSnapshot | null>;
-  /** 子 Session の候補 Character が同数利用されている場合の抽選値を返す。 */
+  /** 同じ優先順位の候補から選ぶための抽選値を返す。 */
   randomCharacter?(): number;
   /** ファイル操作のため、指定 ID に対応する管理下の SessionFolder パスを解決する。 */
   resolveSessionFilesDirectory?(sessionId: string): string;
@@ -253,70 +249,37 @@ export class MainSessionCommandFacade {
           if (!operation.preparedSession) {
             if (
               !this.deps.listActiveCharacters ||
+              !this.deps.listCrewCharacterUsage ||
               !this.deps.createCharacterRuntimeSnapshot
             )
               throw new Error("Child Character selection is unavailable.");
-            const activeCharacters = await this.deps.listActiveCharacters();
-            if (activeCharacters.length === 0)
+            const activeCharacters = (
+              await this.deps.listActiveCharacters()
+            ).filter((entry) => entry.state === "active");
+            if (!activeCharacters.length)
               throw new Error(
                 "No active Character is available for the child Session.",
               );
-            const alternatives = activeCharacters.filter(
-              (candidate) => candidate.id !== parent.characterId,
+            const usage = await this.deps.listCrewCharacterUsage({
+              kind: "main",
+              sessionId: parent.id,
+              incarnationId: actor.incarnationId,
+            });
+            const selected = await resolveCrewCharacter(
+              activeCharacters,
+              {
+                usage,
+                parentId: parent.id,
+                protectedCharacterIds: [parent.characterId],
+              },
+              this.deps.createCharacterRuntimeSnapshot,
+              this.deps.randomCharacter,
             );
-            const candidates =
-              alternatives.length > 0 ? alternatives : activeCharacters;
-            const pending =
-              await persistence.listPendingSessionLifecycleOperations();
-            const pendingSessions = (
-              await Promise.all(
-                pending
-                  .filter((item) => item.kind === "create")
-                  .flatMap((item) => item.targets)
-                  .map((item) => persistence.readSessionForLifecycle(item.id)),
-              )
-            ).filter((item): item is Session => item !== null);
-            const crew = Array.from(
-              new Map(
-                [
-                  ...(await this.deps.getStoredSessionSummaries()),
-                  ...pendingSessions,
-                ].map((member) => [member.id, member]),
-              ).values(),
-            ).filter(
-              (member) =>
-                normalizeSessionRelationship(member).rootSessionId ===
-                  relationship.rootSessionId &&
-                member.sessionKind === "default",
-            );
-            const counts = new Map(
-              candidates.map((candidate) => [
-                candidate.id,
-                crew.filter((member) => member.characterId === candidate.id)
-                  .length,
-              ]),
-            );
-            const minimum = Math.min(...counts.values());
-            const leastUsed = candidates.filter(
-              (candidate) => counts.get(candidate.id) === minimum,
-            );
-            const character =
-              leastUsed[
-                Math.min(
-                  leastUsed.length - 1,
-                  Math.floor(
-                    (this.deps.randomCharacter?.() ?? Math.random()) *
-                      leastUsed.length,
-                  ),
-                )
-              ];
-            const snapshot = await this.deps.createCharacterRuntimeSnapshot(
-              character.id,
-            );
-            if (!snapshot)
+            if (!selected)
               throw new Error(
                 "The child Character snapshot could not be created.",
               );
+            const { snapshot } = selected;
             operation = await persistence.prepareSessionLifecycleCreation(
               operationId,
               {
@@ -338,7 +301,7 @@ export class MainSessionCommandFacade {
                 workspacePath: input.workspacePath,
                 workspaceLabel: input.workspacePath,
                 branch: "",
-                characterId: character.id,
+                characterId: snapshot.characterId,
                 character: snapshot.name,
                 characterIconPath: snapshot.iconFilePath ?? "",
                 characterThemeColors: snapshot.theme,
@@ -1008,7 +971,7 @@ export class MainSessionCommandFacade {
       .steerSessionTurn(sessionId, request);
   }
 
-  /** ワークスペースを確認し、Copilot の利用枠が古ければ更新を待たずに実行を委譲する。 */
+  /** ワークスペースを確認してターンの実行を委譲する。 */
   async runSessionTurn(
     sessionId: string,
     request: RunSessionTurnRequest,
@@ -1026,17 +989,6 @@ export class MainSessionCommandFacade {
         );
       }
     }
-    if (
-      session?.provider === "copilot" &&
-      this.deps.isProviderQuotaTelemetryStale(
-        this.deps.getProviderQuotaTelemetry(session.provider),
-      )
-    ) {
-      void this.deps
-        .refreshProviderQuotaTelemetry(session.provider)
-        .catch(() => undefined);
-    }
-
     return this.deps
       .getSessionRuntimeService()
       .runSessionTurn(sessionId, request);

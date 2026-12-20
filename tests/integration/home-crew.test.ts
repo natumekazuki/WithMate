@@ -569,8 +569,6 @@ function menuFixture() {
     /** ライブ実行状態をウィンドウへ配信しない。 */ broadcastLiveSessionRun() {},
     waitForApprovalDecision: unexpected,
     waitForElicitationResponse: unexpected,
-    /** 利用残量の計測を受付 fixture では保存しない。 */
-    setProviderQuotaTelemetry() {},
     /** Session 文脈のテレメトリーを保存しない。 */ setSessionContextTelemetry() {},
     /** Provider にスレッド無効化を通知しない。 */ invalidateProviderSessionThread() {},
     /** 利用残量のバックグラウンド更新を予約しない。 */

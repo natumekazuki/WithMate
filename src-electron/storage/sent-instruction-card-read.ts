@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { SessionRole } from "../../src-shared/session/session-role.js";
 import {
   coordinationNotificationText,
   readCoordinationNotification,
@@ -157,6 +158,16 @@ function indexPage<T extends IndexedRow>(
   };
 }
 
+/** 一覧取得で世代を照合済みの Main だけ、配送先の表示に役割を補う。 */
+function cardOrigin<
+  T extends SessionTurnQueueOrigin | SessionSteerOrigin,
+>(row: { origin: string; target_role: SessionRole | null }): T {
+  const origin = JSON.parse(row.origin) as T;
+  if (origin.targetSnapshot && row.target_role)
+    origin.targetSnapshot.sessionRole = row.target_role;
+  return origin;
+}
+
 /** GUI 用の一覧。位置決めと認可には、保存済みの送信元 Turn と受信者の識別情報を使う。 */
 export function listSentInstructionCards(
   db: DatabaseSync,
@@ -182,23 +193,26 @@ export function listSentInstructionCards(
         reply_to: string | null;
         coordination_id: string | null;
         managed_caller: string | null;
+        target_role: SessionRole | null;
       }
   >(
     db,
     receiptRead,
     `json_extract(q.accepted_json, '$.origin') AS origin, json_extract(q.accepted_json, '$.request.replyTo') AS reply_to,
     json_extract(q.accepted_json, '$.coordination.id') AS coordination_id,
-    managed.caller_json AS managed_caller`,
+    managed.caller_json AS managed_caller,
+    CASE WHEN q.auxiliary_session_id IS NULL THEN parent.session_role END AS target_role`,
     source,
     turns,
     scope.cursors?.receipts,
   );
   const steers = indexPage<
-    SteerRow & IndexedRow & { origin: string; state: string }
+    SteerRow &
+      IndexedRow & { origin: string; state: string; target_role: SessionRole }
   >(
     db,
     steerRead,
-    `json_extract(m.body, '$.turnInput.origin') AS origin, json_extract(m.body, '$.turnInput.state') AS state`,
+    `json_extract(m.body, '$.turnInput.origin') AS origin, json_extract(m.body, '$.turnInput.state') AS state, recipient.session_role AS target_role`,
     source,
     turns,
     scope.cursors?.steers,
@@ -222,7 +236,7 @@ export function listSentInstructionCards(
               : null,
           target: receiptTarget(row),
           state: row.state,
-          origin: JSON.parse(row.origin) as SessionTurnQueueOrigin,
+          origin: cardOrigin<SessionTurnQueueOrigin>(row),
           ...(!row.coordination_id &&
           row.managed_caller &&
           conversationPeerKey(
@@ -243,7 +257,7 @@ export function listSentInstructionCards(
         target: steerTarget(row),
         messageSeq: row.seq,
         state: row.state,
-        origin: JSON.parse(row.origin) as SessionSteerOrigin,
+        origin: cardOrigin<SessionSteerOrigin>(row),
       })),
     ],
   };

@@ -517,6 +517,12 @@
   flex: 0 0 auto;
   width: min(24%, 15rem);
   padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  color-scheme: dark;
+  font: inherit;
   text-overflow: ellipsis;
 }
 
@@ -2100,6 +2106,13 @@
 
 .home-launch-dialog .launch-field {
   gap: 8px;
+}
+
+.home-launch-directory-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
 }
 
 .home-launch-dialog .workspace-picker-actions {

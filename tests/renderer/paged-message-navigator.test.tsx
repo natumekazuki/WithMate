@@ -127,9 +127,6 @@ async function withNavigator(
     selectedSessionLiveRunErrorMessage: "",
     isSelectedSessionRunning: false,
     isCopilotSession: false,
-    selectedCopilotRemainingPercentLabel: "",
-    selectedCopilotRemainingRequestsLabel: "",
-    selectedCopilotQuotaResetLabel: "",
     selectedSessionContextTelemetry: null,
     selectedSessionContextTelemetryProjection: {
       summaryLabel: "",

@@ -139,6 +139,35 @@ function createLaunchHarness(
 
 /** 起動ダイアログの試行管理、パス検証の接続、Character カタログに基づく開始判定を検査する。 */
 describe("home-launch-handlers", () => {
+  /** 作業場所を引き継いだ入力は編集・除外でき、取り消した入力は通常の次回起動へ残らない。 */
+  it("edits and removes inherited paths without carrying them into a later launch", async () => {
+    const { state, requests, renderHandlers } = createLaunchHarness();
+    const location = {
+      workspace: { kind: "session-folder" as const },
+      additionalDirectories: ["C:/one", "C:/two"],
+    };
+    renderHandlers().onUseWorkLocation(location);
+    assert.deepEqual(state.draft.workspace, { kind: "session-folder" });
+    assert.equal(state.draft.title, "");
+    assert.equal(state.draft.sessionRole, "standalone");
+    assert.equal(state.draft.characterSelectionMode, "random");
+    assert.equal(state.draft.providerId, "codex");
+    renderHandlers().onEditAdditionalDirectory(0, null);
+    renderHandlers().onEditAdditionalDirectory(1, "C:/edited");
+    assert.deepEqual(state.draft.additionalDirectories, [
+      { id: 1, path: "C:/edited" },
+    ]);
+    assert.deepEqual(location.additionalDirectories, ["C:/one", "C:/two"]);
+
+    renderHandlers().onCloseLaunchDialog();
+    const opened = renderHandlers().onOpenLaunchDialog();
+    requests[0].resolve([]);
+    requests[1].resolve([]);
+    await opened;
+    assert.deepEqual(state.draft.additionalDirectories, []);
+    assert.equal(state.draft.workspace, null);
+  });
+
   // @test-value v2
   // kind = "contract"
   // claim = "Homeの実handlerによるSession Folder選択は保留中のパス検証を取り消し、旧結果を通知せず選択と入力を保持する"

@@ -11,6 +11,7 @@ import { buildHomeLaunchProjection } from "../../src/home/home-launch-projection
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import {
   createClosedLaunchDraft,
+  matchesHomeLaunchRequest,
   setLaunchWorkspaceFromPath,
   setLaunchWorkspaceToSessionFolder,
   type HomeLaunchDraft,
@@ -193,6 +194,85 @@ function createStartHomeLaunchHarness(
 
 /** Home の開始アクションについて、作成条件・結果の所属・成功後の画面更新を確認する。 */
 describe("home-launch-actions", () => {
+  /** 残した追加ディレクトリだけを検証して新規 Session に渡し、変更時は旧要求を再送しない。 */
+  it("validates edited work locations before starting an independent Session", async () => {
+    const draft = {
+      ...createReadyDraft(),
+      additionalDirectories: [
+        { id: 1, path: " C:/edited " },
+        { id: 2, path: "" },
+      ],
+    };
+    const submitted: CreateSessionRequest[] = [];
+    const attempt: HomeLaunchCreationAttempt = {};
+    const harness = createStartHomeLaunchHarness({
+      draft,
+      creationAttempt: attempt,
+      /** 現在の入力だけを検証し、存在しない場合は保存前の失敗にする。 */
+      validateDirectory: async (directory) => {
+        assert.equal(directory, "C:/edited");
+        return { valid: false, reason: "missing" };
+      },
+      /** 送信された作業場所と、開く新規 ID を記録する。 */
+      createSession: async (request) => {
+        submitted.push(request);
+        return createSessionSummary({ id: "new-root" });
+      },
+    });
+    await startHomeLaunch(harness.input);
+    assert.match(
+      harness.feedback.at(-1) ?? "",
+      /Additional Directory C:\/edited: Path not found/,
+    );
+    assert.equal(attempt.request, undefined);
+    assert.equal(submitted.length, 0);
+
+    await startHomeLaunch({
+      ...harness.input,
+      /** 修正後のパスを検証済みとして作成へ進める。 */
+      validateDirectory: async () => ({ valid: true }),
+    });
+    assert.deepEqual(
+      submitted.map((request) => request.allowedAdditionalDirectories),
+      [["C:/edited"]],
+    );
+    assert.deepEqual(harness.openedSessions, ["new-root"]);
+    assert.equal(matchesHomeLaunchRequest(draft, draft, submitted[0]), true);
+    assert.equal(
+      matchesHomeLaunchRequest(
+        { ...draft, additionalDirectories: [] },
+        draft,
+        submitted[0],
+      ),
+      false,
+    );
+  });
+
+  /** 追加ディレクトリの検証中に取り消した入力は、検証完了後にも作成されない。 */
+  it("does not create a Session when cancelled during work location validation", async () => {
+    let finishValidation!: (result: { valid: true }) => void;
+    let current = true;
+    const harness = createStartHomeLaunchHarness({
+      draft: {
+        ...createReadyDraft(),
+        additionalDirectories: [{ id: 0, path: "C:/inherited" }],
+      },
+      /** 検証結果を返す前にダイアログを閉じられるよう保留する。 */
+      validateDirectory: () =>
+        new Promise((resolve) => {
+          finishValidation = resolve;
+        }),
+      /** 現在のダイアログ試行だけが作成へ進める。 */
+      isCurrentAttempt: () => current,
+    });
+    const pending = startHomeLaunch(harness.input);
+    current = false;
+    finishValidation({ valid: true });
+    await pending;
+    assert.equal(harness.createSessionCount, 0);
+    assert.deepEqual(harness.openedSessions, []);
+  });
+
   // @test-value v2
   // kind = "contract"
   // claim = "閉じた開始要求が結果を返さない時は未作成と断定せず、現在のdialogを変更せずに確認不能の結果を通知する"

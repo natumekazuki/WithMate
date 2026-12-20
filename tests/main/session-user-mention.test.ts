@@ -765,8 +765,6 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     waitForApprovalDecision: () => "approve",
     /** 質問をキャンセルする。 */
     waitForElicitationResponse: () => ({ action: "cancel" }),
-    /** クォータ更新を無視する。 */
-    setProviderQuotaTelemetry: () => {},
     /** コンテキスト更新を無視する。 */
     setSessionContextTelemetry: () => {},
     /** スレッド無効化を無視する。 */
@@ -1018,8 +1016,6 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     waitForApprovalDecision: () => "approve",
     /** 質問をキャンセルする。 */
     waitForElicitationResponse: () => ({ action: "cancel" }),
-    /** クォータ更新を無視する。 */
-    setProviderQuotaTelemetry: () => {},
     /** コンテキスト更新を無視する。 */
     setSessionContextTelemetry: () => {},
     /** スレッド無効化を無視する。 */

@@ -5,7 +5,9 @@ import { ManagedSubagentSwitcher } from "../../src/chat/managed-subagent-switche
 import type { SentDelivery } from "../../src/chat/conversation/use-sent-deliveries.js";
 import { createPendingLiveSessionRunState } from "../../src/chat/runtime/session-live-run-state.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { getSessionIncarnationId } from "../../src-shared/session/session-state.js";
+import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
 import { sentInstructionReaderFixture } from "../renderer/sent-instruction-reader-fixture.js";
 import {
@@ -275,6 +277,57 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       historyIndex: 0,
     },
   ];
+  const auxiliaryChildMessages: typeof main.messages = [];
+  const queueListeners = new Set<
+    Parameters<WithMateWindowApi["onSessionTurnQueueChanged"]>[0]
+  >();
+  const accepted: SessionTurnQueueReceipt[] = [];
+  api.listSessionTurnQueue = async (id) =>
+    structuredClone(
+      accepted.filter(
+        ({ sessionId, state }) => sessionId === id && state !== "canceled",
+      ),
+    );
+  api.getSessionTurnQueueReceipt = async (id, requestId) =>
+    accepted.find(
+      (receipt) => receipt.sessionId === id && receipt.requestId === requestId,
+    ) ?? null;
+  api.onSessionTurnQueueChanged = (listener) => {
+    queueListeners.add(listener);
+    return () => queueListeners.delete(listener);
+  };
+  /** 実行中の子に対する保存済み受付を順番に追加し、履歴更新を伴わず通知する。 */
+  const enqueueFollowUp = (text: string) => {
+    const sequence = accepted.length + 1;
+    const id = `follow-up-${sequence}`;
+    const receipt: SessionTurnQueueReceipt = {
+      id,
+      sessionId: auxChild.id,
+      incarnationId: auxChild.createdAt,
+      requestId: id,
+      sequence,
+      queuePosition: sequence,
+      state: "queued",
+      captured: {
+        request: {
+          clientRequestId: id,
+          userMessage: text,
+          executionOptions: captureSessionExecutionOptions(main),
+        },
+        provider: auxChild.provider,
+        workspacePath: main.workspacePath,
+        attachments: [],
+      },
+      turnId: null,
+      userMessageSeq: null,
+      reason: null,
+      releasedAt: null,
+      createdAt: auxChild.createdAt,
+      updatedAt: auxChild.createdAt,
+    };
+    accepted.push(receipt);
+    for (const listener of queueListeners) listener(auxChild.id);
+  };
   let mainChildCreated = false;
   let failAuxiliaryChildRead = true;
   const invalidationListeners = new Set<
@@ -362,7 +415,9 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         ? childMessages
         : id === sameTitleChild.id
           ? secondMessages
-          : [];
+          : id === auxChild.id
+            ? auxiliaryChildMessages
+            : [];
   api.getConversationPage = async (id) => ({
     sessionId: id,
     incarnationId:
@@ -537,9 +592,10 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         );
       } else {
         assert.equal(
-          find('[role="option"] [role="img"]', header).getAttribute(
-            "aria-label",
-          ),
+          find(
+            '[role="option"] .home-monitor-status-icon',
+            header,
+          ).getAttribute("aria-label"),
           "Running",
         );
         await act(async () => {
@@ -548,9 +604,10 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
           }
         });
         assert.equal(
-          find('[role="option"] [role="img"]', header).getAttribute(
-            "aria-label",
-          ),
+          find(
+            '[role="option"] .home-monitor-status-icon',
+            header,
+          ).getAttribute("aria-label"),
           "Attention",
         );
       }
@@ -615,11 +672,73 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
           document.querySelector(".conversation-page-feedback"),
           null,
         );
+        const firstText = "Check the headings next.";
+        const secondText = "Then check the figure captions.";
+        const thirdText = "Check the page numbers last.";
+        /** 選択中の列に表示された待機行だけを拾う。 */
+        const queuedRows = () => [
+          ...document.querySelectorAll<HTMLElement>("[data-queue-receipt-id]"),
+        ];
+        /** 待機項目の本文と表示順を、画面上の行から読み取る。 */
+        const visibleQueue = () =>
+          queuedRows().map((status) => status.closest("article")?.textContent);
+        assert.deepEqual(visibleQueue(), []);
+        await act(async () => enqueueFollowUp(firstText));
+        assert.deepEqual(visibleQueue(), [`${firstText}Queued`]);
+        await act(async () => enqueueFollowUp(secondText));
+        await act(async () => enqueueFollowUp(thirdText));
+        const expected = [firstText, secondText, thirdText].map(
+          (text) => `${text}Queued`,
+        );
+        assert.deepEqual(visibleQueue(), expected);
+        assert.ok(
+          queuedRows().every((status) => !status.querySelector("button")),
+        );
+
+        await click(back);
+        assert.deepEqual(visibleQueue(), []);
+        assert.doesNotMatch(
+          document.body.textContent!,
+          /Check the headings next/,
+        );
+        await click(
+          find<HTMLButtonElement>('[aria-label="Subagents"]', header),
+        );
+        await click(find<HTMLButtonElement>('[role="option"]', header));
+        assert.deepEqual(visibleQueue(), expected);
+
+        await act(async () => {
+          const [first, second, third] = accepted;
+          first.state = "running";
+          first.turnId = "43";
+          first.userMessageSeq = 0;
+          second.state = "canceled";
+          third.state = "failed";
+          third.reason = "The follow-up could not start.";
+          auxiliaryChildMessages.push({
+            role: "user",
+            text: firstText,
+            historyIndex: 0,
+          });
+          for (const listener of queueListeners) listener(child.id);
+          for (const listener of invalidationListeners) {
+            listener({ scope: "ids", sessionIds: [main.id] });
+          }
+        });
+        assert.deepEqual(visibleQueue(), []);
+        assert.equal(document.body.textContent!.split(firstText).length, 2);
+        assert.ok(!document.body.textContent!.includes(secondText));
+        assert.match(
+          find(".session-run-failure").textContent!,
+          /could not start/,
+        );
         await click(
           find<HTMLButtonElement>(".session-action-dock-cancel-slot button"),
         );
         assert.equal(stops.at(-1)?.sessionId, child.id);
-        await click(back);
+        await click(
+          find<HTMLButtonElement>('[aria-label="Back to Caller"]', header),
+        );
       }
       assert.equal(
         find(".session-switcher-current", header).textContent,
@@ -649,9 +768,10 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       `[aria-label="Open Recipient: ${mainChild.title}"]`,
     );
     assert.equal(link.getAttribute("aria-description"), "Subagent Delivery");
-    assert.equal(
-      link.querySelectorAll(".session-delivery-symbol circle").length,
-      3,
+    assert.ok(
+      link.querySelector(
+        '.session-delivery-symbol [aria-label="Managed Subagent"]',
+      ),
     );
     assert.equal(link.textContent, `→${mainChild.title}`);
     await click(link);

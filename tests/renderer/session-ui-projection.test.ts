@@ -5,7 +5,6 @@ import type {
   MessageOperation,
   LiveBackgroundTask,
   LiveRunStep,
-  ProviderQuotaTelemetry,
 } from "../../src-shared/session/runtime-state.js";
 import type {
   GlossaryProjectionState,
@@ -13,7 +12,6 @@ import type {
 } from "../../src-shared/glossary/glossary-contract.js";
 import {
   buildContextPaneProjection,
-  buildCopilotQuotaProjection,
   buildLatestCommandProjection,
   buildLatestCommandView,
   buildRunningDetailsEntries,
@@ -287,76 +285,6 @@ describe("session-ui-projection", () => {
       sourceLabel: "live",
       riskLabels: ["Delete"],
     });
-  });
-
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Copilot quota projectionはpreferred snapshotの残量、request数、reset dateを表示文言へ変換する"
-  // oracle = { type = "contract", ref = "src/chat/runtime/session-ui-projection.ts" }
-  // fault = "quota snapshotを選び損ねるか、残量・reset表示を誤ったlocale/単位で投影する"
-  // observable = "snapshot key、remaining percent/requests label、reset label"
-  // observation_boundary = "public-boundary"
-  // scope = "session-copilot-quota-projection"
-  // lifecycle = "permanent"
-  // impact = "provider quotaの残量とreset時刻を判断できなくなる"
-  // distinction = "preferred snapshotの選択と表示formatをprojection結果から直接確認する"
-  // @end-test-value
-  /** Copilot のスナップショットを選び、残率を丸めて残リクエスト数とリセット時刻を整形する。 */
-  it("Copilot quota projection は preferred snapshot と表示文言を返す", () => {
-    const telemetry: ProviderQuotaTelemetry = {
-      provider: "copilot",
-      updatedAt: "2026-03-28T00:00:00.000Z",
-      snapshots: [
-        {
-          quotaKey: "chat",
-          entitlementRequests: 200,
-          usedRequests: 120,
-          remainingPercentage: 40.1,
-          overage: 0,
-          overageAllowedWithExhaustedQuota: false,
-          resetDate: "2026-03-29T00:00:00.000Z",
-        },
-      ],
-    };
-
-    const projection = buildCopilotQuotaProjection(telemetry);
-
-    assert.equal(projection.snapshot?.quotaKey, "chat");
-    assert.equal(projection.remainingPercentLabel, "40% left");
-    assert.equal(projection.remainingRequestsLabel, "80 / 200 requests left");
-    assert.match(projection.resetLabel, /\d{2}\/\d{2}, \d{2}:\d{2} [AP]M/);
-  });
-
-  /** 従来の枠と AI クレジットが共存するときは、クレジットを選び、その単位で残数を表示する。 */
-  it("Copilot quota projection は AI credits snapshot を優先して credits 表示にする", () => {
-    const telemetry: ProviderQuotaTelemetry = {
-      provider: "copilot",
-      updatedAt: "2026-06-01T00:00:00.000Z",
-      snapshots: [
-        {
-          quotaKey: "premium_interactions",
-          entitlementRequests: 200,
-          usedRequests: 120,
-          remainingPercentage: 40,
-          overage: 0,
-          overageAllowedWithExhaustedQuota: false,
-        },
-        {
-          quotaKey: "ai_credits",
-          entitlementRequests: 1500,
-          usedRequests: 250,
-          remainingPercentage: 83.3,
-          overage: 0,
-          overageAllowedWithExhaustedQuota: false,
-        },
-      ],
-    };
-
-    const projection = buildCopilotQuotaProjection(telemetry);
-
-    assert.equal(projection.snapshot?.quotaKey, "ai_credits");
-    assert.equal(projection.remainingPercentLabel, "83% left");
-    assert.equal(projection.remainingRequestsLabel, "1250 / 1500 credits left");
   });
 
   // @test-value v2

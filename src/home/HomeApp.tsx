@@ -288,6 +288,11 @@ export default function HomeApp() {
   const settingsHydratedRef = useRef(!isSettingsWindowMode);
   const workspaceValidationControllerRef =
     useRef<DirectoryPathValidationController | null>(null);
+  /** Workspace と引き継ぐ追加ディレクトリを同じ Desktop の規則で検証する。 */
+  const validateDirectory = async (targetPath: string) =>
+    (await withWithMateApi((api) =>
+      api.validateWorkspaceDirectory(targetPath),
+    )) ?? ({ valid: false, reason: "unavailable" } as const);
   const sessionQueryGenerationRef = useRef<HomeSessionQueryGeneration | null>(
     null,
   );
@@ -309,10 +314,7 @@ export default function HomeApp() {
     workspaceValidationControllerRef.current =
       createDirectoryPathValidationController({
         /** Desktop API に候補を照会し、API が使えない環境では検証不可を返す。 */
-        validate: async (targetPath) =>
-          (await withWithMateApi((api) =>
-            api.validateWorkspaceDirectory(targetPath),
-          )) ?? { valid: false, reason: "unavailable" },
+        validate: validateDirectory,
         /** 入力値を検証が予約された候補として起動の下書きに反映する。 */
         onScheduled: (targetPath) => {
           setLaunchDraft((current) =>
@@ -1015,6 +1017,7 @@ export default function HomeApp() {
     /** 起動先の変更やダイアログの終了時に、予約済みのパス検証を取り消す。 */
     cancelWorkspaceValidation: () =>
       workspaceValidationControllerRef.current?.cancel(),
+    validateDirectory,
     openSessionWindow,
     /** 起動の入力を Desktop API に渡し、保存された Session の応答を起動処理に返す。 */
     createSession: async (input) =>
@@ -1210,6 +1213,7 @@ export default function HomeApp() {
           /** 履歴行のピン切替を、保存待ちと一覧更新を扱う処理へ渡す。 */
           onSetSessionPinned: (sessionId, isPinned) =>
             void setSessionPinned(sessionId, isPinned),
+          onUseWorkLocation: homeLaunchHandlers.onUseWorkLocation,
         },
         hasMore:
           sessionSummariesState.hasMoreRecent ||
@@ -1322,6 +1326,7 @@ export default function HomeApp() {
         /** ダイアログの参照操作を、ディレクトリ選択と候補反映を扱う起動処理へ渡す。 */
         onBrowseWorkspace: () => void homeLaunchHandlers.onBrowseWorkspace(),
         onSelectSessionFolder: homeLaunchHandlers.onSelectSessionFolder,
+        onEditAdditionalDirectory: homeLaunchHandlers.onEditAdditionalDirectory,
         onSelectProvider: homeLaunchHandlers.onSelectLaunchProvider,
         onSelectCharacter: homeLaunchHandlers.onSelectLaunchCharacter,
         onSelectRandomCharacter:

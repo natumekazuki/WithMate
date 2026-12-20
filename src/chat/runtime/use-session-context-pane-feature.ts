@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   MessageOperation,
   LiveSessionRunState,
-  ProviderQuotaTelemetry,
   SessionContextTelemetry,
 } from "../../../src-shared/session/runtime-state.js";
 import type { Session } from "../../../src-shared/session/session-state.js";
@@ -14,7 +13,6 @@ import type { OpenCoordinationRequest } from "../../../src-shared/coordination/c
 import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import {
   buildContextPaneProjection,
-  buildCopilotQuotaProjection,
   buildLatestCommandProjection,
   buildRunningDetailsEntries,
   buildSessionContextTelemetryProjection,
@@ -48,7 +46,6 @@ export type SessionContextPaneFeatureInput = {
   commandHistoryUnrecorded?: boolean;
   onRetryCommandHistory?: () => void;
   selectedSessionContextTelemetry: SessionContextTelemetry | null;
-  selectedProviderQuotaTelemetry: ProviderQuotaTelemetry | null;
   availableReasoningEfforts: readonly string[];
   renderedIsRunning: boolean;
   glossaryPaneProps?: SessionGlossaryPaneProps;
@@ -91,7 +88,6 @@ export function useSessionContextPaneFeature({
   commandHistoryUnrecorded = false,
   onRetryCommandHistory,
   selectedSessionContextTelemetry,
-  selectedProviderQuotaTelemetry,
   availableReasoningEfforts,
   renderedIsRunning,
   glossaryPaneProps,
@@ -111,20 +107,6 @@ export function useSessionContextPaneFeature({
     [onShowContextRail],
   );
   const isCopilotSession = displayedSession?.provider === "copilot";
-  const selectedCopilotQuotaProjection = useMemo(
-    () =>
-      isCopilotSession
-        ? buildCopilotQuotaProjection(selectedProviderQuotaTelemetry)
-        : null,
-    [isCopilotSession, selectedProviderQuotaTelemetry],
-  );
-  const selectedCopilotRemainingPercentLabel =
-    selectedCopilotQuotaProjection?.remainingPercentLabel ?? "unavailable";
-  const selectedCopilotRemainingRequestsLabel =
-    selectedCopilotQuotaProjection?.remainingRequestsLabel ??
-    "usage unavailable";
-  const selectedCopilotQuotaResetLabel =
-    selectedCopilotQuotaProjection?.resetLabel ?? "Unknown";
   const selectedSessionContextTelemetryProjection = useMemo(
     () =>
       buildSessionContextTelemetryProjection(selectedSessionContextTelemetry),
@@ -247,9 +229,6 @@ export function useSessionContextPaneFeature({
     selectedSessionLiveRunErrorMessage: liveRun?.errorMessage ?? "",
     isSelectedSessionRunning: renderedIsRunning,
     isCopilotSession,
-    selectedCopilotRemainingPercentLabel,
-    selectedCopilotRemainingRequestsLabel,
-    selectedCopilotQuotaResetLabel,
     selectedSessionContextTelemetry,
     selectedSessionContextTelemetryProjection,
     messageNavigatorSessionId: displayedSession?.id ?? undefined,

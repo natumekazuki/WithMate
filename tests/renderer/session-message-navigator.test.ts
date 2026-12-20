@@ -110,9 +110,6 @@ test("Messages navigator はaccessible nameを持つnative rowを上下キーと
     selectedSessionLiveRunErrorMessage: "",
     isSelectedSessionRunning: false,
     isCopilotSession: false,
-    selectedCopilotRemainingPercentLabel: "",
-    selectedCopilotRemainingRequestsLabel: "",
-    selectedCopilotQuotaResetLabel: "",
     selectedSessionContextTelemetry: null,
     selectedSessionContextTelemetryProjection: {
       summaryLabel: "",

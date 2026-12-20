@@ -1169,8 +1169,8 @@ export class SessionScheduleStorage {
   ): void {
     this.db
       .prepare(
-        `INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id, reason, execution_id, manual_request_id, manual_error_attempts_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id, reason, execution_id, command_rejected, manual_request_id, manual_error_attempts_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.scheduleId,
@@ -1180,6 +1180,8 @@ export class SessionScheduleStorage {
         receiptId,
         reason,
         executionId,
+        // 実行 ID がない拒否も、後から予約の入力種別を変更できるため、発火時の種別で区別する。
+        Number(run.command !== undefined && reason !== null),
         run.manual?.requestId ?? null,
         run.manual && (receiptId || executionId)
           ? snapshotScheduleErrors(
