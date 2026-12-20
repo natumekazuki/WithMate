@@ -60,6 +60,40 @@ export function readCrewAuxiliaries(
   return readCrewAuxiliaryMembers(db, mains).map(({ target }) => target);
 }
 
+/** 再送で同じ Character に確定する子 Main は、Session 行を書き込む前でも割当済みと見なす。 */
+export function readPreparedCrewMainCharacters(
+  db: DatabaseSync,
+  mains: ReadonlyMap<string, MainSessionTarget>,
+) {
+  return db
+    .prepare(
+      `SELECT json_extract(o.targets_json, '$[0].id') AS id,
+          json_extract(o.targets_json, '$[0].parentSessionId') AS parent_id,
+          json_extract(o.targets_json, '$[0].parentIncarnationId') AS parent_incarnation_id,
+          json_extract(o.prepared_json, '$.characterId') AS character_id
+        FROM session_lifecycle_operations_v6 o
+        LEFT JOIN sessions_v6 s ON s.id = json_extract(o.targets_json, '$[0].id')
+        WHERE o.kind = 'create' AND o.phase = 'preparing' AND o.prepared_json IS NOT NULL
+          AND s.id IS NULL
+          AND json_extract(o.targets_json, '$[0].parentSessionId') IN (SELECT value FROM json_each(?))`,
+    )
+    .all(JSON.stringify([...mains.keys()]))
+    .flatMap((row) => {
+      const { id, parent_id, parent_incarnation_id, character_id } = row as {
+        id: string;
+        parent_id: string;
+        parent_incarnation_id: string | null;
+        character_id: string | null;
+      };
+      if (
+        !parent_incarnation_id ||
+        mains.get(parent_id)?.incarnationId !== parent_incarnation_id
+      )
+        return [];
+      return [{ id, parentId: parent_id, characterId: character_id }];
+    });
+}
+
 /** 親 Main の現行世代に属する通常 Auxiliary と管理 Subagent の Character を取得する。 */
 export function readCrewAuxiliaryMembers(
   db: DatabaseSync,

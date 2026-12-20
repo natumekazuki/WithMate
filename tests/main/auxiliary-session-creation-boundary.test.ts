@@ -570,7 +570,7 @@ test("Auxiliary並行作成は未使用Characterを確定し枯渇後も作成�
 
 // @test-value v2
 // kind = "invariant"
-// claim = "別枝の管理Subagentが先に確定した候補をAuxiliaryが選び直し、枯渇時は補助、別枝、遠い祖先の順で譲る"
+// claim = "別枝の管理Subagentが先に確定した候補をAuxiliaryが選び直し、枯渇時は補助、別枝、遠い祖先の順で譲る。定義を読めない候補は飛ばして確定する"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
 // fault = "補助利用を親ごとに分け、別枝の管理Subagentとの競合や祖先の距離を無視する"
 // observable = "競合作成の保存済みCharacter IDと、候補枯渇時の作成結果"
@@ -662,6 +662,7 @@ test("CrewのAuxiliaryと管理Subagentは別枝で競合を避け、枯渇時�
   );
   let ids = ["caller"];
   let blockNextFreeSnapshot = false;
+  let unreadableCharacterId: string | undefined;
   const provider = new ProviderRuntimeOperationCoordinator();
   const service = createService({
     getParent: mains.getSession.bind(mains),
@@ -679,7 +680,7 @@ test("CrewのAuxiliaryと管理Subagentは別枝で競合を避け、枯渇時�
         entered.resolve();
         await release.promise;
       }
-      return character(id, id);
+      return id === unreadableCharacterId ? null : character(id, id);
     },
     provider,
   });
@@ -768,6 +769,11 @@ test("CrewのAuxiliaryと管理Subagentは別枝で競合を避け、枯渇時�
   assert.equal((await create()).characterId, "root");
   ids.pop();
   assert.equal((await create()).characterId, "near");
+
+  // 補助だけに割当済みの free が優先だが、その定義が欠落していたら次点で確定する。
+  unreadableCharacterId = "free";
+  ids = ["free", "branch"];
+  assert.equal((await create()).characterId, "branch");
 });
 
 // @test-value v2
@@ -809,6 +815,7 @@ test("Auxiliary Character再準備は排他を解放し取消と保存前の再�
     const repreparing = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let snapshotCount = 0;
+    let snapshotsUnavailable = false;
     const changes: Array<{ clientRequestId: string; status: string }> = [];
     const service = createService({
       /** 再準備を待つ間に親を取り替えられるようにする。 */
@@ -821,6 +828,7 @@ test("Auxiliary Character再準備は排他を解放し取消と保存前の再�
       listActiveCharacters: () => entries,
       /** 最初は同じ候補に競合させ、再選定後は障害発生までsnapshotを保留する。 */
       createCharacterRuntimeSnapshot: async (id) => {
+        if (snapshotsUnavailable) return null;
         if (id === "aux-a") {
           snapshotCount += 1;
           if (snapshotCount === 2) firstSnapshots.resolve();
@@ -828,7 +836,10 @@ test("Auxiliary Character再準備は排他を解放し取消と保存前の再�
         } else {
           repreparing.resolve();
           await release.promise;
-          if (failure === "snapshot") return null;
+          if (failure === "snapshot") {
+            snapshotsUnavailable = true;
+            return null;
+          }
         }
         return character(id, id);
       },
@@ -969,7 +980,9 @@ test("Auxiliaryは唯一のactiveな親を再利用するが候補なしとsnaps
       }),
       /No Character is available/,
     );
-    entries = characterCandidates();
+    entries = characterCandidates().filter(
+      (entry) => entry.id !== "main-character",
+    );
     await assert.rejects(
       service.createAuxiliarySession({
         ...input,

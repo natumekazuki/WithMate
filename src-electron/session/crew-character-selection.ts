@@ -1,4 +1,7 @@
-import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
+import type {
+  CharacterCatalogEntry,
+  CharacterRuntimeSnapshot,
+} from "../../src-shared/character/character-catalog.js";
 
 /** 抽選に使う保存済みの Main の系譜と、補助会話で割り当て済みの Character。 */
 export type CrewCharacterUsage = {
@@ -10,12 +13,17 @@ export type CrewCharacterUsage = {
   auxiliaryCharacterIds: readonly string[];
 };
 
+/** 作成対象から見た Crew の利用状況と、最後まで避ける Character。 */
+export type CrewCharacterRanking = {
+  usage: CrewCharacterUsage;
+  parentId: string;
+  protectedCharacterIds: readonly string[];
+};
+
 /** どこかで重複する候補は最も避けたい割当先で順位を決め、最上位の候補だけを返す。 */
 export function rankCrewCharacters(
   entries: readonly CharacterCatalogEntry[],
-  usage: CrewCharacterUsage,
-  parentId: string,
-  protectedCharacterIds: readonly string[],
+  { usage, parentId, protectedCharacterIds }: CrewCharacterRanking,
 ): CharacterCatalogEntry[] {
   const ranks = new Map(usage.auxiliaryCharacterIds.map((id) => [id, 1]));
   const mains = new Map(usage.mains.map((main) => [main.id, main]));
@@ -58,7 +66,7 @@ export function rankCrewCharacters(
 }
 
 /** 同じ優先順位内を等確率で抽選する。 */
-export function drawCrewCharacter(
+function drawCrewCharacter(
   candidates: readonly CharacterCatalogEntry[],
   random: () => number = Math.random,
 ): CharacterCatalogEntry | undefined {
@@ -71,4 +79,34 @@ export function drawCrewCharacter(
       )
     : 0;
   return candidates[index];
+}
+
+/** 定義欠落などでスナップショットを作れない候補は、この作成試行だけ除く。 */
+export async function resolveCrewCharacter(
+  entries: readonly CharacterCatalogEntry[],
+  ranking: CrewCharacterRanking,
+  snapshotFor: (
+    id: string,
+  ) =>
+    CharacterRuntimeSnapshot | null | Promise<CharacterRuntimeSnapshot | null>,
+  random?: () => number,
+): Promise<{
+  snapshot: CharacterRuntimeSnapshot;
+  unavailableCharacterIds: ReadonlySet<string>;
+} | null> {
+  const unavailableCharacterIds = new Set<string>();
+  let remaining = entries;
+  for (;;) {
+    const selected = drawCrewCharacter(
+      rankCrewCharacters(remaining, ranking),
+      random,
+    );
+    if (!selected) return null;
+    const snapshot = await snapshotFor(selected.id);
+    if (snapshot?.characterId === selected.id) {
+      return { snapshot, unavailableCharacterIds };
+    }
+    unavailableCharacterIds.add(selected.id);
+    remaining = remaining.filter((entry) => entry.id !== selected.id);
+  }
 }

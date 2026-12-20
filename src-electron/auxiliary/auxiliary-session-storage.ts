@@ -43,6 +43,7 @@ import {
   readCrew,
   readCrewAuxiliaries,
   readCrewAuxiliaryMembers,
+  readPreparedCrewMainCharacters,
 } from "../storage/saved-crew-scope.js";
 import type { MainSessionTarget } from "../../src-shared/session/session-target.js";
 import type { CrewCharacterUsage } from "../session/crew-character-selection.js";
@@ -551,7 +552,7 @@ export class AuxiliarySessionStorage {
     });
   }
 
-  /** 公開前でも保存済みの Main は、初期 Auxiliary や他の作成要求から使用中と見なす。 */
+  /** 公開前の Main と再送で確定する準備済みの子 Main も、同じ Crew の割当として返す。 */
   listCrewCharacterUsage(parent: MainSessionTarget): CrewCharacterUsage {
     return this.withDb((db) => {
       const crew = readCrew(db, parent.sessionId, true);
@@ -565,13 +566,17 @@ export class AuxiliarySessionStorage {
       const mains = new Map(
         scope.map(({ target }) => [target.sessionId, target]),
       );
+      const prepared = readPreparedCrewMainCharacters(db, mains);
       mains.set(parent.sessionId, parent);
       return {
-        mains: scope.map(({ target, parentId, characterId }) => ({
-          id: target.sessionId,
-          parentId,
-          characterId,
-        })),
+        mains: [
+          ...scope.map(({ target, parentId, characterId }) => ({
+            id: target.sessionId,
+            parentId,
+            characterId,
+          })),
+          ...prepared,
+        ],
         auxiliaryCharacterIds: readCrewAuxiliaryMembers(db, mains).flatMap(
           ({ characterId }) => (characterId ? [characterId] : []),
         ),
