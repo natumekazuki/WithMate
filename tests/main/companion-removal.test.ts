@@ -88,7 +88,9 @@ async function fixture(t: TestContext, sharedAttachment = false) {
       INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision, model_id, approval_mode, created_at, updated_at, last_active_at, thread_id)
         VALUES ('main-729', 'Main task', 'active', 'codex', 1, 'fixture', 'never', 'now', 'now', 'now', 'keep-thread');
       INSERT INTO auxiliary_sessions (id, parent_session_id, status, created_at, updated_at, payload_json)
-        VALUES ('aux-owned', '${sessionId}', 'active', 'now', 'now', '{}'), ('aux-keep', 'main-729', 'active', 'now', 'now', '{}');
+        VALUES
+          ('aux-owned', '${sessionId}', 'active', 'now', 'now', json_object('id','aux-owned','parentSessionId','${sessionId}','messages',json_array())),
+          ('aux-keep', 'main-729', 'active', 'now', 'now', json_object('id','aux-keep','parentSessionId','main-729','messages',json_array()));
       INSERT INTO app_settings VALUES ('ordinary-preference', 'keep-setting', 'now');
     `);
     db.prepare(
@@ -1239,18 +1241,18 @@ test("refuses replaced branch and base refs before continuing pending deletion",
 
 // @test-value v2
 // kind = "contract"
-// claim = "管理DBに物理削除対象がない場合は通常Sessionの不正な参照JSONを変更せずDB起動を継続する"
-// oracle = { type = "contract", ref = "src-electron/session-storage-v6.ts#parseJsonArray" }
-// fault = "撤去対象と無関係な追加directoryやAuxiliary payloadのJSONで起動が失敗する"
-// observable = "bootstrapが返すDB path、保存された不正JSON・通常Sessionの保持、pendingの不在"
+// claim = "管理DBに物理削除対象がない場合、Companion撤去処理は通常Sessionの不正な参照JSONを読み取らない"
+// oracle = { type = "contract", ref = "src-electron/storage/migrations/companion-removal.ts" }
+// fault = "撤去対象と無関係な追加directoryやAuxiliary payloadのJSONでCompanion撤去が失敗する"
+// observable = "Companion撤去後に保存された不正JSON・通常Sessionの保持、pendingの不在"
 // observation_boundary = "public-boundary"
-// scope = "bootstrap without physical removal targets"
+// scope = "Companion removal without physical removal targets"
 // lifecycle = "permanent"
 // impact = "旧データの任意参照列だけで正常な会話すべてを起動不能にしない"
-// distinction = "collector単体だけでなく実V6 DBの初回bootstrapから再起動までを小規模fixtureで検証する"
+// distinction = "Companionの物理削除に使う参照検査と、後続のV6 schema更新による会話データの検査を分ける"
 // @end-test-value
-/** 削除対象がなければ現役行の添付情報や Auxiliary payload が不正 JSON でも起動し、値を変更したり pending を作ったりしない。 */
-test("boots without parsing live reference JSON when there are no removal targets", async (t) => {
+/** 削除対象がなければ現役行の参照JSONが不正でもCompanion撤去は値を変更せず、pendingも残さない。 */
+test("Companion removal skips live reference JSON when there are no removal targets", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-removal-empty-"));
   /** 削除対象なしを再現する一時 DB をテスト終了時に片付ける。 */
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
@@ -1267,7 +1269,7 @@ test("boots without parsing live reference JSON when there are no removal target
     db.close();
   }
 
-  assert.equal(await resolveOrMigrateAppDatabasePath(root), dbPath);
+  await removeCompanionData(root);
   assert.equal(
     query<{ allowed_additional_directories_json: string }>(
       dbPath,
@@ -1289,7 +1291,6 @@ test("boots without parsing live reference JSON when there are no removal target
     ),
     undefined,
   );
-  assert.equal(await resolveOrMigrateAppDatabasePath(root), dbPath);
 });
 
 // @test-value v2
