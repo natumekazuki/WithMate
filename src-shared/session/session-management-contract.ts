@@ -1,4 +1,30 @@
 import { z } from "zod";
+import {
+  sessionOperatingPolicyRequestSchemas,
+  sessionOperatingPolicySuccessSchemas,
+  SESSION_OPERATING_POLICY_READS,
+  SESSION_OPERATING_POLICY_DESCRIPTIONS,
+  SESSION_OPERATING_POLICY_READ_NOTICE,
+} from "./session-operating-policy.js";
+import {
+  SESSION_SCHEDULE_AGENT_DESCRIPTIONS,
+  SESSION_SCHEDULE_AGENT_SCOPE,
+  SESSION_SCHEDULE_AGENT_READS,
+  sessionScheduleAgentRequestSchemas,
+  sessionScheduleAgentSuccessSchemas,
+} from "./session-schedule-agent-operations.js";
+import {
+  SESSION_COMMAND_DESCRIPTIONS,
+  SESSION_COMMAND_SCOPE,
+  sessionCommandRequestSchemas,
+  sessionCommandSuccessSchemas,
+} from "./session-command.js";
+import {
+  LOCAL_PR_AGENT_DESCRIPTIONS,
+  LOCAL_PR_AGENT_WORKFLOW,
+  LOCAL_PR_AGENT_READS,
+  localPrAgentSuccessSchemas,
+} from "../local-pr/local-pr-agent-operations.js";
 import { characterPublicProfileSchema } from "../character/character-participant.js";
 import { SESSION_TURN_CLIENT_REQUEST_ID_PATTERN } from "./runtime-state.js";
 import {
@@ -31,33 +57,11 @@ import { CODEX_SPEED_VALUES } from "../settings/codex-speed.js";
 import { SESSION_HISTORY_USAGE_NOTICE } from "../session-history/session-history-contract.js";
 import { localPrAgentInput } from "../local-pr/local-pr-contract.js";
 import {
-  LOCAL_PR_AGENT_DESCRIPTIONS,
-  LOCAL_PR_AGENT_READS,
-  localPrAgentSuccessSchemas,
-} from "../local-pr/local-pr-agent-operations.js";
-import {
-  sessionOperatingPolicyRequestSchemas,
-  sessionOperatingPolicySuccessSchemas,
-  SESSION_OPERATING_POLICY_READS,
-  SESSION_OPERATING_POLICY_DESCRIPTIONS,
-} from "./session-operating-policy.js";
-import {
   sessionLiveRequestInput,
   sessionLiveRequestSuccess,
   SESSION_LIVE_REQUEST_DESCRIPTIONS,
 } from "./session-live-request-contract.js";
-import {
-  SESSION_SCHEDULE_AGENT_DESCRIPTIONS,
-  SESSION_SCHEDULE_AGENT_READS,
-  sessionScheduleAgentRequestSchemas,
-  sessionScheduleAgentSuccessSchemas,
-} from "./session-schedule-agent-operations.js";
 export { sessionTargetSchema, type SessionTarget } from "./session-target.js";
-import {
-  SESSION_COMMAND_DESCRIPTIONS,
-  sessionCommandRequestSchemas,
-  sessionCommandSuccessSchemas,
-} from "./session-command.js";
 
 const id = z.string().trim().min(1).max(256);
 const queueRequestId = z
@@ -622,66 +626,70 @@ export const SESSION_READ_OPERATIONS: readonly SessionOperation[] = [
     executionOperationRequestSchemas,
   ) as (keyof typeof executionOperationRequestSchemas)[]),
 ];
-/** 受付時に捕捉した設定と、実行時に適用された設定の確認方法を案内する。 */
-export const SESSION_ENQUEUE_PERMISSION_HELP =
-  "The app's Force Auto Run And Full Access setting can override Approval and, for Providers that support it, Sandbox when a new Turn starts. Inspect receipt.accepted.request.executionOptions for the acceptance snapshot and receipt.dispatched.request.executionOptions for the settings used at dispatch.";
+/** 両入口で一度だけ案内する権限の境界と、操作をまたぐ確認手順。 */
+export const SESSION_AGENT_INSTRUCTIONS = [
+  "Binding fixes actor/Turn. Crew = root, descendants and Auxiliaries. Cross-Crew reads grant no writes. Use exact targets including incarnation IDs. No queue editing, role promotion or user impersonation. For one execution pass exactly one receiptId, WithMate turnId or messageSeq.",
+  SESSION_HISTORY_USAGE_NOTICE,
+  "Acceptance is not completion. For effect:unknown check state, never auto-resend. Retry child creation or Coordination only with identical input and original requestId or operationId.",
+  "Both Providers must allow orchestration at child creation or delivery (including Steer). Force Auto Run And Full Access can override Approval and supported Sandbox at Turn start.",
+  SESSION_OPERATING_POLICY_READ_NOTICE,
+  SESSION_SCHEDULE_AGENT_SCOPE,
+  SESSION_COMMAND_SCOPE,
+  LOCAL_PR_AGENT_WORKFLOW,
+].join("\n");
 
-/** Session MCP に表示する操作別の説明。対象の指定方法、受理と完了の違い、応答不明時の回復手順などを示す。 */
+/** CLI と MCP の子作成に共通する Character の自動選定を案内する。 */
+const CREW_CHARACTER_SELECTION_HELP =
+  "Character is assigned automatically and cannot be specified.";
+
+/** Session CLI と MCP に表示する操作別の説明。対象の指定方法、受理と完了の違い、応答不明時の回復手順などを示す。 */
 export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
   {
     ...SESSION_SCHEDULE_AGENT_DESCRIPTIONS,
     ...SESSION_COMMAND_DESCRIPTIONS,
-    list_logs: `${SESSION_LOG_DESCRIPTION} ${SESSION_HISTORY_USAGE_NOTICE}`,
-    ...(Object.fromEntries(
-      Object.entries(EXECUTION_OPERATION_DESCRIPTIONS).map(
-        ([operation, description]) => [
-          operation,
-          `${description} ${SESSION_HISTORY_USAGE_NOTICE}`,
-        ],
-      ),
-    ) as Record<keyof typeof EXECUTION_OPERATION_DESCRIPTIONS, string>),
+    list_logs: SESSION_LOG_DESCRIPTION,
+    ...EXECUTION_OPERATION_DESCRIPTIONS,
     ...SESSION_COORDINATION_DESCRIPTIONS,
     ...SESSION_OPERATING_POLICY_DESCRIPTIONS,
     ...LOCAL_PR_AGENT_DESCRIPTIONS,
     ...SESSION_LIVE_REQUEST_DESCRIPTIONS,
-    start_subagent:
-      "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation. Use the same permission inputs and settings as create_child. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
+    start_subagent: `Start an independent managed Subagent in your Workspace with task message, UUID requestId and create_child settings/permissions. ${CREW_CHARACTER_SELECTION_HELP} Receipt means accepted, not finished. Subagents cannot create children.`,
     list_subagents:
-      "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations. Paste a child's full markdownLink for a user to view its saved conversation in WithMate.",
+      "List your own Subagents. Use target for follow-up enqueue or live requests and markdownLink to share the conversation.",
     list_crew_subagents:
-      "Read managed Subagent status across the bound Session's Crew, including those called by other Main and Auxiliary Sessions. Returns each child, its owning Main (in target), actual caller, run and cancellation state, and whether approval or other input is pending. No Crew or actor selector, titles, request details, or additional control authority.",
-    create_child:
-      "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. Specify approvalMode from get_catalog. Codex also requires codexSandboxMode and accepts optional codexReviewer (default user). Both Providers must allow orchestration. Force Auto Run And Full Access overrides permissions at Turn start. Send the first task with enqueue. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
+      "Read managed Subagent status in your Crew: owner (target), caller, run, cancellation and pending input. No control rights.",
+    create_child: `Create a normal direct child in a prepared workspacePath; enqueue its first task separately. Overall coordinators may create task coordinators or executors; task coordinators only executors. Use get_catalog provider, model, reasoningEffort, approvalMode and optional codexSpeed (default standard). Codex requires codexSandboxMode; only Codex accepts it and codexReviewer (default user). ${CREW_CHARACTER_SELECTION_HELP} Identical requestId and input recover the same child/settings. No Git changes or approval granted.`,
     get_catalog:
-      "Read the available Provider, Model, Depth and Speed catalog and the execution settings accepted for child creation. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. Use the destination Provider's approvalModes. sandboxModes lists general Provider choices, but only Codex children accept codexSandboxMode or codexReviewer. disabled identifies an unavailable choice. Enqueue does not accept permission options. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
-    self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
+      'Check destination provider and workspacePath from get/list (defaults: all Providers, own Workspace). Use available models, speeds and approvalModes, not disabled options. Empty reasoningEfforts requires reasoningEffort:"". Check actorOrchestrationAllowed and provider orchestrationAllowed separately from availability.',
+    self: "Read bound actor, public Character, shared Crew Folder (not Workspace), current Turn and its receipt/origin if any, not earlier receipts.",
     get_instructions:
-      "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
+      "Read own fixed body when needed (empty if unset). Main and Auxiliary are independent. No target is accepted.",
     get_turn_context:
-      "List pending inputs and unresolved Coordination answers not already in the queue or current Turn. Shows sender Character names and Session titles when available, without bodies or receipt/answer state changes. Use collect_turn_input for a ready receipt, or coordination_get by ID for an answer without a pending receipt.",
+      "Inspect pending inputs and outstanding answers without receiving them. Use collect_turn_input for ready receipts or coordination_get for answers without pending delivery.",
     set_user_mention:
-      "Address the current bound Main or normal Auxiliary Turn to the user with enabled=true, or clear it with enabled=false. Direct user requests start enabled; Session deliveries, automatic notifications, and scheduled Turns start disabled. The last value applies to the whole Turn. The display updates immediately and a successful final response retains the address in history. This does not send a notification now or request an answer or approval. No target or Turn ID is accepted.",
+      "Address this Main/normal Auxiliary Turn to the user or clear it. Defaults on for direct user requests only. Last value applies immediately to the whole Turn; no notification or approval request. Retry only in this Turn.",
     collect_turn_input:
-      "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its saved text, message position and whether the input changed since acceptance. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
+      "Collect a ready receipt once into this Turn, without Steer or settings changes. If unsure repeat turnId and receiptId from get_turn_context in the same Turn. Does not consume or resolve answers.",
     set_instructions:
-      "Replace the bound Session's entire fixed instructions body (empty string clears it). Main and Auxiliary have independent bodies. No target is accepted. The limit is 8,192 UTF-8 bytes including whitespace and line breaks; oversized input is rejected without changing the saved body. Changes apply from the next Turn and do not change the running Turn. Success returns byteLength, not body. Update only when needed.",
-    list: "List saved Session metadata and public Character id/name/description across the current Crew by default. Session description describes the task; character.description is the public personality introduction. Search includes Character name/description. Explicit rootSessionId or allCrews can read other Crews. Descriptions are complete, not previews. Page with offset/limit (maximum 100). Listing grants no write permission. Paste the full markdownLink to let a user open the Session by its saved ID in WithMate.",
-    get: "Read metadata, saved public Character id/name/description, relationships, execution state, currentTurn and public Crew Folder reference of one exact Session/incarnation, without loading its conversation or Character definition. currentTurn.turnId is the running WithMate Turn ID, not the Provider native ID; null means no current saved Turn. An explicit other-Crew Folder reference does not mount that directory or grant filesystem write permission. List does not register every Crew's filesystem root. Paste session.markdownLink in Markdown to let a user open the Session by its saved ID without sending a message or starting a Turn.",
+      'Replace own fixed body from next Turn (8,192 UTF-8 bytes max including whitespace; "" clears). Returns byteLength, not body. If unsure read get_instructions before retrying.',
+    list: "Search own Crew by default, or use rootSessionId/allCrews. Session description is the task; character.description is public profile. Share markdownLink. Listing grants no authority.",
+    get: "Read exact Session metadata, relationships and execution state, not messages. currentTurn.turnId is WithMate's, not the Provider's; null means no current Turn. Crew Folder grants no access.",
     steer:
-      "Send this parent's additional instruction to one exact running WithMate Turn of its saved direct normal child. Use get.currentTurn.turnId (not the Provider native ID) and the exact Session/incarnation. Supported on Codex and Antigravity when the exact Turn accepts input. Uses the running Turn's Model, Depth, Speed and permissions; no settings change, new Turn, queue receipt or automatic fallback. applied confirms delivery and saved additional input, not task completion; not-applied means no Provider dispatch. Unknown delivery returns SESSION_STEER_UNKNOWN with effect unknown and result.messageSeq when known. Inspect list_execution_inputs/get_execution_input for this Turn, including unresolved inputs; never automatically resend an unknown result. Saved inputOrigin identifies the actual parent, not a GUI user. Child reports and Coordination use their existing delivery routes.",
+      "Add input to a direct normal child's receptive Codex/Antigravity Turn via get.currentTurn.turnId. Keeps running settings; no new Turn or enqueue fallback. applied means delivered, not completed; not-applied means no dispatch. For SESSION_STEER_UNKNOWN inspect list_execution_inputs/get_execution_input including unresolved records; never auto-resend.",
     list_directories:
-      "Read the Workspace, managed Session and Crew Folders, and user-added directories of your own Session or an exact direct child. Main and its Auxiliary Sessions share the user-added list; different Main Sessions have independent lists.",
+      "List managed and added paths for self or direct child. Main and Auxiliaries share added paths.",
     add_directory:
-      "Register an existing absolute directory for your own Session or an exact direct child. Main and its Auxiliary Sessions share the list. Changes apply to Turns started after the update, not the running Turn; Provider and OS permissions still apply.",
+      "Register an existing absolute directory for self or direct child from next Turn. Shared with Auxiliaries; Provider/OS permissions still apply.",
     remove_directory:
-      "Unregister an additional directory for your own Session or an exact direct child. This never deletes files or removes managed Workspace, Session or Crew Folders. Changes apply to Turns started after the update, not the running Turn.",
+      "Unregister an added path for self or direct child from next Turn, including Auxiliaries. Never deletes files or managed folders.",
     update_metadata:
-      "Update only this actor's title and/or description. Title is a short purpose/subject/target name: keep it for progress alone, but update it when the purpose or target materially changes. Description is a few sentences of scope and current situation; replace it rather than appending history, and retain the handled subject after completion. Omit fields that remain accurate. This does not change Role, execution settings or another Session's metadata.",
-    enqueue: `Enqueue a normal message to an actual direct parent or child, never self, siblings or other branches. WithMate captures the recipient's saved Approval, Sandbox and Reviewer at acceptance in both directions. Permission overrides and inheritance switches are not request inputs. Parent-to-child requires model and reasoningEffort ("" explicitly means no Depth); child-to-parent may omit either to capture the parent's saved value at acceptance. Optional codexSpeed selects a speed advertised for the recipient model; omission captures the recipient's saved speed. Validate the effective Model, Depth and Speed against the recipient's Provider/Workspace get_catalog. Retain Reviewer; incompatible Approval is rejected, not silently downgraded. Settings affect only this receipt's normal Turn, not saved defaults or a running Turn, and do not grant user approval. deliveryTiming defaults to immediate; after_source_turn waits for this exact source Session/incarnation/Turn's saved completed/failed/canceled state. Both return a durable receipt immediately; unknown source state does not release it. No auto-Steer or blocking immediate/GUI inputs. requestId must be a UUID; identical retries preserve explicit choices (including omissions) and timing. ${SESSION_ENQUEUE_PERMISSION_HELP} A receipt is acceptance, not completion. On unknown outcome query get_receipt with the same requestId; do not create a new request automatically.`,
+      "Update own title when purpose changes, not for progress. Replace description with scope and current status, retaining the subject after completion. Omit unchanged fields.",
+    enqueue:
+      'Queue a normal Turn, never Steer, to direct parent or child. To child require model and reasoningEffort ("" for no Depth); omissions to parent and omitted codexSpeed use recipient defaults. Check recipient get_catalog. Captures saved recipient Approval, Sandbox and Reviewer; no permission overrides or incompatible Approval. Settings apply to this receipt only. Compare receipt.accepted.request.executionOptions and receipt.dispatched.request.executionOptions. deliveryTiming: immediate (default) or after_source_turn (wait for this exact Turn saved completed/failed/canceled, not unknown; does not block immediate inputs). Both return immediate acceptance, not completion. If unsure use get_receipt with original UUID requestId and target; preserve all choices, timing and omissions on retry.',
     get_receipt:
-      "Recover this sender's receipt by its original UUID requestId and exact target. Delayed receipts expose sourceTurnPhase (running, completed, failed, canceled or unknown); sourceTurnPendingRelease marks execution still releasing even when a terminal phase is saved. Source failure or cancellation is not successful work. Later active Turns of this sender may recover it. A requestId is not authority to read another sender's receipt.",
+      "Recover your send by exact target and original UUID requestId, even in later Turns. Check sourceTurnPhase and sourceTurnPendingRelease; terminal need not mean released or successful.",
     cancel_receipt:
-      "Cancel one exact pending receipt of a direct child. Parent authority does not depend on who sent the receipt. If started, report its actual state without stopping its Turn.",
+      "Cancel a direct child's pending receipt regardless of sender. Started Turns are not stopped.",
     stop_turn:
-      "Stop one specified WithMate Turn of a direct child, including all committed additional inputs. Never stop the latest Turn instead. A terminal Turn reports not-applied; this does not withdraw one instruction.",
+      "Stop a direct child's exact WithMate Turn including all committed inputs, not one instruction. Terminal returns not-applied.",
   };

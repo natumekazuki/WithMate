@@ -65,6 +65,7 @@ function createDeferredCatalog() {
 /** ダイアログの状態とカタログ要求を保持する環境を作り、指定時は実際のパス検証へ接続する。 */
 function createLaunchHarness(
   workspaceValidation?: DirectoryPathValidationController,
+  pickDirectory: () => Promise<string | null> | string | null = () => null,
 ) {
   const state = {
     draft: createClosedLaunchDraft(),
@@ -120,8 +121,7 @@ function createLaunchHarness(
         state.draft =
           typeof updater === "function" ? updater(state.draft) : updater;
       },
-      /** ディレクトリ選択を使わない環境では、パス選択なしを返す。 */
-      pickWorkspaceDirectory: () => null,
+      pickWorkspaceDirectory: pickDirectory,
       /** 設定されていれば、本物の検証コントローラーへ入力パスを渡す。 */
       scheduleWorkspaceValidation: (path) =>
         workspaceValidation?.schedule(path),
@@ -139,6 +139,38 @@ function createLaunchHarness(
 
 /** 起動ダイアログの試行管理、パス検証の接続、Character カタログに基づく開始判定を検査する。 */
 describe("home-launch-handlers", () => {
+  /** 通常作成で追加したパスを取り消し、遅れて戻る参照結果を次の下書きへ持ち越さない。 */
+  it("adds work paths to a normal launch without carrying a late pick forward", async () => {
+    let finishPick!: (path: string | null) => void;
+    const { state, requests, renderHandlers } = createLaunchHarness(
+      undefined,
+      () =>
+        new Promise((resolve) => {
+          finishPick = resolve;
+        }),
+    );
+    const first = renderHandlers().onOpenLaunchDialog();
+    renderHandlers().onAddAdditionalDirectory();
+    renderHandlers().onEditAdditionalDirectory(0, "C:/manual");
+    const picked = renderHandlers().onBrowseAdditionalDirectory();
+    finishPick("C:/picked");
+    await picked;
+    assert.deepEqual(
+      state.draft.additionalDirectories.map(({ path }) => path),
+      ["C:/manual", "C:/picked"],
+    );
+
+    const late = renderHandlers().onBrowseAdditionalDirectory();
+    renderHandlers().onCloseLaunchDialog();
+    const second = renderHandlers().onOpenLaunchDialog();
+    finishPick("C:/late");
+    await late;
+    assert.deepEqual(state.draft.additionalDirectories, []);
+    requests[0].resolve([]);
+    requests[1].resolve([]);
+    await Promise.all([first, second]);
+  });
+
   /** 作業場所を引き継いだ入力は編集・除外でき、取り消した入力は通常の次回起動へ残らない。 */
   it("edits and removes inherited paths without carrying them into a later launch", async () => {
     const { state, requests, renderHandlers } = createLaunchHarness();

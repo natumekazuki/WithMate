@@ -2716,37 +2716,42 @@ test("Markdown File Preview のReloadは同一画像を現行generationへ再登
 
 // @test-value v2
 // kind = "contract"
-// claim = "File PreviewのReload busyはready本文を一時表示していても実際のinspectとcontent読込完了まで保持される"
+// claim = "同一ファイルのReloadはinspectと本文取得の間、操作列と選択済み配色を保持し、配色切替を無効にする"
 // oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "Reload直後の旧ready stateまたはinspect完了だけでbusyを解除し、content読込完了前にspinnerまたはaria-busyを失う"
-// observable = "inspectとchunk readの各待機中のReloading label・spinner・button disabled・aria-busy、最終read完了後の解除"
+// fault = "inspect中に配色ボタンや他の形式別操作を外す、待機中に切替が有効になる、または完了後に選択済み配色を失う"
+// observable = "inspectと本文取得の各待機中の操作列のDOMとdisabled/aria-busy、完了後の配色・操作の復帰"
 // observation_boundary = "component-behavior"
 // scope = "SessionFilePreview.reload-busy"
 // lifecycle = "permanent"
 // impact = "再読込中の対象を継続して示し、古い本文への操作と重複requestを防ぐ"
 // distinction = "二回目inspectとその後のchunk readを別々に保留して各境界のbusyを観測する。型・API単体testではrendererの早期解除を検出できない"
 // @end-test-value
-/** 再読み込みのファイル検査と本文取得を順に保留し、本文の応答が完了するまでボタンとプレビューの操作中状態が解除されないことを確かめる。 */
-test("File PreviewのReload busyはrequest完了まで保持される", async () => {
+/** 同じ対象の再取得中は配色ボタンと操作列を保ち、完了後に元の配色で切替を再開する。 */
+test("File PreviewのReloadは同一対象の配色と操作列を保持し処理中だけ無効にする", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     pretendToBeVisual: true,
     url: "http://localhost/",
   });
   const restoreGlobals = installDomGlobals(dom);
-  const originalCreateObjectUrl = URL.createObjectURL;
-  const originalRevokeObjectUrl = URL.revokeObjectURL;
-  let objectUrlSequence = 0;
-  URL.createObjectURL = () => `blob:reload-busy-${++objectUrlSequence}`;
-  URL.revokeObjectURL = () => undefined;
-  const secondInspect = deferred<SessionFileDescriptor>();
-  const harness = createPreviewApi(async (callCount) =>
-    callCount === 1 ? IMAGE_DESCRIPTOR : secondInspect.promise,
+  const api = createTextPreviewApi(
+    MARKDOWN_REQUEST,
+    "readme.md",
+    "# Reload preview",
+    "markdown-r1",
   );
+  const inspect = api.inspectSessionFile;
+  const readChunk = api.readSessionFileChunk;
+  const secondInspect = deferred<SessionFileDescriptor>();
+  let firstInspect = true;
+  api.inspectSessionFile = async (request) => {
+    if (!firstInspect) return secondInspect.promise;
+    firstInspect = false;
+    return { ...(await inspect(request)), kind: "markdown" };
+  };
   const secondReadStarted = deferred<void>();
   const secondRead = deferred<void>();
-  const readChunk = harness.api.readSessionFileChunk;
-  harness.api.readSessionFileChunk = async (request) => {
-    if (request.expectedRevision === "image-r2") {
+  api.readSessionFileChunk = async (request) => {
+    if (request.expectedRevision === "markdown-r2") {
       secondReadStarted.resolve();
       await secondRead.promise;
     }
@@ -2757,11 +2762,9 @@ test("File PreviewのReload busyはrequest完了まで保持される", async ()
 
   try {
     assert.ok(container);
-    root = await renderPreview(harness.api, container, IMAGE_DESCRIPTOR);
+    root = await renderPreview(api, container);
     await waitFor(
-      () =>
-        container.querySelector<HTMLImageElement>(".session-file-image") !==
-        null,
+      () => container.querySelector(".session-file-markdown") !== null,
     );
     const preview = container.querySelector<HTMLElement>(
       "[aria-label='File preview']",
@@ -2771,6 +2774,28 @@ test("File PreviewのReload busyはrequest完了まで保持される", async ()
     ).find((button) => button.textContent === "Reload");
     assert.ok(preview);
     assert.ok(reload);
+    const toolbar = container.querySelector(".session-file-preview-actions");
+    const toggle = toolbar?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Dark Preview"]',
+    );
+    assert.ok(toolbar);
+    assert.ok(toggle);
+    /** 配色の右側に並ぶ形式別の操作も、順番を含めて比較する。 */
+    const controls = () =>
+      Array.from(toolbar.querySelectorAll("button, select"));
+    const originalControls = controls();
+    /** ボタンの再作成でも一時消失を見逃さないよう同じ DOM を比較する。 */
+    const assertToolbar = (disabled: boolean) => {
+      const current = controls();
+      assert.equal(current.length, originalControls.length);
+      current.forEach((control, index) => {
+        assert.equal(control, originalControls[index]);
+      });
+      assert.equal(toggle.disabled, disabled);
+      assert.equal(toggle.getAttribute("aria-pressed"), "true");
+    };
+    await act(async () => toggle.click());
+    assertToolbar(false);
 
     await act(async () => reload.click());
     await waitFor(
@@ -2783,11 +2808,13 @@ test("File PreviewのReload busyはrequest完了まで保持される", async ()
     assert.equal(reload.disabled, true);
     assert.equal(reload.getAttribute("aria-busy"), "true");
     assert.equal(preview.getAttribute("aria-busy"), "true");
+    assertToolbar(true);
 
     await act(async () => {
       secondInspect.resolve({
-        ...IMAGE_DESCRIPTOR,
-        revision: "image-r2",
+        ...(await inspect(MARKDOWN_REQUEST)),
+        kind: "markdown",
+        revision: "markdown-r2",
       });
       await secondReadStarted.promise;
     });
@@ -2802,18 +2829,18 @@ test("File PreviewのReload busyはrequest完了まで保持される", async ()
     assert.equal(reload.disabled, true);
     assert.equal(reload.getAttribute("aria-busy"), "true");
     assert.equal(preview.getAttribute("aria-busy"), "true");
+    assertToolbar(true);
     await act(async () => secondRead.resolve());
     await waitFor(() => reload.textContent === "Reload");
     assert.equal(reload.disabled, false);
     assert.equal(reload.getAttribute("aria-busy"), null);
     assert.equal(reload.querySelector(".button-content-spinner"), null);
     assert.equal(preview.getAttribute("aria-busy"), null);
+    assertToolbar(false);
   } finally {
     if (root) {
       await act(async () => root?.unmount());
     }
-    URL.createObjectURL = originalCreateObjectUrl;
-    URL.revokeObjectURL = originalRevokeObjectUrl;
     restoreGlobals();
     dom.window.close();
   }

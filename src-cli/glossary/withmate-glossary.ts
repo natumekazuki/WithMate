@@ -9,6 +9,7 @@ import {
 } from "../../src-shared/glossary/glossary-operation-schema.js";
 import {
   GLOSSARY_MCP_TOOL_DEFINITIONS,
+  GLOSSARY_WRITE_GUIDANCE,
   GLOSSARY_PUBLIC_INPUT_SCHEMAS,
 } from "../../src-electron/platform/mcp/withmate-glossary-mcp.js";
 import { startWithMateGlossaryMcpServer } from "./withmate-glossary-mcp.js";
@@ -57,36 +58,12 @@ const commandAliases = new Map<
   ["mcp-server", "mcp_server"],
 ]);
 
-const CLI_HELP = `Usage:
-  withmate-glossary <command> [--json <json> | --file <path> | @file | --stdin] [options]
-
-Commands:
-  list-targets
-  list
-  search
-  get
-  create
-  create-batch
-  update
-  delete
-  validate
-  schema
-  mcp-server
-
-Target options:
-  --checkout-id <opaque-id>   Use an ID returned by list-targets. Defaults to primary.
-  --repository <absolute-path>  Explicit repository; required without a Session binding.
-
-Input shorthands:
-  --query <text>
-  --term <term-or-alias>
-  --offset <n>
-  --page-size <n>
-
-Connection options:
-  --api-url <loopback-url>
-  --instance <application-instance-id>
-  --generation <runtime-generation-id>
+const CLI_HELP = `withmate-glossary <command> [--json <json>|--file <path>|@file|--stdin]
+${GLOSSARY_MCP_TOOL_DEFINITIONS.map(({ operation }) => operation.replaceAll("_", "-")).join(" ")} schema mcp-server help
+Bound: primary or --checkout-id <id> from list-targets only. Unbound: require --repository <absolute-path>.
+--query <text> --term <term-or-alias> --offset <n> --page-size <n>
+--api-url <loopback-url> --instance <id> --generation <id>
+${GLOSSARY_WRITE_GUIDANCE}
 `;
 
 /** 正規化したコマンド、検証した入力、指定がある場合のランタイム接続先。 */

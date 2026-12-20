@@ -9,31 +9,34 @@ import { readySessionClause } from "../session/session-lifecycle-operation.js";
 export function readCrew(
   db: DatabaseSync,
   actorMainId: string,
-  includeInitializing = false,
+  mode: "ready" | "character-usage" = "ready",
 ) {
+  const forCharacterUsage = mode === "character-usage";
+  /** 到達した Crew の行から直接取得し、一覧やログでは Character の列を読まない。 */
+  const characterId = (alias: "r" | "s") =>
+    forCharacterUsage
+      ? `COALESCE(NULLIF(TRIM(${alias}.character_id), ''),
+          CASE WHEN json_valid(${alias}.runtime_policy_json)
+            THEN NULLIF(TRIM(json_extract(${alias}.runtime_policy_json, '$.characterId')), '') END)`
+      : "NULL";
   return db
     .prepare(
-      `WITH RECURSIVE crew(id, incarnation_id, parent_id, role, root_id, depth) AS (
-        SELECT r.id, r.incarnation_id, NULL, r.session_role, r.id, 0
+      `WITH RECURSIVE crew(id, incarnation_id, parent_id, role, root_id, depth, character_id) AS (
+        SELECT r.id, r.incarnation_id, NULL, r.session_role, r.id, 0, ${characterId("r")}
         FROM sessions_v6 a JOIN sessions_v6 r
           ON r.id = CASE WHEN NULLIF(TRIM(a.parent_session_id), '') IS NULL THEN a.id ELSE a.root_session_id END
         WHERE a.id = ? AND NULLIF(TRIM(r.parent_session_id), '') IS NULL
-          ${includeInitializing ? "" : `AND ${readySessionClause("r.id")}`}
+          ${forCharacterUsage ? "" : `AND ${readySessionClause("r.id")}`}
         UNION ALL
-        SELECT s.id, s.incarnation_id, s.parent_session_id, s.session_role, p.root_id, p.depth + 1
+        SELECT s.id, s.incarnation_id, s.parent_session_id, s.session_role, p.root_id, p.depth + 1, ${characterId("s")}
         FROM crew p JOIN sessions_v6 s ON s.parent_session_id = p.id
         WHERE s.root_session_id = p.root_id
           AND s.created_by_session_id = p.id AND s.session_kind = 'default'
           AND ((p.role = 'overall-coordinator' AND s.session_role IN ('task-coordinator', 'executor'))
             OR (p.role = 'task-coordinator' AND s.session_role = 'executor'))
-          ${includeInitializing ? "" : `AND ${readySessionClause("s.id")}`}
+          ${forCharacterUsage ? "" : `AND ${readySessionClause("s.id")}`}
       )
-      SELECT crew.id, crew.incarnation_id, crew.parent_id,
-        COALESCE(NULLIF(TRIM(s.character_id), ''),
-          CASE WHEN json_valid(s.runtime_policy_json)
-            THEN NULLIF(TRIM(json_extract(s.runtime_policy_json, '$.characterId')), '') END
-        ) AS character_id
-      FROM crew JOIN sessions_v6 s ON s.id = crew.id ORDER BY crew.depth`,
+      SELECT id, incarnation_id, parent_id, character_id FROM crew ORDER BY depth`,
     )
     .all(actorMainId)
     .map((row) => {
