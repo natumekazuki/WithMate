@@ -14,6 +14,9 @@ import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxilia
 import type { SessionMonitorManagedSubagent } from "../../src-shared/window/withmate-window-types.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
 
+/** Monitor の Stopped 一括解除で実行中の操作種別。 */
+export type MonitorClearAction = "except" | "all";
+
 /** Monitor 用に同じ取得で集めた Main の要約と、対応する Auxiliary の要約。 */
 type HomeSessionMonitorSnapshot = {
   entries: HomeSessionSummary[];
@@ -66,7 +69,10 @@ export function useHomeSessionMonitor(
   );
   const [feedback, setFeedback] = useState("");
   const [refreshing, setRefreshing] = useState(false);
-  const [clearing, setClearing] = useState(false);
+  const [clearingAction, setClearingAction] =
+    useState<MonitorClearAction | null>(null);
+  const clearingRef = useRef(false);
+  const clearing = clearingAction !== null;
   const [clearError, setClearError] = useState("");
   const refreshRef = useRef<() => void>(() => {});
   const refresh = useCallback(() => refreshRef.current(), []);
@@ -74,10 +80,14 @@ export function useHomeSessionMonitor(
   const retry = useCallback(() => retryRef.current(), []);
 
   /** タブを切り替えても進行中の一括解除は重ねず、対象は操作時点の個体に固定する。 */
-  const clear = async (targets: MainSessionTarget[]) => {
+  const clear = async (
+    targets: MainSessionTarget[],
+    action: MonitorClearAction = "all",
+  ) => {
     const api = getWithMateApi();
-    if (!api || clearing || !targets.length) return;
-    setClearing(true);
+    if (!api || clearingRef.current || !targets.length) return;
+    clearingRef.current = true;
+    setClearingAction(action);
     setClearError("");
     try {
       const remaining = await api.clearStoppedSessions(targets);
@@ -86,7 +96,8 @@ export function useHomeSessionMonitor(
     } catch (error) {
       setClearError(error instanceof Error ? error.message : "Clear Failed");
     } finally {
-      setClearing(false);
+      clearingRef.current = false;
+      setClearingAction(null);
       refresh();
     }
   };
@@ -182,7 +193,7 @@ export function useHomeSessionMonitor(
   const openIdsKey = JSON.stringify(openSessionWindowIds);
   // 一括解除による窓の連続閉鎖は finally でまとめて反映する。実行・相談などの通知は止めない。
   const onOpenWindowsChanged = useEffectEvent(() => {
-    if (!clearing) refresh();
+    if (!clearingRef.current) refresh();
   });
   useEffect(() => {
     if (enabled) onOpenWindowsChanged();
@@ -196,6 +207,7 @@ export function useHomeSessionMonitor(
     refresh,
     retry,
     clearing,
+    clearingAction,
     clear,
     clearError,
   };
@@ -205,4 +217,7 @@ export function useHomeSessionMonitor(
 export type MonitorControls = Pick<
   ReturnType<typeof useHomeSessionMonitor>,
   "entries" | "clear" | "clearing" | "clearError"
-> & { searchPending: boolean };
+> & {
+  clearingAction?: MonitorClearAction | null;
+  searchPending: boolean;
+};
