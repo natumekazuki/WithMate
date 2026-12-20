@@ -71,7 +71,9 @@ test("mixed visualize formats share their frame without changing ordinary file l
     );
     assert.deepEqual(
       frames.map((frame) =>
-        frame.querySelector("button")?.getAttribute("aria-label"),
+        frame
+          .querySelector('button[aria-label^="Reload "]')
+          ?.getAttribute("aria-label"),
       ),
       ["Reload HTML Preview", "Reload PDF Preview"],
     );

@@ -367,9 +367,10 @@ test("session address separates the shared recipient mention from directional Se
       );
       const title = outbound ? "Saved Target Title" : "Saved Sender Title";
       assert.equal(link.textContent, `${outbound ? "→" : "←"}${title}`);
-      assert.equal(
-        link.querySelectorAll(".session-delivery-symbol path").length,
-        2,
+      assert.ok(
+        link.querySelector(
+          '.session-delivery-symbol [role="img"][aria-label="Auxiliary"]',
+        ),
       );
       assert.equal(link.getAttribute("aria-description"), "Session Delivery");
       assert.equal(link.title, title);

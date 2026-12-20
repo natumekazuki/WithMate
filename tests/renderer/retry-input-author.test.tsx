@@ -444,6 +444,17 @@ test("Retry cards preserve the original sender route and theme only for an exact
       origin: savedOriginal,
       changedSinceAcceptance: false,
     };
+    // 読み取り時に同じ世代の送信者だけに現在の役割が補われる。
+    const displayedRetrySource = {
+      ...retrySource,
+      origin: {
+        ...savedOriginal,
+        actorSnapshot: {
+          ...savedOriginal.actorSnapshot,
+          sessionRole: "standalone",
+        },
+      },
+    };
     const queueEntry = enqueue(savedOrigin, retrySource);
     /** 元の発言者名・色・宛先と送信元への導線がカードに揃うことを確かめる。 */
     const assertOriginalAppearance = () => {
@@ -503,7 +514,7 @@ test("Retry cards preserve the original sender route and theme only for an exact
             );
           assert.equal(result.origin?.kind, "gui");
           assert.equal(result.retryInputUnchanged, true);
-          assert.deepEqual(result.retrySource, retrySource);
+          assert.deepEqual(result.retrySource, displayedRetrySource);
           assert.deepEqual(result.senderTheme, senderColors);
           return result;
         },
@@ -649,10 +660,10 @@ test("Retry cards preserve the original sender route and theme only for an exact
             assert.deepEqual(
               result.retrySource,
               messageSeq === retryOfEditedSource.seq
-                ? editedRetrySource
+                ? { ...editedRetrySource, origin: displayedRetrySource.origin }
                 : messageSeq === stale.seq
                   ? staleRetrySource
-                  : retrySource,
+                  : displayedRetrySource,
             );
             assert.deepEqual(
               result.senderTheme,
