@@ -176,17 +176,24 @@ test("PDF file headers scope text actions to central and detached reader lifetim
       ),
     ];
     /** 検査中は実フレームの操作を呼べず、同じラベルと順でヘッダーに並ぶ。 */
-    const assertReloadControls = (labels: string[]) => {
-      assert.equal(central.querySelector("iframe"), null);
+    const assertReloadControls = (
+      labels: string[],
+      activeToggle: HTMLButtonElement,
+    ) => {
+      assert.ok(
+        !central.querySelector("iframe"),
+        "PDF reload unmounts the reader",
+      );
       assert.deepEqual(
         buttons(central).map((button) => [button.textContent, button.disabled]),
         labels.map((label) => [label, true]),
       );
-      assert.equal(
-        central.querySelector('button[aria-label="Dark Preview"]'),
-        toggle,
+      assert.ok(
+        central.querySelector('button[aria-label="Dark Preview"]') ===
+          activeToggle,
+        "Reload retains the color toggle",
       );
-      assert.equal(toggle.disabled, true);
+      assert.equal(activeToggle.disabled, true);
     };
     /** 実際のヘッダーの再読込をクリックする。 */
     const reloadHeader = () =>
@@ -245,7 +252,7 @@ test("PDF file headers scope text actions to central and detached reader lifetim
     const centralReload = Promise.withResolvers<void>();
     inspection = centralReload.promise;
     await reloadHeader();
-    assertReloadControls(["Copy Text", "Quote"]);
+    assertReloadControls(["Copy Text", "Quote"], toggle);
     assert.equal(toggle.getAttribute("aria-pressed"), "true");
     await act(async () => centralReload.resolve());
     assert.notEqual(central!.querySelector("iframe"), first.frame);
@@ -287,13 +294,16 @@ test("PDF file headers scope text actions to central and detached reader lifetim
     });
     assert.deepEqual(copied, ["live text", "detached live text"]);
     assert.deepEqual(quoted, []);
+    const detachedToggle = central.querySelector<HTMLButtonElement>(
+      'button[aria-label="Dark Preview"]',
+    )!;
     const detachedReload = Promise.withResolvers<void>();
     inspection = detachedReload.promise;
     await reloadHeader();
-    assertReloadControls(["Copy Text"]);
+    assertReloadControls(["Copy Text"], detachedToggle);
     await act(async () => detachedReload.resolve());
     assert.notEqual(central.querySelector("iframe"), detached.frame);
-    assert.equal(toggle.disabled, false);
+    assert.equal(detachedToggle.disabled, false);
   } finally {
     await act(async () => root.unmount());
     for (const [key, value] of previous) {
