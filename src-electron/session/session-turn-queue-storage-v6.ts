@@ -23,6 +23,7 @@ import { applyTurnPermissionOverride } from "../../src-shared/session/session-ex
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
 import {
+  failedCommandNotificationExecutionId,
   isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
   localPrNotificationName,
@@ -1792,20 +1793,14 @@ export class SessionTurnQueueStorageV6 {
       const origin = settled.accepted?.origin;
       if (origin?.kind === "schedule")
         recordSessionScheduleSettlement(this.db, settled, now);
-      // 既存 Turn への入力は claim 時点で turnId が付く。入力確定前の拒否だけを開始前失敗と同じ扱いにする。
-      if (
-        origin?.kind === "command" &&
-        origin.command &&
-        settled.state === "failed" &&
-        settled.userMessageSeq === null &&
-        (settled.turnId === null || settled.inputTurnId)
-      )
+      const executionId = failedCommandNotificationExecutionId(settled);
+      if (executionId)
         this.db
           .prepare(
             `UPDATE session_commands SET error_acknowledged = 0
             WHERE execution_id = ? AND receipt_id = ? AND deleted = 0`,
           )
-          .run(origin.command.executionId, id);
+          .run(executionId, id);
       return settled;
     });
   }

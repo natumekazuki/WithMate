@@ -6654,11 +6654,11 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         );
       },
       /** 現行世代の更新に限り、送信元の一覧と対象 Session を所有する Window のキュー表示へ通知する。 */
-      onChanged: ({ sessionId }, origin) => {
+      onChanged: ({ sessionId }, origin, notificationFailedForExecutionId) => {
         if (mainStoreContext.activePersistentStoreOwner === owner) {
           if (origin?.kind === "schedule") {
             sessionScheduleService?.notifyQueueChanged(origin.schedule?.id);
-          } else if (origin?.kind === "command") {
+          } else if (notificationFailedForExecutionId) {
             notifyHomeSchedulesChanged(
               requireAuxWindowService().getHomeWindow(),
             );
