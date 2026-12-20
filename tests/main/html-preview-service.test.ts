@@ -20,6 +20,7 @@ class Contents extends EventEmitter {
   };
   destroyed = false;
   events: HtmlPreviewEvent[] = [];
+  styles = new Map<string, Electron.InsertCSSOptions | undefined>();
   open!: Parameters<WebContents["setWindowOpenHandler"]>[0];
   /** 同じ試験セッションに内容を関連付け、フレーム集合に主フレームを登録する。 */
   constructor(readonly session: TestSession) {
@@ -29,6 +30,20 @@ class Contents extends EventEmitter {
   /** WebContents が閉じられたかを返し、終了後の操作判定に使わせる。 */
   isDestroyed() {
     return this.destroyed;
+  }
+  /** 現在表示している主文書の URL を返す。 */
+  getURL() {
+    return this.mainFrame.url;
+  }
+  /** Electron が文書へ登録するスタイルの出自と、解除に使うキーを記録する。 */
+  async insertCSS(_css: string, options?: Electron.InsertCSSOptions) {
+    const id = String(++sequence);
+    this.styles.set(id, options);
+    return id;
+  }
+  /** 指定されたスタイルの登録を解除する。 */
+  async removeInsertedCSS(id: string) {
+    this.styles.delete(id);
   }
   /** 所有窓への IPC 通知を履歴に保存して検証できるようにする。 */
   send(_channel: string, event: HtmlPreviewEvent) {
@@ -696,6 +711,39 @@ test("guest preferences, popup confirmation and crash lifecycle remain isolated"
       (await mounted.session.response(new Request(mounted.url))).status,
       403,
     );
+  } finally {
+    h.close();
+  }
+});
+
+/** 配色は原本文書のゲストだけに適用し、別プレビューや外部遷移へ伝播させない。 */
+test("HTML preview color is scoped to the mounted guest document", async () => {
+  const h = await harness();
+  try {
+    const first = h.mount("first");
+    const second = h.mount("second");
+    const guest = h.attach(first);
+    const otherGuest = h.attach(second);
+    guest.emit("dom-ready");
+    otherGuest.emit("dom-ready");
+    await h.service.setColorMode(event(h.foreign), "first", "dark");
+    assert.equal(guest.styles.size, 0);
+    await h.service.setColorMode(event(h.owner), "first", "dark");
+    assert.deepEqual([...guest.styles.values()], [{ cssOrigin: "user" }]);
+    assert.equal(otherGuest.styles.size, 0);
+    await h.service.setColorMode(event(h.owner), "first", "light");
+    assert.equal(guest.styles.size, 0);
+
+    guest.mainFrame.url = "https://preview.example.test";
+    guest.emit("did-navigate");
+    guest.emit("dom-ready");
+    await h.service.setColorMode(event(h.owner), "first", "dark");
+    assert.equal(guest.styles.size, 0);
+    guest.mainFrame.url = first.url + "#section";
+    guest.emit("did-navigate");
+    guest.emit("dom-ready");
+    await flush();
+    assert.equal(guest.styles.size, 1);
   } finally {
     h.close();
   }

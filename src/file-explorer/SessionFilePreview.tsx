@@ -33,6 +33,11 @@ import {
 import { SelectionTextActionSurface } from "../chat/conversation/session-message-column.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
+import {
+  PreviewColorContext,
+  PreviewColorToggle,
+  usePreviewColorMode,
+} from "../ui/preview-color-mode.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type {
   SessionFileDescriptor,
@@ -85,11 +90,12 @@ import {
 } from "../../src-shared/file-explorer/unified-diff.js";
 import {
   canProjectStructuredText,
-  highlightRawStructuredText,
+  highlightPreviewSource,
   projectStructuredText,
   resolveStructuredTextFormat,
   STRUCTURED_TEXT_PREVIEW_MAX_BYTES,
   type PreviewSyntaxToken,
+  type DocumentSourceFormat,
   type StructuredTextFormat,
   type StructuredTextProjection,
 } from "./structured-text-preview.js";
@@ -756,6 +762,7 @@ export function SessionFilePreview({
   }
   const source = targetRef.current.source;
   const request = targetRef.current.resource;
+  const appearance = usePreviewColorMode(source);
   const fileObjectCopyAvailable =
     api?.isSessionFileObjectCopyAvailable?.() ?? false;
   const currentFileActionsAvailable = !isSessionFileGitCommitResource(request);
@@ -1021,6 +1028,46 @@ export function SessionFilePreview({
     structuredTextFormat &&
     canProjectStructuredText(loaded.bytes.byteLength),
   );
+  const documentSourceFormat: DocumentSourceFormat | null =
+    previewKind === "html" ||
+    previewKind === "markdown" ||
+    previewKind === "mermaid"
+      ? previewKind
+      : null;
+  const [sourceHighlight, setSourceHighlight] = useState<{
+    text: string;
+    format: DocumentSourceFormat;
+    tokens: PreviewSyntaxToken[][];
+  } | null>(null);
+
+  useEffect(() => {
+    if (
+      !loaded ||
+      !documentSourceFormat ||
+      !canProjectStructuredText(loaded.bytes.byteLength)
+    ) {
+      setSourceHighlight(null);
+      return;
+    }
+    if (markdownMode !== "source") return;
+    let canceled = false;
+    void highlightPreviewSource(decodedText, documentSourceFormat).then(
+      (tokens) => {
+        if (!canceled)
+          setSourceHighlight({
+            text: decodedText,
+            format: documentSourceFormat,
+            tokens,
+          });
+      },
+      () => {
+        if (!canceled) setSourceHighlight(null);
+      },
+    );
+    return () => {
+      canceled = true;
+    };
+  }, [loaded, decodedText, documentSourceFormat, markdownMode]);
 
   useEffect(() => {
     if (!structuredTextFormat || !structuredTextEligible) {
@@ -1047,7 +1094,7 @@ export function SessionFilePreview({
             : "Structured text could not be formatted.";
         let rawTokens: PreviewSyntaxToken[][] | null = null;
         try {
-          rawTokens = await highlightRawStructuredText(
+          rawTokens = await highlightPreviewSource(
             decodedText,
             structuredTextFormat,
           );
@@ -1582,7 +1629,7 @@ export function SessionFilePreview({
 
   return (
     <section
-      className="session-file-preview session-file-preview-with-path"
+      className={`session-file-preview session-file-preview-with-path ${appearance.className}`}
       aria-label="File preview"
       aria-busy={
         contentLoading ||
@@ -1609,6 +1656,12 @@ export function SessionFilePreview({
           ) : null}
         </div>
         <div className="session-file-preview-actions">
+          {previewKind && previewKind !== "binary" ? (
+            <PreviewColorToggle
+              mode={appearance.mode}
+              onToggle={appearance.toggle}
+            />
+          ) : null}
           {previewKind === "pdf" ? (
             <span
               ref={setPdfActionsContainer}
@@ -2024,6 +2077,7 @@ export function SessionFilePreview({
               source={{ kind: "resource", resource: request }}
               title={descriptor?.name ?? "HTML Preview"}
               className="session-file-html"
+              colorMode={appearance.mode}
               onFind={openFind}
             />
           ) : (
@@ -2033,24 +2087,26 @@ export function SessionFilePreview({
               onQuoteText={onQuoteText}
               surfaceRef={contentScrollRef}
             >
-              {previewKind === "mermaid" ? (
-                <div className="session-file-markdown session-file-mermaid">
-                  <MermaidDiagram
-                    source={decodedText}
+              <PreviewColorContext.Provider value={appearance.mode}>
+                {previewKind === "mermaid" ? (
+                  <div className="session-file-markdown session-file-mermaid">
+                    <MermaidDiagram
+                      source={decodedText}
+                      onOpenPath={handleOpenMarkdownPath}
+                      resolveImageSource={resolveMarkdownImageSource}
+                    />
+                  </div>
+                ) : (
+                  <MessageRichText
+                    text={decodedText}
+                    className="session-file-markdown"
                     onOpenPath={handleOpenMarkdownPath}
                     resolveImageSource={resolveMarkdownImageSource}
+                    markdownLinkFileContext={markdownLinkFileContext}
+                    markdownImageContext={imageContext}
                   />
-                </div>
-              ) : (
-                <MessageRichText
-                  text={decodedText}
-                  className="session-file-markdown"
-                  onOpenPath={handleOpenMarkdownPath}
-                  resolveImageSource={resolveMarkdownImageSource}
-                  markdownLinkFileContext={markdownLinkFileContext}
-                  markdownImageContext={imageContext}
-                />
-              )}
+                )}
+              </PreviewColorContext.Provider>
             </SelectionTextActionSurface>
           )
         ) : (
@@ -2060,6 +2116,12 @@ export function SessionFilePreview({
             quoteText={onQuoteText}
             matches={findMatches}
             currentMatchIndex={activeCurrentMatch}
+            syntaxTokens={
+              sourceHighlight?.text === decodedText &&
+              sourceHighlight.format === documentSourceFormat
+                ? sourceHighlight.tokens
+                : null
+            }
             surfaceRef={contentScrollRef}
             scrollToMatch={scrollToFindMatch}
             pendingScrollRef={pendingScrollRef}

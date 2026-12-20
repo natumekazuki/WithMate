@@ -2520,6 +2520,8 @@ test("HTML previewのFind通知はactiveなMain/Auxiliary会話の検索を開�
         mountedId = id;
         return { url: "withmate-html-preview://test/", partition: "test" };
       },
+      /** 検索の検証では配色をゲストへ転送しない。 */
+      setHtmlPreviewColorMode: async () => {},
       /** テスト用のマウントには外部資源の破棄処理を行わない。 */
       disposeHtmlPreview: async () => {},
       /** プレビューの応答は別プロセスに送信しない。 */
@@ -5193,6 +5195,8 @@ test("sent deliveries render full content with the source conversation file cont
           },
           /** 実プレビュー資源を持たない代替マウントを閉じる。 */
           disposeHtmlPreview: async () => {},
+          /** 会話文脈の検証では配色をゲストへ転送しない。 */
+          setHtmlPreviewColorMode: async () => {},
           /** プレビューイベントは発行しないため、外部購読を作らない。 */
           subscribeHtmlPreviewEvents: () => () => {},
           /** PDF の問い合わせ先を記録し、固定のサイズとリビジョンを返す。 */

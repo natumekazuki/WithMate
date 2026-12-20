@@ -4,6 +4,7 @@ import {
   HTML_PREVIEW_EVENT,
   HTML_PREVIEW_MOUNT,
   HTML_PREVIEW_RESPOND,
+  HTML_PREVIEW_SET_COLOR_MODE,
 } from "../../src-shared/window/html-preview.js";
 import { subscribe, type IpcRendererLike } from "./ipc.js";
 
@@ -16,6 +17,9 @@ export function createHtmlPreviewApi(
     mountHtmlPreview: (request) => ipc.invoke(HTML_PREVIEW_MOUNT, request),
     /** 指定したマウントと、それに紐付く保留中の処理の解放を要求する。 */
     disposeHtmlPreview: (id) => ipc.invoke(HTML_PREVIEW_DISPOSE, id),
+    /** 同じマウント内でだけ既定配色を切り替える。 */
+    setHtmlPreviewColorMode: (id, mode) =>
+      ipc.invoke(HTML_PREVIEW_SET_COLOR_MODE, id, mode),
     /** マウントと個別の確認要求を指定し、ユーザーの選択を Main に返す。 */
     respondHtmlPreview: (id, requestId, choice) =>
       ipc.invoke(HTML_PREVIEW_RESPOND, id, requestId, choice),

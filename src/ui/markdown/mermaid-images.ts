@@ -1,4 +1,5 @@
 import type { Mermaid } from "mermaid";
+import type { PreviewColorMode } from "../../../src-shared/window/preview-color-mode.js";
 import type { MarkdownImageResolver } from "./image-resource-loader.js";
 import { resolveMarkdownImageTarget } from "./image-resource-source.js";
 import {
@@ -27,6 +28,19 @@ export type MermaidImageError = {
 };
 /** Mermaidのローカル画像にもMarkdown画像と同じ解決経路と中断通知を使う。 */
 export type MermaidImageResolver = MarkdownImageResolver;
+
+/** 全プレビューで同じ厳格設定を使い、図の既定配色だけを選ぶ。 */
+export function initializePreviewMermaid(
+  mermaid: Mermaid,
+  colorMode?: PreviewColorMode,
+): void {
+  mermaid.initialize({
+    startOnLoad: false,
+    suppressErrorRendering: true,
+    securityLevel: "strict",
+    theme: colorMode === "dark" ? "dark" : "base",
+  });
+}
 
 // Mermaid の解析・設定と描画は、別の図の処理と重ねてはいけない。
 let renderQueue: Promise<unknown> = Promise.resolve();
@@ -133,6 +147,7 @@ export async function renderMermaidWithImages(
   source: string,
   resolveImageSource: MermaidImageResolver | undefined,
   signal: AbortSignal,
+  colorMode?: PreviewColorMode,
 ): Promise<{ svg: string; imageErrors: MermaidImageError[] }> {
   signal.throwIfAborted();
   const ownedUrls = new Set<string>();
@@ -300,9 +315,17 @@ export async function renderMermaidWithImages(
       if (overrides.length) preparedSource += `\n${overrides.join("\n")}\n`;
     }
     signal.throwIfAborted();
-    const { svg } = await runMermaidTask(() => {
+    const { svg } = await runMermaidTask(async () => {
       signal.throwIfAborted();
-      return mermaid.render(id, preparedSource);
+      if (colorMode !== "dark") return mermaid.render(id, preparedSource);
+
+      // Mermaid のサイト設定は全図で共有される。厳格設定を維持し、直列描画の中でだけ配色を変える。
+      initializePreviewMermaid(mermaid, colorMode);
+      try {
+        return await mermaid.render(id, preparedSource);
+      } finally {
+        initializePreviewMermaid(mermaid);
+      }
     });
     signal.throwIfAborted();
     if (!images.size) return { svg, imageErrors };

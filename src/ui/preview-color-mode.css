@@ -1,0 +1,96 @@
+.preview-color-light {
+  --preview-paper: #fff;
+  --preview-ink: #1f2430;
+  --preview-muted: #546170;
+  --preview-raised: #f4f6f8;
+  --preview-line: #d8dce2;
+  --preview-error: #a12622;
+  --preview-color-scheme: light;
+}
+
+.preview-color-dark {
+  --preview-paper: #121212;
+  --preview-ink: #eceef1;
+  --preview-muted: #acb5c2;
+  --preview-raised: #202225;
+  --preview-line: #43474f;
+  --preview-error: #fca5a5;
+  --preview-color-scheme: dark;
+}
+
+.session-file-preview-actions .preview-color-toggle {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  padding-inline: 6px;
+}
+
+.session-file-preview-actions .preview-color-toggle[aria-pressed="true"],
+.message-file-preview-controls .preview-color-toggle[aria-pressed="true"] {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.session-file-preview-with-path
+  > :is(
+    .session-file-text-scroll,
+    .session-file-markdown-scroll,
+    .session-file-image-scroll
+  ),
+.session-file-html > .html-preview-viewport,
+.message-file-preview-content > .html-preview > .html-preview-viewport {
+  background-color: var(--preview-paper);
+  color: var(--preview-ink);
+}
+
+.session-file-preview-with-path
+  > :is(.session-file-text-scroll, .session-file-markdown-scroll) {
+  color-scheme: var(--preview-color-scheme);
+  --scrollbar-track: var(--preview-paper);
+  --scrollbar-thumb: var(--preview-muted);
+}
+
+.session-file-preview-with-path .session-file-text-line {
+  border-color: color-mix(in srgb, var(--preview-line) 40%, transparent);
+}
+
+.session-file-preview-with-path .session-file-line-number {
+  background: var(--preview-raised);
+  border-color: var(--preview-line);
+  color: var(--preview-muted);
+}
+
+.session-file-preview-with-path .session-file-text-line code {
+  color: var(--preview-ink);
+}
+
+.session-file-markdown .message-inline-code,
+.session-file-markdown .message-code-block,
+.session-file-markdown .message-table-heading {
+  background: var(--preview-raised);
+  color: var(--preview-ink);
+}
+
+.session-file-markdown
+  :is(
+    .message-divider,
+    .message-code-block,
+    .message-table,
+    .message-table-heading,
+    .message-table-cell,
+    .message-mermaid:not(.fallback)
+  ) {
+  border-color: var(--preview-line);
+}
+
+.session-file-markdown .message-table-cell {
+  color: var(--preview-ink);
+}
+
+.session-file-markdown .message-mermaid:not(.fallback) {
+  background: var(--preview-paper);
+}
+
+.session-file-markdown .message-mermaid.fallback .message-mermaid-error {
+  color: var(--preview-error);
+}

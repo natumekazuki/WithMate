@@ -4,6 +4,7 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { HtmlPreview } from "../../src/ui/html-preview/HtmlPreview.js";
+import { MarkdownFilePreviewFrame } from "../../src/ui/markdown/MarkdownFilePreviewFrame.js";
 import type {
   HtmlPreviewEvent,
   HtmlPreviewMountRequest,
@@ -11,6 +12,7 @@ import type {
   WithMateHtmlPreviewApi,
 } from "../../src-shared/window/html-preview.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
+import type { PreviewColorMode } from "../../src-shared/window/preview-color-mode.js";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -45,6 +47,7 @@ function setup() {
     HtmlPreviewMountRequest & { pending: ReturnType<typeof deferred> }
   > = [];
   const disposed: string[] = [];
+  const colors = new Map<string, PreviewColorMode>();
   const responses: Array<{
     id: string;
     requestId: string;
@@ -61,6 +64,10 @@ function setup() {
     /** 破棄対象の世代 ID を記録する。 */
     async disposeHtmlPreview(id) {
       disposed.push(id);
+    },
+    /** 可視世代から要求された配色を記録する。 */
+    async setHtmlPreviewColorMode(id, mode) {
+      colors.set(id, mode);
     },
     /** ホストで選んだ操作を、プレビュー ID と確認要求 ID に紐付けて記録する。 */
     async respondHtmlPreview(id, requestId, choice) {
@@ -85,10 +92,32 @@ function setup() {
     container,
     mounts,
     disposed,
+    colors,
     listeners,
     responses,
+    /** 同じファイルの埋め込みを個別の表示枠として開閉する。 */
+    async renderEmbeds(pair = true) {
+      await act(async () =>
+        root.render(
+          (pair ? ["first", "second"] : ["second"]).map((id) => (
+            <MarkdownFilePreviewFrame
+              key={id}
+              title={id}
+              path="index.html"
+              href="index.html"
+              link="index.html"
+              format="HTML"
+              loading={false}
+              reloading={false}
+            >
+              <span>Preview body</span>
+            </MarkdownFilePreviewFrame>
+          )),
+        ),
+      );
+    },
     /** 固定 HTML と出自で本番プレビューを描画し、Find 操作だけをテストから観測できるようにする。 */
-    async render(onFind: () => void) {
+    async render(onFind: () => void, colorMode?: PreviewColorMode) {
       await act(async () =>
         root.render(
           <HtmlPreview
@@ -103,6 +132,7 @@ function setup() {
             }}
             title="HTML Result"
             onFind={onFind}
+            colorMode={colorMode}
           />,
         ),
       );
@@ -129,6 +159,31 @@ function setup() {
     },
   };
 }
+
+/** 同じリンクの各プレビューで独立して白黒を切り替え、閉じた枠だけ白で開き直す。 */
+test("embedded copies of one file keep independent colors and reopen white", async () => {
+  const h = setup();
+  try {
+    /** 指定した埋め込み枠の利用者向けトグルを取得する。 */
+    const button = (id: string) =>
+      h.container.querySelector<HTMLButtonElement>(
+        `[aria-label="${id}"] button[aria-label="Dark Preview"]`,
+      )!;
+    await h.renderEmbeds();
+    assert.equal(button("first").getAttribute("aria-pressed"), "false");
+    assert.equal(button("second").getAttribute("aria-pressed"), "false");
+    await act(async () => button("first").click());
+    assert.equal(button("first").getAttribute("aria-pressed"), "true");
+    assert.equal(button("second").getAttribute("aria-pressed"), "false");
+    await act(async () => button("second").click());
+    await h.renderEmbeds(false);
+    await h.renderEmbeds();
+    assert.equal(button("first").getAttribute("aria-pressed"), "false");
+    assert.equal(button("second").getAttribute("aria-pressed"), "true");
+  } finally {
+    await h.restore();
+  }
+});
 
 // @test-value v2
 // kind = "contract"
@@ -204,6 +259,13 @@ test("HTML previewは可視世代のguestと状態・focusを維持する", asyn
     assert.equal(frame.hasAttribute("allowpopups"), true);
     assert.equal(frame.hasAttribute("preload"), false);
     assert.equal(frame.title, "HTML Result");
+    assert.equal(h.colors.get(current.id), "light");
+    assert.equal(h.colors.has(h.mounts[0].id), false);
+    await h.render(() => {
+      finds += 1;
+    }, "dark");
+    assert.equal(h.colors.get(current.id), "dark");
+    assert.equal(h.container.querySelector("webview"), frame);
     assert.equal(
       h.container
         .querySelector(".html-preview-viewport")

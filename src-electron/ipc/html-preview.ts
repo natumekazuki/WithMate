@@ -3,6 +3,7 @@ import {
   HTML_PREVIEW_DISPOSE,
   HTML_PREVIEW_MOUNT,
   HTML_PREVIEW_RESPOND,
+  HTML_PREVIEW_SET_COLOR_MODE,
   type HtmlPreviewMountRequest,
   type HtmlPreviewSource,
 } from "../../src-shared/window/html-preview.js";
@@ -113,5 +114,8 @@ export function registerHtmlPreviewHandlers(
   });
   ipc.handle(HTML_PREVIEW_RESPOND, (event, id, requestId, choice) =>
     service.respond(event, id, requestId, choice),
+  );
+  ipc.handle(HTML_PREVIEW_SET_COLOR_MODE, (event, id, mode) =>
+    service.setColorMode(event, id, mode),
   );
 }
