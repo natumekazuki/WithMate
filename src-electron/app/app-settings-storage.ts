@@ -15,7 +15,7 @@ import {
   type SessionSidePane,
 } from "../../src-shared/settings/session-side-pane.js";
 import { normalizeModelAvailability } from "../../src-shared/settings/model-availability.js";
-import { CREATE_APP_SETTINGS_TABLE_SQL } from "../storage/database-schema-v1.js";
+import { CREATE_V6_APP_SETTINGS_TABLE_SQL } from "../storage/database-schema-v6.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import {
   selectionPolicySchema,
@@ -88,7 +88,7 @@ export class AppSettingsStorage {
   /** 設定テーブルを準備し、廃止項目の整理と不足する既定値の補完を行う。 */
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
-    this.db.exec(CREATE_APP_SETTINGS_TABLE_SQL);
+    this.db.exec(CREATE_V6_APP_SETTINGS_TABLE_SQL);
     this.removeObsoleteMicrocopySettings();
     this.removeOpenCodeApiKey();
     this.ensureSessionSidePaneDefault();

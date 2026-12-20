@@ -30,7 +30,7 @@ function resolveLegacyMemoryObjectPath(root: string, id: string): string {
 const COMPLETED_KEY = "companion_removal_completed_at";
 const PENDING_KEY = "companion_removal_pending";
 const DATABASE_NAME =
-  /^(?:withmate(?:-v[2346])?\.db)(?:\.migration-backup-\d+-\d+|\.migration-\d+-\d+\.tmp)?$/;
+  /^(?:withmate-v6\.db)(?:\.migration-backup-\d+-\d+|\.migration-\d+-\d+\.tmp)?$/;
 const BLOB_ROOT_NAME = /^v3(?:\.migration-backup-\d+-\d+)?$/;
 
 /** デバイス番号・inode・生成時刻で、再開前後の対象ファイルを照合するための値。 */
@@ -262,7 +262,7 @@ async function listDatabasePaths(root: string): Promise<string[]> {
   }
   for (const entry of entries) {
     const sidecar =
-      /^(withmate(?:-v[2346])?\.db)-(?:wal|shm)(\.migration-backup-\d+-\d+)$/.exec(
+      /^(withmate-v6\.db)-(?:wal|shm)(\.migration-backup-\d+-\d+)$/.exec(
         entry.name,
       );
     if (
@@ -283,10 +283,7 @@ async function listDatabasePaths(root: string): Promise<string[]> {
       const version = (
         db.prepare("PRAGMA user_version").get() as { user_version: number }
       ).user_version;
-      const generation = Number(
-        /withmate-v([2346])\.db/.exec(path.basename(databasePath))?.[1] ?? 1,
-      );
-      if (version > generation)
+      if (version > 6)
         throw new Error(
           `Managed database has an unsupported newer version: user_version=${version}.`,
         );
@@ -494,7 +491,7 @@ function parsePlan(value: string, root: string, paths: string[]): RemovalPlan {
     plan.databases.some((database) => !paths.includes(database.path))
   ) {
     throw new Error(
-      "Managed databases changed while Companion removal was pending.",
+      "Managed databases changed while Companion removal was pending. If this operation includes an older database, finish it in WithMate v10.0.0 before updating.",
     );
   }
   for (const target of [

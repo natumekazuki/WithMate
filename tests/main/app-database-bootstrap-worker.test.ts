@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -29,7 +36,7 @@ test("app database bootstrap worker は resolve と diagnostics のcommandを実
   const worker = createAppDatabaseBootstrapWorker();
   try {
     const progressTitles: string[] = [];
-    const resolved = await worker.resolveOrMigrate(
+    const resolved = await worker.prepare(
       { userDataPath, userDataPathOverrideApplied: false },
       (progress) => progressTitles.push(progress.title),
     );
@@ -38,7 +45,6 @@ test("app database bootstrap worker は resolve と diagnostics のcommandを実
 
     const diagnostics = await worker.inspect({
       userDataPath,
-      activeDatabasePath: resolved.dbPath,
       userDataPathOverrideApplied: false,
     });
     assert.equal(diagnostics.activeDatabasePath, resolved.dbPath);
@@ -47,5 +53,34 @@ test("app database bootstrap worker は resolve と diagnostics のcommandを実
   } finally {
     await worker.close();
     await rm(userDataPath, { recursive: true, force: true });
+  }
+});
+
+/** 実際の保存先を使い、旧世代のファイルに変更がないことを確かめる。 */
+test("startup stops before initializing profiles that only have retired DBs", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "withmate-retired-db-"));
+  /** 検証用データだけを後片付けする。 */
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const worker = createAppDatabaseBootstrapWorker();
+  /** 保存先を取り除く前に Worker 接続を解放する。 */
+  t.after(() => worker.close());
+
+  for (const fileName of [
+    "withmate.db",
+    "withmate-v2.db",
+    "withmate-v3.db",
+    "withmate-v4.db",
+    "withmate-v5.db",
+  ]) {
+    const userDataPath = path.join(root, fileName);
+    await mkdir(userDataPath);
+    const legacyPath = path.join(userDataPath, fileName);
+    await writeFile(legacyPath, "archived database");
+    await assert.rejects(
+      worker.prepare({ userDataPath, userDataPathOverrideApplied: false }),
+      /No database was initialized[\s\S]*WithMate v10\.0\.0[\s\S]*settings and Characters, not Session history from V5 or earlier/,
+    );
+    assert.deepEqual(await readdir(userDataPath), [fileName]);
+    assert.equal(await readFile(legacyPath, "utf8"), "archived database");
   }
 });
