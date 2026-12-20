@@ -23,6 +23,7 @@ import { applyTurnPermissionOverride } from "../../src-shared/session/session-ex
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
 import {
+  failedCommandNotificationExecutionId,
   isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
   localPrNotificationName,
@@ -1771,8 +1772,17 @@ export class SessionTurnQueueStorageV6 {
         )
         .run(state, reason ?? null, now, id);
       const settled = this.required(owner, id);
-      if (settled.accepted?.origin?.kind === "schedule")
+      const origin = settled.accepted?.origin;
+      if (origin?.kind === "schedule")
         recordSessionScheduleSettlement(this.db, settled, now);
+      const executionId = failedCommandNotificationExecutionId(settled);
+      if (executionId)
+        this.db
+          .prepare(
+            `UPDATE session_commands SET error_acknowledged = 0
+            WHERE execution_id = ? AND receipt_id = ? AND deleted = 0`,
+          )
+          .run(executionId, id);
       return settled;
     });
   }

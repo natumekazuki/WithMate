@@ -1506,7 +1506,9 @@ export class SessionRuntimeService {
     const preflightError = (message: string) =>
       restoreQueueOnPreparationFailure
         ? new QueuedInputPreDispatchError(message)
-        : new Error(message);
+        : queued?.captured.origin?.kind === "command"
+          ? new ProviderSteerNotSentError(message)
+          : new Error(message);
     if (
       !request ||
       typeof request.expectedTurnId !== "string" ||
