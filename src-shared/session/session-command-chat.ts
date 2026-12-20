@@ -12,11 +12,12 @@ export const commandAcceptanceReadSchema = z.strictObject({
 /** チャットで受付表示を読む範囲。 */
 export type CommandAcceptanceRead = z.infer<typeof commandAcceptanceReadSchema>;
 
-/** 受付済みの印を一つ置く位置と、最初のコマンドの省略表示。 */
+/** 実行ごとの受付位置と、引数を含まない表示名。 */
 export type CommandAcceptanceAnchor = {
   turnId: string;
   userMessageSeq: number | null;
   assistantMessageSeq: number | null;
+  executionId: string;
   commandLabel: string | null;
 };
 

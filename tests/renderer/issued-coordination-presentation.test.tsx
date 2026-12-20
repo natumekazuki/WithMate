@@ -267,23 +267,28 @@ test("saved application notifications open the exact command run and PR", async 
   }
 });
 
-/** 受付通知で起点に印を出し、入力から保存済み応答へ移っても同じ印を二重に表示しない。 */
+/** 同名の各受付から正しい実行を開き、保存済み応答への移動で重複しない。 */
 test("command acceptance appears on its originating Turn before the result", async () => {
+  const ids = [randomUUID(), randomUUID()];
+  const opened: unknown[] = [];
   let accepted = false;
   let invalidate: ((sessionId: string) => void) | undefined;
   const h = domHarness({
-    /** 保存された受付の位置だけを返す。 */
+    /** 同じ表示名でも選択した実行が渡されたかを記録する。 */
+    openHomeSchedules: async (request: unknown) => {
+      opened.push(request);
+    },
+    /** 起点が表示範囲にあるときだけ二つの受付を返す。 */
     readSessionCommandAcceptances: async (request: CommandAcceptanceRead) =>
       accepted &&
       (request.liveTurnId === "42" || request.messageSeqs.includes(3))
-        ? [
-            {
-              turnId: "42",
-              userMessageSeq: 2,
-              assistantMessageSeq: 3,
-              commandLabel: "git …",
-            },
-          ]
+        ? ids.map((executionId) => ({
+            executionId,
+            turnId: "42",
+            userMessageSeq: 2,
+            assistantMessageSeq: 3,
+            commandLabel: "git …",
+          }))
         : [],
     /** 受付時に、読み直しを促すイベントを配送する。 */
     onSessionCommandAcceptancesChanged: (
@@ -299,7 +304,9 @@ test("command acceptance appears on its originating Turn before the result", asy
     const column = props();
     /** 現在の会話に出ている受付表示の配置を確認する。 */
     const notices = () => [
-      ...h.document.querySelectorAll(".command-acceptance-notice"),
+      ...h.document.querySelectorAll<HTMLButtonElement>(
+        "button.coordination-notice-link",
+      ),
     ];
     await act(async () =>
       h.root.render(
@@ -309,10 +316,17 @@ test("command acceptance appears on its originating Turn before the result", asy
     assert.equal(notices().length, 0);
     accepted = true;
     await act(async () => invalidate?.(target.sessionId));
-    assert.equal(notices().length, 1);
-    assert.equal(
-      notices()[0].querySelector(".related-session-title")?.textContent,
-      "git …",
+    assert.equal(notices().length, 2);
+    assert.deepEqual(
+      notices().map(
+        (link) => link.querySelector(".related-session-title")?.textContent,
+      ),
+      ["git …", "git …"],
+    );
+    await act(async () => notices().forEach((link) => link.click()));
+    assert.deepEqual(
+      opened,
+      ids.map((executionId) => ({ target, executionId })),
     );
     assert.match(
       notices()[0].closest(".message-card")!.textContent!,
@@ -335,7 +349,7 @@ test("command acceptance appears on its originating Turn before the result", asy
         />,
       ),
     );
-    assert.equal(notices().length, 1);
+    assert.equal(notices().length, 2);
     assert.match(
       notices()[0].closest(".message-card")!.textContent!,
       /Response from the originating Turn/,
