@@ -11,6 +11,7 @@ import type {
   MateStorageState,
 } from "../../src-shared/mate/mate-state.js";
 import type { ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
+import type { SessionWorkLocation } from "../../src-shared/window/session-share-menu.js";
 import type { SessionSummariesLoadStatus } from "../chat/runtime/session-summary-subscription.js";
 import type { OpenSessionWindowIdsLoadStatus } from "../app/open-session-window-subscription.js";
 import type {
@@ -75,6 +76,9 @@ type HomeLaunchHandlersContext = {
   pickWorkspaceDirectory: () => Promise<string | null> | string | null;
   scheduleWorkspaceValidation: (targetPath: string) => void;
   cancelWorkspaceValidation: () => void;
+  validateDirectory?: Parameters<
+    typeof startHomeLaunch
+  >[0]["validateDirectory"];
   openSessionWindow: (sessionId: string) => Promise<void>;
   createSession: (
     input: CreateSessionRequest,
@@ -87,6 +91,7 @@ export type HomeLaunchHandlers = {
   onBrowseWorkspace: () => void;
   onSelectSessionFolder: () => void;
   onOpenLaunchDialog: () => Promise<void>;
+  onUseWorkLocation: (location: SessionWorkLocation) => void;
   onRetryLaunchCharacters: () => Promise<void>;
   onCloseLaunchDialog: () => void;
   onSelectLaunchProvider: (providerId: string) => void;
@@ -95,6 +100,9 @@ export type HomeLaunchHandlers = {
   onSelectRandomLaunchCharacter: () => void;
   onChangeTitle: (value: string) => void;
   onChangeWorkspacePath: (value: string) => void;
+  onAddAdditionalDirectory: () => void;
+  onBrowseAdditionalDirectory: () => Promise<void>;
+  onEditAdditionalDirectory: (id: number, value: string | null) => void;
   onStartSession: () => void;
 };
 
@@ -125,6 +133,7 @@ export function buildHomeLaunchHandlers({
   pickWorkspaceDirectory,
   scheduleWorkspaceValidation,
   cancelWorkspaceValidation,
+  validateDirectory,
   openSessionWindow,
   createSession,
   upsertSessionSummary,
@@ -145,6 +154,31 @@ export function buildHomeLaunchHandlers({
 
     clearLaunchFeedbackOnEdit();
     scheduleWorkspaceValidation(selectedPath);
+  };
+
+  /** 手入力と参照のどちらも同じ下書きに追加する。 */
+  const appendAdditionalDirectory = (path: string) => {
+    clearLaunchFeedbackOnEdit();
+    setLaunchDraft((current) => ({
+      ...current,
+      additionalDirectories: [
+        ...current.additionalDirectories,
+        { id: (current.additionalDirectories.at(-1)?.id ?? -1) + 1, path },
+      ],
+    }));
+  };
+
+  /** OS の選択中に閉じた起動欄や、開始済みの試行へ結果を混ぜない。 */
+  const onBrowseAdditionalDirectory = async () => {
+    const lifetime = launchLifetimeRef.current;
+    try {
+      const path = await pickWorkspaceDirectory();
+      if (path && lifetime === launchLifetimeRef.current && !lifetime.starting)
+        appendAdditionalDirectory(path);
+    } catch {
+      if (lifetime === launchLifetimeRef.current && !lifetime.starting)
+        setLaunchFeedback("Could not open the directory picker.");
+    }
   };
 
   /** Character の再取得でフォームや作成要求を作り直さない。 */
@@ -172,7 +206,7 @@ export function buildHomeLaunchHandlers({
   };
 
   /** 起動欄を初期化し、同じ欄が開いている間だけ候補の応答を反映する。 */
-  const onOpenLaunchDialog = async () => {
+  const onOpenLaunchDialog = async (location?: SessionWorkLocation) => {
     if (launchDialogAttemptRef.current !== null) return;
     const attempt = {};
     launchDialogAttemptRef.current = attempt;
@@ -181,8 +215,11 @@ export function buildHomeLaunchHandlers({
     setLaunchStarting(false);
     setLaunchFeedback("");
     setLaunchDraft((current) =>
-      openLaunchDraft(current, enabledLaunchProviders[0]?.id ?? ""),
+      openLaunchDraft(current, enabledLaunchProviders[0]?.id ?? "", location),
     );
+    if (location?.workspace.kind === "directory") {
+      scheduleWorkspaceValidation(location.workspace.path);
+    }
     await loadCharacters(attempt);
   };
 
@@ -237,6 +274,7 @@ export function buildHomeLaunchHandlers({
         openSessionWindowIdsLoadStatus,
         sessionCharacterUsageLoadStatus,
         createSession,
+        validateDirectory,
         openSessionWindow,
         closeLaunchDialog: onCloseLaunchDialog,
         setLaunchFeedback,
@@ -262,7 +300,10 @@ export function buildHomeLaunchHandlers({
       clearLaunchFeedbackOnEdit();
       setLaunchDraft((current) => setLaunchWorkspaceToSessionFolder(current));
     },
-    onOpenLaunchDialog,
+    /** 通常の起動欄には作業場所を入れない。 */
+    onOpenLaunchDialog: () => onOpenLaunchDialog(),
+    /** 履歴から選んだ作業場所で同じ起動欄を開く。 */
+    onUseWorkLocation: (location) => void onOpenLaunchDialog(location),
     /** 開いている同じ起動欄の候補だけを再取得する。 */
     onRetryLaunchCharacters: async () => {
       const attempt = launchDialogAttemptRef.current;
@@ -307,6 +348,23 @@ export function buildHomeLaunchHandlers({
       if (value === launchDraft.workspacePathInput) return;
       clearLaunchFeedbackOnEdit();
       scheduleWorkspaceValidation(value);
+    },
+    /** パスを入力するための空行を追加する。 */
+    onAddAdditionalDirectory: () => appendAdditionalDirectory(""),
+    onBrowseAdditionalDirectory,
+    /** パスを編集するか、削除操作で対象の登録を下書きから除外する。 */
+    onEditAdditionalDirectory: (id, value) => {
+      clearLaunchFeedbackOnEdit();
+      setLaunchDraft((current) => ({
+        ...current,
+        additionalDirectories: current.additionalDirectories.flatMap((entry) =>
+          entry.id !== id
+            ? [entry]
+            : value === null
+              ? []
+              : [{ id, path: value }],
+        ),
+      }));
     },
     /** 画面の開始操作から、その欄に紐付く非同期の作成を開始する。 */
     onStartSession: () => void onStartSession(),
