@@ -977,7 +977,20 @@ test("HomeのMonitorはMainとAuxiliaryの実行状態をlive通知から同期�
     assertMonitor("inactive", "Idle", "Idle");
     const quotas = rootElement.querySelector('[aria-label="Provider Quotas"]');
     assert.ok(quotas);
-    assert.match(quotas.textContent ?? "", /Codex7d 66%/);
+    assert.equal(
+      quotas.querySelector(".provider-quota-name")?.textContent,
+      "Codex",
+    );
+    assert.equal(
+      quotas.querySelector('[aria-label="Codex remaining quota"]')?.textContent,
+      "66%",
+    );
+    const details = quotas.querySelector(
+      '[aria-label="Codex remaining quota details"]',
+    );
+    assert.ok(details);
+    assert.equal(details.querySelector("dt")?.textContent, "7d");
+    assert.equal(details.querySelector("dd")?.textContent, "66%");
     assert.deepEqual(quotaReads, [["codex", { cacheOnly: true }]]);
     await emitLive(summary.id, null);
 
