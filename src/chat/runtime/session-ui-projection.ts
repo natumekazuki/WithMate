@@ -2,8 +2,6 @@ import type { MessageOperation } from "../../../src-shared/session/runtime-state
 import type {
   LiveBackgroundTask,
   LiveRunStep,
-  ProviderQuotaSnapshot,
-  ProviderQuotaTelemetry,
   SessionContextTelemetry,
 } from "../../../src-shared/session/runtime-state.js";
 import type { SessionGlossaryProjection } from "../../../src-shared/glossary/glossary-contract.js";
@@ -71,14 +69,6 @@ function previewCommandDetails(
 
   return `${details.slice(0, COMMAND_DETAILS_PREVIEW_MAX_CHARS)}\n\n... truncated ${details.length - COMMAND_DETAILS_PREVIEW_MAX_CHARS} chars`;
 }
-
-/** Copilot の利用枠として選んだ項目と、残量・更新日の表示文。 */
-export type CopilotQuotaProjection = {
-  snapshot: ProviderQuotaSnapshot | null;
-  remainingPercentLabel: string;
-  remainingRequestsLabel: string;
-  resetLabel: string;
-};
 
 /** コンテキスト欄の選択中タブと、各パネルの状態表示に使うラベル・表示種別。 */
 export type ContextPaneProjection = {
@@ -255,92 +245,6 @@ export function buildRunningDetailsEntries({
       summary: step.summary,
       details: previewCommandDetails(step.details),
     }));
-}
-
-/** クレジットなど既知の利用枠を優先順で選び、該当がなければ最初の項目を使う。 */
-export function selectPrimaryQuotaSnapshot(
-  telemetry: ProviderQuotaTelemetry | null,
-): ProviderQuotaSnapshot | null {
-  if (!telemetry || telemetry.snapshots.length === 0) {
-    return null;
-  }
-
-  const preferredKeys = [
-    "ai_credits",
-    "ai_credit",
-    "aiu",
-    "premium_interactions",
-    "premium_requests",
-    "premium",
-    "chat",
-  ];
-  for (const preferredKey of preferredKeys) {
-    const matched = telemetry.snapshots.find(
-      (snapshot) => snapshot.quotaKey === preferredKey,
-    );
-    if (matched) {
-      return matched;
-    }
-  }
-
-  return telemetry.snapshots[0] ?? null;
-}
-
-/** 利用枠キーの表記に応じてクレジット数かリクエスト数の単位を選ぶ。 */
-function formatCopilotQuotaUnitLabel(quotaKey: string): string {
-  const normalized = quotaKey.toLowerCase();
-  if (normalized.includes("credit") || normalized.includes("aiu")) {
-    return "credits";
-  }
-  return "requests";
-}
-
-/** 更新日時を短く表示し、日時として読めない非空の値は元の表記を保つ。 */
-export function formatQuotaResetLabel(resetDate: string | undefined): string {
-  if (!resetDate?.trim()) {
-    return "Unknown";
-  }
-
-  const parsed = new Date(resetDate);
-  if (Number.isNaN(parsed.getTime())) {
-    return resetDate;
-  }
-
-  return parsed.toLocaleString("en-US", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-/** 代表利用枠の残量を負にせず表示し、取得できない値は欠落が分かる文にする。 */
-export function buildCopilotQuotaProjection(
-  telemetry: ProviderQuotaTelemetry | null,
-): CopilotQuotaProjection {
-  const snapshot = selectPrimaryQuotaSnapshot(telemetry);
-  if (!snapshot) {
-    return {
-      snapshot: null,
-      remainingPercentLabel: "unavailable",
-      remainingRequestsLabel: "usage unavailable",
-      resetLabel: "Unknown",
-    };
-  }
-
-  const remainingRequests = Math.max(
-    0,
-    snapshot.entitlementRequests - snapshot.usedRequests,
-  );
-  const unitLabel = formatCopilotQuotaUnitLabel(snapshot.quotaKey);
-  return {
-    snapshot,
-    remainingPercentLabel: Number.isFinite(snapshot.remainingPercentage)
-      ? `${Math.max(0, Math.round(snapshot.remainingPercentage))}% left`
-      : "unavailable",
-    remainingRequestsLabel: `${remainingRequests} / ${snapshot.entitlementRequests} ${unitLabel} left`,
-    resetLabel: formatQuotaResetLabel(snapshot.resetDate),
-  };
 }
 
 /** トークン数とメッセージ長を表示用に整形し、取得できない内訳は欠落表示にする。 */

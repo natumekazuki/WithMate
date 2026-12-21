@@ -1,4 +1,5 @@
 import type { BrowserWindow } from "electron";
+import { mainSessionTargetSchema } from "../../src-shared/session/session-target.js";
 import type { DiffPreviewPayload } from "../../src-shared/session/session-state.js";
 import { parseSessionFilePreviewContextMenuRequest } from "../../src-shared/file-explorer/file-explorer-contract.js";
 
@@ -16,6 +17,7 @@ import {
   WITHMATE_OPEN_PATH_CHANNEL,
   WITHMATE_OPEN_SESSION_CHANNEL,
   WITHMATE_SHOW_SESSION_MONITOR_CONTEXT_MENU_CHANNEL,
+  WITHMATE_CLEAR_STOPPED_SESSIONS_CHANNEL,
   WITHMATE_GET_SESSION_WINDOW_RESTORE_SET_CHANNEL,
   WITHMATE_RESTORE_SESSION_WINDOWS_CHANNEL,
   WITHMATE_OPEN_SESSION_FILES_DIRECTORY_CHANNEL,
@@ -79,6 +81,7 @@ export type MainIpcWindowServiceDeps = MainIpcHomeCrewDeps & {
     ...args: Parameters<MainIpcWindowDeps["openSessionWindow"]>
   ): Promise<BrowserWindow>;
   showSessionMonitorContextMenu: MainIpcWindowDeps["showSessionMonitorContextMenu"];
+  clearStoppedSessions: MainIpcWindowDeps["clearStoppedSessions"];
   getSessionWindowRestoreSet: MainIpcWindowDeps["getSessionWindowRestoreSet"];
   restoreSessionWindows: MainIpcWindowDeps["restoreSessionWindows"];
   /** Home ウィンドウを開く。 */
@@ -218,6 +221,15 @@ export function registerWindowHandlers(
           sessionId,
           auxiliarySessionId,
         ),
+      );
+    },
+  );
+  ipcMain.handle(
+    WITHMATE_CLEAR_STOPPED_SESSIONS_CHANNEL,
+    (event, input: unknown) => {
+      assertHomeMonitorSender(event, deps);
+      return deps.clearStoppedSessions(
+        mainSessionTargetSchema.array().parse(input),
       );
     },
   );

@@ -88,7 +88,7 @@ test("subagent return keeps the parent's file context and each child's Markdown 
       Array.from(route.querySelectorAll('[role="img"]'), (icon) =>
         icon.getAttribute("aria-label"),
       ),
-      statusNames,
+      ["Managed Subagent", ...statusNames],
     );
     assert.equal(row.querySelector("p")?.textContent ?? null, response);
   }

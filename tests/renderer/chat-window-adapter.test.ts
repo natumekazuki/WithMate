@@ -913,9 +913,6 @@ test("buildLiveSessionWindowShellProps は mode と auxiliary class を含む sh
     selectedSessionLiveRunErrorMessage: "",
     isSelectedSessionRunning: false,
     isCopilotSession: false,
-    selectedCopilotRemainingPercentLabel: "",
-    selectedCopilotRemainingRequestsLabel: "",
-    selectedCopilotQuotaResetLabel: "",
     selectedSessionContextTelemetry: null,
     selectedSessionContextTelemetryProjection: {
       summaryLabel: "",
@@ -1019,9 +1016,6 @@ test("buildLiveSessionContextPaneProps は right pane props を共通形式で�
     selectedSessionLiveRunErrorMessage: "Command failed",
     isSelectedSessionRunning: true,
     isCopilotSession: false,
-    selectedCopilotRemainingPercentLabel: "",
-    selectedCopilotRemainingRequestsLabel: "",
-    selectedCopilotQuotaResetLabel: "",
     selectedSessionContextTelemetry: null,
     selectedSessionContextTelemetryProjection: {
       summaryLabel: "",

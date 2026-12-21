@@ -7,6 +7,7 @@ import type { HomeSessionSummary } from "../../src-shared/session/session-state.
 type HomeRecentSessionsPanelHandlers = {
   onOpenSession: (sessionId: string) => void;
   onSetSessionPinned: (sessionId: string, isPinned: boolean) => void;
+  onUseWorkLocation?: HomeRecentSessionsPanelProps["onUseWorkLocation"];
 };
 
 /** 絞り込み済みの要約と操作、ページの状態。 */
@@ -41,6 +42,7 @@ export function buildHomeRecentSessionsPanelProps({
     filteredSessionEntries,
     onOpenSession: handlers.onOpenSession,
     onSetSessionPinned: handlers.onSetSessionPinned,
+    onUseWorkLocation: handlers.onUseWorkLocation,
     hasMore,
     loadingMore,
     onLoadMore,

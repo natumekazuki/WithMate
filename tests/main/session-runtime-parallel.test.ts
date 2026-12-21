@@ -195,8 +195,6 @@ function makeRuntimeService(
     waitForApprovalDecision: () => "approve",
     /** 入力要求の応答が必要ならキャンセル扱いにする。 */
     waitForElicitationResponse: () => ({ action: "cancel" }),
-    /** 利用枠テレメトリーの更新は並行実行の検査対象に含めない。 */
-    setProviderQuotaTelemetry: () => undefined,
     /** 文脈テレメトリーの外部保存は行わない。 */
     setSessionContextTelemetry: () => undefined,
     /** 別のアダプター操作を起動せず、各ターンの返却状態を検査する。 */

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import { isReadOnlySession } from "../../src-shared/session/session-state.js";
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
+import type { SessionWorkLocation } from "../../src-shared/window/session-share-menu.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { ButtonContent } from "../ui/button-content.js";
@@ -12,6 +13,7 @@ import {
 import type { SessionSummariesLoadStatus } from "../chat/runtime/session-summary-subscription.js";
 import type { HomeSessionState } from "./home-session-projection.js";
 import { buildCardThemeStyle, CharacterAvatar } from "../ui/ui-utils.js";
+import { SessionRoleIcon } from "../ui/session-role-icon.js";
 
 /** 最近の Session とピンの状態、ページ追加・再取得・Session を開く操作を受け取る。 */
 export type HomeRecentSessionsPanelProps = {
@@ -21,6 +23,7 @@ export type HomeRecentSessionsPanelProps = {
   }>;
   onOpenSession: (sessionId: string) => void;
   onSetSessionPinned: (sessionId: string, isPinned: boolean) => void;
+  onUseWorkLocation?: (location: SessionWorkLocation) => void;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -81,6 +84,7 @@ export function HomeRecentSessionsPanel({
   filteredSessionEntries,
   onOpenSession,
   onSetSessionPinned,
+  onUseWorkLocation,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -184,6 +188,7 @@ export function HomeRecentSessionsPanel({
                       incarnationId,
                     },
                     point,
+                    onUseWorkLocation,
                   ),
                 )
               : undefined;
@@ -209,7 +214,10 @@ export function HomeRecentSessionsPanel({
                   className="home-session-card-avatar"
                 />
                 <div className="session-card-copy">
-                  <strong>{session.taskTitle}</strong>
+                  <strong>
+                    <SessionRoleIcon role={session.sessionRole} inline />
+                    {session.taskTitle}
+                  </strong>
                   <div className="session-card-subline home-session-card-meta">
                     <span>{`Workspace: ${session.workspacePath || session.workspaceLabel}`}</span>
                     <span>{`Updated ${formatHomeSessionUpdatedAt(session.updatedAt)}`}</span>

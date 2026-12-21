@@ -1,5 +1,6 @@
 import type { SessionFilePreviewResourceRequest } from "../file-explorer/file-explorer-contract.js";
 import type { SessionHtmlPreviewRequest } from "../file-explorer/session-html-preview-contract.js";
+import type { PreviewColorMode } from "./preview-color-mode.js";
 
 /** プレビューの依存リソースを解決するときに使う、ファイル参照またはリンクの出所。 */
 export type HtmlPreviewSource =
@@ -36,6 +37,9 @@ export const HTML_PREVIEW_DISPOSE = "withmate:html-preview:dispose";
 export const HTML_PREVIEW_EVENT = "withmate:html-preview:event";
 /** ホスト renderer から保留中の確認要求へ回答する IPC チャネル。 */
 export const HTML_PREVIEW_RESPOND = "withmate:html-preview:respond";
+/** 所有するゲストに白・黒の既定配色を適用する IPC チャネル。 */
+export const HTML_PREVIEW_SET_COLOR_MODE =
+  "withmate:html-preview:set-color-mode";
 /** セッション内のリンクで参照した HTML 本文を取得する IPC チャネル。 */
 export const READ_SESSION_HTML_PREVIEW = "withmate:session:read-html-preview";
 
@@ -47,6 +51,8 @@ export type WithMateHtmlPreviewApi = {
   ): Promise<HtmlPreviewMountResult>;
   /** 表示の終了時に、指定マウントを Main で解放する。 */
   disposeHtmlPreview(id: string): Promise<void>;
+  /** HTMLを書き換えずに、指定ゲストの既定配色を切り替える。 */
+  setHtmlPreviewColorMode(id: string, mode: PreviewColorMode): Promise<void>;
   /** マウントと確認要求を指定し、選択肢の番号またはキャンセルを表す null を返す。 */
   respondHtmlPreview(
     id: string,

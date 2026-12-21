@@ -383,8 +383,6 @@ function fixture(
     /** 明示の回答がなければ入力要求を取り消す。 */
     waitForElicitationResponse: () =>
       options.elicitationResponse ?? { action: "cancel" },
-    /** 使用量の通知は保存や停止の検証に含めない。 */
-    setProviderQuotaTelemetry() {},
     /** コンテキストの計測値は記録しない。 */
     setSessionContextTelemetry() {},
     /** 停止処理のテスト中は使用量の定期更新を開始しない。 */

@@ -12,9 +12,9 @@
 
 ## 共通の残量表示
 
-常時表示ではOpenCode Goを除くprovider名とRemaining labelを省く。詳細iconは先頭の固定幅領域に置き、割合と期間を折り返さない。残量部分の幅が足りない場合はその部分だけ横scrollでき、keyboardからも到達できる。操作欄全体が収まらない狭幅では既存操作の折り返しを許容する。
+Sessionの常時表示ではOpenCode Goを除くprovider名とRemaining labelを省く。詳細iconは先頭の固定幅領域に置き、割合と期間を折り返さない。残量部分の幅が足りない場合はその部分だけ横scrollでき、keyboardからも到達できる。操作欄全体が収まらない狭幅では既存操作の折り返しを許容する。
 
-`src/provider-usage/`がcache購読、残率projection、一覧と詳細popupを所有する。使用率は`100 - usedPercentage`へ変換し、既存の`remainingPercentage`はそのまま使う。不正値は`—`とし、0／100／無制限を推測しない。Codexの標準bucketとClaudeの5時間・週間を通常表示し、追加bucket・モデル別枠は詳細に分離する。OpenCode Goは5時間・週間・月間、Antigravityはモデル群ごとの5時間枠を通常表示する。月間は固定日数へ置換せず`Monthly`とする。CopilotはAI credits系を優先し、premium系等の主snapshotを通常表示する。返却されない期間を追加せず、別枠の合算をしない。
+`src/provider-usage/`がcache購読、残率projection、一覧と詳細popupを所有する。使用率は`100 - usedPercentage`へ変換する。不正値は`—`とし、0／100／無制限を推測しない。SessionではCodexの標準bucketとClaudeの5時間・週間を通常表示し、追加bucket・モデル別枠は詳細に分離する。OpenCode Goは5時間・週間・月間、Antigravityはモデル群ごとの5時間枠を通常表示する。月間は固定日数へ置換せず`Monthly`とする。返却されない期間を追加せず、別枠の合算をしない。
 
 - `CODEX_API_KEY`で利用する場合、ChatGPTの契約枠は適用されない。[公式RPC仕様](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)を参照する。
 - Claudeの契約枠の取得にはSDKの実験APIを使う。固定版を更新するときは取得条件を確認する。
@@ -27,11 +27,9 @@ Codex・Claude・OpenCode・Antigravityの実行中の部分通知はapp-wide ca
 
 WithMateの`opencode`は実行経路を表し、`opencode-go/...`、`opencode/...`、`openai/...`等のnative接続先を含む。OpenCode GoはConsoleのworkspace・memberに紐づく契約サービスであり、OpenCode経由の全接続先の使用量・残量ではない。[公式Go仕様](https://opencode.ai/v2/docs/console/go/)が示すGoの利用枠と、他接続先の契約残量を合算・相互代用しない。Goの5時間・週間・月間の`percent`は各窓のallowance使用率、`resetsAt`はreset時刻であり、残率やtoken数ではない（[上流schema](https://github.com/anomalyco/opencode/blob/3ebcf9a32c7b28f658cfee80775448929361727a/packages/schema/src/usage-limits.ts)）。
 
-## Copilotの取得と更新
+## CopilotのContext
 
-Copilotの`Context`を開くと、残量とは別に会話のコンテキスト使用状況を確認できる。
-
-Copilotの残量とその履歴に使うのは、取得または実行中の通知で確認した契約枠の測定値だけです。実行可否、参考残高、トークン使用量から契約枠の残量は推定しません。
+Copilotの`Context`を開くと、会話のコンテキスト使用状況を確認できる。
 
 ## Codex・Claudeと境界
 

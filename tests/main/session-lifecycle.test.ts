@@ -15,6 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
+import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import {
   captureSessionLifecycleResource,
   cleanupSessionLifecycleResource,
@@ -139,12 +140,6 @@ function lifecycleFacade(
     getSessionPersistenceService: () => harness.persistence,
     /** Turn実行を伴わないライフサイクル用のランタイム参照を置く。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** Provider使用量の既存値を設定しない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 使用量の再取得がライフサイクル検証へ割り込まないようにする。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 外部Providerへのquota照会は行わない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 初期Auxiliaryが必要なケースごとに初期化経路を差し替える。 */
     initializeCreatedSession: async () => {},
     /** 予約された子IDをストレージで追跡できる固定値にする。 */
@@ -163,6 +158,9 @@ function lifecycleFacade(
     dismissSessionTurnNotification: () => {},
     /** workspace検証を既定で通し、ライフサイクルに焦点を当てる。 */
     validateWorkspaceDirectory: async () => ({ valid: true }),
+    /** 子を作成するケースでは実ストアの Crew 照会を指定する。 */
+    listCrewCharacterUsage: () =>
+      assert.fail("Unexpected child Character draw"),
     ...overrides,
   });
 }
@@ -182,12 +180,13 @@ function activeCharacter(id: string) {
   };
 }
 
-/** 親・起点・既存メンバーをV6に作成し、利用回数と抽選値を独立に制御できるようにする。 */
+/** 親・起点・既存メンバーをV6に作成し、使用中の候補と抽選値を独立に制御できるようにする。 */
 async function childCharacterFixture(
   t: TestContext,
   activeIds: string[],
   crewCharacterIds: string[],
   random = 0,
+  failFirstFilesPreparation = false,
 ) {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-child-character-"),
@@ -203,7 +202,7 @@ async function childCharacterFixture(
   });
   const setup = new DatabaseSync(dbPath);
   try {
-    for (const id of ["azki", "sora", "miko"]) {
+    for (const id of new Set(["azki", "sora", "miko", ...activeIds])) {
       setup
         .prepare(
           "INSERT INTO characters(id,name,created_at,updated_at) VALUES(?,?,'now','now')",
@@ -242,40 +241,71 @@ async function childCharacterFixture(
     defaultReasoningEffort: "high",
     models: [{ id: "model", label: "Model", reasoningEfforts: ["high"] }],
   };
+  const coordinator = new ProviderRuntimeOperationCoordinator();
+  /** 子Mainとその初期Auxiliaryに共通のテスト用カタログを返す。 */
+  const listActiveCharacters = async () => activeIds.map(activeCharacter);
+  /** 選ばれたCharacter IDを実際の保存へ渡すスナップショットを返す。 */
+  const createCharacterRuntimeSnapshot = async (id: string) => ({
+    characterId: id,
+    name: id,
+    description: "",
+    iconFilePath: "",
+    theme: { main: "#fff", sub: "#000" },
+    definitionMarkdown: "# Character\nCharacter",
+    definitionSha256: "snapshot",
+    definitionByteSize: 21,
+    snapshotAt: "now",
+  });
+  const service = new AuxiliarySessionService({
+    getParentSession: storage.getSession.bind(storage),
+    /** 子Mainと同じV6のCrew割当を使う。 */
+    getStorage: () => auxiliary,
+    runProviderRuntimeOperationExclusive:
+      coordinator.runExclusive.bind(coordinator),
+    /** この検証では起動設定を固定し、初期AuxのCharacter選択を本番経路で行う。 */
+    resolveSessionLaunchSelection: async () => ({
+      provider: "codex",
+      model: "model",
+      reasoningEffort: "high",
+      approvalMode: "on-request",
+      codexSandboxMode: "workspace-write",
+      codexSpeed: "standard",
+      codexReviewer: "user",
+      customAgentName: "",
+    }),
+    listActiveCharacters,
+    createCharacterRuntimeSnapshot,
+    /** それぞれの候補内で抽選結果を再現する。 */
+    randomCharacter: () => random,
+  });
   const facade = lifecycleFacade(
     storage,
     directory,
     lifecyclePersistence(storage, catalog),
     {
-      /** ケースごとに選択対象としたactive Characterだけを返す。 */
-      listActiveCharacters: async () => activeIds.map(activeCharacter),
-      /** 選ばれたCharacter IDが保存結果に伝わる最小のsnapshotを返す。 */
-      createCharacterRuntimeSnapshot: async (id) => ({
-        characterId: id,
-        name: id,
-        description: "",
-        iconFilePath: "",
-        theme: { main: "#fff", sub: "#000" },
-        definitionMarkdown: "# Character\nCharacter",
-        definitionSha256: "snapshot",
-        definitionByteSize: 21,
-        snapshotAt: "now",
-      }),
-      /** 子Mainを完成可能にするため、そのincarnationを指す最初のAuxiliaryを保存する。 */
+      runProviderRuntimeOperationExclusive:
+        coordinator.runExclusive.bind(coordinator),
+      listActiveCharacters,
+      listCrewCharacterUsage: auxiliary.listCrewCharacterUsage.bind(auxiliary),
+      createCharacterRuntimeSnapshot,
+      /** Character 固定後から Main 保存前までのフォルダー準備を一度だけ失敗させる。 */
+      prepareSessionLifecycleFiles: (config) => {
+        if (failFirstFilesPreparation) {
+          failFirstFilesPreparation = false;
+          throw new Error("Files failed after Character was prepared");
+        }
+        return prepareSessionLifecycleFiles(config);
+      },
+      /** 保存後かつ公開前の子 Main に本番の初期 Auxiliary と同じ入力で作成する。 */
       initializeCreatedSession: async (session) => {
-        auxiliary.upsertAuxiliarySession({
-          ...session,
-          id: `${session.id}-aux`,
+        await service.createAuxiliarySession({
           parentSessionId: session.id,
-          title: "Aux",
-          runState: "idle",
-          createdAt: session.updatedAt,
-          composerDraft: "",
-          displayAfterMessageIndex: null,
-          creationContext: {
-            generationId: "test",
-            parentIncarnationId: session.incarnationId!,
-          },
+          provider: session.provider,
+          runtimeSelection: "latest-session",
+          clientRequestId: `default:${session.id}`,
+          creationContext: await service.getAuxiliaryCreationContext(
+            session.id,
+          ),
         });
       },
       /** 同数候補の抽選が再現できるよう値を固定する。 */
@@ -284,6 +314,14 @@ async function childCharacterFixture(
   );
   return {
     storage,
+    auxiliary,
+    /** 子Mainを作成する親と同じ Crew に追加 Auxiliary を保存する。 */
+    createAuxiliary: () =>
+      service.createAuxiliarySession({
+        parentSessionId: parent.id,
+        provider: parent.provider,
+        runtimeSelection: "latest-session",
+      }),
     /** 同じ親と作成条件で子作成操作を呼ぶ。 */
     create: () =>
       facade.createChildSession(
@@ -306,67 +344,128 @@ async function childCharacterFixture(
 
 // @test-value v2
 // kind = "invariant"
-// claim = "直接の親の使用数が1で別候補が2と3でも親を除外し、残りで使用数2のCharacterを子に割り当てる"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: Crewの作成・削除（Agentの子作成のCharacter選定）" }
-// fault = "直接の親を候補に残す、Crew起点を除外する、または残った候補の使用数を比較しない"
+// claim = "Crew全員が使用中の場合は、使用回数が多くても祖先や直属親より別枝Mainを再利用する"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
+// fault = "祖先や直属親を別枝Mainと同じ優先順位で抽選する、または利用数だけで祖先を優先する"
 // observable = "子作成が返すCharacter ID"
 // observation_boundary = "component-behavior"
-// scope = "通常子Mainの新規Character選定と実SQLiteの同Crew使用数"
+// scope = "通常子Mainの新規Character選定と実SQLiteのCrew系譜"
 // lifecycle = "permanent"
-// impact = "別Characterが使えるのに親子が同じCharacterになったり、残候補の割当てが偏ったりする"
+// impact = "別枝のCharacterが使えるのに親や祖先との区別がつかなくなる"
 // @end-test-value
-/** 直接の親が最少使用でも候補から外し、残りのCrew利用数で子のCharacterを選ぶ。 */
-it("excludes the direct parent before choosing the least-used alternative for a new child", async (t) => {
+/** 祖先と直属親より別枝を優先し、使用回数の多さで優先順位が逆転しないことを確認する。 */
+it("reuses a different branch before the ancestor or direct parent", async (t) => {
   const fixture = await childCharacterFixture(
     t,
     ["miko", "azki", "sora"],
     ["sora", "miko", "miko", "miko"],
   );
-  assert.equal((await fixture.create()).characterId, "sora");
+  const child = await fixture.create();
+  assert.equal(child.characterId, "miko");
+  assert.equal(
+    fixture.auxiliary.listAuxiliarySessions(child.id)[0]?.characterId,
+    "sora",
+  );
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "2人のCharacterだけでもA→B→Aの子Main作成と初期Auxiliaryを完了できる"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
+// fault = "候補の枯渇で作成を拒否する、または直属親を祖先より先に再利用する"
+// observable = "公開済み子Mainと初期AuxiliaryのCharacter ID"
+// observation_boundary = "public-boundary"
+// scope = "child-session-crew-character-selection"
+// lifecycle = "permanent"
+// @end-test-value
+/** 2人でも直属親だけを最後まで避け、Crewの子と初期補助を揃えて公開する。 */
+it("creates and publishes the child and its initial Auxiliary with only two Crew Characters", async (t) => {
+  const fixture = await childCharacterFixture(t, ["sora", "azki"], []);
+  const child = await fixture.create();
+  assert.equal(child.characterId, "sora");
+  assert.deepEqual(
+    fixture.auxiliary
+      .listAuxiliarySessions(child.id)
+      .map(({ characterId }) => characterId),
+    ["azki"],
+  );
+  assert.ok(
+    fixture.storage.listSessionSummaries().some(({ id }) => id === child.id),
+  );
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "子Mainのフォルダー準備に失敗しても、固定済みのCharacterを後続Auxが先取せず、再送では元のCharacterを保存する"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
+// fault = "Session行がない準備中の割当を集計から漏らし、再送と後続AuxのCharacterを重複させる"
+// observable = "子Main行の有無、後続Auxと再送後の子Mainの保存済みCharacter ID"
+// observation_boundary = "public-boundary"
+// scope = "crew-character-selection-retry"
+// lifecycle = "permanent"
+// @end-test-value
+/** 保存直前に失敗した割当を後続の抽選から保護し、再送で初回の結果を確定する。 */
+it("keeps a prepared child Character reserved across an Auxiliary creation and retry", async (t) => {
+  const fixture = await childCharacterFixture(
+    t,
+    ["azki", "sora", "unused-1", "unused-2"],
+    [],
+    0,
+    true,
+  );
+  await assert.rejects(
+    fixture.create(),
+    /Files failed after Character was prepared/,
+  );
+  assert.equal(fixture.storage.getSession("reserved-child"), null);
+  const auxiliary = await fixture.createAuxiliary();
+  assert.equal(auxiliary.characterId, "unused-2");
+  const child = await fixture.create();
+  assert.equal(child.characterId, "unused-1");
 });
 
 // @test-value v2
 // kind = "invariant"
-// claim = "親を除いた最少使用候補が同数のときに、抽選値に応じて異なる候補を割り当てる"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: Crewの作成・削除（Agentの子作成のCharacter選定）" }
-// fault = "親を除いた後の同数候補から抽選値を無視して固定のCharacterを選ぶ"
+// claim = "Crew未使用候補が複数あるときに、抽選値に応じて異なる候補を割り当てる"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
+// fault = "最上位の複数候補から抽選値を無視して固定のCharacterを選ぶ"
 // observable = "抽選値0と0.99のそれぞれで子作成が返すCharacter ID"
 // observation_boundary = "component-behavior"
-// scope = "親を除いた残候補の同数抽選"
+// scope = "未使用Character同士の抽選"
 // lifecycle = "permanent"
 // @end-test-value
-/** 親を除いた最少使用候補が同数なら、抽選値に従って別の候補が選ばれることを確認する。 */
-it("keeps the existing draw among equally used non-parent Characters", async (t) => {
+/** どちらも未使用の候補なら、抽選値に従って別の候補が選ばれることを確認する。 */
+it("draws among equally preferred unused Crew Characters", async (t) => {
   const first = await childCharacterFixture(
     t,
-    ["azki", "sora", "miko"],
-    ["miko"],
+    ["azki", "unused-1", "sora", "unused-2"],
+    [],
     0,
   );
   const last = await childCharacterFixture(
     t,
-    ["azki", "sora", "miko"],
-    ["miko"],
+    ["azki", "unused-1", "sora", "unused-2"],
+    [],
     0.99,
   );
   const selected = [
     (await first.create()).characterId,
     (await last.create()).characterId,
   ];
-  assert.deepEqual(new Set(selected), new Set(["sora", "miko"]));
+  assert.deepEqual(new Set(selected), new Set(["unused-1", "unused-2"]));
 });
 
 // @test-value v2
 // kind = "invariant"
-// claim = "直接の親がactive候補外でも、全active候補から同Crewの最少使用Characterを割り当てる"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: Crewの作成・削除（Agentの子作成のCharacter選定）" }
-// fault = "親が候補にいないと作成を拒否するか、最少使用の候補を選定から外す"
+// claim = "直接の親がactive候補外でも、Crew未使用のactive Characterを割り当てる"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
+// fault = "親が候補にいないと作成を拒否するか、未使用の候補を選定から外す"
 // observable = "子作成が返すCharacter ID"
 // observation_boundary = "component-behavior"
 // scope = "親がactive候補外での通常子Main新規作成"
 // lifecycle = "permanent"
 // @end-test-value
-/** 親が候補外なら、全active候補の中で最少使用のCharacterを選ぶ。 */
+/** 親が候補外でも、使用済みの祖先よりCrew未使用の候補を優先する。 */
 it("uses all active Characters when the direct parent is outside the catalog", async (t) => {
   const fixture = await childCharacterFixture(t, ["sora", "miko"], []);
   assert.equal((await fixture.create()).characterId, "miko");
@@ -825,12 +924,6 @@ it("retries child creation without redrawing its Character or replacing requeste
     getSessionPersistenceService: () => persistence,
     /** 子の準備だけを検証し、実Providerは起動しない。 */
     getSessionRuntimeService: () => ({}) as never,
-    /** 使用量の初期キャッシュを持たない。 */
-    getProviderQuotaTelemetry: () => null,
-    /** 作成中にquota更新を要求しない。 */
-    isProviderQuotaTelemetryStale: () => false,
-    /** 再試行中の外部quota通信を行わない。 */
-    refreshProviderQuotaTelemetry: async () => null,
     /** 初回の初期Auxiliary保存だけ失敗させ、後の再試行で子の実体を完成する。 */
     initializeCreatedSession: async (session) => {
       if (auxiliaryFail) {
@@ -889,6 +982,7 @@ it("retries child creation without redrawing its Character or replacing requeste
         updatedAt: "now",
         archivedAt: null,
       })),
+    listCrewCharacterUsage: auxiliary.listCrewCharacterUsage.bind(auxiliary),
     /** Characterの解決回数を記録し、失敗後に再抽選しないことを確かめる。 */
     createCharacterRuntimeSnapshot: async (id) => {
       snapshotCount += 1;
@@ -1296,6 +1390,7 @@ it("revalidates pending child execution support without redrawing its prepared C
       },
       /** 予約後に変わり得る現在のactive候補を返す。 */
       listActiveCharacters: async () => activeIds.map(activeCharacter),
+      listCrewCharacterUsage: auxiliary.listCrewCharacterUsage.bind(auxiliary),
       /** snapshot作成回数で、予約済みCharacterが引き継がれたことを確認する。 */
       createCharacterRuntimeSnapshot: async (id) => {
         snapshots += 1;
@@ -1490,6 +1585,8 @@ it("converges GUI and child creation across each staging publication crash bound
                   archivedAt: null,
                 },
               ],
+              listCrewCharacterUsage:
+                auxiliary.listCrewCharacterUsage.bind(auxiliary),
               /** Account環境から定義を読まず、選定が行われた回数と内容を記録する。 */
               createCharacterRuntimeSnapshot: async (id) => {
                 snapshots += 1;

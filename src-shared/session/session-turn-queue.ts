@@ -39,6 +39,8 @@ export type SessionMessageSourceTurnPhase =
   "running" | "completed" | "failed" | "canceled" | "unknown";
 /** 配送来歴の表示に使う、その時点の Session タイトルと Character 情報。 */
 export type SessionTurnQueueDisplaySnapshot = {
+  /** 同一世代の Main を照合できた画面用の読み取りだけで補う。 */
+  sessionRole?: Session["sessionRole"];
   sessionTitle: string;
   character: {
     id: string;
@@ -303,6 +305,21 @@ export function isPreStartTurnFailure(receipt: SessionTurnQueueReceipt) {
     receipt.userMessageSeq === null &&
     !receipt.inputTurnId
   );
+}
+
+/** 既存 Turn への入力は claim 時点で turnId が付く。入力確定前の拒否だけを開始前失敗と同じ扱いにする。 */
+export function failedCommandNotificationExecutionId(
+  receipt: SessionTurnQueueReceipt,
+) {
+  const origin = receipt.accepted?.origin;
+  if (
+    origin?.kind === "command" &&
+    receipt.state === "failed" &&
+    receipt.userMessageSeq === null &&
+    (receipt.turnId === null || receipt.inputTurnId)
+  )
+    return origin.command?.executionId;
+  return undefined;
 }
 
 /** 開始前は保存済みの現在の入力、開始後は実際に固定した入力を再送元にする。時限通知のコマンド定期確認は再送対象外。 */

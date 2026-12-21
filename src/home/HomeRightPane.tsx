@@ -29,6 +29,7 @@ import {
 export type HomeRightPaneProps = {
   searchText: string;
   providerQuota?: ReactNode;
+  monitorControls?: import("./use-home-session-monitor.js").MonitorControls;
   rightPaneView: HomeRightPaneView;
   recentSessionsPanel?: ReactNode;
   approvalMonitorEntries: HomeMonitorEntry[];
@@ -68,6 +69,7 @@ export type HomeRightPaneProps = {
 export function HomeRightPane({
   searchText,
   providerQuota,
+  monitorControls,
   rightPaneView,
   recentSessionsPanel,
   approvalMonitorEntries,
@@ -117,6 +119,7 @@ export function HomeRightPane({
           <HomeMonitorContent
             approvalEntries={approvalMonitorEntries}
             providerQuota={providerQuota}
+            controls={monitorControls}
             runningEntries={runningMonitorEntries}
             nonRunningEntries={nonRunningMonitorEntries}
             unreadMentionSessionIds={userMentions?.unreadSessionIds}

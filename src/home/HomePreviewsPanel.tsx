@@ -6,6 +6,7 @@ import { ButtonContent } from "../ui/button-content.js";
 import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
+import { SessionRoleIcon } from "../ui/session-role-icon.js";
 import { useHomePreviews } from "./use-home-previews.js";
 
 /** Home の実 Window API をプレビュー一覧の表示と操作へ接続する。 */
@@ -126,6 +127,10 @@ export function HomePreviewsContent({
                         className="home-monitor-avatar"
                       />
                       <strong className="home-monitor-parent-title">
+                        <SessionRoleIcon
+                          role={group.session?.sessionRole}
+                          inline
+                        />
                         {title}
                       </strong>
                     </ButtonContent>

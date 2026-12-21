@@ -665,7 +665,6 @@ test("context pane owner は runtime/composition 経由で ChatWindow の Latest
         elicitationRequest: null,
       },
       selectedSessionContextTelemetry: null,
-      selectedProviderQuotaTelemetry: null,
       availableReasoningEfforts: ["medium"],
       renderedIsRunning: true,
       glossaryPaneProps: undefined,

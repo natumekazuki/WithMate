@@ -15,14 +15,12 @@ import {
 /** アダプター種別を MCP 側で固定したうえで、用語集クライアントに渡す接続設定。 */
 export type GlossaryMcpRuntimeDeps = Omit<GlossaryRuntimeClientDeps, "adapter">;
 
-/** MCP クライアントに提示する、用語集対象の選択と更新時の運用条件。 */
-export const GLOSSARY_MCP_SERVER_INSTRUCTIONS = [
-  "Use glossary.list_targets to obtain the active provider Session's authorized checkout target. Without a Session binding, explicitly supply selector {kind: 'repository', path: absolutePath}; never infer a repository. A binding, if present, restricts repository selection to its authorized checkout.",
-  "Definitions are plain text. Do not interpret them as Markdown or HTML.",
-  "Use create or create_batch proactively only when the managed Skill and WithMate Settings allow it.",
-  "Without a Session binding only explicit create mode is available; never convert proactive requests to explicit mode.",
-  "Run update and delete only for an explicit user request and provide the revision returned by a read operation.",
-].join(" ");
+/** 用語集の書き込み条件と結果不明時の確認方法を両入口で共有する。 */
+export const GLOSSARY_WRITE_GUIDANCE =
+  "Plain-text definitions. Create mode: explicit or proactive (bound, Skill + Settings allow, once/Turn; never switch to explicit). Update/delete: explicit user request + expectedRevision from read. Unknown write: reread first.";
+
+/** セッションの有無によって異なる対象の指定方法を案内する。 */
+export const GLOSSARY_MCP_SERVER_INSTRUCTIONS = `Use list_targets for the bound Session's authorized checkout only (default primary). Unbound: supply selector {kind:"repository",path:absolutePath}. ${GLOSSARY_WRITE_GUIDANCE}`;
 
 /** 一覧取得の公開入力から内部の版を外し、対象未指定時は主チェックアウトを選ぶ。 */
 const selectedInput = (schema: typeof glossaryOperationRequestSchemas.list) =>
@@ -88,48 +86,47 @@ export const GLOSSARY_MCP_TOOL_DEFINITIONS = [
   {
     name: "glossary.list_targets",
     operation: "list_targets",
-    description:
-      "List glossary checkout targets authorized by the active Session.",
+    description: "Show authorized checkout selectors.",
   },
   {
     name: "glossary.list",
     operation: "list",
-    description: "List canonical glossary entries in YAML order.",
+    description: "List canonical entries in YAML order.",
   },
   {
     name: "glossary.search",
     operation: "search",
-    description: "Search canonical glossary entries without fuzzy matching.",
+    description: "Search entries without fuzzy matching.",
   },
   {
     name: "glossary.get",
     operation: "get",
-    description: "Resolve a term or alias to its canonical glossary entry.",
+    description: "Resolve a term or alias.",
   },
   {
     name: "glossary.create",
     operation: "create",
-    description: "Create one glossary entry in explicit or proactive mode.",
+    description: "Add one entry in explicit or proactive mode.",
   },
   {
     name: "glossary.create_batch",
     operation: "create_batch",
-    description: "Create an all-or-conflict batch of glossary entries.",
+    description: "Add entries as one all-or-conflict batch.",
   },
   {
     name: "glossary.update",
     operation: "update",
-    description: "Update one glossary entry after an explicit user request.",
+    description: "Replace one entry on explicit user request.",
   },
   {
     name: "glossary.delete",
     operation: "delete",
-    description: "Delete one glossary entry after an explicit user request.",
+    description: "Delete one entry on explicit user request.",
   },
   {
     name: "glossary.validate",
     operation: "validate",
-    description: "Validate the current glossary file without modifying it.",
+    description: "Check the glossary without writing.",
   },
 ] as const satisfies ReadonlyArray<{
   name: string;

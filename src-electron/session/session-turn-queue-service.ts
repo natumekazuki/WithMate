@@ -1,4 +1,5 @@
 import {
+  failedCommandNotificationExecutionId,
   isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
   localPrNotificationName,
@@ -15,6 +16,7 @@ import {
   ProviderOrchestrationDeniedError,
 } from "../settings/provider-orchestration.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
+import { ProviderSteerNotSentError } from "../providers/provider-runtime.js";
 import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
 import type { SessionCommandSource } from "../../src-shared/session/session-command.js";
@@ -95,6 +97,7 @@ export type SessionTurnQueueServiceDeps = {
   onChanged?(
     owner: SessionTurnQueueOwner,
     origin?: SessionTurnQueueOrigin,
+    notificationFailedForExecutionId?: string,
   ): void;
 };
 
@@ -689,8 +692,11 @@ export class SessionTurnQueueService {
               return settled;
             }
             if (
-              error instanceof ProviderOrchestrationDeniedError &&
-              !(error instanceof ManagedReturnOrchestrationChangedError)
+              (error instanceof ProviderOrchestrationDeniedError &&
+                !(error instanceof ManagedReturnOrchestrationChangedError)) ||
+              (delivery === "manual" &&
+                receipt.captured.origin?.kind === "command" &&
+                error instanceof ProviderSteerNotSentError)
             ) {
               // 未送出が確定している。元の受付と入力は残し、別 Turn への繰越や再許可による再実行は行わない。
               const settled = await this.deps.store
@@ -1140,13 +1146,11 @@ export class SessionTurnQueueService {
   /** 受付時の出所を優先して変更を表示側へ伝える。監視側の失敗はキューへ伝えない。 */
   private notify(owner: SessionTurnQueueOwner | SessionTurnQueueReceipt): void {
     try {
-      const origin =
-        "captured" in owner
-          ? (owner.accepted ?? owner.captured).origin
-          : undefined;
+      const receipt = "captured" in owner ? owner : undefined;
       this.deps.onChanged?.(
         { sessionId: owner.sessionId, incarnationId: owner.incarnationId },
-        origin,
+        (receipt?.accepted ?? receipt?.captured)?.origin,
+        receipt && failedCommandNotificationExecutionId(receipt),
       );
     } catch {
       // 永続的な受付とキューの進行は、表示反映の監視側に依存しない。

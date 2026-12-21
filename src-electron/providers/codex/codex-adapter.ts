@@ -26,7 +26,6 @@ import {
 import type { AppSettings } from "../../../src-shared/settings/provider-settings-state.js";
 import type {
   ProviderUsage,
-  ProviderQuotaTelemetry,
   ChangedFile,
   RunCheck,
 } from "../../../src-shared/session/runtime-state.js";
@@ -1424,7 +1423,6 @@ export class CodexAdapter implements ProviderTurnAdapter {
       artifact: redactor.sanitize(artifact),
       providerMetadata: redactor.sanitize(providerMetadata),
       usage,
-      providerQuotaTelemetry: null,
     };
   }
 

@@ -18,7 +18,10 @@ import { AuxiliaryLiveRunParents } from "../../src-electron/auxiliary/auxiliary-
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
 import { SessionObservabilityService } from "../../src-electron/session/session-observability-service.js";
 import { admitSessionTurn } from "../../src-electron/session/session-turn-admission.js";
-import { readSessionMonitorPage } from "../../src-electron/session/session-monitor-query.js";
+import {
+  clearStoppedSessions,
+  readSessionMonitorPage,
+} from "../../src-electron/session/session-monitor-query.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import { AppLifecycleService } from "../../src-electron/app/app-lifecycle-service.js";
 import {
@@ -183,8 +186,6 @@ it("queue準備中のAuxiliary取消はquit中止後のcloseでも親を監視�
       waitForApprovalDecision: unexpected,
       waitForElicitationResponse: unexpected,
 
-      /** 実行準備の試験では Provider 利用枠を保存しない。 */
-      setProviderQuotaTelemetry() {},
       /** 文脈のテレメトリ保存はこの試験に含めない。 */
       setSessionContextTelemetry() {},
       /** Provider ネイティブスレッドは終了試験で変更しない。 */
@@ -639,6 +640,7 @@ function createDraftFlushBridge(
     getWindowSender?: (window: StubWindow) => unknown;
     isRunInFlight?: () => boolean;
     confirmCloseWhileRunning?: () => boolean;
+    getTerminalCloseConfirmationCount?: (window: StubWindow) => number;
   } = {},
 ) {
   const requests: Array<{
@@ -676,6 +678,8 @@ function createDraftFlushBridge(
     getSession: (id) => createSession({ id }),
     isRunInFlight: options.isRunInFlight ?? (() => false),
     confirmCloseWhileRunning: options.confirmCloseWhileRunning ?? (() => false),
+    getTerminalCloseConfirmationCount:
+      options.getTerminalCloseConfirmationCount,
     /** 配信内容は試験対象ではないため、実 renderer には送信しない。 */
     broadcastOpenSessionWindowIds() {},
     /** 終了通知を受けたセッション ID を保存する。 */
@@ -708,6 +712,75 @@ function createDraftFlushBridge(
     notifyRenderer,
   };
 }
+
+/** 一括解除でも Terminal の確認を通し、保存中の相談開始と保存失敗では監視も窓も残す。 */
+it("Clear は停止を再確認し、閉鎖できなかった窓を残して残りの対象を処理する", async () => {
+  let confirm = false;
+  let pending = false;
+  const f = createDraftFlushBridge({
+    /** 最初は取消、再試行では承認する。 */
+    confirmCloseWhileRunning: () => confirm,
+    /** 対象の窓には確認の必要な端末がある。 */
+    getTerminalCloseConfirmationCount: () => 1,
+  });
+  const window = await f.bridge.openSessionWindow("open");
+  for (const id of ["hidden", "replaced", "other"])
+    f.bridge.retainSessionForMonitor(id);
+  /** 一括解除直前の再取得と通常の窓終了経路を接続する。 */
+  const clear = (...ids: string[]) =>
+    clearStoppedSessions(
+      {
+        /** 保持のみの Main も含める。 */
+        listMonitorSessionIds: () => f.bridge.listMonitorSessionIds(),
+        /** 同じ ID で作り直された一件と相談状態を返す。 */
+        readSummaries: async (requested) =>
+          requested.map((id) => ({
+            ...projectHomeSessionSummary(createSession({ id })),
+            incarnationId: id === "replaced" ? "new" : "original",
+            coordinationPending: pending,
+          })),
+        /** 手動の子はいない。 */
+        readAuxiliarySummaries: async () => [],
+        /** 管理の子はいない。 */
+        readManagedSubagents: async () => [],
+        /** 実行はない。 */
+        getLiveSessionRun: () => null,
+        /** 未読はない。 */
+        hasUnreadResult: () => false,
+      },
+      ids.map((sessionId) => ({
+        kind: "main",
+        sessionId,
+        incarnationId: "original",
+      })),
+      async ({ sessionId }, check) =>
+        (await f.bridge.closeSessionFromMonitor(sessionId, check)) !==
+        "dismissed",
+    );
+  assert.equal(await clear("open", "replaced", "hidden"), 2);
+  assert.deepEqual(
+    new Set(f.bridge.listMonitorSessionIds()),
+    new Set(["open", "replaced", "other"]),
+  );
+  assert.equal(f.requests.length, 0);
+  confirm = true;
+  for (const [saved, consulting] of [
+    [true, true],
+    [false, false],
+    [true, false],
+  ] as const) {
+    const result = clear("open");
+    await new Promise((resolve) => setImmediate(resolve));
+    pending = consulting;
+    const request = f.requests.at(-1)!;
+    f.bridge.acknowledgeDraftFlush(request.requestId, request.window, saved);
+    const closed = saved && !consulting;
+    assert.equal(await result, closed ? 0 : 1);
+    assert.equal(window.isDestroyed(), closed);
+    assert.equal(f.bridge.listMonitorSessionIds().includes("open"), !closed);
+    pending = false;
+  }
+});
 
 /** セッション窓の表示、終了時の下書き保存、再起動時の復元と監視の連携を確認する。 */
 describe("SessionWindowBridge", () => {
@@ -920,7 +993,6 @@ describe("SessionWindowBridge", () => {
         getLiveSessionRun: () => null,
         waitForApprovalDecision: unexpected,
         waitForElicitationResponse: unexpected,
-        setProviderQuotaTelemetry: unexpected,
         setSessionContextTelemetry: unexpected,
         invalidateProviderSessionThread: unexpected,
         scheduleProviderQuotaTelemetryRefresh: unexpected,

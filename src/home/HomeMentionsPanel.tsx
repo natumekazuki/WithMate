@@ -3,7 +3,7 @@ import {
   userMentionItemKey,
   type HomeUnreadUserMentionItem,
 } from "../../src-shared/session/session-user-mention.js";
-import { ComposerIcon } from "../chat/composer/composer-icon.js";
+import { SessionRoleIcon } from "../ui/session-role-icon.js";
 import { formatLocalDateTime } from "../schedules/schedule-time.js";
 import { ButtonContent } from "../ui/button-content.js";
 import { LoadError } from "../ui/load-error.js";
@@ -110,6 +110,7 @@ export function HomeMentionsPanel({
                     className="home-monitor-avatar"
                   />
                   <strong className="home-mentions-group-title">
+                    <SessionRoleIcon role={group.mainRole} inline />
                     {group.parentTitle}
                   </strong>
                   <span
@@ -134,14 +135,7 @@ export function HomeMentionsPanel({
                     aria-label={`Auxiliary: ${auxGroup.chatTitle}`}
                   >
                     <div className="home-mentions-aux-head">
-                      <span
-                        className="home-mentions-aux-icon"
-                        role="img"
-                        aria-label="Auxiliary"
-                        title="Auxiliary"
-                      >
-                        <ComposerIcon name="auxiliary" />
-                      </span>
+                      <SessionRoleIcon role="auxiliary" />
                       <span className="home-mentions-aux-title">
                         {auxGroup.chatTitle}
                       </span>

@@ -13,9 +13,12 @@ import {
   type OpenSessionShareMenu,
 } from "../ui/session-context-menu-trigger.js";
 import type { SessionShareMenuTarget } from "../../src-shared/window/session-share-menu.js";
+import type { RelatedSessionRole } from "../../src-shared/session/session-role.js";
+import { SessionRoleIcon } from "../ui/session-role-icon.js";
 
 /** 切り替え候補の識別子と、表示・検索・処理中や未読の状態に使う情報。 */
 export type SessionSwitcherOption = {
+  sessionRole?: RelatedSessionRole;
   id: string;
   label: string;
   selectedLabel?: string;
@@ -293,6 +296,7 @@ export function SessionSwitcher({
       <span
         className={`session-switcher-label${selectedOption?.hasUnreadResult && currentLabelText ? " has-unread-result" : ""}`}
       >
+        <SessionRoleIcon role={selectedOption?.sessionRole} inline />
         {currentLabel}
       </span>
       {selectedOption?.preview ? (
@@ -422,6 +426,7 @@ export function SessionSwitcher({
                       <span
                         className={`session-switcher-option-label${option.hasUnreadResult && option.label.trim() ? " has-unread-result" : ""}`}
                       >
+                        <SessionRoleIcon role={option.sessionRole} inline />
                         {option.label}
                       </span>
                       {option.preview ? (

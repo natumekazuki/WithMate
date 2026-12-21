@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type {
   BrowserWindow,
@@ -9,6 +10,15 @@ import type {
   PopupOptions,
 } from "electron";
 import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
+import {
+  resolveCrewFilesDirectory,
+  resolveSessionFilesDirectory,
+} from "../../src-electron/files/session-files.js";
+import { resolveSessionWorkLocation } from "../../src-electron/session/session-work-location.js";
+import {
+  buildNewSession,
+  projectSessionSummary,
+} from "../../src-shared/session/session-state.js";
 import {
   registerScheduleShareMenuHandler,
   registerSessionShareMenuHandler,
@@ -108,6 +118,161 @@ test("Session share menu copies the named target only while it still matches", a
   chooseCopy();
   assert.equal((await replaced).status, "failed");
   assert.equal(copied.length, 1);
+});
+
+/** 同じ保存個体の作業場所だけを返し、対象外の会話や選択前に置換された個体を使わない。 */
+test("Home Session menu offers only eligible saved work locations", async () => {
+  const userDataPath = path.resolve("fixture-user-data");
+  const workspacePath = path.resolve("fixture-workspace");
+  const extra = path.resolve("fixture-extra");
+  const id = "source";
+  const incarnationId = "saved";
+  const sessionFolder = resolveSessionFilesDirectory(userDataPath, id);
+  const crewFolder = resolveCrewFilesDirectory(userDataPath, id);
+  const original = projectSessionSummary({
+    ...buildNewSession({
+      id,
+      taskTitle: "Source Title",
+      description: "Not part of the work location",
+      sessionRole: "overall-coordinator",
+      workspaceLabel: "Source Label",
+      workspacePath,
+      branch: "source-branch",
+      characterId: "fixture-character",
+      character: "Source Character",
+      characterIconPath: "",
+      characterThemeColors: { main: "#222222", sub: "#eeeeee" },
+      approvalMode: "never",
+      allowedAdditionalDirectories: [
+        extra,
+        sessionFolder,
+        path.join(crewFolder, "nested"),
+      ],
+    }),
+    incarnationId,
+  });
+  let session = original;
+  let items: MenuItemConstructorOptions[] = [];
+  let shown: PopupOptions | undefined;
+  const frame = { url: "file:///fixture/home.html" };
+  const event = {
+    senderFrame: frame,
+    sender: { session: {}, mainFrame: frame },
+  } as unknown as IpcMainInvokeEvent;
+  const window = {} as BrowserWindow;
+  const handlers = new Map<
+    string,
+    Parameters<IpcHandleRegistrar["handle"]>[1]
+  >();
+  registerSessionShareMenuHandler(
+    { handle: handlers.set.bind(handlers) },
+    {
+      /** Home のネイティブ操作として処理する。 */
+      authorizeWindow: () => window,
+      /** 共有対象を表示するための保存タイトル。 */
+      readTitle: async () => session.taskTitle,
+      /** 本番の作業場所選定を通し、選択時点の保存個体を照合する。 */
+      readWorkLocation: async (_window, target) =>
+        resolveSessionWorkLocation(session, target.incarnationId, userDataPath),
+      /** ネイティブ項目を選択してから、閉じる通知を送るために保持する。 */
+      buildMenu: (template) => ({
+        /** OS を操作せず、選択肢と閉じる通知を観測する。 */
+        popup(options) {
+          items = template;
+          shown = options;
+        },
+      }),
+      /** 作業場所を選ぶ操作はクリップボードを書き換えない。 */
+      writeText: () => assert.fail("Unexpected clipboard write"),
+    },
+  );
+
+  const invoke = handlers.get(WITHMATE_SHOW_SESSION_SHARE_MENU_CHANNEL)!;
+  const request: SessionShareMenuRequest = {
+    target: {
+      kind: "session",
+      sessionKind: "main",
+      sessionId: id,
+      incarnationId,
+    },
+    point: { x: 10, y: 20 },
+  };
+  /** 開いたメニューで作業場所の項目を選択する。 */
+  const chooseWorkLocation = () => {
+    const item = items.find(
+      ({ label }) => label === "New Session With Work Location",
+    );
+    assert.ok(item?.click);
+    item.click({} as MenuItem, window, {});
+    shown?.callback?.();
+  };
+  const directory = invoke(event, request);
+  await setImmediate();
+  chooseWorkLocation();
+  assert.deepEqual(await directory, {
+    status: "use-work-location",
+    location: {
+      workspace: { kind: "directory", path: workspacePath },
+      additionalDirectories: [extra],
+    },
+  });
+
+  session = {
+    ...original,
+    sessionRole: "standalone",
+    workspacePath: sessionFolder,
+  };
+  const managedFolder = invoke(event, request);
+  await setImmediate();
+  chooseWorkLocation();
+  assert.deepEqual(await managedFolder, {
+    status: "use-work-location",
+    location: {
+      workspace: { kind: "session-folder" },
+      additionalDirectories: [extra],
+    },
+  });
+
+  const stale = invoke(event, request);
+  await setImmediate();
+  session = { ...original, incarnationId: "replaced" };
+  chooseWorkLocation();
+  assert.equal((await stale).status, "failed");
+
+  for (const excluded of [
+    {
+      ...original,
+      sessionRole: "executor" as const,
+      parentSessionId: "parent",
+    },
+    { ...original, sessionRole: "task-coordinator" as const },
+    { ...original, sessionKind: "character-authoring" as const },
+    { ...original, accessMode: "legacy_readonly" as const },
+  ]) {
+    session = excluded;
+    const result = invoke(event, request);
+    await setImmediate();
+    assert.equal(
+      items.some(({ label }) => label === "New Session With Work Location"),
+      false,
+    );
+    shown?.callback?.();
+    assert.deepEqual(await result, { status: "dismissed" });
+  }
+  session = original;
+  for (const sessionKind of ["auxiliary", "managed"] as const) {
+    const result = invoke(event, {
+      ...request,
+      target: { ...request.target, sessionKind },
+    });
+    await setImmediate();
+    assert.equal(
+      items.some(({ label }) => label === "New Session With Work Location"),
+      false,
+    );
+    shown?.callback?.();
+    assert.deepEqual(await result, { status: "dismissed" });
+  }
 });
 
 /** 保存済み予約では UUID の版・variant によって共有可否を変えない。 */

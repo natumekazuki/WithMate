@@ -235,7 +235,10 @@ import {
   matchesMonitorMarkdownLink,
   SessionMonitorContextMenuService,
 } from "./session/session-monitor-context-menu-service.js";
-import { readSessionMonitorPage } from "./session/session-monitor-query.js";
+import {
+  readSessionMonitorPage,
+  clearStoppedSessions,
+} from "./session/session-monitor-query.js";
 import { readHomeCrewPage } from "./session/home-crew-query.js";
 import { HomeCrewContextMenuService } from "./session/home-crew-context-menu-service.js";
 import { readHomeCrewCloseRunIdentities } from "./session/home-crew-close-runs.js";
@@ -289,7 +292,6 @@ import { createMainBootstrapDeps } from "./app/main-bootstrap-deps.js";
 import { MainInfrastructureRegistry } from "./app/main-infrastructure-registry.js";
 import { MainBootstrapService } from "./app/main-bootstrap-service.js";
 import { MainBroadcastFacade } from "./app/main-broadcast-facade.js";
-import type { ProviderQuotaObservationResult } from "./provider-usage/provider-quota-observation.js";
 import { MainObservabilityFacade } from "./app/main-observability-facade.js";
 import { MainProviderFacade } from "./app/main-provider-facade.js";
 import { ProviderModelDiscoveryService } from "./settings/provider-model-discovery-service.js";
@@ -397,6 +399,7 @@ import {
   registerSessionShareMenuHandler,
 } from "./session/session-share-menu.js";
 import type { SessionShareMenuTarget } from "../src-shared/window/session-share-menu.js";
+import { resolveSessionWorkLocation } from "./session/session-work-location.js";
 import {
   formatSessionMarkdownLink,
   type CoordinationOpenLinkTarget,
@@ -562,6 +565,34 @@ const sessionFileTreeContextMenuService = new SessionFileTreeContextMenuService(
     buildMenu: (template) => Menu.buildFromTemplate(template),
   },
 );
+/** 表示と一括解除の直前確認で同じ監視対象と実行状況を参照する。 */
+const monitorQuery: Parameters<typeof readSessionMonitorPage>[0] = {
+  /** Window ブリッジが現在追跡しているモニター対象の Session ID を返す。 */
+  listMonitorSessionIds: () =>
+    requireSessionWindowBridge().listMonitorSessionIds(),
+  /** モニター対象 ID に限定して通常 Session の概要を取得する。 */
+  readSummaries: async (sessionIds) =>
+    (
+      await requireMainQueryService().listSessionSummaryPage({
+        scope: "open",
+        sessionIds,
+      })
+    ).entries,
+  /** モニター対象の親 ID 群に属する Auxiliary の概要を取得する。 */
+  readAuxiliarySummaries: (sessionIds) =>
+    requireAuxiliarySessionService().listAuxiliarySessionSummaries(sessionIds),
+  /** 手動 Auxiliary の一覧とは分け、呼出元を含む管理子の要約を取得する。 */
+  readManagedSubagents: (sessionIds) =>
+    requireActivePersistentStoreOwnerForFactory(
+      "Monitor managed Subagents",
+    ).storageWorker!.stores.auxiliary.listMonitorManagedSubagents(
+      sessionIds,
+      requireSessionWindowBridge().listActiveMonitorRunIds(),
+    ),
+  getLiveSessionRun,
+  /** モニター作成後に初期化される未読サービスを参照する。 */
+  hasUnreadResult: (id) => hasUnreadResult(id),
+};
 const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
   /** Window の閉鎖を伴わず監視を解除したときは、Monitor に再取得を通知する。 */
   closeMonitorSession: async (sessionId) => {
@@ -942,7 +973,6 @@ let appBootStatus: AppBootStatus = {
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
 ipcMain.handle(WITHMATE_GET_APP_BOOT_STATUS_CHANNEL, () => appBootStatus);
-const PROVIDER_QUOTA_STALE_TTL_MS = 5 * 60 * 1000;
 let sessionRuntimeService: SessionRuntimeService | null = null;
 let sessionTurnQueueService: SessionTurnQueueService | null = null;
 let sessionScheduleService: SessionScheduleService | null = null;
@@ -1903,21 +1933,17 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       if (existing) return accept(existing);
       const title = input.title ?? "Subagent";
       const description = input.description ?? "";
-      let prepared: Awaited<
-        ReturnType<AuxiliarySessionService["prepareManagedSubagent"]>
-      >;
-      let captured: SessionTurnQueueCapturedInput;
+      const executionOptions = {
+        approvalMode: input.approvalMode,
+        codexSandboxMode: input.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
+        codexReviewer: input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
+        model: input.model,
+        reasoningEffort: input.reasoningEffort,
+        codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
+        customAgentName: "",
+      };
+      let attachments: SessionTurnQueueCapturedInput["attachments"];
       try {
-        const executionOptions = {
-          approvalMode: input.approvalMode,
-          codexSandboxMode:
-            input.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
-          codexReviewer: input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
-          model: input.model,
-          reasoningEffort: input.reasoningEffort,
-          codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
-          customAgentName: "",
-        };
         await assertSessionQueueWorkspaceAvailable(sender);
         await requireSessionPersistenceService().validateChildSessionCreation(
           {
@@ -1929,55 +1955,80 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
           },
           actor.provider,
         );
-        const siblings = await store.listManagedSubagents(context.actor);
-        prepared =
-          await requireAuxiliarySessionService().prepareManagedSubagent(
-            sender,
-            actor.mainSessionId,
-            siblings,
-            input.provider,
-            title,
-            description,
-            executionOptions,
-          );
         const resolved = await resolveManagedProviderSession(
-          prepared.runtime,
+          sender,
           actor.mainSessionId,
         );
         const preview = await resolveComposerPreview(resolved, input.message);
         if (preview.errors.length) throw new Error(preview.errors[0]);
-        captured = {
-          request: {
-            clientRequestId: input.requestId,
-            userMessage: input.message,
-            executionOptions: captureSessionExecutionOptions(prepared.child),
-            submitSource: "composer",
-          },
-          provider: prepared.child.provider,
-          workspacePath: prepared.runtime.workspacePath,
-          attachments: preview.attachments,
-          origin: {
-            kind: "session",
-            operation: "send",
-            actorTurnId,
-            actorSnapshot: captureSessionTurnQueueDisplay(sender),
-            targetSessionId: prepared.child.id,
-            targetIncarnationId: prepared.child.createdAt,
-            targetSnapshot: captureSessionTurnQueueDisplay(prepared.runtime),
-          },
-        };
+        attachments = preview.attachments;
       } catch (error) {
         throw new SessionManagementError(
           "SESSION_REJECTED",
           error instanceof Error ? error.message : String(error),
         );
       }
-      assertStartAdmission();
-      return accept(
-        await store
-          .startManagedSubagent(context.actor, prepared.child, captured)
-          .catch(reportRejection),
+      // Main・Auxiliary と同じ排他で割当の読み取りから保存まで行い、並行作成で同じ未使用候補を取らない。
+      const result = await providerRuntimeOperationCoordinator.runExclusive(
+        async () => {
+          assertStartAdmission();
+          const existing = await store
+            .getManagedSubagentStart(context.actor, input)
+            .catch(reportRejection);
+          assertStartAdmission();
+          if (existing) return existing;
+          let prepared: Awaited<
+            ReturnType<AuxiliarySessionService["prepareManagedSubagent"]>
+          >;
+          let captured: SessionTurnQueueCapturedInput;
+          try {
+            prepared =
+              await requireAuxiliarySessionService().prepareManagedSubagent(
+                sender,
+                actor.mainSessionId,
+                input.provider,
+                title,
+                description,
+                executionOptions,
+              );
+            captured = {
+              request: {
+                clientRequestId: input.requestId,
+                userMessage: input.message,
+                executionOptions: captureSessionExecutionOptions(
+                  prepared.child,
+                ),
+                submitSource: "composer",
+              },
+              provider: prepared.child.provider,
+              workspacePath: prepared.runtime.workspacePath,
+              attachments,
+              origin: {
+                kind: "session",
+                operation: "send",
+                actorTurnId,
+                actorSnapshot: captureSessionTurnQueueDisplay(sender),
+                targetSessionId: prepared.child.id,
+                targetIncarnationId: prepared.child.createdAt,
+                targetSnapshot: captureSessionTurnQueueDisplay(
+                  prepared.runtime,
+                ),
+              },
+            };
+          } catch (error) {
+            throw new SessionManagementError(
+              "SESSION_REJECTED",
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+          assertStartAdmission();
+          return store
+            .startManagedSubagent(context.actor, prepared.child, captured)
+            .catch(reportRejection);
+        },
+        "managed-subagent-create",
       );
+      return accept(result);
     },
     /** 主体のワークスペース、設定、利用枠を使って Session の運用ポリシーを判定する。 */
     operatingPolicy: (actor, operation, request, assertCurrent) =>
@@ -3215,6 +3266,23 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return BrowserWindow.fromWebContents(event.sender)!;
                 },
                 readTitle: readSessionShareTitle,
+                /** 履歴の作業場所は Home だけに返し、保存中や別世代の対象は渡さない。 */
+                readWorkLocation: async (window, target) => {
+                  if (requireAuxWindowService().getHomeWindow() !== window)
+                    return null;
+                  const store = getSavedSessionLinkStore();
+                  if (!store) return null;
+                  const session = await store.lookup.readMain(target.sessionId);
+                  assertPersistentStoreOwnerIsActive(
+                    store.owner,
+                    "Session work location",
+                  );
+                  return resolveSessionWorkLocation(
+                    session,
+                    target.incarnationId,
+                    app.getPath("userData"),
+                  );
+                },
                 /** 会話名と Home 行で同じネイティブ popup を使う。 */
                 buildMenu: (template) => Menu.buildFromTemplate(template),
                 /** 一覧と同じシステムクリップボードへ書く。 */
@@ -4360,6 +4428,29 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** Home の Crew 項目に対する操作メニューを要求元 Window で開く。 */
                 showHomeCrewContextMenu: (home, request) =>
                   createHomeCrewContextMenuService().show(home, request),
+                /** 解除後の再取得は要求元の Home にまとめ、監視だけの変更で未読一覧まで失効させない。 */
+                clearStoppedSessions: (targets) =>
+                  clearStoppedSessions(
+                    monitorQuery,
+                    targets,
+                    async ({ sessionId, incarnationId }, validate) => {
+                      const bridge = requireSessionWindowBridge();
+                      const window = bridge.getWindow(sessionId);
+                      if (
+                        window &&
+                        (bridge.getWindowIncarnation(window) !==
+                          incarnationId ||
+                          bridge.getWindowStorageGeneration(window) !==
+                            mainStoreContext.storageWorker)
+                      )
+                        return false;
+                      const result = await bridge.closeSessionFromMonitor(
+                        sessionId,
+                        validate,
+                      );
+                      return result !== "dismissed";
+                    },
+                  ),
                 /** 送信元 Window を解決して Session モニターの右クリック操作を表示する。 */
                 showSessionMonitorContextMenu: async (event, request) => {
                   const session = await getDisplaySessionSummary(
@@ -4661,36 +4752,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
               sessionQuery: {
                 /** モニター対象の通常・Auxiliary の概要に実行中状態と未読結果を重ね、ページとして返す。 */
                 listSessionMonitorPage: (request) =>
-                  readSessionMonitorPage(
-                    {
-                      /** Window ブリッジが現在追跡しているモニター対象の Session ID を返す。 */
-                      listMonitorSessionIds: () =>
-                        requireSessionWindowBridge().listMonitorSessionIds(),
-                      /** モニター対象 ID に限定して通常 Session の概要を取得する。 */
-                      readSummaries: async (sessionIds) =>
-                        (
-                          await requireMainQueryService().listSessionSummaryPage(
-                            { scope: "open", sessionIds },
-                          )
-                        ).entries,
-                      /** モニター対象の親 ID 群に属する Auxiliary の概要を取得する。 */
-                      readAuxiliarySummaries: (sessionIds) =>
-                        requireAuxiliarySessionService().listAuxiliarySessionSummaries(
-                          sessionIds,
-                        ),
-                      /** 手動 Auxiliary の一覧とは分け、呼出元を含む管理子の要約を取得する。 */
-                      readManagedSubagents: (sessionIds) =>
-                        requireActivePersistentStoreOwnerForFactory(
-                          "Monitor managed Subagents",
-                        ).storageWorker!.stores.auxiliary.listMonitorManagedSubagents(
-                          sessionIds,
-                          requireSessionWindowBridge().listActiveMonitorRunIds(),
-                        ),
-                      getLiveSessionRun,
-                      hasUnreadResult,
-                    },
-                    request,
-                  ),
+                  readSessionMonitorPage(monitorQuery, request),
                 /** Home の条件に合う保存済み Session 一覧に実行状態を重ねて返す。 */
                 listSessionSummaryPage: (request) =>
                   listSessionSummaryPage(request),
@@ -5289,9 +5351,9 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   ),
                 /** 実行 IPC へ対象 Session のライブ実行状態を返す。 */
                 getLiveSessionRun: (sessionId) => getLiveSessionRun(sessionId),
-                /** 取得オプションに応じてプロバイダーの利用枠のキャッシュを取得または更新する。 */
-                getProviderQuotaTelemetry: (providerId, options) =>
-                  getOrRefreshProviderQuotaTelemetry(providerId, options),
+                /** 残量照会では定期取得のキャッシュだけを読む。 */
+                getProviderQuotaTelemetry: async (providerId) =>
+                  getProviderQuotaTelemetry(providerId),
                 /** 指定 Session のコンテキスト使用量を取得する。 */
                 getSessionContextTelemetry: (sessionId) =>
                   getSessionContextTelemetry(sessionId),
@@ -5624,7 +5686,6 @@ function requireMainObservabilityFacade(): MainObservabilityFacade {
       /** 指定プロバイダーの実装を監視ファサードへ渡す。 */
       getProviderCodingAdapter: (providerId) =>
         getProviderCodingAdapter(providerId),
-      providerQuotaStaleTtlMs: PROVIDER_QUOTA_STALE_TTL_MS,
     });
   }
 
@@ -5735,19 +5796,13 @@ function requireMainSessionCommandFacade(): MainSessionCommandFacade {
       getSessionPersistenceService: () => requireSessionPersistenceService(),
       /** 実行中ターンを扱うコマンドに、通常 Session の現行ランタイムを供給する。 */
       getSessionRuntimeService: () => requireSessionRuntimeService(),
-      /** 候補プロバイダーについて現在参照できる利用枠情報を取得する。 */
-      getProviderQuotaTelemetry: (providerId) =>
-        getProviderQuotaTelemetry(providerId),
-      /** 既存の利用枠データを再取得すべきか判定する。 */
-      isProviderQuotaTelemetryStale: (telemetry) =>
-        isProviderQuotaTelemetryStale(telemetry),
-      /** プロバイダーの利用枠データを更新する処理をコマンドへ渡す。 */
-      refreshProviderQuotaTelemetry: (providerId) =>
-        refreshProviderQuotaTelemetry(providerId),
       initializeCreatedSession: ensureDefaultAuxiliarySession,
       /** 新規 Session の選択対象に、アーカイブされていない Character だけを渡す。 */
       listActiveCharacters: () =>
         requireCharacterService().listCharacters({ includeArchived: false }),
+      /** 初期化中の Main も含め、同じ Crew の保存済み割当を Worker から読む。 */
+      listCrewCharacterUsage: (parent) =>
+        requireAuxiliarySessionStorage().listCrewCharacterUsage(parent),
       /** 起動した Session が使う Character の実行スナップショットを作る。 */
       createCharacterRuntimeSnapshot: (characterId) =>
         requireCharacterService().createRuntimeSnapshot(characterId),
@@ -6654,10 +6709,14 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         );
       },
       /** 現行世代の更新に限り、送信元の一覧と対象 Session を所有する Window のキュー表示へ通知する。 */
-      onChanged: ({ sessionId }, origin) => {
+      onChanged: ({ sessionId }, origin, notificationFailedForExecutionId) => {
         if (mainStoreContext.activePersistentStoreOwner === owner) {
           if (origin?.kind === "schedule") {
             sessionScheduleService?.notifyQueueChanged(origin.schedule?.id);
+          } else if (notificationFailedForExecutionId) {
+            notifyHomeSchedulesChanged(
+              requireAuxWindowService().getHomeWindow(),
+            );
           }
           publishSentInputChanged(origin);
           void requireAuxiliarySessionService()
@@ -7074,12 +7133,6 @@ function requireSessionRuntimeService(): SessionRuntimeService {
       live: {
         setLiveSessionRun,
         getLiveSessionRun,
-        /** 通常実行で受け取った利用枠の成功観測をプロバイダーごとに更新する。 */
-        setProviderQuotaTelemetry: (result) => {
-          const providerId =
-            result.telemetry?.provider ?? result.observation?.providerId;
-          if (providerId) setProviderQuotaTelemetry(providerId, result);
-        },
         /** 通常実行中に観測したコンテキスト使用量を対象 Session に反映する。 */
         setSessionContextTelemetry: (telemetry) =>
           setSessionContextTelemetry(telemetry.sessionId, telemetry),
@@ -7410,12 +7463,6 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
         setLiveSessionRun: (sessionId, state) =>
           setLiveSessionRun(sessionId, state),
         getLiveSessionRun,
-        /** Auxiliary 実行が受け取った利用枠の成功観測をプロバイダー単位で更新する。 */
-        setProviderQuotaTelemetry: (result) => {
-          const providerId =
-            result.telemetry?.provider ?? result.observation?.providerId;
-          if (providerId) setProviderQuotaTelemetry(providerId, result);
-        },
         /** Auxiliary 実行で観測したコンテキスト使用量を Session 単位で更新する。 */
         setSessionContextTelemetry: (telemetry) =>
           setSessionContextTelemetry(telemetry.sessionId, telemetry),
@@ -8541,17 +8588,6 @@ function getProviderQuotaTelemetry(
   return requireMainObservabilityFacade().getProviderQuotaTelemetry(providerId);
 }
 
-/** 指定プロバイダーの最新利用枠観測を監視サービスへ反映する。 */
-function setProviderQuotaTelemetry(
-  providerId: string,
-  result: ProviderQuotaObservationResult | null,
-): void {
-  requireMainObservabilityFacade().setProviderQuotaTelemetry(
-    providerId,
-    result,
-  );
-}
-
 /** 指定プロバイダーの利用枠テレメトリーを消去する。 */
 function clearProviderQuotaTelemetry(providerId: string): void {
   requireMainObservabilityFacade().clearProviderQuotaTelemetry(providerId);
@@ -8560,35 +8596,6 @@ function clearProviderQuotaTelemetry(providerId: string): void {
 /** 全プロバイダーの利用枠テレメトリーを監視サービスから消去する。 */
 function clearAllProviderQuotaTelemetry(): void {
   requireMainObservabilityFacade().clearAllProviderQuotaTelemetry();
-}
-
-/** 利用枠テレメトリーが現行の鮮度条件を満たさないか判定する。 */
-function isProviderQuotaTelemetryStale(
-  telemetry: ProviderQuotaTelemetry | null,
-): boolean {
-  return requireMainObservabilityFacade().isProviderQuotaTelemetryStale(
-    telemetry,
-  );
-}
-
-/** 指定プロバイダーの利用枠テレメトリーを取得し直す。 */
-async function refreshProviderQuotaTelemetry(
-  providerId: string,
-): Promise<ProviderQuotaTelemetry | null> {
-  return requireMainObservabilityFacade().refreshProviderQuotaTelemetry(
-    providerId,
-  );
-}
-
-/** キャッシュ限定指定、Codex、Claude、OpenCode は保持中の値を返し、その他は鮮度に応じて再取得する。 */
-async function getOrRefreshProviderQuotaTelemetry(
-  providerId: string,
-  options?: { cacheOnly?: boolean },
-): Promise<ProviderQuotaTelemetry | null> {
-  return requireMainObservabilityFacade().getOrRefreshProviderQuotaTelemetry(
-    providerId,
-    options,
-  );
 }
 
 /** 指定プロバイダーの利用枠の再取得を、渡された待機時間に従って予約する。 */

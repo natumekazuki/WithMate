@@ -44,6 +44,25 @@ export type SessionMonitorManagedSubagent = {
   caller: SessionTarget;
 };
 
+/** 表示件数と閉鎖直前の両方で、停止を確認できた Main と配下だけを対象にする。 */
+export function canClearStoppedSession(
+  main: HomeSessionSummary,
+  auxiliaries: readonly AuxiliarySessionSummary[],
+  managed: readonly SessionMonitorManagedSubagent[] = [],
+): boolean {
+  return (
+    !!main.incarnationId &&
+    !main.coordinationPending &&
+    main.status !== "running" &&
+    [main, ...auxiliaries, ...managed.map((child) => child.summary)].every(
+      (item) =>
+        !item.approvalPending &&
+        !item.cancellationState &&
+        ["idle", "error", "interrupted"].includes(item.runState),
+    )
+  );
+}
+
 /** 列と子を再作成された別の Session と取り違えないよう、双方の世代を要求する。 */
 const managedSubagentWindowSelectionSchema = z
   .object({

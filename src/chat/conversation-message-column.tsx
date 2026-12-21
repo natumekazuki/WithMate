@@ -182,6 +182,7 @@ export type ConversationColumnSession = Pick<Session, "id"> &
       Session,
       | "messages"
       | "messageCount"
+      | "sessionRole"
       | "incarnationId"
       | "updatedAt"
       | "runState"
@@ -3102,6 +3103,9 @@ export function useConversationMessageColumn({
     [isBrowsing, queuedProjection.tail],
   );
   const queueReadError = queue.readError;
+  const cancelQueuedTurn = api?.cancelQueuedSessionTurn
+    ? queue.cancel
+    : undefined;
   const queueReadBusy = queue.readBusy;
   const queueReady = queue.ready;
   const reloadQueue = queue.reload;
@@ -3164,7 +3168,7 @@ export function useConversationMessageColumn({
                   queueSize={queuedTurnIds.length}
                   busy={queue.busyId !== null}
                   busyKind={queue.busyId === receipt.id ? queue.busyKind : null}
-                  onCancel={queue.cancel}
+                  onCancel={cancelQueuedTurn}
                   onSendInput={inputAction}
                   onMove={moveAction}
                   moveDisabled={queueReorderDisabled}
@@ -3202,7 +3206,7 @@ export function useConversationMessageColumn({
       queuedProjection.localTail,
       queue.busyId,
       queue.busyKind,
-      queue.cancel,
+      cancelQueuedTurn,
       queue.loading,
       queue.receipts.length,
       queue.readError,
@@ -3234,7 +3238,7 @@ export function useConversationMessageColumn({
     messageKeys: projection.keys,
     turnQueueMetadata: queuedProjection.metadata,
     turnQueueReceipts,
-    onCancelQueuedTurn: queue.cancel,
+    onCancelQueuedTurn: cancelQueuedTurn,
     onSendQueuedTurnInput: inputAction,
     onMoveQueuedTurn: moveAction,
     queuedTurnIds,

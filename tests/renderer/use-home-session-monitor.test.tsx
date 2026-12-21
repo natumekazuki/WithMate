@@ -137,7 +137,9 @@ test("Monitor hookは更新を集約し、stale応答と同状態streamingを除
     configurable: true,
   });
   const stale = deferred<SessionMonitorPageResult>();
+  const clearResult = deferred<number>();
   let calls = 0;
+  let clearCalls = 0;
   /** 初回の遅延応答に続く既定結果を用意し、ケース途中で失敗や復旧へ差し替えられるようにする。 */
   let query = async () => page("latest");
   const live = new Set<
@@ -150,6 +152,11 @@ test("Monitor hookは更新を集約し、stale応答と同状態streamingを除
     Parameters<WithMateWindowApi["onSessionTurnUpdated"]>[0]
   >();
   dom.window.withmate = {
+    /** 複数の窓の閉鎖通知が届いてから、残った件数を返す。 */
+    clearStoppedSessions: () => {
+      clearCalls += 1;
+      return clearResult.promise;
+    },
     /** 初回だけ取得を待機させ、以降はその時点の動作に委ねながら呼び出し回数を記録する。 */
     listSessionMonitorPage: async () =>
       ++calls === 1 ? stale.promise : query(),
@@ -208,15 +215,46 @@ test("Monitor hookは更新を集約し、stale応答と同状態streamingを除
     query = async () => {
       throw new Error("Monitor unavailable");
     };
-    await act(async () => root.render(<Probe ids={["open-window"]} />));
+    await act(async () => root.render(<Probe ids={["first", "second"]} />));
     assert.equal(element.textContent, "running");
     assert.equal(state.status, "error");
     assert.equal(state.feedback, "Monitor unavailable");
-    query = async () => page("recovered");
+    query = async () => ({
+      ...page("recovered"),
+      entries: ["first", "second", "recovered"].map(entry),
+    });
     await act(async () => state.refresh());
-    assert.equal(element.textContent, "recovered");
+    assert.equal(element.textContent, "first,second,recovered");
     assert.equal(state.status, "loaded");
     assert.equal(state.feedback, "");
+    const beforeClear = calls;
+    const targets = state.entries.map(({ id, incarnationId }) => ({
+      kind: "main" as const,
+      sessionId: id,
+      incarnationId: incarnationId!,
+    }));
+    let clearing!: Promise<void>;
+    await act(async () => {
+      clearing = state.clear(targets, "except");
+      // 同一 tick での二重呼び出しも IPC を重ねない。
+      void state.clear(targets, "all");
+    });
+    await act(async () => root.render(<Probe ids={["second"]} />));
+    await act(async () => root.render(<Probe ids={[]} />));
+    assert.equal(clearCalls, 1);
+    assert.equal(state.clearing, true);
+    assert.equal(state.clearingAction, "except");
+    assert.equal(calls, beforeClear);
+    query = async () => page("recovered");
+    await act(async () => {
+      clearResult.resolve(1);
+      await clearing;
+    });
+    assert.equal(calls, beforeClear + 1);
+    assert.equal(state.clearing, false);
+    assert.equal(state.clearingAction, null);
+    assert.equal(state.clearError, "Not Cleared (1)");
+    assert.equal(element.textContent, "recovered");
     const late = deferred<SessionMonitorPageResult>();
     query = () => late.promise;
     await act(async () => state.refresh());

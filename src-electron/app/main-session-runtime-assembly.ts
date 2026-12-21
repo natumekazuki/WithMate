@@ -90,7 +90,6 @@ export type MainSessionRuntimeAssemblyDeps = {
     SessionRuntimeServiceDeps,
     | "setLiveSessionRun"
     | "getLiveSessionRun"
-    | "setProviderQuotaTelemetry"
     | "setSessionContextTelemetry"
     | "scheduleProviderQuotaTelemetryRefresh"
     | "broadcastLiveSessionRun"
@@ -279,11 +278,6 @@ export function createMainSessionRuntime(
     },
     waitForApprovalDecision: deps.interaction.waitForApprovalDecision,
     waitForElicitationResponse: deps.interaction.waitForElicitationResponse,
-    /** 現行の所有者に Provider の利用枠を反映する。 */
-    setProviderQuotaTelemetry: (telemetry) => {
-      assertOwner("provider quota projection");
-      deps.live.setProviderQuotaTelemetry(telemetry);
-    },
     /** 現行の所有者に Session のコンテキスト使用量を反映する。 */
     setSessionContextTelemetry: (telemetry) => {
       assertOwner("session context projection");

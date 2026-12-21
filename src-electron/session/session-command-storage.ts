@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   sessionCommandCheckInMinutesSchema,
   LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES,
+  SESSION_COMMAND_FAILURE_STATES,
   isSessionCommandFailure,
   sessionCommandInputSchema,
   sessionCommandExecutionIdSchema,
@@ -249,8 +250,8 @@ export class SessionCommandStorage {
         assertRuntimeTurnAdmission();
         this.db
           .prepare(
-            `INSERT INTO session_commands (execution_id, main_id, state, result_json, recipient_json, retry_of)
-        VALUES (?, ?, 'waiting', ?, ?, ?)`,
+            `INSERT INTO session_commands (execution_id, main_id, state, result_json, recipient_json, retry_of, error_acknowledged)
+        VALUES (?, ?, 'waiting', ?, ?, ?, 1)`,
           )
           .run(
             executionId,
@@ -336,9 +337,13 @@ export class SessionCommandStorage {
         throw new SessionCommandRejectedError(
           "Only terminal commands can be deleted.",
         );
-      if (!remove && !isSessionCommandFailure(result))
+      if (
+        !remove &&
+        !result.unconfirmedError &&
+        !isSessionCommandFailure(result)
+      )
         throw new SessionCommandRejectedError(
-          "Only a failed command can be acknowledged.",
+          "Only a command or notification error can be acknowledged.",
         );
       assertRuntimeTurnAdmission();
       this.db
@@ -395,7 +400,7 @@ export class SessionCommandStorage {
     });
   }
 
-  /** 各起点で最初の受付だけを読み、チャットには本文でなく省略表示を返す。 */
+  /** 表示中の起点に紐づく実行を受付順に読み、チャットには本文でなく省略表示を返す。 */
   readAcceptanceAnchors({
     target,
     messageSeqs,
@@ -409,7 +414,7 @@ export class SessionCommandStorage {
         WITH visible_seqs AS (SELECT value FROM json_each($messageSeqs))
         SELECT CAST(t.id AS TEXT) AS turnId,
           t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq,
-          json_extract(first.result_json, '$.command') AS command
+          c.execution_id AS executionId, json_extract(c.result_json, '$.command') AS command
         FROM session_turns_v6 t
         ${
           auxiliary
@@ -417,25 +422,22 @@ export class SessionCommandStorage {
                JOIN sessions_v6 m ON m.id = a.parent_session_id`
             : "JOIN sessions_v6 m ON m.id = t.session_id"
         }
-        JOIN session_commands first ON first.position = (
-            SELECT c.position FROM session_commands c
-            WHERE c.main_id = m.id
-              AND json_extract(c.result_json, '$.source.turnId') = CAST(t.id AS TEXT)
-              AND json_extract(c.result_json, '$.source.target.kind') = $kind
-              AND json_extract(c.result_json, '$.source.target.sessionId') = $sessionId
-              AND json_extract(c.result_json, '$.source.target.incarnationId') = $incarnationId
-              ${
-                auxiliary
-                  ? `AND json_extract(c.result_json, '$.source.target.mainSessionId') = $mainId
-                     AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = $mainIncarnationId`
-                  : ""
-              }
-            ORDER BY c.position LIMIT 1
-        )
+        JOIN session_commands c ON c.main_id = m.id
+          AND json_extract(c.result_json, '$.source.turnId') = CAST(t.id AS TEXT)
+          AND json_extract(c.result_json, '$.source.target.kind') = $kind
+          AND json_extract(c.result_json, '$.source.target.sessionId') = $sessionId
+          AND json_extract(c.result_json, '$.source.target.incarnationId') = $incarnationId
+          ${
+            auxiliary
+              ? `AND json_extract(c.result_json, '$.source.target.mainSessionId') = $mainId
+                 AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = $mainIncarnationId`
+              : ""
+          }
         WHERE m.id = $mainId AND m.incarnation_id = $mainIncarnationId
           ${auxiliary ? "AND a.id = $sessionId AND a.created_at = $incarnationId" : ""}
           AND (t.id = $liveTurnId OR t.user_message_seq IN visible_seqs
             OR t.assistant_message_seq IN visible_seqs)
+        ORDER BY c.position
         `,
       )
       .all({
@@ -603,9 +605,15 @@ export class SessionCommandStorage {
     ).map(({ process_group }) => process_group);
   }
 
-  /** 起動の可能性があった行を不明にする。待機と取消済みの行には触れない。 */
+  /** 起動の可能性があった行を不明にする。待機と取消済みの実行状態は変えない。 */
   recover(remainingGroups: readonly number[] = []): void {
     this.transaction(() => {
+      // 未確認の印は起動ごとに破棄する。前回から持ち越した通知も、今回失敗が確定すれば再び対象になる。
+      this.db.exec(
+        `UPDATE session_commands SET error_acknowledged = 1 WHERE error_acknowledged = 0;
+         UPDATE session_schedule_runs_v9 SET error_acknowledged = 1
+         WHERE command_rejected = 1 AND error_acknowledged = 0;`,
+      );
       const queue = new SessionTurnQueueStorageV6(this.db);
       for (const row of this.db
         .prepare(
@@ -783,7 +791,9 @@ export class SessionCommandStorage {
       }
       this.db
         .prepare(
-          "UPDATE session_commands SET resume_pending = 0 WHERE execution_id = ?",
+          `UPDATE session_commands SET resume_pending = 0,
+            error_acknowledged = CASE WHEN receipt_id IS NULL AND deleted = 0 THEN 0 ELSE error_acknowledged END
+          WHERE execution_id = ?`,
         )
         .run(executionId);
       return null;
@@ -919,11 +929,20 @@ export class SessionCommandStorage {
 
   /** 状態更新と結果を同時に保存する。 */
   private save(result: SessionCommandResult): void {
+    // completed の終了コードは Retry の判断に残し、未確認の印は再開通知の失敗時にだけ付ける。
+    const executionError = SESSION_COMMAND_FAILURE_STATES.some(
+      (state) => state === result.state,
+    );
     this.db
       .prepare(
-        "UPDATE session_commands SET state = ?, result_json = ?, publish_pending = 1 WHERE execution_id = ?",
+        "UPDATE session_commands SET state = ?, result_json = ?, publish_pending = 1, error_acknowledged = ? WHERE execution_id = ?",
       )
-      .run(result.state, JSON.stringify(result), result.executionId);
+      .run(
+        result.state,
+        JSON.stringify(result),
+        executionError ? 0 : 1,
+        result.executionId,
+      );
   }
 
   /** 読み取り側に書きかけの JSON を見せない。 */

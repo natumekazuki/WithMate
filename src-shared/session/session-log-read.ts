@@ -185,13 +185,6 @@ export const sessionLogResultSchema = z.object({
 
 /** 履歴の対象、時刻と位置の意味、専用操作を代替しないことを両入口で案内する。 */
 export const SESSION_LOG_DESCRIPTION =
-  "Read saved logs within the bound actor's Crew. " +
-  "scope=session reads one exact Main or Auxiliary; window reads one Main and its saved Auxiliaries (whether open or not); subtree reads one Main and its normal descendants; crew reads the actor's whole Crew without a target. " +
-  "Use target (exact SessionTarget) or sessionId (current Main by ID). Auxiliary expansion includes managed Subagents and defaults to true; it never expands session scope. " +
-  "On a single Main, thread=null selects the initial frame or thread=exact peer Main selects that peer's frame. Only logs that belong to the selected frame are returned, regardless of types; execution and operation records without a confirmed link are omitted. Omit thread for all frames. " +
-  "Omitted types selects conversation only. Use any nonempty selection of conversation, execution, operation. " +
-  "Execution shows receipt acceptance, saved terminal receipt state, and Turn start/result separately, not intermediate transitions. A receipt's updated time is not necessarily its transition time. " +
-  "Operations use their containing message's saved timestamp, not an inferred occurrence time. Use get_message, get_execution or get_operation_detail with the returned target and reference IDs for details. Other Sessions' command and schedule input previews are omitted. " +
-  "from/to are inclusive offset-aware datetimes; after/before are exclusive returned log IDs. Order uses saved timestamps, not occurrence order; local minute-precision timestamps sort at the start of the saved minute in the app's local time. Pass nextAfter to continue (default limit 32, max 100). " +
-  "For a fresh check, set from to the start of the prior last timestamp's minute or earlier (20:21:30 → 20:21:00), without the prior after. Compare IDs and contents within the overlapping range; changes before that range are not covered. " +
-  'For example: {"scope":"crew","after":"previous log ID","types":["conversation","execution"]} or {"scope":"subtree","sessionId":"target Main","from":"2026-12-14T00:00:00+09:00"}.';
+  "Own Crew only. scope: crew (no target), session (exact Main/Auxiliary), window (Main and Auxiliaries), subtree (Main and descendants). Except crew, pass target or current Main sessionId. includeAuxiliary (default true) includes Subagents but never expands scope=session. " +
+  "Single Main thread: omit for all, null for initial or exact peer Main for linked records only. types: conversation (default), execution and/or operation. Execution separates acceptance, terminal receipt and Turn start/result. Other Sessions' command/schedule inputs hidden. " +
+  "Saved times, not event times: operations use message time. Inclusive from/to with UTC offset; exclusive after/before IDs. Continue with nextAfter. To refresh, omit after, overlap at least the last minute from its start (local minute precision), compare IDs and content. Use returned IDs for message, execution or operation details.";

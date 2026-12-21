@@ -52,18 +52,18 @@ function createCharacters(): CharacterCatalogEntry[] {
 
 // @test-value v2
 // kind = "contract"
-// claim = "New Sessionは5項目を既定順で縦積みし、Role 2択ボタンの無効状態・キーボード操作とCharacter検索付きpopoverの選択・Random復帰・Escape単独閉鎖を維持する"
+// claim = "New Sessionは入力項目を既定順で縦積みし、Role 2択ボタンの無効状態・キーボード操作とCharacter検索付きpopoverの選択・Random復帰・Escape単独閉鎖を維持する"
 // oracle = { type = "contract", ref = "src/home/HomeLaunchDialog.tsx; src/home/HomeLaunchCharacterPicker.tsx" }
 // fault = "項目順が崩れる、Roleの矢印移動やOrchestration Off理由が失われる、Character popoverの検索・選択・Random復帰が効かない、またはEscapeで親モーダルまで閉じる"
-// observable = "5項目のラベル順、Cancel/Startのフッター順、Roleのaria-checked/disabled/titleとキーボード切替、Characterトリガーと検索付きpopoverの開閉・候補絞り込み・フォーカス復帰・親モーダル保持"
+// observable = "入力項目のラベル順、Cancel/Startのフッター順、Roleのaria-checked/disabled/titleとキーボード切替、Characterトリガーと検索付きpopoverの開閉・候補絞り込み・フォーカス復帰・親モーダル保持"
 // observation_boundary = "component-behavior"
 // scope = "HomeLaunchDialog compact layout, Role radio buttons, and Character search popover"
 // lifecycle = "permanent"
 // impact = "利用者が通常時はRandomのまま素早く開始でき、必要時だけ検索でCharacterを指名し安全にEscapeやキーボード操作を行える"
 // distinction = "静的HTML検査や単体状態テストでは観測できないpopoverのportal開閉、検索入力、Escape伝播抑止、フォーカス復帰をJSDOMで検証する"
 // @end-test-value
-/** 5項目の順序、Role 2択ボタン、Character 検索ポップオーバーの操作と Escape の分離を確認する。 */
-test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分離を維持する", async () => {
+/** 入力項目の順序、Role 2択、Character 検索ポップオーバーの操作と Escape の分離を確認する。 */
+test("New Sessionは項目順・Role 2択・Character検索popoverとEscape分離を維持する", async () => {
   const dom = new JSDOM(
     '<!doctype html><html><body><div class="home-page"><div id="root"></div></div></body></html>',
     { url: "https://withmate.local/" },
@@ -88,6 +88,9 @@ test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分�
   function Harness() {
     const [open, setOpen] = useState(true);
     const [title, setTitle] = useState("");
+    const [directories, setDirectories] = useState<
+      Array<{ id: number; path: string }>
+    >([]);
     const [providerId, setProviderId] = useState("codex");
     const [role, setRole] = useState<"standalone" | "overall-coordinator">(
       "standalone",
@@ -108,6 +111,7 @@ test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分�
         workspacePathInput=""
         workspaceValidation="idle"
         workspaceValidationMessage=""
+        additionalDirectories={directories}
         enabledLaunchProviders={[
           { id: "codex", label: "Codex" },
           { id: "opencode", label: "OpenCode" },
@@ -130,6 +134,9 @@ test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分�
         onChangeWorkspacePath={() => undefined}
         onBrowseWorkspace={() => undefined}
         onSelectSessionFolder={() => undefined}
+        onAddAdditionalDirectory={() =>
+          setDirectories([{ id: 0, path: "C:/sample" }])
+        }
         onSelectProvider={setProviderId}
         onSelectCharacter={(characterId) => {
           setRandomSelected(false);
@@ -160,13 +167,14 @@ test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分�
     )!;
     assert.ok(dialog);
 
-    // 1. 5項目のラベル順序と初期フォーカス
+    // 1. 入力項目のラベル順序と初期フォーカス
     const labels = Array.from(
       dialog.querySelectorAll<HTMLElement>(".launch-field-label"),
     ).map((el) => el.textContent?.trim());
     assert.deepEqual(labels, [
       "Session Title",
       "Workspace",
+      "Additional Directories · 0",
       "Provider",
       "Role",
       "Character",

@@ -5,27 +5,13 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
-import type {
-  ProviderQuotaTelemetry,
-  SessionContextTelemetry,
-} from "../../src-shared/session/runtime-state.js";
+import type { SessionContextTelemetry } from "../../src-shared/session/runtime-state.js";
 import {
-  startProviderQuotaTelemetrySubscription,
   startSessionContextTelemetrySubscription,
-  type ProviderQuotaTelemetrySubscriptionApi,
   type SessionContextTelemetrySubscriptionApi,
 } from "../../src/chat/runtime/session-telemetry-subscription.js";
-import type {
-  ProviderOwnedQuotaTelemetry,
-  SessionOwnedContextTelemetry,
-} from "../../src/chat/runtime/session-telemetry-state.js";
+import type { SessionOwnedContextTelemetry } from "../../src/chat/runtime/session-telemetry-state.js";
 import { useSessionTelemetry } from "../../src/chat/runtime/session-window-telemetry-hooks.js";
-
-const providerTelemetry: ProviderQuotaTelemetry = {
-  provider: "copilot",
-  updatedAt: "2026-06-10T00:00:00.000Z",
-  snapshots: [],
-};
 
 const sessionTelemetry: SessionContextTelemetry = {
   provider: "copilot",
@@ -42,8 +28,8 @@ const flushPromises = () =>
     queueMicrotask(resolve);
   });
 
-/** 会話IDを固定し、プロバイダーの変更だけで両方の購読が止まることを確かめる。 */
-test("Copilot の選択時だけ使用枠と会話コンテキストの取得・購読を行う", async (t) => {
+/** 会話 ID が同じでも Provider の変更で購読を停止する。 */
+test("Copilot の選択時だけ会話コンテキストを取得・購読する", async (t) => {
   const dom = new JSDOM("<div></div>");
   Object.assign(globalThis, {
     window: dom.window,
@@ -58,12 +44,9 @@ test("Copilot の選択時だけ使用枠と会話コンテキストの取得・
     dom.window.close();
   });
 
-  const stopQuota = t.mock.fn();
   const stopContext = t.mock.fn();
   const api = {
-    getProviderQuotaTelemetry: t.mock.fn(async () => providerTelemetry),
     getSessionContextTelemetry: t.mock.fn(async () => sessionTelemetry),
-    subscribeProviderQuotaTelemetry: t.mock.fn(() => stopQuota),
     subscribeSessionContextTelemetry: t.mock.fn(() => stopContext),
   };
 
@@ -84,310 +67,11 @@ test("Copilot の選択時だけ使用枠と会話コンテキストの取得・
     root.render(createElement(Telemetry, { providerId: "codex" })),
   );
   assert.deepEqual(
-    api.getProviderQuotaTelemetry.mock.calls.map((call) => call.arguments),
-    [["copilot"]],
-  );
-  assert.deepEqual(
     api.getSessionContextTelemetry.mock.calls.map((call) => call.arguments),
     [[sessionTelemetry.sessionId]],
   );
-  assert.equal(api.subscribeProviderQuotaTelemetry.mock.callCount(), 1);
   assert.equal(api.subscribeSessionContextTelemetry.mock.callCount(), 1);
-  assert.equal(stopQuota.mock.callCount(), 1);
   assert.equal(stopContext.mock.callCount(), 1);
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "provider quota telemetry APIがない場合はnull telemetryを一度通知しcleanupをno-opにする"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-telemetry-subscription.ts" }
-// fault = "API不在時に例外を投げる、telemetryを未初期化のままにする、またはcleanupで副作用を起こす"
-// observable = "適用されたowner telemetry state"
-// observation_boundary = "public-boundary"
-// scope = "provider-quota-telemetry-subscription missing api"
-// lifecycle = "permanent"
-// @end-test-value
-/** 使用枠 API がなければ対象プロバイダーに空の状態を一度だけ反映し、解除は副作用を持たない。 */
-test("startProviderQuotaTelemetrySubscription は api 不在なら null telemetry を反映して no-op cleanup を返す", () => {
-  const updates: ProviderOwnedQuotaTelemetry[] = [];
-
-  const cleanup = startProviderQuotaTelemetrySubscription({
-    api: null,
-    providerId: "copilot",
-    enabled: true,
-    /** API 不在時に通知される使用枠の状態を記録する。 */
-    applyProviderQuotaTelemetry: (state) => updates.push(state),
-  });
-  cleanup();
-
-  assert.deepEqual(updates, [{ ownerProviderId: "copilot", telemetry: null }]);
-});
-// @test-value v2
-// kind = "contract"
-// claim = "disabled providerのquota telemetry subscriptionはfetchせずnull telemetryを反映する"
-// oracle = { type = "contract", ref = "src/chat/runtime/provider-quota-telemetry-subscription.ts" }
-// fault = "disabled providerでもtelemetry取得を実行する、または初期状態をnullとして通知しない"
-// observable = "getProviderQuotaTelemetry呼び出し回数と適用telemetry state"
-// observation_boundary = "public-boundary"
-// scope = "provider-quota-telemetry-subscription disabled provider"
-// lifecycle = "permanent"
-// @end-test-value
-/** 無効なプロバイダーについては使用枠を取得せず、空として通知する。 */
-test("startProviderQuotaTelemetrySubscription は disabled provider では fetch せず null telemetry を反映する", () => {
-  const updates: ProviderOwnedQuotaTelemetry[] = [];
-  let getCallCount = 0;
-  const api: ProviderQuotaTelemetrySubscriptionApi = {
-    /** 無効でも誤って取得した場合に検出できるよう取得回数を数える。 */
-    getProviderQuotaTelemetry: async () => {
-      getCallCount += 1;
-      return providerTelemetry;
-    },
-    /** 無効なプロバイダーへの実際の更新は発生させない。 */
-    subscribeProviderQuotaTelemetry: () => () => undefined,
-  };
-
-  const cleanup = startProviderQuotaTelemetrySubscription({
-    api,
-    providerId: "codex",
-    enabled: false,
-    /** プロバイダーの識別子を含めて反映された状態を保存する。 */
-    applyProviderQuotaTelemetry: (state) => updates.push(state),
-  });
-  cleanup();
-
-  assert.equal(getCallCount, 0);
-  assert.deepEqual(updates, [{ ownerProviderId: "codex", telemetry: null }]);
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "provider quota telemetryは初回取得と対象providerの更新だけを反映する"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-telemetry-subscription.ts" }
-// fault = "別providerまたはcleanup後のtelemetryが混入する"
-// observable = "owner provider telemetry update sequence"
-// observation_boundary = "public-boundary"
-// scope = "provider-quota-telemetry-subscription"
-// lifecycle = "permanent"
-// @end-test-value
-/** 初回取得と対象プロバイダーの更新のみを受け取り、解除時に購読を一度だけ外す。 */
-test("startProviderQuotaTelemetrySubscription は初回取得と対象 provider の購読更新を反映する", async () => {
-  const subscribedTelemetry: ProviderQuotaTelemetry = {
-    ...providerTelemetry,
-    updatedAt: "2026-06-10T01:00:00.000Z",
-  };
-  const updates: ProviderOwnedQuotaTelemetry[] = [];
-  const control: {
-    subscribedListener:
-      | ((providerId: string, telemetry: ProviderQuotaTelemetry | null) => void)
-      | null;
-  } = { subscribedListener: null };
-  let unsubscribeCount = 0;
-  const api: ProviderQuotaTelemetrySubscriptionApi = {
-    /** 初回取得に使う使用枠のスナップショットを返す。 */
-    getProviderQuotaTelemetry: async () => providerTelemetry,
-    /** 別プロバイダーの通知や解除後の通知も送れるよう、通知先と解除回数を保持する。 */
-    subscribeProviderQuotaTelemetry: (listener) => {
-      control.subscribedListener = listener;
-      return () => {
-        unsubscribeCount += 1;
-      };
-    },
-  };
-
-  const cleanup = startProviderQuotaTelemetrySubscription({
-    api,
-    providerId: "copilot",
-    enabled: true,
-    /** 初回値と購読値の反映順を確認するため、更新を発生順に記録する。 */
-    applyProviderQuotaTelemetry: (state) => updates.push(state),
-  });
-  await flushPromises();
-  if (control.subscribedListener)
-    control.subscribedListener("codex", subscribedTelemetry);
-  if (control.subscribedListener)
-    control.subscribedListener("copilot", subscribedTelemetry);
-  cleanup();
-  if (control.subscribedListener) control.subscribedListener("copilot", null);
-
-  assert.deepEqual(updates, [
-    { ownerProviderId: "copilot", telemetry: null },
-    { ownerProviderId: "copilot", telemetry: providerTelemetry },
-    { ownerProviderId: "copilot", telemetry: subscribedTelemetry },
-  ]);
-  assert.equal(unsubscribeCount, 1);
-});
-
-// @test-value v2
-// kind = "invariant"
-// claim = "provider telemetry購読更新後の遅い初回取得は新しいtelemetryを巻き戻さない"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-telemetry-subscription.ts" }
-// fault = "遅い初回nullが購読済みtelemetryを消去する"
-// observable = "applied telemetry sequence"
-// observation_boundary = "public-boundary"
-// scope = "provider-telemetry-stale-initial"
-// lifecycle = "permanent"
-// @end-test-value
-/** 初回取得が遅れて空で返っても、先に受信したプロバイダーの使用枠を取り消さない。 */
-test("startProviderQuotaTelemetrySubscription は購読更新後に遅い初回取得で telemetry を巻き戻さない", async () => {
-  const subscribedTelemetry: ProviderQuotaTelemetry = {
-    ...providerTelemetry,
-    updatedAt: "2026-06-10T01:00:00.000Z",
-  };
-  const updates: ProviderOwnedQuotaTelemetry[] = [];
-  const control: {
-    subscribedListener:
-      | ((providerId: string, telemetry: ProviderQuotaTelemetry | null) => void)
-      | null;
-  } = { subscribedListener: null };
-  /** 新しい使用枠の通知後に、保留中の初回取得を成功させる。 */
-  let resolveTelemetry: (
-    telemetry: ProviderQuotaTelemetry | null,
-  ) => void = () => undefined;
-  const api: ProviderQuotaTelemetrySubscriptionApi = {
-    /** 初回の使用枠取得を保留し、完了用の関数を取り出す。 */
-    getProviderQuotaTelemetry: () =>
-      new Promise((resolve) => {
-        resolveTelemetry = resolve;
-      }),
-    /** 初回結果より先に使用枠の更新を発行するための購読先を記録する。 */
-    subscribeProviderQuotaTelemetry: (listener) => {
-      control.subscribedListener = listener;
-      return () => undefined;
-    },
-  };
-
-  const cleanup = startProviderQuotaTelemetrySubscription({
-    api,
-    providerId: "copilot",
-    enabled: true,
-    /** 初回応答が更新を巻き戻さなかったか、反映された状態の列を取る。 */
-    applyProviderQuotaTelemetry: (state) => updates.push(state),
-  });
-  if (control.subscribedListener)
-    control.subscribedListener("copilot", subscribedTelemetry);
-  resolveTelemetry(null);
-  await flushPromises();
-  cleanup();
-
-  assert.deepEqual(updates, [
-    { ownerProviderId: "copilot", telemetry: null },
-    { ownerProviderId: "copilot", telemetry: subscribedTelemetry },
-  ]);
-});
-
-// @test-value v2
-// kind = "invariant"
-// claim = "provider telemetry購読更新後の遅い初回失敗は有効なtelemetryをnullへ戻さない"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-telemetry-subscription.ts" }
-// fault = "初回取得失敗が購読済みtelemetryをnullで上書きする"
-// observable = "applied telemetry after failed initial fetch"
-// observation_boundary = "public-boundary"
-// scope = "provider-telemetry-failed-initial"
-// lifecycle = "permanent"
-// @end-test-value
-/** 先に購読で有効値を受け取ったら、遅れた初回取得失敗でも空に戻さない。 */
-test("startProviderQuotaTelemetrySubscription は購読更新後に遅い初回取得失敗で telemetry を null に戻さない", async () => {
-  const subscribedTelemetry: ProviderQuotaTelemetry = {
-    ...providerTelemetry,
-    updatedAt: "2026-06-10T01:00:00.000Z",
-  };
-  const updates: ProviderOwnedQuotaTelemetry[] = [];
-  const control: {
-    subscribedListener:
-      | ((providerId: string, telemetry: ProviderQuotaTelemetry | null) => void)
-      | null;
-  } = { subscribedListener: null };
-  /** 購読更新後に使用枠の初回取得を失敗させる。 */
-  let rejectTelemetry: (error: Error) => void = () => undefined;
-  const api: ProviderQuotaTelemetrySubscriptionApi = {
-    /** 使用枠の読取を保留し、失敗時点を選べるようにする。 */
-    getProviderQuotaTelemetry: () =>
-      new Promise((_, reject) => {
-        rejectTelemetry = reject;
-      }),
-    /** 取得失敗より先に有効な使用枠を配信する。 */
-    subscribeProviderQuotaTelemetry: (listener) => {
-      control.subscribedListener = listener;
-      return () => undefined;
-    },
-  };
-
-  const cleanup = startProviderQuotaTelemetrySubscription({
-    api,
-    providerId: "copilot",
-    enabled: true,
-    /** 失敗による空値が追加で反映されないか更新履歴を取る。 */
-    applyProviderQuotaTelemetry: (state) => updates.push(state),
-  });
-  if (control.subscribedListener)
-    control.subscribedListener("copilot", subscribedTelemetry);
-  rejectTelemetry(new Error("failed"));
-  await flushPromises();
-  cleanup();
-
-  assert.deepEqual(updates, [
-    { ownerProviderId: "copilot", telemetry: null },
-    { ownerProviderId: "copilot", telemetry: subscribedTelemetry },
-  ]);
-});
-
-/** 購読の更新がないまま初回取得が失敗した場合は空の使用枠を反映する。 */
-test("startProviderQuotaTelemetrySubscription は初回取得失敗時に null telemetry を反映する", async () => {
-  const updates: ProviderOwnedQuotaTelemetry[] = [];
-  const api: ProviderQuotaTelemetrySubscriptionApi = {
-    /** 初回のプロバイダー使用枠取得が直ちに失敗する状態を再現する。 */
-    getProviderQuotaTelemetry: async () => {
-      throw new Error("failed");
-    },
-    /** 初回失敗から回復させる購読通知は発生させない。 */
-    subscribeProviderQuotaTelemetry: () => () => undefined,
-  };
-
-  const cleanup = startProviderQuotaTelemetrySubscription({
-    api,
-    providerId: "copilot",
-    enabled: true,
-    /** 空の初期状態と取得失敗後の状態を順に観測する。 */
-    applyProviderQuotaTelemetry: (state) => updates.push(state),
-  });
-  await flushPromises();
-  cleanup();
-
-  assert.deepEqual(updates, [
-    { ownerProviderId: "copilot", telemetry: null },
-    { ownerProviderId: "copilot", telemetry: null },
-  ]);
-});
-
-/** 購読を解除してから到着した初回使用枠は反映しない。 */
-test("startProviderQuotaTelemetrySubscription は cleanup 後の初回取得結果を反映しない", async () => {
-  const updates: ProviderOwnedQuotaTelemetry[] = [];
-  /** 解除後まで保留する使用枠取得を完了させる。 */
-  let resolveTelemetry: (
-    telemetry: ProviderQuotaTelemetry | null,
-  ) => void = () => undefined;
-  const api: ProviderQuotaTelemetrySubscriptionApi = {
-    /** 使用枠取得を開始した時点で完了操作だけを保存する。 */
-    getProviderQuotaTelemetry: () =>
-      new Promise((resolve) => {
-        resolveTelemetry = resolve;
-      }),
-    /** 購読イベントではなく遅れた取得だけを発生させる。 */
-    subscribeProviderQuotaTelemetry: () => () => undefined,
-  };
-
-  const cleanup = startProviderQuotaTelemetrySubscription({
-    api,
-    providerId: "copilot",
-    enabled: true,
-    /** 最初の空値以降に反映された状態がないか調べる。 */
-    applyProviderQuotaTelemetry: (state) => updates.push(state),
-  });
-  cleanup();
-  resolveTelemetry(providerTelemetry);
-  await flushPromises();
-
-  assert.deepEqual(updates, [{ ownerProviderId: "copilot", telemetry: null }]);
 });
 
 /** 会話コンテキスト API がなければ対象会話を空で通知し、解除処理を実行しても更新は増えない。 */

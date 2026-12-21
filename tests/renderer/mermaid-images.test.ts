@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 import { JSDOM } from "jsdom";
 import type { Mermaid } from "mermaid";
-import { renderMermaidWithImages } from "../../src/ui/markdown/mermaid-images.js";
+import {
+  initializePreviewMermaid,
+  renderMermaidWithImages,
+} from "../../src/ui/markdown/mermaid-images.js";
 
 let mermaid: Mermaid;
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
@@ -94,11 +97,7 @@ before(async () => {
     revoked.push(url);
   };
   mermaid = (await import("mermaid")).default;
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: "strict",
-    theme: "base",
-  });
+  initializePreviewMermaid(mermaid);
 });
 
 /** 一時的な globals と URL 解放処理を復元し、試験用 DOM を閉じる。 */
@@ -118,6 +117,32 @@ function svgDocument(svg: string) {
   assert.equal(document.body.firstElementChild?.localName, "svg");
   return document;
 }
+
+/** 同じ原文を暗色と通常の画面で同時に描画しても、後続の図へ配色を持ち越さないことを確かめる。 */
+test("Mermaid dark preview does not change other diagrams", async () => {
+  const source = "flowchart TD\n  A --> B";
+  /** 生成された SVG の配色を、図ごとの識別子を除いて比較する。 */
+  const render = async (id: string, dark = false) => {
+    const { svg } = await renderMermaidWithImages(
+      mermaid,
+      id,
+      source,
+      undefined,
+      new AbortController().signal,
+      dark ? "dark" : undefined,
+    );
+    return svgDocument(svg)
+      .querySelector("style")!
+      .textContent!.replaceAll(id, "diagram");
+  };
+  const before = await render("before-theme");
+  const [dark, light] = await Promise.all([
+    render("themed-dark", true),
+    render("themed-light"),
+  ]);
+  assert.notEqual(dark, before);
+  assert.equal(light, before);
+});
 
 // @test-value v2
 // kind = "invariant"

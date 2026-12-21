@@ -27,7 +27,6 @@ type MainObservabilityFacadeDeps = {
   getAppSettings(): Awaitable<AppSettings>;
   /** 指定された Provider のアダプターを取得する。 */
   getProviderCodingAdapter(providerId: string): ProviderCodingAdapter;
-  providerQuotaStaleTtlMs: number;
 };
 
 /** Main で利用枠の更新方針を適用し、Session の観測状態にアクセスする窓口。 */
@@ -83,17 +82,6 @@ export class MainObservabilityFacade {
       .getProviderQuotaTelemetry(providerId);
   }
 
-  /** 無効と分かっている Provider への書き込みを無視し、それ以外の利用枠を更新する。 */
-  setProviderQuotaTelemetry(
-    providerId: string,
-    result: ProviderQuotaObservationResult | null,
-  ): void {
-    if (this.quotaSettings.get(providerId)?.enabled === false) return;
-    this.deps
-      .getSessionObservabilityService()
-      .setProviderQuotaTelemetry(providerId, result);
-  }
-
   /** 指定された Provider の利用枠を観測サービスから消去する。 */
   clearProviderQuotaTelemetry(providerId: string): void {
     this.deps
@@ -106,20 +94,6 @@ export class MainObservabilityFacade {
     this.deps.getSessionObservabilityService().clearAllProviderQuotaTelemetry();
   }
 
-  /** 利用枠がなければ古いとみなし、あれば Provider ごとの取得時刻を有効期間と照合する。 */
-  isProviderQuotaTelemetryStale(
-    telemetry: ProviderQuotaTelemetry | null,
-  ): boolean {
-    return telemetry
-      ? this.deps
-          .getSessionObservabilityService()
-          .isProviderQuotaTelemetryStale(
-            telemetry.provider,
-            this.deps.providerQuotaStaleTtlMs,
-          )
-      : true;
-  }
-
   /** 無効と分かっている Provider では取得せず、それ以外は観測サービスに更新を依頼する。 */
   async refreshProviderQuotaTelemetry(
     providerId: string,
@@ -129,22 +103,6 @@ export class MainObservabilityFacade {
       .getSessionObservabilityService()
       .refreshProviderQuotaTelemetry(providerId, (signal) =>
         this.fetchQuota(providerId, signal),
-      );
-  }
-
-  /** 定期取得対象とキャッシュ限定の要求では保持値を返し、それ以外は有効期間に応じて取得する。 */
-  async getOrRefreshProviderQuotaTelemetry(
-    providerId: string,
-    options?: { cacheOnly?: boolean },
-  ): Promise<ProviderQuotaTelemetry | null> {
-    if (options?.cacheOnly || POLLED_QUOTA_PROVIDERS.includes(providerId))
-      return this.getProviderQuotaTelemetry(providerId);
-    return this.deps
-      .getSessionObservabilityService()
-      .getOrRefreshProviderQuotaTelemetry(
-        providerId,
-        this.deps.providerQuotaStaleTtlMs,
-        (signal) => this.fetchQuota(providerId, signal),
       );
   }
 

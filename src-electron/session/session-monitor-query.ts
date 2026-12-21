@@ -2,7 +2,9 @@ import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxilia
 import { projectLiveSessionRunStatus } from "../../src-shared/session/live-session-run-status.js";
 import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
+import type { MainSessionTarget } from "../../src-shared/session/session-target.js";
 import {
+  canClearStoppedSession,
   buildOpenSessionWindowIdsPage,
   type SessionMonitorPageRequest,
   type SessionMonitorPageResult,
@@ -46,6 +48,7 @@ export async function readSessionMonitorPage(
     status = projectLiveSessionRunStatus(deps.getLiveSessionRun(summary.id)),
   ) => ({
     ...summary,
+    ...(status?.runState === "running" ? { runState: "running" as const } : {}),
     cancellationState: status?.cancellationState,
     approvalPending: status?.approvalPending ?? false,
     hasUnreadResult: deps.hasUnreadResult(summary.id),
@@ -67,7 +70,7 @@ export async function readSessionMonitorPage(
     const status = projectLiveSessionRunStatus(
       deps.getLiveSessionRun(summary.id),
     );
-    const live = withLiveStatus(summary, status);
+    const live: AuxiliarySessionSummary = withLiveStatus(summary, status);
     if (
       status?.runState === "running" ||
       status?.runState === "idle" ||
@@ -87,4 +90,46 @@ export async function readSessionMonitorPage(
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
   };
+}
+
+/** 確認ダイアログを重ねず、先行対象の取消や失敗で他の対象を飛ばさない。 */
+export async function clearStoppedSessions(
+  deps: Parameters<typeof readSessionMonitorPage>[0],
+  targets: MainSessionTarget[],
+  close: (
+    target: MainSessionTarget,
+    validate: () => Promise<boolean>,
+  ) => Promise<boolean>,
+): Promise<number> {
+  let remaining = 0;
+  const seen = new Set<string>();
+  for (const target of targets) {
+    const { sessionId, incarnationId } = target;
+    if (seen.has(sessionId)) continue;
+    seen.add(sessionId);
+    /** 確認待ちの間に再作成された個体や新たな実行、相談を除外する。 */
+    const validate = async () => {
+      const page = await readSessionMonitorPage({
+        ...deps,
+        /** 表示ページの境界をまたいでも、確認対象だけを読み直す。 */
+        listMonitorSessionIds: () => [sessionId],
+      });
+      const main = page.entries[0];
+      return (
+        main?.id === sessionId &&
+        main.incarnationId === incarnationId &&
+        canClearStoppedSession(
+          main,
+          page.auxiliarySessions,
+          page.managedSubagents,
+        )
+      );
+    };
+    try {
+      if (!(await close(target, validate))) remaining++;
+    } catch {
+      remaining++;
+    }
+  }
+  return remaining;
 }

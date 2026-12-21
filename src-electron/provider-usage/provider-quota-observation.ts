@@ -1,56 +1,26 @@
 import type { ProviderQuotaTelemetry } from "../../src-shared/session/runtime-state.js";
 
 /** 時間枠ベースの利用率として履歴保存する1枠分の実測値。 */
-export type ProviderQuotaHistoryRateLimitEntry = {
-  metricKind: "rate_limit";
+export type ProviderQuotaHistoryEntry = {
   quotaKey: string;
   quotaLabel: string | null;
-  unit: null;
   planType: string | null;
   usedPercentage: number;
   windowDurationMinutes: number | null;
   resetAt: string | null;
 };
 
-/** 契約枠の件数・残率として履歴保存する1枠分の実測値。欠測項目は null を維持する。 */
-export type ProviderQuotaHistoryRequestSnapshotEntry = {
-  metricKind: "request_snapshot";
-  quotaKey: string;
-  /** SDK が共通の互換キーと別に固有の quotaId を明示した場合の元識別子。 */
-  sourceQuotaId: string | null;
-  quotaLabel: string | null;
-  unit: string | null;
-  planType: string | null;
-  entitlementRequests: number | null;
-  usedRequests: number | null;
-  remainingPercentage: number | null;
-  overage: number | null;
-  overageAllowedWithExhaustedQuota: boolean | null;
-  resetAt: string | null;
-};
-
-/** 履歴テーブルへ保存する1枠分の成功観測値。 */
-export type ProviderQuotaHistoryEntry =
-  ProviderQuotaHistoryRateLimitEntry | ProviderQuotaHistoryRequestSnapshotEntry;
-
-/** 1回の成功取得または push 受信で得られた契約枠の観測データ。 */
+/** 1回の取得で得られた契約枠の観測データ。 */
 export type ProviderQuotaObservation = {
   providerId: string;
   observedAt: string;
   entries: ProviderQuotaHistoryEntry[];
 };
 
-/** 公開キャッシュの更新粒度。全枠の置換と、既知キーだけの部分更新を区別する。 */
-export type ProviderQuotaTelemetryUpdateMode = "replace" | "merge";
-
 /** 全プロバイダー共通の成功観測結果。公開キャッシュ用投影と履歴用観測データを組で保持する。 */
 export type ProviderQuotaObservationResult = {
   telemetry: ProviderQuotaTelemetry | null;
   observation: ProviderQuotaObservation | null;
-  /** 省略時は全枠の置換。単発枠 push は "merge" で該当キーだけを更新する。 */
-  telemetryUpdateMode?: ProviderQuotaTelemetryUpdateMode;
-  /** 完全取得で表示可能な枠が 0 件でも最終取得時刻を保持し、それ以前の遅着 push の復活を防ぐ。 */
-  telemetryObservedAt?: string | null;
 };
 
 /** 日時文字列を UTC の ISO-8601 文字列へ揃える。欠損または解釈できない値は null とする。 */
@@ -103,7 +73,7 @@ export function buildRateLimitObservationResult(
     return fallbackPlanType;
   };
 
-  const entries: ProviderQuotaHistoryRateLimitEntry[] = [];
+  const entries: ProviderQuotaHistoryEntry[] = [];
   for (const window of telemetry.rateLimits ?? []) {
     const quotaKey = normalizeOptionalText(window.quotaKey);
     if (
@@ -121,10 +91,8 @@ export function buildRateLimitObservationResult(
         ? window.windowDurationMinutes
         : null;
     entries.push({
-      metricKind: "rate_limit",
       quotaKey,
       quotaLabel: normalizeOptionalText(window.label),
-      unit: null,
       planType: resolvePlanType(quotaKey),
       usedPercentage: window.usedPercentage,
       windowDurationMinutes,

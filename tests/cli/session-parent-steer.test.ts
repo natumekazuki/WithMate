@@ -372,8 +372,6 @@ async function fixture(provider = "codex") {
       /** Provider の質問を実サービスへ登録し、元の要求と Turn の紐づきを保つ。 */
       waitForElicitationResponse: (...args) =>
         elicitations.waitForLiveElicitationResponse(...args),
-      /** 外部計測を伴わないため利用枠を記録しない。 */
-      setProviderQuotaTelemetry() {},
       /** 画面向けコンテキスト使用量は保持しない。 */
       setSessionContextTelemetry() {},
       /** 実行終了に伴う実プロバイダーの無効化を省略する。 */

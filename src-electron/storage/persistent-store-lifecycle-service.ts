@@ -294,6 +294,7 @@ export type AuxiliarySessionStorageAsyncAccess = AwaitableStorageMethods<
   | "listAllAuxiliarySessions"
   | "listAuxiliarySessions"
   | "listAuxiliarySessionSummaries"
+  | "listCrewCharacterUsage"
   | "listRunningAuxiliarySessions"
   | "getLatestAuxiliarySession"
   | "getAuxiliarySession"
@@ -759,6 +760,11 @@ class LegacyAuxiliarySessionStorage implements AuxiliarySessionStorageAccess {
   /** 補助セッションの要約は旧 DB に存在しないので、空の一覧を返す。 */
   listAuxiliarySessionSummaries(): AuxiliarySessionSummary[] {
     return [];
+  }
+
+  /** 旧 DB には Crew の保存割当がない。 */
+  listCrewCharacterUsage() {
+    return { mains: [], auxiliaryCharacterIds: [] };
   }
 
   /** 旧 DB からは実行中の補助セッションを読み出せないため、空の一覧を返す。 */

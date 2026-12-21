@@ -1,0 +1,6 @@
+.pdf-reader-scrollport {
+  background-color: var(
+    --preview-paper,
+    color-mix(in srgb, var(--surface-deep) 85%, var(--muted))
+  );
+}

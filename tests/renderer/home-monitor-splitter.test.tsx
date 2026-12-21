@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { HomeMonitorContent } from "../../src/home/HomeMonitorContent.js";
 import type { HomeMonitorEntry } from "../../src/home/home-session-projection.js";
+import { buildHomeSessionProjection } from "../../src/home/home-session-projection.js";
 import type { CoordinationSummary } from "../../src-shared/coordination/coordination-contract.js";
 
 /** 指定Mainを起点とする未回答の保存相談を用意する。 */
@@ -111,6 +112,390 @@ async function withMonitor(
     });
   }
 }
+
+/** 検索結果と Crew の共通部分だけを各欄に載せ、相談中の Main は解除しない。 */
+test("監視外の全体統括を選択し、検索を重ねたまま停止済みの個体だけを解除する", async () => {
+  await withMonitor(async ({ dom, root }) => {
+    const doc = dom.window.document;
+    Object.defineProperty(dom.window, "withmate", {
+      value: {
+        /** 双方の Crew に対応待ちがある。 */
+        executeCoordination: async () => ({
+          items: ["red", "blue"].map((key) =>
+            coordinationItem(key, key + "-ask"),
+          ),
+          nextOffset: null,
+        }),
+        /** 一覧は試験中に変化させない。 */
+        subscribeCoordinationChanged: () => () => {},
+      },
+    });
+    const sessions = ["red", "blue"].flatMap((key) =>
+      ["ask", "busy", "attention", "done", "other", "waiting"].map((name) => ({
+        ...entry(key + "-" + name).session,
+        incarnationId: key + "-generation",
+        sessionRole: "executor" as const,
+        rootSessionId: key,
+        rootSessionTitle: "Crew " + key,
+        rootSessionCharacter: { name: key, iconPath: `file:///${key}.png` },
+        taskTitle: (name === "other" ? "" : "Match ") + key + "-" + name,
+        runState: name === "busy" ? "running" : "idle",
+        approvalPending: name === "attention",
+        coordinationPending: name === "waiting",
+      })),
+    );
+    const entries = [
+      ...sessions,
+      { ...entry("Match Solo").session, incarnationId: "solo" },
+    ];
+    let cleared: unknown;
+    /** 既存の検索と分類を通して Monitor に渡す。 */
+    const render = (search: string) => {
+      const result = buildHomeSessionProjection(
+        entries,
+        entries.map((item) => item.id),
+        search,
+      );
+      root.render(
+        createElement(HomeMonitorContent, {
+          approvalEntries: result.approvalMonitorEntries,
+          runningEntries: result.runningMonitorEntries,
+          nonRunningEntries: result.nonRunningMonitorEntries,
+          controls: {
+            entries,
+            clearing: false,
+            clearError: "",
+            searchPending: false,
+            /** 解除時の対象と世代を記録する。 */
+            clear: async (targets) => {
+              cleared = targets;
+            },
+          },
+          /** カードを開かず絞り込みを試す。 */
+          onOpenSession() {},
+          /** メニューは使わない。 */
+          onShowContextMenu() {},
+        }),
+      );
+    };
+    await act(async () => render(""));
+    const select = doc.querySelector("select")!;
+    assert.deepEqual(
+      [...select.options].map((option) => option.getAttribute("aria-label")),
+      ["All Crews", "Standalone", "Crew red", "Crew blue"],
+    );
+    /** 表示名を選び、実際の変更イベントを送る。 */
+    const choose = (label: string) =>
+      act(async () => {
+        select.value = [...select.options].find(
+          (option) => option.getAttribute("aria-label") === label,
+        )!.value;
+        select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      });
+    await choose("Crew red");
+    await act(async () => render("Match"));
+    assert.equal(
+      select.querySelector("button img")?.getAttribute("src"),
+      "file:///red.png",
+    );
+    assert.equal(
+      select
+        .querySelector('option[value="crew:blue"] img')
+        ?.getAttribute("src"),
+      "file:///blue.png",
+    );
+    assert.deepEqual(
+      [...doc.querySelectorAll(".home-monitor-parent-title")].map(
+        (title) => title.textContent,
+      ),
+      [
+        "Match red-attention",
+        "Match red-ask",
+        "Match red-busy",
+        "Match red-done",
+        "Match red-waiting",
+      ],
+    );
+    const clearButtons = [
+      ...doc.querySelectorAll<HTMLButtonElement>(".home-monitor-clear button"),
+    ];
+    assert.equal(clearButtons.length, 2);
+    const [clearExcept, clearAll] = clearButtons;
+    assert.equal(
+      clearExcept!.getAttribute("aria-label"),
+      "Clear Except Overall Coordinator (1)",
+    );
+    assert.match(clearAll!.textContent!, /Clear All \(1\)/);
+    clearAll!.click();
+    assert.deepEqual(cleared, [
+      { kind: "main", sessionId: "red-done", incarnationId: "red-generation" },
+    ]);
+    await act(async () => render("Solo"));
+    assert.equal(clearExcept!.disabled, true);
+    assert.equal(clearAll!.disabled, true);
+    assert.equal(select.title, "Crew red");
+    await choose("Standalone");
+    assert.equal(select.querySelector("button img"), null);
+    assert.equal(
+      doc.querySelector(".home-monitor-parent-title")?.textContent,
+      "Match Solo",
+    );
+  });
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "Monitor の Stopped は Clear Except（王冠部品＋件数、読み上げは Overall Coordinator 明示）と Clear All（件数）を順に並べ、全体統括だけを残す対象抽出・絞り込み・個別無効化・処理中二重実行抑止を保つ"
+// oracle = { type = "contract", ref = "Local PR e03ab5b8-29d5-458c-a632-ee7dcc6e650b の合意済み3条件" }
+// fault = "OC 文字や絵文字を使う、読み上げ名に Overall Coordinator を欠く、全体統括を Clear Except で解除する、Standalone や配下を落とす、検索・Crew・解除可否と件数がずれる、0件の個別無効化や処理中の片側抑止を誤る"
+// observable = "ボタン順・王冠 SVG path・aria-label・textContent・disabled・aria-busy・clear 呼出の対象配列と action"
+// observation_boundary = "component-behavior"
+// scope = "HomeMonitorContent の Stopped 一括解除操作群"
+// lifecycle = "permanent"
+// impact = "全体統括を残したまま停止済み作業を安全に片付け、意図しない統括閉鎖や二重実行を防げる"
+// distinction = "既存テストは単一 Clear と executor 中心の構成しか扱わず、全体統括除外・王冠部品・読み上げ名・0件個別無効化・実行中ボタン区別を検証しない"
+// @end-test-value
+/** 全体統括を全員残す Clear Except と全件対象の Clear All が、絞り込み・解除可否・処理中制御と一致することを確認する。 */
+test("Monitor の Stopped は王冠付き Clear Except と Clear All を区別して制御する", async () => {
+  await withMonitor(async ({ dom, root }) => {
+    const doc = dom.window.document;
+    const entries = [
+      {
+        ...entry("alpha-oc").session,
+        incarnationId: "inc-alpha-oc",
+        sessionRole: "overall-coordinator" as const,
+        rootSessionId: "alpha-oc",
+        rootSessionTitle: "Alpha Launch",
+        taskTitle: "Alpha Launch",
+      },
+      {
+        ...entry("alpha-tc").session,
+        incarnationId: "inc-alpha-tc",
+        sessionRole: "task-coordinator" as const,
+        rootSessionId: "alpha-oc",
+        rootSessionTitle: "Alpha Launch",
+        taskTitle: "Alpha API Coordinator",
+      },
+      {
+        ...entry("alpha-worker").session,
+        incarnationId: "inc-alpha-worker",
+        sessionRole: "executor" as const,
+        rootSessionId: "alpha-oc",
+        rootSessionTitle: "Alpha Launch",
+        taskTitle: "Alpha Layout Worker",
+      },
+      {
+        ...entry("alpha-waiting").session,
+        incarnationId: "inc-alpha-waiting",
+        sessionRole: "executor" as const,
+        rootSessionId: "alpha-oc",
+        rootSessionTitle: "Alpha Launch",
+        taskTitle: "Alpha Waiting Worker",
+        coordinationPending: true,
+      },
+      {
+        ...entry("beta-oc").session,
+        incarnationId: "inc-beta-oc",
+        sessionRole: "overall-coordinator" as const,
+        rootSessionId: "beta-oc",
+        rootSessionTitle: "Beta Release",
+        taskTitle: "Beta Release",
+      },
+      {
+        ...entry("solo-explicit").session,
+        incarnationId: "inc-solo-explicit",
+        sessionRole: "standalone" as const,
+        taskTitle: "Standalone Explicit",
+      },
+      {
+        ...entry("solo-legacy").session,
+        incarnationId: "inc-solo-legacy",
+        taskTitle: "Standalone Legacy",
+      },
+    ];
+    const calls: Array<{ targets: unknown[]; action?: string }> = [];
+    /** 検索語と処理中状態を差し替えて Monitor を再描画する。 */
+    const render = (
+      search: string,
+      clearing = false,
+      clearingAction: "except" | "all" | null = null,
+    ) => {
+      const result = buildHomeSessionProjection(
+        entries,
+        entries.map((item) => item.id),
+        search,
+      );
+      root.render(
+        createElement(HomeMonitorContent, {
+          approvalEntries: result.approvalMonitorEntries,
+          runningEntries: result.runningMonitorEntries,
+          nonRunningEntries: result.nonRunningMonitorEntries,
+          controls: {
+            entries,
+            clearing,
+            clearingAction,
+            clearError: "",
+            searchPending: false,
+            /** 呼び出された対象配列と操作種別を記録する。 */
+            clear: async (targets, action) => {
+              calls.push({ targets, action });
+            },
+          },
+          /** 一括解除の検証では個別 Session を開かない。 */
+          onOpenSession() {},
+          /** 一括解除の検証ではコンテキストメニューを開かない。 */
+          onShowContextMenu() {},
+        }),
+      );
+    };
+
+    await act(async () => render(""));
+    const [clearExcept, clearAll] = [
+      ...doc.querySelectorAll<HTMLButtonElement>(".home-monitor-clear button"),
+    ];
+    assert.ok(clearExcept && clearAll);
+    const listCrownPath = doc
+      .querySelector(".home-monitor-parent-title .session-role-icon svg path")
+      ?.getAttribute("d");
+    const buttonCrownPath = clearExcept
+      .querySelector(".session-role-icon svg path")
+      ?.getAttribute("d");
+    assert.ok(listCrownPath);
+    assert.equal(buttonCrownPath, listCrownPath);
+    assert.equal(clearExcept.textContent?.includes("OC"), false);
+    assert.equal(clearExcept.textContent?.includes("👑"), false);
+    assert.equal(clearExcept.textContent, "Clear Except(4)");
+    assert.equal(
+      clearExcept.getAttribute("aria-label"),
+      "Clear Except Overall Coordinator (4)",
+    );
+    assert.equal(clearAll.textContent, "Clear All (6)");
+    assert.equal(clearExcept.disabled, false);
+    assert.equal(clearAll.disabled, false);
+
+    clearExcept.click();
+    clearAll.click();
+    assert.deepEqual(calls, [
+      {
+        action: "except",
+        targets: [
+          {
+            kind: "main",
+            sessionId: "alpha-tc",
+            incarnationId: "inc-alpha-tc",
+          },
+          {
+            kind: "main",
+            sessionId: "alpha-worker",
+            incarnationId: "inc-alpha-worker",
+          },
+          {
+            kind: "main",
+            sessionId: "solo-explicit",
+            incarnationId: "inc-solo-explicit",
+          },
+          {
+            kind: "main",
+            sessionId: "solo-legacy",
+            incarnationId: "inc-solo-legacy",
+          },
+        ],
+      },
+      {
+        action: "all",
+        targets: [
+          {
+            kind: "main",
+            sessionId: "alpha-oc",
+            incarnationId: "inc-alpha-oc",
+          },
+          {
+            kind: "main",
+            sessionId: "alpha-tc",
+            incarnationId: "inc-alpha-tc",
+          },
+          {
+            kind: "main",
+            sessionId: "alpha-worker",
+            incarnationId: "inc-alpha-worker",
+          },
+          {
+            kind: "main",
+            sessionId: "beta-oc",
+            incarnationId: "inc-beta-oc",
+          },
+          {
+            kind: "main",
+            sessionId: "solo-explicit",
+            incarnationId: "inc-solo-explicit",
+          },
+          {
+            kind: "main",
+            sessionId: "solo-legacy",
+            incarnationId: "inc-solo-legacy",
+          },
+        ],
+      },
+    ]);
+
+    // 全体統括だけが残る絞り込みでは Clear Except のみ無効化し、Clear All は有効のままにする。
+    const select = doc.querySelector("select")!;
+    await act(async () => {
+      select.value = "crew:beta-oc";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(
+      clearExcept.getAttribute("aria-label"),
+      "Clear Except Overall Coordinator (0)",
+    );
+    assert.equal(clearExcept.disabled, true);
+    assert.equal(clearAll.textContent, "Clear All (1)");
+    assert.equal(clearAll.disabled, false);
+
+    // 検索と Crew の併用でも件数と対象が一致する。
+    await act(async () => {
+      select.value = "crew:alpha-oc";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    await act(async () => render("Layout"));
+    assert.equal(
+      clearExcept.getAttribute("aria-label"),
+      "Clear Except Overall Coordinator (1)",
+    );
+    assert.equal(clearAll.textContent, "Clear All (1)");
+    calls.length = 0;
+    clearExcept.click();
+    assert.deepEqual(calls, [
+      {
+        action: "except",
+        targets: [
+          {
+            kind: "main",
+            sessionId: "alpha-worker",
+            incarnationId: "inc-alpha-worker",
+          },
+        ],
+      },
+    ]);
+
+    // 処理中は両ボタンを無効化し、押した側だけに aria-busy を付ける。
+    await act(async () => render("", true, "except"));
+    assert.equal(clearExcept.disabled, true);
+    assert.equal(clearAll.disabled, true);
+    assert.equal(clearExcept.getAttribute("aria-busy"), "true");
+    assert.equal(clearAll.getAttribute("aria-busy"), null);
+    assert.equal(
+      clearExcept.getAttribute("aria-label"),
+      "Clearing Stopped Sessions Except Overall Coordinator",
+    );
+
+    await act(async () => render("", true, "all"));
+    assert.equal(clearExcept.disabled, true);
+    assert.equal(clearAll.disabled, true);
+    assert.equal(clearExcept.getAttribute("aria-busy"), null);
+    assert.equal(clearAll.getAttribute("aria-busy"), "true");
+  });
+});
 
 // @test-value v2
 // kind = "contract"

@@ -800,6 +800,7 @@ export function ChatWindow({
     {
       id: "",
       label: headerProps.taskTitle,
+      sessionRole: mainSession?.sessionRole,
       icon: (
         <CharacterAvatar
           key={mainCharacter.iconPath}
@@ -812,6 +813,7 @@ export function ChatWindow({
     ...mainThreads.children.map((thread) => ({
       id: conversationPeerKey(thread.target),
       label: thread.title,
+      sessionRole: thread.sessionRole,
       icon: (
         <CharacterAvatar
           key={thread.character?.iconPath}
@@ -1370,6 +1372,9 @@ export function ChatWindow({
         getConversationPage: managedApi.getConversationPage,
         getLiveSessionRun: managedApi.getLiveSessionRun,
         subscribeLiveSessionRun: managedApi.subscribeLiveSessionRun,
+        listSessionTurnQueue: managedApi.listSessionTurnQueue,
+        getSessionTurnQueueReceipt: managedApi.getSessionTurnQueueReceipt,
+        onSessionTurnQueueChanged: managedApi.onSessionTurnQueueChanged,
         resolveLiveApproval: managedApi.resolveLiveApproval,
         resolveLiveElicitation: managedApi.resolveLiveElicitation,
         getSessionMessageArtifact: managedApi.getSessionMessageArtifact,
@@ -1448,6 +1453,7 @@ export function ChatWindow({
                 managedSubagents.onSelect(managedCaller, null),
             },
             turnSubmissions: undefined,
+            onTurnReceiptsObserved: undefined,
             conversationPaging:
               !detail || detailError
                 ? {

@@ -14,6 +14,10 @@ import type { SessionSummariesLoadStatus } from "../chat/runtime/session-summary
 import type { OpenSessionWindowIdsLoadStatus } from "../app/open-session-window-subscription.js";
 import { projectHomeSessionSummary } from "../../src-shared/session/session-state.js";
 import {
+  resolveWorkspaceDirectoryValidationMessage,
+  type WorkspaceDirectoryValidationResult,
+} from "../../src-shared/window/workspace-directory-validation.js";
+import {
   buildCreateSessionRequestFromLaunchDraft,
   resolveLaunchValidationMessage,
   type HomeLaunchDraft,
@@ -102,6 +106,9 @@ export type StartHomeLaunchInput = {
   openSessionWindowIdsLoadStatus: OpenSessionWindowIdsLoadStatus;
   sessionCharacterUsageLoadStatus: SessionSummariesLoadStatus;
   createSession: HomeLaunchSessionCreator;
+  validateDirectory?: (
+    path: string,
+  ) => Promise<WorkspaceDirectoryValidationResult>;
   openSessionWindow: (sessionId: string) => Promise<void>;
   closeLaunchDialog: () => void;
   setLaunchFeedback: (
@@ -176,6 +183,31 @@ export async function startHomeLaunch(
     if (!sessionInput) {
       input.setLaunchFeedback("Session requirements are incomplete.");
       return;
+    }
+
+    if (!retryRequest && sessionInput.allowedAdditionalDirectories?.length) {
+      const results: WorkspaceDirectoryValidationResult[] = await Promise.all(
+        sessionInput.allowedAdditionalDirectories.map(async (directory) => {
+          try {
+            return (
+              (await input.validateDirectory?.(directory)) ?? {
+                valid: false,
+                reason: "unavailable",
+              }
+            );
+          } catch {
+            return { valid: false, reason: "unavailable" };
+          }
+        }),
+      );
+      if (!input.isCurrentAttempt()) return;
+      const invalid = results.findIndex((result) => !result.valid);
+      if (invalid !== -1) {
+        input.setLaunchFeedback(
+          `Additional Directory ${sessionInput.allowedAdditionalDirectories[invalid]}: ${resolveWorkspaceDirectoryValidationMessage(results[invalid])}`,
+        );
+        return;
+      }
     }
 
     sessionInput.clientRequestId ??= crypto.randomUUID();

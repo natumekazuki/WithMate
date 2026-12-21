@@ -1,6 +1,11 @@
 import type { ReactNode, Ref } from "react";
 
 import { ButtonContent } from "../button-content.js";
+import {
+  PreviewColorContext,
+  PreviewColorToggle,
+  usePreviewColorMode,
+} from "../preview-color-mode.js";
 import { MarkdownLink } from "./markdown-links.js";
 import type { MarkdownSourceAttributes } from "./markdown-source-ranges.js";
 
@@ -37,39 +42,44 @@ export function MarkdownFilePreviewFrame({
   children: ReactNode;
   headerActions?: ReactNode;
 }) {
+  const appearance = usePreviewColorMode();
   const reloadLabel = `Reload ${format} Preview`;
   return (
     <span
       ref={shellRef}
-      className="message-file-preview"
+      className={`message-file-preview ${appearance.className}`}
       data-format={format.toLowerCase()}
       aria-label={title || `${format} Preview`}
     >
       <span {...sourceAttributes} className="message-file-preview-header">
-        {onReload || headerActions ? (
-          <span className="message-file-preview-header-actions">
-            {onReload ? (
-              <span className="message-file-preview-auxiliary message-file-preview-controls">
-                <button
-                  type="button"
-                  onClick={onReload}
-                  disabled={loading}
-                  aria-busy={reloading || undefined}
-                  aria-label={reloadLabel}
-                  title={reloadLabel}
-                >
-                  <ButtonContent
-                    busy={reloading}
-                    busyLabel={`Reloading ${format} Preview`}
-                  >
-                    <span aria-hidden="true">↻</span>
-                  </ButtonContent>
-                </button>
-              </span>
-            ) : null}
-            {headerActions}
+        <span className="message-file-preview-header-actions">
+          <span className="message-file-preview-auxiliary message-file-preview-controls">
+            <PreviewColorToggle
+              mode={appearance.mode}
+              onToggle={appearance.toggle}
+            />
           </span>
-        ) : null}
+          {onReload ? (
+            <span className="message-file-preview-auxiliary message-file-preview-controls">
+              <button
+                type="button"
+                onClick={onReload}
+                disabled={loading}
+                aria-busy={reloading || undefined}
+                aria-label={reloadLabel}
+                title={reloadLabel}
+              >
+                <ButtonContent
+                  busy={reloading}
+                  busyLabel={`Reloading ${format} Preview`}
+                >
+                  <span aria-hidden="true">↻</span>
+                </ButtonContent>
+              </button>
+            </span>
+          ) : null}
+          {headerActions}
+        </span>
         <MarkdownLink href={href} title={path} aria-label={`Open ${path}`}>
           {link}
         </MarkdownLink>
@@ -79,7 +89,9 @@ export function MarkdownFilePreviewFrame({
         aria-label={`Embedded ${format}`}
         aria-busy={loading}
       >
-        {children}
+        <PreviewColorContext.Provider value={appearance.mode}>
+          {children}
+        </PreviewColorContext.Provider>
       </span>
     </span>
   );

@@ -2045,11 +2045,11 @@ test("AuxiliarySessionService は親の作業 context と未指定 runtime optio
     path.join(os.tmpdir(), "withmate-auxiliary-session-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorage | null = null;
+  let sessionStorage: SessionStorageV6 | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorage(dbPath);
+    sessionStorage = new SessionStorageV6(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -2499,7 +2499,7 @@ test("AuxiliarySessionService はMain除外とsnapshot失敗時の既存状態�
     path.join(os.tmpdir(), "withmate-auxiliary-character-selection-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  const sessionStorage = new SessionStorage(dbPath);
+  const sessionStorage = new SessionStorageV6(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = {
@@ -2641,7 +2641,7 @@ test("Auxiliary作成と親削除は同じcoordinatorでorphanを作らない", 
     path.join(os.tmpdir(), "withmate-auxiliary-parent-race-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  const sessionStorage = new SessionStorage(dbPath);
+  const sessionStorage = new SessionStorageV6(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = {
@@ -3028,11 +3028,11 @@ test("AuxiliarySessionService は通常起動と同じ選択済み runtime optio
     path.join(os.tmpdir(), "withmate-auxiliary-model-selection-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorage | null = null;
+  let sessionStorage: SessionStorageV6 | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorage(dbPath);
+    sessionStorage = new SessionStorageV6(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -3104,11 +3104,11 @@ test("AuxiliarySessionService は latest-session 準備時のmodel/depthを現�
     path.join(os.tmpdir(), "withmate-auxiliary-latest-selection-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorage | null = null;
+  let sessionStorage: SessionStorageV6 | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorage(dbPath);
+    sessionStorage = new SessionStorageV6(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -3414,11 +3414,11 @@ test("AuxiliarySessionService は選択値なしなら指定 Provider と同じ�
     path.join(os.tmpdir(), "withmate-auxiliary-provider-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorage | null = null;
+  let sessionStorage: SessionStorageV6 | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorage(dbPath);
+    sessionStorage = new SessionStorageV6(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -3739,7 +3739,7 @@ test("AuxiliarySessionService はcheckpoint失敗後のmetadata保存でthread�
     path.join(os.tmpdir(), "withmate-auxiliary-checkpoint-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  const sessionStorage = new SessionStorage(dbPath);
+  const sessionStorage = new SessionStorageV6(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = {

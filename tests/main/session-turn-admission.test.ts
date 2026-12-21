@@ -180,8 +180,6 @@ function createRuntime(options: {
     waitForApprovalDecision: () => "approve",
     /** 対話要求には固定の取消応答を返す。 */
     waitForElicitationResponse: () => ({ action: "cancel" }),
-    /** quota更新が外部サービスに影響しないようにする。 */
-    setProviderQuotaTelemetry: () => undefined,
     /** コンテキスト測定はadmissionの観測対象に含めない。 */
     setSessionContextTelemetry: () => undefined,
     /** 永続Providerスレッドを使わないため無効化を省く。 */

@@ -28,12 +28,7 @@ import {
 } from "./chat-dock-splitter.js";
 import type { SessionRole } from "../../../src-shared/session/session-role.js";
 
-const SESSION_ROLE_LABELS: Record<SessionRole, string> = {
-  standalone: "Standalone",
-  "overall-coordinator": "Overall Coordinator",
-  "task-coordinator": "Task Coordinator",
-  executor: "Worker",
-};
+import { SESSION_ROLE_LABELS } from "../../ui/session-role-icon.js";
 
 /** タイトル編集の状態と、Workspace・Session Folder・管理メニューの操作を受け取る。 */
 export type SessionHeaderProps = {
