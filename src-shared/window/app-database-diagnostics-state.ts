@@ -1,6 +1,5 @@
-/** 診断対象のDB世代。旧世代と未対応を、現在の実行用DBから区別する。 */
-export type AppDatabaseCompatibilityMode =
-  "v6" | "v4" | "legacy-v3" | "legacy-v2" | "legacy-v1" | "unsupported";
+/** 診断対象のDB世代。稼働用 V6 と未対応のスキーマを区別する。 */
+export type AppDatabaseCompatibilityMode = "v6" | "unsupported";
 
 /** DBファイルが未作成、作成予定、利用可能、不正、未対応のどれかを示す。 */
 export type AppDatabaseFileStatus =

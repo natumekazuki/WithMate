@@ -2874,54 +2874,28 @@ export function consumeAuxiliaryDraftInTransaction(
   return { outcome: "consumed", ack: toDraftAck(next) };
 }
 
-/** 現行の親テーブルを優先して保存済みのアクセス方式を調べ、存在しないか読み取り専用の場合は更新を認めない。 */
+/** V6 に保存された親のアクセス方式を調べ、存在しないか読み取り専用の場合は更新を認めない。 */
 export function hasWritableAuxiliaryParent(
   db: DatabaseSync,
   parentSessionId: string,
 ): boolean {
-  const tables = db
-    .prepare(
-      `SELECT name FROM sqlite_master WHERE type = 'table'
-    AND name IN ('sessions_v6', 'sessions')`,
-    )
-    .all() as Array<{ name: string }>;
-  if (tables.some(({ name }) => name === "sessions_v6")) {
-    const row = db
-      .prepare(
-        `SELECT runtime_policy_json FROM sessions_v6 WHERE id = ? LIMIT 1`,
-      )
-      .get(parentSessionId) as { runtime_policy_json: string } | undefined;
-    if (!row) return false;
-    let policy: { accessMode?: unknown; sourceSchemaVersion?: unknown } = {};
-    try {
-      policy = JSON.parse(row.runtime_policy_json) as typeof policy;
-    } catch {
-      return false;
-    }
-    return !isReadOnlySession({
-      accessMode:
-        policy.accessMode === "legacy_readonly" ? "legacy_readonly" : "active",
-      sourceSchemaVersion:
-        typeof policy.sourceSchemaVersion === "number"
-          ? policy.sourceSchemaVersion
-          : CURRENT_SESSION_SCHEMA_VERSION,
-    });
+  const row = db
+    .prepare(`SELECT runtime_policy_json FROM sessions_v6 WHERE id = ? LIMIT 1`)
+    .get(parentSessionId) as { runtime_policy_json: string } | undefined;
+  if (!row) return false;
+  let policy: { accessMode?: unknown; sourceSchemaVersion?: unknown } = {};
+  try {
+    policy = JSON.parse(row.runtime_policy_json) as typeof policy;
+  } catch {
+    return false;
   }
-  return tables.some(({ name }) => {
-    const row = db
-      .prepare(
-        `SELECT access_mode, source_schema_version FROM ${name} WHERE id = ? LIMIT 1`,
-      )
-      .get(parentSessionId) as
-      { access_mode: string; source_schema_version: number } | undefined;
-    return Boolean(
-      row &&
-      !isReadOnlySession({
-        accessMode:
-          row.access_mode === "legacy_readonly" ? "legacy_readonly" : "active",
-        sourceSchemaVersion: row.source_schema_version,
-      }),
-    );
+  return !isReadOnlySession({
+    accessMode:
+      policy.accessMode === "legacy_readonly" ? "legacy_readonly" : "active",
+    sourceSchemaVersion:
+      typeof policy.sourceSchemaVersion === "number"
+        ? policy.sourceSchemaVersion
+        : CURRENT_SESSION_SCHEMA_VERSION,
   });
 }
 

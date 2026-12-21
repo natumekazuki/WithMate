@@ -29,7 +29,7 @@ test("app database bootstrap worker は resolve と diagnostics のcommandを実
   const worker = createAppDatabaseBootstrapWorker();
   try {
     const progressTitles: string[] = [];
-    const resolved = await worker.resolveOrMigrate(
+    const resolved = await worker.prepare(
       { userDataPath, userDataPathOverrideApplied: false },
       (progress) => progressTitles.push(progress.title),
     );
@@ -38,7 +38,6 @@ test("app database bootstrap worker は resolve と diagnostics のcommandを実
 
     const diagnostics = await worker.inspect({
       userDataPath,
-      activeDatabasePath: resolved.dbPath,
       userDataPathOverrideApplied: false,
     });
     assert.equal(diagnostics.activeDatabasePath, resolved.dbPath);

@@ -28,7 +28,6 @@ import {
 } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { CharacterStorage } from "../character/character-storage.js";
 import { AppSettingsStorage } from "../app/app-settings-storage.js";
-import { MateStorage } from "../mate/mate-storage.js";
 import { ModelCatalogStorage } from "../settings/model-catalog-storage.js";
 import { PromptTemplateStorage } from "../prompt-templates/prompt-template-storage.js";
 import { SessionStorageV6 } from "../session/session-storage-v6.js";
@@ -323,23 +322,6 @@ const STORE_METHODS = {
     "setWorktreeRepository",
   ],
   catalog: ["getCachedProviders", "getCatalog", "upsertProvider", "clear"],
-  mate: [
-    "initializeSchema",
-    "getMateState",
-    "getUserDataPath",
-    "getMateProfile",
-    "verifyMateProfileFiles",
-    "getMateGrowthSettings",
-    "updateMateGrowthApplyIntervalMinutes",
-    "updateMateGrowthSettings",
-    "createMate",
-    "updateMate",
-    "setMateAvatar",
-    "recoverMateProfileFilesFromActiveRevision",
-    "resetMate",
-    "deleteMateProjectionDirectory",
-    "applyProfileFiles",
-  ],
   prompt: [
     "listPromptTemplates",
     "createPromptTemplate",
@@ -515,7 +497,6 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   const character = new CharacterStorage(data.dbPath, data.userDataPath);
   const settings = new AppSettingsStorage(data.dbPath);
   const catalog = new ModelCatalogStorage(data.dbPath);
-  const mate = new MateStorage(data.dbPath, data.userDataPath);
   const prompt = new PromptTemplateStorage(data.dbPath);
   instances = {
     session,
@@ -533,7 +514,6 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
     character,
     settings,
     catalog,
-    mate,
     prompt,
   };
   const currentInstances = instances;
@@ -876,7 +856,6 @@ export type V6StorageWorkerBundle = {
     character: AsyncStore<CharacterStorage>;
     settings: AsyncStore<AppSettingsStorage>;
     catalog: AsyncStore<ModelCatalogStorage>;
-    mate: AsyncStore<MateStorage>;
     prompt: AsyncStore<PromptTemplateStorage>;
   };
 };

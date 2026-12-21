@@ -16,7 +16,6 @@ import {
   isValidV6Database,
   readV6DatabaseUserVersion,
 } from "../../src-electron/storage/database-schema-v6.js";
-import { APP_DATABASE_V4_FILENAME } from "../../src-electron/storage/database-schema-v4.js";
 
 /** V6データベースの初回作成、既存ファイルの再利用、失敗時の公開防止を検証する。 */
 describe("createOrVerifyV6FreshDatabase", () => {
@@ -28,7 +27,7 @@ describe("createOrVerifyV6FreshDatabase", () => {
     try {
       const result = await createOrVerifyV6FreshDatabase(userDataPath);
       const v6Path = path.join(userDataPath, APP_DATABASE_V6_FILENAME);
-      const v4Path = path.join(userDataPath, APP_DATABASE_V4_FILENAME);
+      const v4Path = path.join(userDataPath, "withmate-v4.db");
 
       assert.deepEqual(result, { dbPath: v6Path, created: true });
       assert.equal(isValidV6Database(v6Path), true);
