@@ -1,4 +1,4 @@
-import { linkSync, lstatSync, readdirSync } from "node:fs";
+import { linkSync, lstatSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -20,31 +20,6 @@ import {
   backupInactiveAppDatabase,
   openAppDatabaseReadOnly,
 } from "./sqlite-connection.js";
-
-const RETIRED_DATABASE_FILENAMES = [
-  "withmate.db",
-  "withmate-v2.db",
-  "withmate-v3.db",
-  "withmate-v4.db",
-];
-const UNRECOGNIZED_V5_FILENAME = "withmate-v5.db";
-const RETIRED_DATABASE_ENTRY_NAMES = [
-  ...RETIRED_DATABASE_FILENAMES,
-  UNRECOGNIZED_V5_FILENAME,
-];
-
-/** V6 未満の参照先は照合しないため、共有され得る物理ファイルは残す。 */
-export function hasRetiredDatabaseArchive(userDataPath: string): boolean {
-  return readdirSync(userDataPath).some((entry) => {
-    const name = entry.toLowerCase();
-    return RETIRED_DATABASE_ENTRY_NAMES.some(
-      (fileName) =>
-        name === fileName ||
-        name.startsWith(fileName + "-") ||
-        name.startsWith(fileName + ".migration-"),
-    );
-  });
-}
 
 /** 壊れたリンクも既存の項目として扱い、不在と取り違えて新規作成しない。 */
 function pathEntryExists(filePath: string): boolean {
@@ -146,31 +121,7 @@ export async function handoffV6Database(
   const legacyPath = path.join(userDataPath, LEGACY_V6_DATABASE_FILENAME);
   const legacyExists = pathEntryExists(legacyPath);
   checkSidecars(legacyPath, legacyExists);
-  if (!legacyExists) {
-    if (
-      RETIRED_DATABASE_FILENAMES.some((fileName) =>
-        pathEntryExists(path.join(userDataPath, fileName)),
-      )
-    ) {
-      throw new Error(
-        [
-          "Only older databases were found. No database was initialized.",
-          "Open this profile in WithMate v10.0.0 before updating.",
-          "It migrates supported settings and Characters, not Session history from V5 or earlier. Keep the old files.",
-        ].join("\n\n"),
-      );
-    }
-    if (pathEntryExists(path.join(userDataPath, UNRECOGNIZED_V5_FILENAME))) {
-      throw new Error(
-        [
-          "withmate-v5.db is not a supported migration source. No database was initialized.",
-          "Keep the old files. Restore a V1–V4 backup to use WithMate v10.0.0 as an intermediate version.",
-          "Session history from V5 or earlier is not migrated.",
-        ].join("\n\n"),
-      );
-    }
-    return null;
-  }
+  if (!legacyExists) return null;
   assertManagedDatabaseFile(legacyPath);
 
   const staged = await mkdtemp(

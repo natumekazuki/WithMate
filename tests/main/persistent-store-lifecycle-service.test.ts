@@ -42,9 +42,9 @@ test("database reset reopens V6 without removing the old DB or its files", async
   t.after(() => rm(root, { recursive: true, force: true }));
   const dbPath = await prepareAppDatabase(root);
   const retiredPaths = [
-    "withmate-v4.db",
-    "withmate-v4.db-wal",
-    "withmate-v4.db-shm",
+    "withmate-v6.db",
+    "withmate-v6.db-wal",
+    "withmate-v6.db-shm",
   ];
   for (const name of retiredPaths) await writeFile(join(root, name), name);
   const service = new PersistentStoreLifecycleService();

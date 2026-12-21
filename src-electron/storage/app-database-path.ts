@@ -1,7 +1,4 @@
-import {
-  handoffV6Database,
-  hasRetiredDatabaseArchive,
-} from "./app-database-handoff.js";
+import { handoffV6Database } from "./app-database-handoff.js";
 import { createOrVerifyV6FreshDatabase } from "./app-database-v6-bootstrap.js";
 import { removeCompanionData } from "./migrations/companion-removal.js";
 import { removeRetiredMemoryAffectFiles } from "./migrations/memory-affect-removal.js";
@@ -12,7 +9,7 @@ export type AppDatabaseBootstrapProgress = {
   detail?: string;
 };
 
-/** 旧 DB だけのプロファイルでは、ファイルを開かず初期化を止める。 */
+/** 旧 V6 の引継ぎ可否を確定してから、現用DBを更新または初期化する。 */
 export async function prepareAppDatabase(
   userDataPath: string,
   onProgress?: (progress: AppDatabaseBootstrapProgress) => void,
@@ -21,7 +18,7 @@ export async function prepareAppDatabase(
   const dbPath = await handoffV6Database(userDataPath);
   if (dbPath) {
     await removeCompanionData(userDataPath, {
-      preserveSharedFiles: hasRetiredDatabaseArchive(userDataPath),
+      preserveSharedFiles: true,
       /** 廃止データの整理が長引くときも、起動 Window に進捗を出す。 */
       onProgress: (phase) =>
         onProgress?.({

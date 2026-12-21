@@ -14,20 +14,20 @@ import {
   CREATE_V6_SCHEMA_SQL,
   CREATE_V6_SESSION_TURNS_TABLE_SQL,
   isValidV6Database,
+  LEGACY_V6_DATABASE_FILENAME,
   readV6DatabaseUserVersion,
 } from "../../src-electron/storage/database-schema-v6.js";
 
 /** V6データベースの初回作成、既存ファイルの再利用、失敗時の公開防止を検証する。 */
 describe("createOrVerifyV6FreshDatabase", () => {
-  /** V6の既定名とスキーマ版で初期化し、旧V4名のファイルを作らないことを確かめる。 */
-  it("userData 配下に fresh V6 DB を作成し、V4 active path には触れない", async () => {
+  /** 稼働名で初期化し、引継ぎ元の旧 V6 名では作成しない。 */
+  it("userData 配下に稼働名で fresh V6 DB を作成する", async () => {
     const userDataPath = await mkdtemp(
       path.join(tmpdir(), "withmate-v6-bootstrap-"),
     );
     try {
       const result = await createOrVerifyV6FreshDatabase(userDataPath);
       const v6Path = path.join(userDataPath, APP_DATABASE_V6_FILENAME);
-      const v4Path = path.join(userDataPath, "withmate-v4.db");
 
       assert.deepEqual(result, { dbPath: v6Path, created: true });
       assert.equal(isValidV6Database(v6Path), true);
@@ -35,7 +35,10 @@ describe("createOrVerifyV6FreshDatabase", () => {
         readV6DatabaseUserVersion(v6Path),
         APP_DATABASE_V6_SCHEMA_VERSION,
       );
-      assert.equal(existsSync(v4Path), false);
+      assert.equal(
+        existsSync(path.join(userDataPath, LEGACY_V6_DATABASE_FILENAME)),
+        false,
+      );
     } finally {
       await rm(userDataPath, { recursive: true, force: true });
     }

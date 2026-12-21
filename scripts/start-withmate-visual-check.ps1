@@ -355,14 +355,13 @@ function Recreate-VisualCheckUserData {
     throw "Robocopy failed with exit code $copyExitCode. Partial data remains at $stagingPath"
   }
 
-  $databaseFiles = Get-ChildItem -LiteralPath $SourcePath -File | Where-Object {
-    $_.Name -eq 'withmate.sqlite' -or $_.Name -match '^withmate(?:-v\d+)?\.(?:db|sqlite3)$'
-  }
-  foreach ($databaseFile in $databaseFiles) {
-    Write-Host "Creating consistent SQLite snapshot: $($databaseFile.Name)"
+  foreach ($databaseName in @('withmate.sqlite', 'withmate-v6.db')) {
+    $sourceDatabasePath = Join-Path $SourcePath $databaseName
+    if (!(Test-Path -LiteralPath $sourceDatabasePath -PathType Leaf)) { continue }
+    Write-Host "Creating consistent SQLite snapshot: $databaseName"
     Backup-SqliteDatabase `
-      -SourcePath $databaseFile.FullName `
-      -DestinationPath (Join-Path $stagingPath $databaseFile.Name)
+      -SourcePath $sourceDatabasePath `
+      -DestinationPath (Join-Path $stagingPath $databaseName)
   }
 
   if (Test-Path -LiteralPath $DestinationPath) {
