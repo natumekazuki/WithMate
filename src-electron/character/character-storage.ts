@@ -36,10 +36,6 @@ import {
   hasCharacterIconPathScheme,
   validateCharacterIconRegistrationPath,
 } from "../../src-shared/character/character-icon.js";
-import {
-  APP_DATABASE_V4_FILENAME,
-  assertV4SchemaInitializationAllowed,
-} from "../storage/database-schema-v4.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 
 const CHARACTER_ROOT_DIRECTORY = "characters";
@@ -226,7 +222,6 @@ export class CharacterStorage {
 
   /** 対応データベースを検証して接続を開き、カタログスキーマとファイルの基準パスを用意する。 */
   constructor(dbPath: string, userDataPath: string) {
-    assertV4SchemaInitializationAllowed(dbPath, "CharacterStorage");
     this.db = openAppDatabase(dbPath);
     this.userDataPath = userDataPath;
     this.characterRootPath = path.join(userDataPath, CHARACTER_ROOT_DIRECTORY);
@@ -924,9 +919,4 @@ export class CharacterStorage {
   close(): void {
     this.db.close();
   }
-}
-
-/** ファイル名から、このスキーマの初期化対象となる V4 データベースか判定する。 */
-export function isCharacterStorageSupportedDatabase(dbPath: string): boolean {
-  return path.basename(dbPath) === APP_DATABASE_V4_FILENAME;
 }
