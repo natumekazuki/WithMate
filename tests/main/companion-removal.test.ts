@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -248,5 +249,55 @@ test("V6 bootstrap retries database-only retirement without replaying a saved fi
   assert.equal(
     await readFile(path.join(f.worktree, "uncommitted.txt"), "utf8"),
     "owned unmerged work",
+  );
+});
+
+/** 現用V6が公開される前に中断した場合も、バックアップの整理を再試行してから新規作成する。 */
+test("V6 bootstrap finishes backup-only retirement before creating a fresh DB", async (t) => {
+  const f = await fixture(t);
+  const backup = path.join(
+    f.userData,
+    "withmate-v6.db.migration-backup-123-456",
+  );
+  await rename(f.previousPath, backup);
+  const db = new DatabaseSync(backup);
+  try {
+    db.exec(`
+      CREATE TRIGGER interrupt_retirement BEFORE DELETE ON auxiliary_sessions
+        WHEN OLD.id = 'aux-owned' BEGIN SELECT RAISE(ABORT, 'retry retirement'); END;
+    `);
+  } finally {
+    db.close();
+  }
+  await assert.rejects(prepareAppDatabase(f.userData), /retry retirement/);
+  await assert.rejects(readFile(f.dbPath), { code: "ENOENT" });
+  assert.ok(
+    query(
+      backup,
+      "SELECT name FROM sqlite_schema WHERE name = 'companion_sessions'",
+    ),
+  );
+
+  const retryDb = new DatabaseSync(backup);
+  try {
+    retryDb.exec("DROP TRIGGER interrupt_retirement");
+  } finally {
+    retryDb.close();
+  }
+  assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
+  assert.equal(
+    query(
+      backup,
+      "SELECT name FROM sqlite_schema WHERE name = 'companion_sessions'",
+    ),
+    undefined,
+  );
+  assert.equal(
+    query<{ n: number }>(backup, "SELECT count(*) AS n FROM sessions_v6").n,
+    1,
+  );
+  assert.equal(
+    query<{ n: number }>(f.dbPath, "SELECT count(*) AS n FROM sessions_v6").n,
+    0,
   );
 });

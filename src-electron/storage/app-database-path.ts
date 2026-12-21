@@ -16,15 +16,16 @@ export async function prepareAppDatabase(
 ): Promise<string> {
   onProgress?.({ title: "Checking saved data" });
   const dbPath = await handoffV6Database(userDataPath);
+  // 現用 V6 の公開前に中断しても、残った V6 バックアップは初回から同じ条件で整理する。
+  await removeCompanionData(userDataPath, {
+    /** 廃止データの整理が長引くときも、起動 Window に進捗を出す。 */
+    onProgress: (phase) =>
+      onProgress?.({
+        title: "Updating saved data",
+        detail: `Removing retired feature data (${phase}).`,
+      }),
+  });
   if (dbPath) {
-    await removeCompanionData(userDataPath, {
-      /** 廃止データの整理が長引くときも、起動 Window に進捗を出す。 */
-      onProgress: (phase) =>
-        onProgress?.({
-          title: "Updating saved data",
-          detail: `Removing retired feature data (${phase}).`,
-        }),
-    });
     await removeRetiredMemoryAffectFiles(userDataPath);
   }
 
