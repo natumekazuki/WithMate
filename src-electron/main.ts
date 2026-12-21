@@ -9493,7 +9493,9 @@ if (!hasSingleInstanceLock) {
           crashDumpsPath,
         },
       });
-      await openBootWindow();
+      if (!isBackgroundLaunch) {
+        await openBootWindow();
+      }
       publishAppBootStatus({
         kind: "failed",
         stage: "failed",

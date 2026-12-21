@@ -18,7 +18,6 @@ export async function prepareAppDatabase(
   const dbPath = await handoffV6Database(userDataPath);
   if (dbPath) {
     await removeCompanionData(userDataPath, {
-      preserveSharedFiles: true,
       /** 廃止データの整理が長引くときも、起動 Window に進捗を出す。 */
       onProgress: (phase) =>
         onProgress?.({

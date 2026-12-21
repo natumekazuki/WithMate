@@ -52,7 +52,7 @@ export async function backupInactiveAppDatabase<T>(
   sourcePath: string,
   snapshotPath: string,
   verify: (snapshot: DatabaseSync) => void,
-  publish: () => Promise<T>,
+  publish: () => T,
 ): Promise<T> {
   assertStorageOwner();
   const sourceUrl = pathToFileURL(sourcePath);
@@ -82,7 +82,7 @@ export async function backupInactiveAppDatabase<T>(
     } finally {
       snapshot.close();
     }
-    return await publish();
+    return publish();
   } finally {
     source.close();
   }

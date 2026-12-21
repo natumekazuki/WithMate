@@ -12,10 +12,6 @@ import {
   resolveV6FreshDatabasePath,
 } from "./database-schema-v6.js";
 import {
-  assertNoPendingCompanionRemoval,
-  assertNoPendingCompanionBackupRemoval,
-} from "./migrations/companion-removal.js";
-import {
   assertManagedDatabaseFile,
   backupInactiveAppDatabase,
   openAppDatabaseReadOnly,
@@ -85,7 +81,6 @@ function verifySnapshot(db: DatabaseSync): void {
       `${LEGACY_V6_DATABASE_FILENAME} does not have a supported, readable V6 schema.`,
     );
   }
-  assertNoPendingCompanionRemoval(db);
 
   if (
     db.prepare("PRAGMA journal_mode = DELETE").get()?.journal_mode !== "delete"
@@ -133,8 +128,7 @@ export async function handoffV6Database(
       legacyPath,
       snapshotPath,
       verifySnapshot,
-      async () => {
-        await assertNoPendingCompanionBackupRemoval(userDataPath);
+      () => {
         try {
           linkSync(snapshotPath, dbPath);
         } catch (error) {
