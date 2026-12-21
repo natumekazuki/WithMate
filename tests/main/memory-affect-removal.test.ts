@@ -12,12 +12,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { resolveOrMigrateAppDatabasePath } from "../../src-electron/storage/app-database-path.js";
-import { CREATE_APP_SETTINGS_TABLE_SQL } from "../../src-electron/storage/database-schema-v1.js";
-import {
-  CREATE_V4_SCHEMA_SQL,
-  isValidV4Database,
-} from "../../src-electron/storage/database-schema-v4.js";
+import { prepareAppDatabase } from "../../src-electron/storage/app-database-path.js";
+import { CREATE_V6_APP_SETTINGS_TABLE_SQL } from "../../src-electron/storage/database-schema-v6.js";
 import {
   isValidV6Database,
   REQUIRED_V6_TABLES,
@@ -166,7 +162,7 @@ test("released data retirement preserves shared storage across repeated bootstra
     await writeFile(file, "synthetic file");
   }
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    assert.equal(await resolveOrMigrateAppDatabasePath(f.userData), f.dbPath);
+    assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
     assert.equal(isValidV6Database(f.dbPath), true);
     const db = new DatabaseSync(f.dbPath, { readOnly: true });
     try {
@@ -232,43 +228,38 @@ test("released data retirement preserves shared storage across repeated bootstra
 
 // @test-value v2
 // kind = "invariant"
-// claim = "valid V4が同居しても専用データ更新のSQL失敗を起動成功やV4からの置換へ変換せず、V6をrollbackして両DBの異なる継続データを保持する"
+// claim = "旧DBが同居しても専用データ更新のSQL失敗を起動成功やV4からの置換へ変換せず、V6をrollbackして両DBの異なる継続データを保持する"
 // oracle = { type = "contract", ref = "docs/design/database-schema.md: 起動更新の失敗とデータ保護" }
-// fault = "設定削除の失敗を握り潰してvalid V4からV6を上書きするか、先行DROPだけcommitして既存DBを部分破壊する"
+// fault = "設定削除の失敗を握り潰して旧DBからV6を上書きするか、先行DROPだけcommitして既存DBを部分破壊する"
 // observable = "bootstrap rejection、再接続後の専用entry/event・設定行・V6共有履歴、V4/V6それぞれの異なる通常設定値、retry後の正常起動と同じ継続データ"
 // observation_boundary = "public-boundary"
-// scope = "Companion cleanup済みのvalid V4とreleased V6が同居する実SQLiteの起動schema savepoint・fallback・再試行"
+// scope = "Companion cleanup済みの旧DBとreleased V6が同居する実SQLiteの起動schema savepoint・fallback・再試行"
 // lifecycle = "permanent"
 // impact = "失敗した更新を成功扱いすると利用者の保存状態と起動結果が食い違う"
 // distinction = "型検査と正常起動testではSQLiteのDDL rollbackとruntime fallbackを検証できない"
 // risk_tags = ["irreversible-data-loss"]
 // @end-test-value
-/** 廃止途中のSQLエラーで削除をロールバックし、有効なV4で代用せず、制約除去後には元のV6で再試行できることを確認する。 */
+/** 廃止途中のSQLエラーで削除をロールバックし、旧DBで代用せず、制約除去後には元のV6で再試行できることを確認する。 */
 test("failed retirement rolls back and rejects bootstrap instead of replacing the database", async (t) => {
   const f = await fixture(t);
   const v4Path = path.join(f.userData, "withmate-v4.db");
   const source = new DatabaseSync(v4Path);
   try {
-    for (const statement of CREATE_V4_SCHEMA_SQL) source.exec(statement);
-    source.exec(CREATE_APP_SETTINGS_TABLE_SQL);
+    source.exec(CREATE_V6_APP_SETTINGS_TABLE_SQL);
     source.exec(`INSERT INTO app_settings VALUES ('companion_removal_completed_at','now','now');
       INSERT INTO app_settings VALUES ('launch_at_login_enabled','false','now');`);
   } finally {
     source.close();
   }
-  assert.equal(isValidV4Database(v4Path), true);
   const db = new DatabaseSync(f.dbPath);
-  // この廃止処理を別の Companion 後処理から切り分け、V4 をフォールバック候補に残す。
+  // この廃止処理を別の Companion 後処理から切り分ける。
   db.exec(`INSERT INTO app_settings VALUES ('companion_removal_completed_at','now','now');
     INSERT INTO app_settings VALUES ('launch_at_login_enabled','true','now');`);
   db.exec(
     "CREATE TRIGGER reject_retirement BEFORE DELETE ON app_settings WHEN OLD.setting_key = 'memory_file_quota_bytes' BEGIN SELECT RAISE(ABORT, 'retirement denied'); END;",
   );
   db.close();
-  await assert.rejects(
-    resolveOrMigrateAppDatabasePath(f.userData),
-    /retirement denied/,
-  );
+  await assert.rejects(prepareAppDatabase(f.userData), /retirement denied/);
   const check = new DatabaseSync(f.dbPath);
   try {
     assert.equal(
@@ -305,7 +296,6 @@ test("failed retirement rolls back and rejects bootstrap instead of replacing th
   } finally {
     check.close();
   }
-  assert.equal(isValidV4Database(v4Path), true);
   const keptSource = new DatabaseSync(v4Path, { readOnly: true });
   try {
     assert.equal(
@@ -319,7 +309,7 @@ test("failed retirement rolls back and rejects bootstrap instead of replacing th
   } finally {
     keptSource.close();
   }
-  assert.equal(await resolveOrMigrateAppDatabasePath(f.userData), f.dbPath);
+  assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
   const retried = new DatabaseSync(f.dbPath, { readOnly: true });
   const sourceAfterRetry = new DatabaseSync(v4Path, { readOnly: true });
   try {
@@ -378,16 +368,13 @@ test("linked cleanup targets and linked database ancestors fail without deleting
     const target = path.join(f.userData, ...segments);
     await mkdir(path.dirname(target), { recursive: true });
     await symlink(outside, target, kind);
-    await assert.rejects(resolveOrMigrateAppDatabasePath(f.userData), /linked/);
+    await assert.rejects(prepareAppDatabase(f.userData), /linked/);
     assert.equal(await readFile(keep, "utf8"), "keep outside");
     await rm(target);
   }
   const alias = path.join(f.root, "alias");
   await symlink(f.userData, alias, kind);
-  await assert.rejects(
-    resolveOrMigrateAppDatabasePath(alias),
-    /linked|real managed/,
-  );
+  await assert.rejects(prepareAppDatabase(alias), /linked|real managed/);
   const db = new DatabaseSync(f.dbPath, { readOnly: true });
   try {
     assert.equal(

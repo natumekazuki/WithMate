@@ -14,7 +14,7 @@ import {
 } from "../../src-electron/storage/storage-worker-client.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
-import { createPersistentStoreLifecycleService } from "../../src-electron/storage/persistent-store-lifecycle-service.js";
+import { PersistentStoreLifecycleService } from "../../src-electron/storage/persistent-store-lifecycle-service.js";
 import type { AuxiliarySessionStorageAccess } from "../../src-electron/storage/persistent-store-lifecycle-service.js";
 import {
   buildNewSession,
@@ -1177,7 +1177,7 @@ test("V6 persistent store lifecycle uses the storage worker across close and reo
   const userDataPath = await mkdtemp(
     join(process.env.TEMP ?? process.cwd(), "withmate-storage-lifecycle-"),
   );
-  const service = createPersistentStoreLifecycleService();
+  const service = new PersistentStoreLifecycleService();
   let first: Awaited<ReturnType<typeof service.initialize>> | null = null;
   let dbPath: string | null = null;
   try {
@@ -1186,7 +1186,7 @@ test("V6 persistent store lifecycle uses the storage worker across close and reo
     first = await service.initialize(bootstrap.dbPath, userDataPath);
     assert.ok(first.storageWorker);
     assert.deepEqual(await first.sessionStorage.listSessions(), []);
-    await service.close(first, bootstrap.dbPath);
+    await service.close(first.storageWorker);
     await assert.rejects(
       async () => first!.sessionStorage.listSessions(),
       StorageWorkerGenerationError,
@@ -1197,11 +1197,11 @@ test("V6 persistent store lifecycle uses the storage worker across close and reo
       assert.ok(second.storageWorker);
       assert.deepEqual(await second.sessionStorage.listSessions(), []);
     } finally {
-      await service.close(second, bootstrap.dbPath);
+      await service.close(second.storageWorker);
     }
   } finally {
     if (first && dbPath)
-      await service.close(first, dbPath).catch(() => undefined);
+      await service.close(first.storageWorker).catch(() => undefined);
     await rm(userDataPath, { recursive: true, force: true });
   }
 });

@@ -46,12 +46,6 @@ export function openAppDatabaseReadOnly(dbPath: string): DatabaseSync {
   return new DatabaseSync(dbPath, { readOnly: true });
 }
 
-/** アプリ接続用の PRAGMA 一式を適用せず、移行用データベースを開く。 */
-export function openMigrationDatabase(dbPath: string): DatabaseSync {
-  assertStorageOwner();
-  return new DatabaseSync(dbPath);
-}
-
 /** ロック待ち時間、WAL とその管理設定、外部キー制約を接続に適用する。 */
 export function configureAppDatabaseConnection(
   db: DatabaseSync,

@@ -4,15 +4,12 @@ import {
 } from "../../src-shared/session/session-state.js";
 import { CurrentExecutionSelections } from "../session/current-execution-selections.js";
 import type { AppDatabaseDiagnostics } from "../../src-shared/window/app-database-diagnostics-state.js";
-import type { MateProfileItemStorage } from "../mate/mate-profile-item-storage.js";
-import type { PromptTemplateStorage } from "../prompt-templates/prompt-template-storage.js";
 import type { V6StorageWorkerBundle } from "../storage/storage-worker-bundle.js";
 import type {
   SessionTurnStorageAccess,
   AuxiliarySessionStorageAccess,
   CharacterStorageAccess,
   PersistentStoreBundle,
-  PersistentStoreBundleLike,
   SessionStorageRead,
 } from "../storage/persistent-store-lifecycle-service.js";
 
@@ -29,10 +26,6 @@ export class MainStoreContext {
     auxiliarySessionStorage: AuxiliarySessionStorageAccess | null;
     appSettingsStorage: PersistentStoreBundle["appSettingsStorage"] | null;
     storageWorker: V6StorageWorkerBundle | null;
-    promptTemplateStorage:
-      PromptTemplateStorage | V6StorageWorkerBundle["stores"]["prompt"] | null;
-    mateStorage: PersistentStoreBundle["mateStorage"] | null;
-    mateProfileItemStorage: MateProfileItemStorage | null;
     dbPath: string;
     diagnostics: AppDatabaseDiagnostics | null;
     walTimer: ReturnType<typeof setInterval> | null;
@@ -46,9 +39,6 @@ export class MainStoreContext {
     auxiliarySessionStorage: null,
     appSettingsStorage: null,
     storageWorker: null,
-    promptTemplateStorage: null,
-    mateStorage: null,
-    mateProfileItemStorage: null,
     dbPath: "",
     diagnostics: null,
     walTimer: null,
@@ -89,18 +79,6 @@ export class MainStoreContext {
   /** 現在のストアを担う Worker。Worker がなければ null。 */
   public get storageWorker() {
     return this.state.storageWorker;
-  }
-  /** 現在のプロンプトテンプレートの保存口。Worker 経由と直接アクセスの両方に対応する。 */
-  public get promptTemplateStorage() {
-    return this.state.promptTemplateStorage;
-  }
-  /** 稼働中の Mate の保存口。 */
-  public get mateStorage() {
-    return this.state.mateStorage;
-  }
-  /** Worker を介さない場合に別途管理する Mate プロフィール項目の保存口。 */
-  public get mateProfileItemStorage() {
-    return this.state.mateProfileItemStorage;
   }
   /** データベースの現在のパス。未設定の場合は空文字列。 */
   public get dbPath() {
@@ -181,45 +159,14 @@ export class MainStoreContext {
     clearInterval(this.state.walTimer);
     this.state.walTimer = null;
   }
-  /** 所有者とタイマーを先に無効化し、Worker の有無に応じてストアを閉じてから保持参照を解除する。 */
+  /** タイマーと所有者を無効にし、Worker を閉じてから参照を解除する。 */
   public async close(
-    lifecycleClose: (
-      bundle: PersistentStoreBundleLike,
-      dbPath: string,
-    ) => Promise<void>,
+    lifecycleClose: (worker: V6StorageWorkerBundle | null) => Promise<void>,
   ): Promise<void> {
-    const worker = this.state.storageWorker;
     this.state.owner = null;
     this.stopWalMaintenance();
-    if (!worker) {
-      await this.state.promptTemplateStorage?.close();
-      await this.state.mateProfileItemStorage?.close();
-    }
-    await lifecycleClose(
-      {
-        storageWorker: worker,
-        modelCatalogStorage: this.state.modelCatalogStorage,
-        characterStorage: this.state.characterStorage,
-        sessionStorage: this.state.sessionStorage,
-        sessionTurnStorage: this.state.sessionTurnStorage,
-        auxiliarySessionStorage: this.state.auxiliarySessionStorage,
-        appSettingsStorage: this.state.appSettingsStorage,
-        mateStorage: this.state.mateStorage,
-      },
-      this.state.dbPath,
-    );
+    await lifecycleClose(this.state.storageWorker);
     this.clearReferences();
-  }
-  /** プロンプトテンプレートの保存口を差し替える。 */
-  public setPromptTemplateStorage(
-    value:
-      PromptTemplateStorage | V6StorageWorkerBundle["stores"]["prompt"] | null,
-  ): void {
-    this.state.promptTemplateStorage = value;
-  }
-  /** 直接管理する Mate プロフィール項目の保存口を差し替える。 */
-  public setMateProfileItemStorage(value: MateProfileItemStorage | null): void {
-    this.state.mateProfileItemStorage = value;
   }
   /** Character の保存口を差し替える。 */
   public setCharacterStorage(value: CharacterStorageAccess | null): void {
@@ -230,17 +177,13 @@ export class MainStoreContext {
   public activate(bundle: PersistentStoreBundle): void {
     this.executionSelections.clear();
     this.state.owner = bundle;
-    this.state.storageWorker = bundle.storageWorker ?? null;
-    this.state.promptTemplateStorage =
-      this.state.storageWorker?.stores.prompt ?? null;
-    this.state.mateProfileItemStorage = null;
+    this.state.storageWorker = bundle.storageWorker;
     this.state.modelCatalogStorage = bundle.modelCatalogStorage;
     this.state.characterStorage = bundle.characterStorage;
     this.state.sessionStorage = bundle.sessionStorage;
     this.state.sessionTurnStorage = bundle.sessionTurnStorage;
     this.state.auxiliarySessionStorage = bundle.auxiliarySessionStorage;
     this.state.appSettingsStorage = bundle.appSettingsStorage;
-    this.state.mateStorage = bundle.mateStorage;
     this.state.sessions = bundle.sessions;
   }
 
@@ -258,9 +201,6 @@ export class MainStoreContext {
       auxiliarySessionStorage: null,
       appSettingsStorage: null,
       storageWorker: null,
-      promptTemplateStorage: null,
-      mateStorage: null,
-      mateProfileItemStorage: null,
       walTimer: null,
     };
   }
