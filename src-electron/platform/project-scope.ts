@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { ProjectScopeType } from "../../src-shared/memory/session-memory-state.js";
+/** プロジェクト範囲を Git リポジトリ単位か通常ディレクトリ単位かで区別する。 */
+export type ProjectScopeType = "git" | "directory";
 
 /** ワークスペースをプロジェクトへ関連付けるキーと、表示・Git参照に用いる情報。 */
 export type ResolvedProjectScopeInput = {

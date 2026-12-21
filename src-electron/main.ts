@@ -5428,8 +5428,6 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 startCharacterAuthoringSession,
               },
             },
-            /** 起動判定に使う Mate の状態を現在のストアから取得する。 */
-            getMateState: () => "profile_unavailable",
           }),
         ),
     });

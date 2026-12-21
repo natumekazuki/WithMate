@@ -73,7 +73,6 @@ import type {
   ModelCatalogProvider,
   ModelCatalogSnapshot,
 } from "../../src-shared/settings/model-catalog.js";
-import type { MateStorageState } from "../../src-shared/mate/mate-state.js";
 import {
   ProviderSteerNotSentError,
   ProviderTurnError,
@@ -329,7 +328,6 @@ export type SessionRuntimeServiceDeps = {
     sessionId: string,
     response: LiveElicitationResponse,
   ): void;
-  getMateState?: () => MateStorageState;
   notifySessionTurnTerminal?: (
     notification: SessionTurnTerminalNotification,
   ) => Awaitable<void>;

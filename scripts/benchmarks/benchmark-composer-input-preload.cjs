@@ -174,12 +174,10 @@ function resultFor(name, args) {
   if (name === "acknowledgeSessionDraftFlush") return undefined;
   if (name === "getAppSettings")
     return {
-      memoryGenerationEnabled: false,
       launchAtLoginEnabled: false,
       sessionTurnNotificationEnabled: false,
       sessionTurnNotificationResponsePreviewEnabled: false,
       characterDefinitionEnabled: true,
-      characterAffectContextEnabled: false,
       conversationTimingEnabled: false,
       toolCallPresenceEnabled: false,
       autoCollapseActionDockOnSend: false,
@@ -190,14 +188,8 @@ function resultFor(name, args) {
         actionDock: "expanded",
       },
       keyboardShortcuts: { overrides: {} },
-      memoryFileQuotaBytes: 0,
       glossaryProactiveCreateLimit: 0,
-      mateMemoryGenerationSettings: {
-        priorityList: [],
-        triggerIntervalMinutes: 60,
-      },
       codingProviderSettings: {},
-      memoryExtractionProviderSettings: {},
     };
   if (name === "getModelCatalog")
     return { workspacePath: args[0]?.workspacePath, providers: [] };
@@ -316,7 +308,6 @@ const names = [
   "resolveLiveElicitation",
   "searchSessionGlossary",
   "getAppBootStatus",
-  "getMemoryV6Diagnostics",
   "getLatestSessionTurn",
   "onSessionTurnUpdated",
   "getSessionCharacterUsage",
@@ -330,7 +321,6 @@ const names = [
   "getProviderQuotaTelemetry",
   "subscribeProviderQuotaTelemetry",
   "subscribeSessionContextTelemetry",
-  "subscribeSessionBackgroundActivity",
   "listOpenSessionWindowIds",
   "getSessionWindowRestoreSet",
   "subscribeSessionDraftFlushRequest",
