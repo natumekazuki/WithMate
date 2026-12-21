@@ -10,6 +10,7 @@ import type {
   HomeSessionSummaryPageResult,
 } from "../../src-shared/session/session-state.js";
 import { APP_DATABASE_V6_FILENAME } from "./database-schema-v6.js";
+import { createAppDatabaseBootstrapWorker } from "./app-database-bootstrap-worker.js";
 import type { AppSettingsStorage } from "../app/app-settings-storage.js";
 import type { AuxiliarySessionStorage } from "../auxiliary/auxiliary-session-storage.js";
 import type { CharacterStorage } from "../character/character-storage.js";
@@ -419,12 +420,16 @@ export class PersistentStoreLifecycleService {
     assertV6Path(dbPath);
     await this.close(worker);
 
-    await Promise.all([
-      rm(`${dbPath}-wal`, { force: true }),
-      rm(`${dbPath}-shm`, { force: true }),
-      rm(dbPath, { force: true }),
-      rm(join(userDataPath, "characters"), { recursive: true, force: true }),
-    ]);
+    const bootstrap = createAppDatabaseBootstrapWorker();
+    try {
+      await bootstrap.reset(dirname(dbPath));
+    } finally {
+      await bootstrap.close();
+    }
+    await rm(join(userDataPath, "characters"), {
+      recursive: true,
+      force: true,
+    });
     return this.initialize(dbPath, userDataPath);
   }
 }
@@ -432,6 +437,6 @@ export class PersistentStoreLifecycleService {
 /** 初期化と Reset が旧 DB を開いたり削除したりするのを防ぐ。 */
 function assertV6Path(dbPath: string): void {
   if (basename(dbPath) !== APP_DATABASE_V6_FILENAME) {
-    throw new Error("Persistent storage requires withmate-v6.db.");
+    throw new Error(`Persistent storage requires ${APP_DATABASE_V6_FILENAME}.`);
   }
 }

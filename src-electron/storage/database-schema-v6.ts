@@ -27,7 +27,9 @@ import { CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL } from "../provider-usage/prov
 export { CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL } from "../auxiliary/auxiliary-session-database.js";
 
 /** 通常起動で使用するV6 DBのファイル名。 */
-export const APP_DATABASE_V6_FILENAME = "withmate-v6.db";
+export const APP_DATABASE_V6_FILENAME = "withmate.sqlite";
+/** ファイル名の引継ぎ元。稼働用としては開かない。 */
+export const LEGACY_V6_DATABASE_FILENAME = "withmate-v6.db";
 /** 新規作成と既存ファイル判定に使うSQLiteユーザー版番号。 */
 export const APP_DATABASE_V6_SCHEMA_VERSION = 6;
 
@@ -297,7 +299,7 @@ export function isValidV6Database(dbPath: string): boolean {
 }
 
 /** 起動前の読み取り検査と、スキーマ更新を確定する直前の検査で、同じV6の条件を使う。 */
-function hasValidV6Schema(db: DatabaseSync): boolean {
+export function hasValidV6Schema(db: DatabaseSync): boolean {
   if (
     db.prepare("PRAGMA user_version").get()?.user_version !==
     APP_DATABASE_V6_SCHEMA_VERSION

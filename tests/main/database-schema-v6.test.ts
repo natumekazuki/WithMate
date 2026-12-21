@@ -759,8 +759,8 @@ describe("database-schema-v6", () => {
   });
 
   /** 新規 DB に作成するテーブルと、既存 V6 DB の検証に必要なテーブルは区別する。 */
-  it("withmate-v6.db 用の schema constants、fresh path、required tables を固定する", () => {
-    assert.equal(APP_DATABASE_V6_FILENAME, "withmate-v6.db");
+  it("稼働DB用の schema constants、fresh path、required tables を固定する", () => {
+    assert.equal(APP_DATABASE_V6_FILENAME, "withmate.sqlite");
     assert.equal(APP_DATABASE_V6_SCHEMA_VERSION, 6);
     assert.equal(V6_SCHEMA_STATUS, "foundation");
     assert.equal(

@@ -360,13 +360,15 @@ test(
         '{"value":"source"}',
       );
       await writeFile(path.join(fixture.target, "obsolete.txt"), "old");
-      const sourceDb = path.join(fixture.source, "withmate-v6.db");
-      const database = new DatabaseSync(sourceDb);
-      database.exec(
-        "CREATE TABLE retained(value TEXT); INSERT INTO retained VALUES ('source')",
-      );
-      database.close();
-      const sourceBytes = await readFile(sourceDb);
+      const sourceDatabases = new Map<string, Buffer>();
+      for (const name of ["withmate.sqlite", "withmate-v6.db"]) {
+        const sourceDb = path.join(fixture.source, name);
+        const database = new DatabaseSync(sourceDb);
+        database.exec("CREATE TABLE retained(value TEXT)");
+        database.prepare("INSERT INTO retained VALUES (?)").run(name);
+        database.close();
+        sourceDatabases.set(name, await readFile(sourceDb));
+      }
       const report = await fixture.run("Copy");
       assert.equal(report.error, null);
       assert.equal(report.result?.DataMode, "Copy");
@@ -378,23 +380,23 @@ test(
         existsSync(path.join(fixture.target, "obsolete.txt")),
         false,
       );
-      const copiedDb = new DatabaseSync(
-        path.join(fixture.target, "withmate-v6.db"),
-        { readOnly: true },
-      );
-      try {
-        assert.equal(
-          (
-            copiedDb.prepare("SELECT value FROM retained").get() as {
-              value: string;
-            }
-          ).value,
-          "source",
+      for (const [name, bytes] of sourceDatabases) {
+        const copiedDb = new DatabaseSync(path.join(fixture.target, name), {
+          readOnly: true,
+        });
+        try {
+          assert.equal(
+            copiedDb.prepare("SELECT value FROM retained").get()?.value,
+            name,
+          );
+        } finally {
+          copiedDb.close();
+        }
+        assert.deepEqual(
+          await readFile(path.join(fixture.source, name)),
+          bytes,
         );
-      } finally {
-        copiedDb.close();
       }
-      assert.deepEqual(await readFile(sourceDb), sourceBytes);
       assert.equal(
         await readFile(path.join(fixture.source, "settings.json"), "utf8"),
         '{"value":"source"}',

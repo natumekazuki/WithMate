@@ -1,4 +1,3 @@
-import { lstatSync, realpathSync } from "node:fs";
 import { lstat, readdir, realpath, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -85,23 +84,6 @@ function isMissing(error: unknown): boolean {
     "code" in error &&
     error.code === "ENOENT",
   );
-}
-
-/** 既存データベースに変更を加える前に、DB 自体やその祖先がリンクなら拒否する。 */
-export function assertRetiredMemoryAffectDatabasePath(dbPath: string): void {
-  const absolute = path.resolve(dbPath);
-  const root = path.dirname(absolute);
-  const stats = lstatSync(absolute);
-  if (
-    !stats.isFile() ||
-    stats.isSymbolicLink() ||
-    !samePath(realpathSync(root), root) ||
-    !samePath(realpathSync(absolute), absolute)
-  ) {
-    throw new Error(
-      "Retired Memory cleanup requires an unlinked managed database.",
-    );
-  }
 }
 
 /** 管理ルートから対象までの各階層を辿り、リンクや解決先の不一致を拒否する。不在ならnullを返す。 */

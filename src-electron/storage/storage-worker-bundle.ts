@@ -35,10 +35,10 @@ import { SessionInstructionsStorage } from "../session/session-instructions-stor
 import { sessionSummariesToSessions } from "../session/session-summary-adapter.js";
 import { ensureV6Schema, isValidV6Database } from "./database-schema-v6.js";
 import {
+  assertManagedDatabaseFile,
   openAppDatabase,
   truncateAppDatabaseWalIfLargerThan,
 } from "./sqlite-connection.js";
-import { assertRetiredMemoryAffectDatabasePath } from "./migrations/memory-affect-removal.js";
 import { StorageWorkerClient } from "./storage-worker-client.js";
 import type { StorageWorkerEntryData } from "./storage-worker-protocol.js";
 import type { StorageOperationDiagnosticSink } from "./storage-operation-diagnostics.js";
@@ -462,7 +462,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
     throw new Error("V6 storage worker requires dbPath and userDataPath.");
   }
   const dbPath = data.dbPath;
-  if (existsSync(dbPath)) assertRetiredMemoryAffectDatabasePath(dbPath);
+  if (existsSync(dbPath)) assertManagedDatabaseFile(dbPath);
   const schemaDb = openAppDatabase(dbPath);
   try {
     ensureV6Schema(schemaDb);

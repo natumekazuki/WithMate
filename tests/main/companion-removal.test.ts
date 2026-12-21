@@ -54,8 +54,8 @@ async function fixture(t: TestContext) {
     path.join(worktree, "uncommitted.txt"),
     "owned unmerged work",
   );
-  const dbPath = path.join(userData, "withmate-v6.db");
-  const db = new DatabaseSync(dbPath);
+  const previousPath = path.join(userData, "withmate-v6.db");
+  const db = new DatabaseSync(previousPath);
   try {
     db.exec("PRAGMA foreign_keys = ON");
     db.exec(RELEASED_V6_SCHEMA_SQL);
@@ -69,7 +69,7 @@ async function fixture(t: TestContext) {
       INSERT INTO auxiliary_sessions (id, parent_session_id, status, created_at, updated_at, payload_json)
         VALUES
           ('aux-owned', '${sessionId}', 'active', 'now', 'now', json_object('id','aux-owned','parentSessionId','${sessionId}','messages',json_array())),
-          ('aux-keep', 'main-729', 'active', 'now', 'now', json_object('id','aux-keep','parentSessionId','main-729','messages',json_array()));
+          ('aux-keep', 'main-729', 'active', 'now', 'now', json_object('id','aux-keep','parentSessionId','main-729','title','Kept Auxiliary','messages',json_array()));
       INSERT INTO app_settings VALUES ('ordinary-preference', 'keep-setting', 'now');
     `);
     db.prepare(
@@ -86,7 +86,8 @@ async function fixture(t: TestContext) {
     userData,
     repo,
     worktree,
-    dbPath,
+    previousPath,
+    dbPath: path.join(userData, "withmate.sqlite"),
     ref,
     branch,
   };
@@ -121,14 +122,15 @@ function installReleasedLegacyAuxiliarySessionsTable(db: DatabaseSync): void {
   `);
 }
 
-/** DB 内の退役は完了しても、排他的な所有を証明できない添付や作業ツリーは残す。 */
-test("V6 bootstrap retires Companion rows without touching attachments or Git", async (t) => {
+/** 新しい稼働名に引き継いだ DB と管理コピーの行を整理し、元 DB と共有され得る資産を残す。 */
+test("V6 handoff retires Companion rows without changing the source, attachments or Git", async (t) => {
   const f = await fixture(t);
   const backup = path.join(
     f.userData,
     "withmate-v6.db.migration-backup-123-456",
   );
-  await copyFile(f.dbPath, backup);
+  await copyFile(f.previousPath, backup);
+  const source = await readFile(f.previousPath);
   const folder = path.join(f.userData, "session-files", sessionId);
   const blob = path.join(f.userData, "blobs", "payload.br");
   await mkdir(path.dirname(blob));
@@ -169,6 +171,22 @@ test("V6 bootstrap retires Companion rows without touching attachments or Git", 
   const main = await git(f.repo, "rev-parse", "main");
   assert.equal(await git(f.repo, "rev-parse", f.ref), main);
   assert.equal(await git(f.repo, "rev-parse", f.branch), main);
+  assert.equal(
+    query<{ title: string }>(
+      f.dbPath,
+      "SELECT title FROM auxiliary_sessions WHERE id = 'aux-keep'",
+    ).title,
+    "Kept Auxiliary",
+  );
+  assert.equal(
+    query(
+      f.dbPath,
+      "SELECT name FROM pragma_table_info('auxiliary_sessions') WHERE name = 'payload_json'",
+    ),
+    undefined,
+  );
+  assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
+  assert.deepEqual(await readFile(f.previousPath), source);
 });
 
 /** 古いファイル削除計画は再生せず、V6 DBの未完了分だけを失敗後に再試行する。 */
@@ -178,17 +196,18 @@ test("V6 bootstrap retries database-only retirement without replaying a saved fi
     f.userData,
     "withmate-v6.db.migration-backup-123-456",
   );
-  await copyFile(f.dbPath, backup);
+  await copyFile(f.previousPath, backup);
 
-  const current = new DatabaseSync(f.dbPath);
-  try {
-    current
-      .prepare(
+  const savedPlan = JSON.stringify({ files: [{ path: f.worktree }] });
+  for (const dbPath of [f.previousPath, backup]) {
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare(
         "INSERT INTO app_settings VALUES ('companion_removal_pending', ?, 'now')",
-      )
-      .run(JSON.stringify({ files: [{ path: f.worktree }] }));
-  } finally {
-    current.close();
+      ).run(savedPlan);
+    } finally {
+      db.close();
+    }
   }
 
   const backupDb = new DatabaseSync(backup);
@@ -231,10 +250,17 @@ test("V6 bootstrap retries database-only retirement without replaying a saved fi
   );
   assert.equal(
     query(
-      f.dbPath,
+      backup,
       "SELECT setting_value FROM app_settings WHERE setting_key = 'companion_removal_pending'",
     ),
     undefined,
+  );
+  assert.equal(
+    query<{ setting_value: string }>(
+      f.previousPath,
+      "SELECT setting_value FROM app_settings WHERE setting_key = 'companion_removal_pending'",
+    ).setting_value,
+    savedPlan,
   );
   assert.equal(
     await readFile(path.join(f.worktree, "uncommitted.txt"), "utf8"),
@@ -249,7 +275,7 @@ test("V6 bootstrap finishes backup-only retirement before creating a fresh DB", 
     f.userData,
     "withmate-v6.db.migration-backup-123-456",
   );
-  await rename(f.dbPath, backup);
+  await rename(f.previousPath, backup);
   const db = new DatabaseSync(backup);
   try {
     db.exec(`

@@ -49,7 +49,9 @@ export function inspectAppDatabase(
     ],
     warnings:
       exists && !schemaValid
-        ? ["withmate-v6.db exists but does not match the V6 schema."]
+        ? [
+            `${APP_DATABASE_V6_FILENAME} exists but does not match the V6 schema.`,
+          ]
         : [],
   };
 }
