@@ -26,18 +26,23 @@ export async function prepareAppDatabase(
   onProgress?: (progress: AppDatabaseBootstrapProgress) => void,
 ): Promise<string> {
   const v6Path = resolveV6FreshDatabasePath(userDataPath);
-  if (pathEntryExists(v6Path)) {
-    if (readV6DatabaseUserVersion(v6Path) !== APP_DATABASE_V6_SCHEMA_VERSION) {
-      throw new Error("withmate-v6.db does not have a supported V6 schema.");
-    }
-    await removeCompanionData(userDataPath, {
-      /** 廃止データの整理が長引くときも、起動 Window に進捗を出す。 */
-      onProgress: (phase) =>
-        onProgress?.({
-          title: "Updating saved data",
-          detail: `Removing retired feature data (${phase}).`,
-        }),
-    });
+  const hasV6 = pathEntryExists(v6Path);
+  if (
+    hasV6 &&
+    readV6DatabaseUserVersion(v6Path) !== APP_DATABASE_V6_SCHEMA_VERSION
+  ) {
+    throw new Error("withmate-v6.db does not have a supported V6 schema.");
+  }
+  // 現用 V6 の公開前に中断しても、残った V6 バックアップは初回から同じ条件で整理する。
+  await removeCompanionData(userDataPath, {
+    /** 廃止データの整理が長引くときも、起動 Window に進捗を出す。 */
+    onProgress: (phase) =>
+      onProgress?.({
+        title: "Updating saved data",
+        detail: `Removing retired feature data (${phase}).`,
+      }),
+  });
+  if (hasV6) {
     await removeRetiredMemoryAffectFiles(userDataPath);
   }
 
