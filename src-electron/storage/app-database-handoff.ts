@@ -7,7 +7,7 @@ import {
   APP_DATABASE_V6_FILENAME,
   APP_DATABASE_V6_SCHEMA_VERSION,
   ensureV6Schema,
-  hasValidV6DatabaseSchema,
+  hasValidV6Schema,
   LEGACY_V6_DATABASE_FILENAME,
   resolveV6FreshDatabasePath,
 } from "./database-schema-v6.js";
@@ -92,7 +92,7 @@ function verifySnapshot(db: DatabaseSync): void {
   db.exec("PRAGMA foreign_keys = ON; BEGIN;");
   try {
     ensureV6Schema(db);
-    if (!hasValidV6DatabaseSchema(db)) {
+    if (!hasValidV6Schema(db)) {
       throw new Error(
         "The previous database cannot be updated to the current V6 schema.",
       );

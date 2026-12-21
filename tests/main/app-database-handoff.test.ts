@@ -53,7 +53,7 @@ test("hands off committed WAL data and keeps using the destination on retry", as
       `
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(process.argv[1]);
-    db.exec("PRAGMA wal_autocheckpoint=0; INSERT INTO app_settings VALUES ('wal', 'committed', 'now');");
+    db.exec("PRAGMA wal_autocheckpoint=0; INSERT INTO app_settings VALUES ('wal', 'committed', 'now'); INSERT INTO characters (id, name, is_default, created_at, updated_at) VALUES ('wal-character', 'WAL Character', 1, 'now', 'now');");
     process.exit(0);
   `,
       previous,
@@ -79,6 +79,25 @@ test("hands off committed WAL data and keeps using the destination on retry", as
   assert.equal(setting(active, "baseline"), "new");
   assert.equal(setting(previous, "baseline"), "old");
   assert.equal(setting(active, "wal"), "committed");
+  const migrated = new DatabaseSync(active, { readOnly: true });
+  try {
+    assert.equal(
+      migrated
+        .prepare("SELECT name FROM characters WHERE id = 'wal-character'")
+        .get()?.name,
+      "WAL Character",
+    );
+    assert.equal(
+      migrated
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('characters') WHERE name = 'is_default'",
+        )
+        .get(),
+      undefined,
+    );
+  } finally {
+    migrated.close();
+  }
 });
 
 /** WAL を利用中の接続が書込みトランザクションを持たなくても、旧DBのスナップショットを公開しない。 */
@@ -164,4 +183,36 @@ test("rejects a version-only destination without overwriting either database", a
   );
   assert.deepEqual(await readFile(active), before);
   assert.equal(setting(previous, "baseline"), "old");
+});
+
+/** スキーマ更新前から外部キー違反がある V6 は、検証途中のスナップショットを公開しない。 */
+test("blocks handoff with foreign key violations without changing the previous DB", async (t) => {
+  const { profile, previous, active } = await fixture(t);
+  const legacy = new DatabaseSync(previous);
+  try {
+    legacy.exec(`PRAGMA foreign_keys = OFF;
+      INSERT INTO session_messages_v6 (session_id, seq, role, body, created_at)
+      VALUES ('missing-session', 1, 'user', '{}', 'now');`);
+  } finally {
+    legacy.close();
+  }
+
+  await assert.rejects(prepareAppDatabase(profile), /foreign key/i);
+  assert.equal(existsSync(active), false);
+  const retained = new DatabaseSync(previous, { readOnly: true });
+  try {
+    assert.equal(
+      retained.prepare("PRAGMA foreign_key_check").get()?.table,
+      "session_messages_v6",
+    );
+    assert.ok(
+      retained
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('characters') WHERE name = 'is_default'",
+        )
+        .get(),
+    );
+  } finally {
+    retained.close();
+  }
 });

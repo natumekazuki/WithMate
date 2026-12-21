@@ -1,6 +1,10 @@
 import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openAppDatabaseReadOnly } from "./sqlite-connection.js";
+import {
+  CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL,
+  ensureAuxiliarySessionSchema,
+} from "../auxiliary/auxiliary-session-database.js";
 import { migrateLegacySessionTurnsV6 } from "./migrations/migrate-session-turn-storage-v6.js";
 import { migrateRepositoryIdentities } from "./migrations/migrate-repository-identities.js";
 import {
@@ -19,6 +23,8 @@ import {
   migrateLegacySessionCommandCheckInMinutes,
 } from "../session/session-command-schema.js";
 import { CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL } from "../provider-usage/provider-quota-history-schema.js";
+
+export { CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL } from "../auxiliary/auxiliary-session-database.js";
 
 /** 通常起動で使用するV6 DBのファイル名。 */
 export const APP_DATABASE_V6_FILENAME = "withmate.sqlite";
@@ -57,9 +63,7 @@ export const REQUIRED_V6_TABLES = [
   "session_turn_queue_v6",
 ] as const;
 
-/** V6では残してはならない退役テーブルと旧形式名の一覧。 */
-export const FORBIDDEN_V6_TABLES = [
-  ...RETIRED_MEMORY_AFFECT_TABLES,
+const RETIRED_V6_TABLES = [
   ...RETIRED_SESSION_GRAPH_TABLES,
   "session_turn_interims_v6",
   "session_turn_provider_outputs_v6",
@@ -69,6 +73,17 @@ export const FORBIDDEN_V6_TABLES = [
   "project_scopes",
   "character_memory_entries",
   "character_scopes",
+  "model_catalog_models",
+  "model_catalog_providers",
+  "model_catalog_revisions",
+  // 旧パス単位のCI許可からは、どの定義を許可したか証明できない。
+  "local_pr_ci_permissions",
+] as const;
+
+/** V6では残してはならない退役テーブルと旧形式名の一覧。 */
+export const FORBIDDEN_V6_TABLES = [
+  ...RETIRED_MEMORY_AFFECT_TABLES,
+  ...RETIRED_V6_TABLES,
 ] as const;
 
 const REQUIRED_V6_INDEXES = [
@@ -108,7 +123,6 @@ const REQUIRED_V6_TABLE_COLUMNS = {
     "theme_main",
     "theme_sub",
     "state",
-    "is_default",
     "created_at",
     "updated_at",
     "archived_at",
@@ -276,7 +290,7 @@ export function isValidV6Database(dbPath: string): boolean {
   let db: DatabaseSync | null = null;
   try {
     db = openAppDatabaseReadOnly(dbPath);
-    return hasValidV6DatabaseSchema(db);
+    return hasValidV6Schema(db);
   } catch {
     return false;
   } finally {
@@ -284,39 +298,28 @@ export function isValidV6Database(dbPath: string): boolean {
   }
 }
 
-/** 同じ接続で、まだコミットしていない V6 の更新結果も検証できる。 */
-export function hasValidV6DatabaseSchema(db: DatabaseSync): boolean {
-  const row = db.prepare("PRAGMA user_version").get();
-  if (row?.user_version !== APP_DATABASE_V6_SCHEMA_VERSION) return false;
-
-  const existingTables = new Set(
-    (
-      db
-        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
-        .all() as Array<{ name?: unknown }>
-    )
-      .map((table) => table.name)
-      .filter((name): name is string => typeof name === "string"),
+/** 起動前の読み取り検査と、スキーマ更新を確定する直前の検査で、同じV6の条件を使う。 */
+export function hasValidV6Schema(db: DatabaseSync): boolean {
+  if (
+    db.prepare("PRAGMA user_version").get()?.user_version !==
+    APP_DATABASE_V6_SCHEMA_VERSION
+  )
+    return false;
+  const tables = new Set(
+    db
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+      .all()
+      .map(({ name }) => name),
   );
-  if (!REQUIRED_V6_TABLES.every((tableName) => existingTables.has(tableName))) {
-    return false;
-  }
-  if (FORBIDDEN_V6_TABLES.some((tableName) => existingTables.has(tableName))) {
-    return false;
-  }
-  if (!hasRequiredColumns(db)) {
-    return false;
-  }
-  if (!hasRequiredIndexes(db)) {
-    return false;
-  }
-  if (!hasRequiredForeignKeys(db)) {
-    return false;
-  }
-  if (!hasRequiredCheckConstraints(db)) {
-    return false;
-  }
-  return hasNoForeignKeyViolations(db);
+  return (
+    REQUIRED_V6_TABLES.every((name) => tables.has(name)) &&
+    !FORBIDDEN_V6_TABLES.some((name) => tables.has(name)) &&
+    hasRequiredColumns(db) &&
+    hasRequiredIndexes(db) &&
+    hasRequiredForeignKeys(db) &&
+    hasRequiredCheckConstraints(db) &&
+    !db.prepare("PRAGMA foreign_key_check").get()
+  );
 }
 
 /** V6のファイル名と版番号、必須・禁止テーブルだけを調べる簡易判定。列・索引・格納行の整合性は検証しない。 */
@@ -354,7 +357,7 @@ export function isValidV6DatabaseShallow(dbPath: string): boolean {
   }
 }
 
-/** 必須列を確認する。Auxiliaryの詳細は旧payload列または正規化済みの列一式のどちらかを認める。 */
+/** 必須列と正規化済みのAuxiliaryメタデータ列を確認する。 */
 function hasRequiredColumns(db: DatabaseSync): boolean {
   for (const [tableName, expectedColumns] of Object.entries(
     REQUIRED_V6_TABLE_COLUMNS,
@@ -398,14 +401,7 @@ function hasRequiredColumns(db: DatabaseSync): boolean {
     "creation_context_json",
     "creation_request_json",
   ];
-  if (
-    !auxiliaryColumns.has("payload_json") &&
-    !normalizedColumns.every((name) => auxiliaryColumns.has(name))
-  ) {
-    return false;
-  }
-
-  return true;
+  return normalizedColumns.every((name) => auxiliaryColumns.has(name));
 }
 
 /** SQLiteのスキーマ情報から必須インデックス名が揃っているか確認する。 */
@@ -560,12 +556,6 @@ function hasRequiredCheckConstraints(db: DatabaseSync): boolean {
   );
 }
 
-/** 定義の有無とは別に、保存済み行が外部キーに違反していないことをSQLiteで確認する。 */
-function hasNoForeignKeyViolations(db: DatabaseSync): boolean {
-  const violations = db.prepare("PRAGMA foreign_key_check").all();
-  return violations.length === 0;
-}
-
 /** アプリ共通設定をキー・値・更新時刻で保持するV6のDDL。 */
 export const CREATE_V6_APP_SETTINGS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS app_settings (
@@ -610,16 +600,10 @@ export const CREATE_V6_CHARACTERS_TABLE_SQL = `
     theme_main TEXT NOT NULL DEFAULT '#6f8cff',
     theme_sub TEXT NOT NULL DEFAULT '#6fb8c7',
     state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'archived')),
-    -- Legacy metadata retained until a future table-rebuild migration; runtime code does not read or write it.
-    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     archived_at TEXT
   );
-
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_v6_characters_single_default
-    ON characters(is_default)
-    WHERE is_default = 1;
 
   CREATE INDEX IF NOT EXISTS idx_v6_characters_state_updated
     ON characters(state, updated_at DESC);
@@ -755,53 +739,6 @@ export const CREATE_V6_SESSION_MESSAGES_TABLE_SQL = `
     ON session_messages_v6(session_id, seq);
 `;
 
-/** Auxiliaryのメタデータと順序付き会話を別テーブルに保存するV6のDDL。 */
-export const CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL = `
-  CREATE TABLE IF NOT EXISTS auxiliary_sessions (
-    id TEXT PRIMARY KEY,
-    parent_session_id TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    title TEXT NOT NULL DEFAULT '',
-    description TEXT NOT NULL DEFAULT '',
-    run_state TEXT NOT NULL DEFAULT 'idle' CHECK (run_state IN ('idle', 'running', 'error')),
-    preview TEXT NOT NULL DEFAULT '',
-    provider_id TEXT NOT NULL DEFAULT 'codex',
-    catalog_revision INTEGER NOT NULL DEFAULT 1,
-    model_id TEXT NOT NULL DEFAULT '',
-    reasoning_effort TEXT NOT NULL DEFAULT 'medium',
-    approval_mode TEXT NOT NULL DEFAULT '',
-    codex_sandbox_mode TEXT NOT NULL DEFAULT '',
-    codex_speed TEXT NOT NULL DEFAULT '',
-    codex_reviewer TEXT NOT NULL DEFAULT '',
-    custom_agent_name TEXT NOT NULL DEFAULT '',
-    thread_id TEXT NOT NULL DEFAULT '',
-    display_after_message_index INTEGER,
-    character_id TEXT,
-    character_snapshot_json TEXT,
-    character_snapshot_invalid INTEGER NOT NULL DEFAULT 0,
-    character_icon_path TEXT,
-    client_request_id TEXT,
-    creation_context_json TEXT,
-    creation_request_json TEXT,
-    instructions_json TEXT NOT NULL DEFAULT '""'
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_auxiliary_sessions_parent_updated
-    ON auxiliary_sessions(parent_session_id, updated_at DESC);
-
-  CREATE TABLE IF NOT EXISTS auxiliary_session_messages (
-    auxiliary_session_id TEXT NOT NULL,
-    seq INTEGER NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-    body TEXT NOT NULL CHECK (json_valid(body)),
-    artifact_body TEXT,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (auxiliary_session_id, seq),
-    FOREIGN KEY (auxiliary_session_id) REFERENCES auxiliary_sessions(id) ON DELETE CASCADE
-  );
-`;
-
 /** MainまたはAuxiliaryの一方だけを所有者とする最小Turnの実行情報を保存するV6のDDL。 */
 export const CREATE_V6_SESSION_TURNS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS session_turns_v6 (
@@ -931,53 +868,6 @@ function tableColumnNames(db: DatabaseSync, tableName: string): Set<string> {
   );
 }
 
-/** 旧Auxiliaryの識別子とpayloadを保ったまま表を作り直し、作成時刻列がない場合は更新時刻を引き継ぐ。 */
-function rebuildAuxiliarySessionsTable(
-  db: DatabaseSync,
-  columns: Set<string>,
-): void {
-  const createdAtExpression = columns.has("created_at")
-    ? "created_at"
-    : "updated_at";
-  db.exec("DROP TABLE IF EXISTS auxiliary_sessions_v6_rebuild;");
-  db.exec(`
-    CREATE TABLE auxiliary_sessions_v6_rebuild (
-      id TEXT PRIMARY KEY,
-      parent_session_id TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      payload_json TEXT NOT NULL
-    );
-  `);
-  db.exec(`
-    INSERT INTO auxiliary_sessions_v6_rebuild (
-      id,
-      parent_session_id,
-      created_at,
-      updated_at,
-      payload_json
-    )
-    SELECT
-      id,
-      parent_session_id,
-      ${createdAtExpression},
-      updated_at,
-      payload_json
-    FROM auxiliary_sessions
-  `);
-  db.exec("DROP TABLE auxiliary_sessions;");
-  db.exec(
-    "ALTER TABLE auxiliary_sessions_v6_rebuild RENAME TO auxiliary_sessions;",
-  );
-}
-
-/** 作成時刻が空またはNULLの既存Auxiliaryに限り、保存済み更新時刻で補う。 */
-function backfillAuxiliarySessionsCreatedAt(db: DatabaseSync): void {
-  db.exec(
-    "UPDATE auxiliary_sessions SET created_at = updated_at WHERE created_at IS NULL OR created_at = '';",
-  );
-}
-
 /** 処理をセーブポイントで囲み、途中で失敗した場合はその範囲をロールバックして失敗を伝える。 */
 function runWithSavepoint(
   db: DatabaseSync,
@@ -998,18 +888,8 @@ function runWithSavepoint(
   }
 }
 
-/** 退役済みテーブルのうち禁止一覧にあるものだけを、存在する場合に削除する。 */
-export function cleanupForbiddenV6Tables(db: DatabaseSync): void {
-  for (const tableName of FORBIDDEN_V6_TABLES) {
-    db.exec(`DROP TABLE IF EXISTS ${tableName};`);
-  }
-}
-
 /** 既存V6の列追加や旧Turn・受付の移行、禁止テーブルの整理を行う。失敗時の巻き戻しは呼び出し側が担う。 */
 function ensureV6SchemaUnsafe(db: DatabaseSync): void {
-  db.exec(
-    "DROP TABLE IF EXISTS model_catalog_models; DROP TABLE IF EXISTS model_catalog_providers; DROP TABLE IF EXISTS model_catalog_revisions;",
-  );
   removeRetiredMemoryAffectDatabaseData(db);
   if (tableExists(db, "sessions_v6")) {
     const sessionColumns = tableColumnNames(db, "sessions_v6");
@@ -1107,65 +987,10 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
     "UPDATE sessions_v6 SET root_session_id = id WHERE root_session_id IS NULL;",
   );
 
-  if (!tableExists(db, "auxiliary_sessions")) {
-    db.exec(CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL);
-  } else {
-    const auxiliaryColumns = tableColumnNames(db, "auxiliary_sessions");
-    db.exec(CREATE_V6_SESSION_TURNS_TABLE_SQL);
-    migrateLegacySessionTurnsV6(db);
-    const hasRetainedAuxiliaryTurns =
-      tableExists(db, "session_turns_v6") &&
-      Boolean(
-        db
-          .prepare(
-            "SELECT 1 FROM session_turns_v6 WHERE auxiliary_session_id IS NOT NULL LIMIT 1",
-          )
-          .get(),
-      );
-    const shouldRebuildAuxiliarySessions =
-      auxiliaryColumns.has("payload_json") &&
-      !hasRetainedAuxiliaryTurns &&
-      hasForeignKey(
-        db,
-        "auxiliary_sessions",
-        "parent_session_id",
-        "sessions_v6",
-      );
-    if (shouldRebuildAuxiliarySessions) {
-      rebuildAuxiliarySessionsTable(db, auxiliaryColumns);
-    } else if (!auxiliaryColumns.has("created_at")) {
-      db.exec(
-        "ALTER TABLE auxiliary_sessions ADD COLUMN created_at TEXT NOT NULL DEFAULT ''",
-      );
-    }
-    if (
-      !auxiliaryColumns.has("payload_json") &&
-      !auxiliaryColumns.has("description")
-    ) {
-      db.exec(
-        "ALTER TABLE auxiliary_sessions ADD COLUMN description TEXT NOT NULL DEFAULT ''",
-      );
-    }
-    backfillAuxiliarySessionsCreatedAt(db);
-
-    db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_auxiliary_sessions_parent_updated
-        ON auxiliary_sessions(parent_session_id, updated_at DESC)
-    `);
-  }
-
-  db.exec(CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL);
-  const auxiliaryColumns = tableColumnNames(db, "auxiliary_sessions");
-  // 旧 Auxiliary テーブルの構成が確定してから列を追加する。
-  if (!auxiliaryColumns.has("instructions_json")) {
-    db.exec(
-      `ALTER TABLE auxiliary_sessions ADD COLUMN instructions_json TEXT NOT NULL DEFAULT '""'`,
-    );
-  }
-
-  db.exec("DROP INDEX IF EXISTS idx_auxiliary_sessions_parent_created");
+  ensureAuxiliarySessionSchema(db);
 
   db.exec(CREATE_V6_SESSION_TURNS_TABLE_SQL);
+  // 旧Auxiliaryの会話も移行してから、監査イベントの応答を保存履歴の位置へ紐付ける。
   migrateLegacySessionTurnsV6(db);
   if (
     tableExists(db, "session_turn_queue_v6") &&
@@ -1247,11 +1072,20 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
     json_extract(body, '$.turnInput.origin.actorIncarnationId'),
     json_extract(body, '$.turnInput.origin.actorTurnId'), id)
     WHERE role='user' AND json_extract(body, '$.turnInput.origin.operation')='steer'`);
-  cleanupForbiddenV6Tables(db);
-  // 古い Graph の初期化マーカーを、対応するテーブルと同じセーブポイント内で削除する。
-  db.exec(
-    "DELETE FROM app_settings WHERE setting_key = 'session_graph_agent_origin_contract_initialized_at';",
-  );
+  for (const tableName of RETIRED_V6_TABLES) {
+    db.exec(`DROP TABLE IF EXISTS ${tableName};`);
+  }
+  db.exec(`DELETE FROM app_settings WHERE setting_key IN (
+    'session_graph_agent_origin_contract_initialized_at', 'withmate_auto_review_json'
+  );`);
+  db.exec(`
+    DROP INDEX IF EXISTS idx_v6_characters_single_default;
+    DROP INDEX IF EXISTS idx_characters_single_default;
+    DROP INDEX IF EXISTS idx_characters_state_updated;
+  `);
+  if (tableColumnNames(db, "characters").has("is_default")) {
+    db.exec("ALTER TABLE characters DROP COLUMN is_default");
+  }
   if (tableColumnNames(db, "session_turns_v6").has("summary")) {
     db.exec("ALTER TABLE session_turns_v6 DROP COLUMN summary");
   }
@@ -1298,11 +1132,27 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
   }
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_session_schedule_manual_request
     ON session_schedule_runs_v9(schedule_id, manual_request_id) WHERE manual_request_id IS NOT NULL`);
-  // 実行を許した定義を証明できない旧パス単位の許可は、新しい許可へ引き継がない。
-  db.exec("DROP TABLE IF EXISTS local_pr_ci_permissions");
 }
 
 /** V6の作成・更新・廃止テーブル整理を同じセーブポイントで実施し、失敗時は更新を巻き戻す。 */
 export function ensureV6Schema(db: DatabaseSync): void {
-  runWithSavepoint(db, "ensure_v6_schema", () => ensureV6SchemaUnsafe(db));
+  runWithSavepoint(db, "ensure_v6_schema", () => {
+    const schemaState =
+      db.prepare(`SELECT schema_version, user_version, total_changes() AS row_changes
+      FROM pragma_schema_version(), pragma_user_version()`);
+    const before = schemaState.get();
+    ensureV6SchemaUnsafe(db);
+    const after = schemaState.get();
+    // 各ストアの再オープンで変更がなければ、同じ外部キー検査を繰り返さない。
+    if (
+      (before?.schema_version !== after?.schema_version ||
+        before?.user_version !== after?.user_version ||
+        before?.row_changes !== after?.row_changes) &&
+      !hasValidV6Schema(db)
+    ) {
+      throw new Error(
+        "Updated V6 database does not match the V6 foundation schema or contains foreign key violations.",
+      );
+    }
+  });
 }

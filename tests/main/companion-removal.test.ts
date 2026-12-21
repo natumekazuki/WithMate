@@ -67,7 +67,9 @@ async function fixture(t: TestContext) {
       INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision, model_id, approval_mode, created_at, updated_at, last_active_at, thread_id)
         VALUES ('main-729', 'Main task', 'active', 'codex', 1, 'fixture', 'never', 'now', 'now', 'now', 'keep-thread');
       INSERT INTO auxiliary_sessions (id, parent_session_id, status, created_at, updated_at, payload_json)
-        VALUES ('aux-owned', '${sessionId}', 'active', 'now', 'now', '{}'), ('aux-keep', 'main-729', 'active', 'now', 'now', '{}');
+        VALUES
+          ('aux-owned', '${sessionId}', 'active', 'now', 'now', json_object('id','aux-owned','parentSessionId','${sessionId}','messages',json_array())),
+          ('aux-keep', 'main-729', 'active', 'now', 'now', json_object('id','aux-keep','parentSessionId','main-729','title','Kept Auxiliary','messages',json_array()));
       INSERT INTO app_settings VALUES ('ordinary-preference', 'keep-setting', 'now');
     `);
     db.prepare(
@@ -169,6 +171,20 @@ test("V6 handoff retires Companion rows without changing the source, attachments
   const main = await git(f.repo, "rev-parse", "main");
   assert.equal(await git(f.repo, "rev-parse", f.ref), main);
   assert.equal(await git(f.repo, "rev-parse", f.branch), main);
+  assert.equal(
+    query<{ title: string }>(
+      f.dbPath,
+      "SELECT title FROM auxiliary_sessions WHERE id = 'aux-keep'",
+    ).title,
+    "Kept Auxiliary",
+  );
+  assert.equal(
+    query(
+      f.dbPath,
+      "SELECT name FROM pragma_table_info('auxiliary_sessions') WHERE name = 'payload_json'",
+    ),
+    undefined,
+  );
   assert.equal(await prepareAppDatabase(f.userData), f.dbPath);
   assert.deepEqual(await readFile(f.previousPath), source);
 });

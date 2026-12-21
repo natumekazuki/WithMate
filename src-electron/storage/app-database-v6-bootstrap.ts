@@ -5,7 +5,6 @@ import { dirname, join } from "node:path";
 import {
   APP_DATABASE_V6_FILENAME,
   ensureV6Schema,
-  hasValidV6DatabaseSchema,
   isValidV6Database,
   readV6DatabaseUserVersion,
   resolveV6FreshDatabasePath,
@@ -111,12 +110,5 @@ export async function resetExistingV6Database(
   userDataPath: string,
 ): Promise<void> {
   const dbPath = resolveV6FreshDatabasePath(userDataPath);
-  await replaceAppDatabaseContents(dbPath, (empty) => {
-    ensureV6Schema(empty);
-    if (!hasValidV6DatabaseSchema(empty)) {
-      throw new Error(
-        `Failed to create a valid ${APP_DATABASE_V6_FILENAME} foundation database.`,
-      );
-    }
-  });
+  await replaceAppDatabaseContents(dbPath, ensureV6Schema);
 }
