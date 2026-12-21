@@ -25,7 +25,6 @@ import {
   CREATE_V6_SESSION_FILE_PINS_TABLE_SQL,
   REQUIRED_V6_TABLES,
   V6_SCHEMA_STATUS,
-  cleanupForbiddenV6Tables,
   ensureV6Schema,
   isValidV6Database,
   readV6DatabaseUserVersion,
@@ -305,11 +304,15 @@ describe("database-schema-v6", () => {
       const previousSession = {
         ...db.prepare("SELECT * FROM sessions_v6 WHERE id = 'main'").get(),
       };
-      const previousAuxiliary = {
-        ...db
-          .prepare("SELECT * FROM auxiliary_sessions WHERE id = 'aux'")
-          .get(),
-      };
+      const {
+        status,
+        closed_at: closedAt,
+        ...previousAuxiliary
+      } = db
+        .prepare("SELECT * FROM auxiliary_sessions WHERE id = 'aux'")
+        .get()!;
+      assert.equal(status, "closed");
+      assert.equal(closedAt, "closed-time");
       const previousMessage = {
         ...db.prepare("SELECT * FROM auxiliary_session_messages").get(),
       };
@@ -772,6 +775,7 @@ describe("database-schema-v6", () => {
         names,
         [
           ...REQUIRED_V6_TABLES,
+          "auxiliary_session_drafts",
           "local_prs_v7",
           "local_pr_versions_v7",
           "local_pr_comments_v7",
@@ -1196,54 +1200,45 @@ describe("database-schema-v6", () => {
     }
   });
 
-  /** 旧ペイロードを変更せず、旧 Auxiliary の識別情報を補完して新しい指示の列を初期化する。 */
-  it("ensureV6Schema は旧 auxiliary_sessions の created_at を updated_at で backfill する", () => {
-    const db = new DatabaseSync(":memory:");
+  /** 廃止済みのレビュー列と設定だけを削除し、Codex側のレビュー設定は維持する。 */
+  it("旧WithMate reviewerを撤去しCodex reviewerを維持する", () => {
+    const db = createV6Schema();
     try {
       db.exec(`
-        PRAGMA foreign_keys = ON;
-
-        CREATE TABLE auxiliary_sessions (
-          id TEXT PRIMARY KEY,
-          parent_session_id TEXT NOT NULL,
-          status TEXT NOT NULL CHECK (status IN ('active', 'closed')),
-          updated_at TEXT NOT NULL,
-          payload_json TEXT NOT NULL
-        );
-
-        INSERT INTO auxiliary_sessions (
-          id,
-          parent_session_id,
-          status,
-          updated_at,
-          payload_json
-        ) VALUES (
-          'aux-1',
-          'session-1',
-          'active',
-          '2026-07-04T00:00:00.000Z',
-          '{}'
-        );
+        ALTER TABLE auxiliary_sessions ADD COLUMN withmate_reviewer_explicit INTEGER NOT NULL DEFAULT 0 CHECK (withmate_reviewer_explicit IN (0, 1));
+        INSERT INTO auxiliary_sessions (id, parent_session_id, created_at, updated_at, codex_reviewer, withmate_reviewer_explicit)
+          VALUES ('aux', 'main', 'now', 'now', 'auto-review', 1);
+        INSERT INTO app_settings VALUES ('withmate_auto_review_json', '{}', 'now'),
+          ('coding_provider_settings_json', '{"codex":{"reviewer":"auto-review"}}', 'now');
       `);
-
       ensureV6Schema(db);
 
-      assert.deepEqual(columnNames(db, "auxiliary_sessions"), [
-        "id",
-        "parent_session_id",
-        "status",
-        "updated_at",
-        "payload_json",
-        "created_at",
-        "instructions_json",
-      ]);
-      const row = db
-        .prepare(
-          "SELECT created_at, updated_at FROM auxiliary_sessions WHERE id = ?",
-        )
-        .get("aux-1") as { created_at: string; updated_at: string } | undefined;
-      assert.equal(row?.created_at, "2026-07-04T00:00:00.000Z");
-      assert.equal(row?.updated_at, "2026-07-04T00:00:00.000Z");
+      assert.equal(
+        columnNames(db, "auxiliary_sessions").includes(
+          "withmate_reviewer_explicit",
+        ),
+        false,
+      );
+      assert.equal(
+        db
+          .prepare(
+            "SELECT codex_reviewer FROM auxiliary_sessions WHERE id = 'aux'",
+          )
+          .get()?.codex_reviewer,
+        "auto-review",
+      );
+      assert.deepEqual(
+        db
+          .prepare("SELECT setting_key, setting_value FROM app_settings")
+          .all()
+          .map((row) => ({ ...row })),
+        [
+          {
+            setting_key: "coding_provider_settings_json",
+            setting_value: '{"codex":{"reviewer":"auto-review"}}',
+          },
+        ],
+      );
     } finally {
       db.close();
     }
@@ -1286,131 +1281,180 @@ describe("database-schema-v6", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "V6 schema repair失敗時は部分適用をrollbackする"
-  // oracle = { type = "contract", ref = "V6 database schema repair transaction contract" }
-  // fault = "repair途中のtableだけが残り、再起動時に不完全schemaをvalid扱いする"
-  // observable = "failure後のtable namesとschema state"
-  // observation_boundary = "public-boundary"
-  // scope = "ensureV6Schema transactional repair rollback"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** Auxiliary再構築に制約違反が起きたら、元の行とDDLを保ち、作業用の中間テーブルを残さない。 */
-  it("ensureV6Schema は auxiliary_sessions repair 失敗時に部分適用を rollback する", () => {
-    const db = new DatabaseSync(":memory:");
+  /** 旧版で正規化した補助会話に制約を追加し、既存履歴の外部キー違反が解消されるまでは更新を確定しない。 */
+  it("既存の外部キー違反で更新を巻き戻し、修復後に旧run_stateを値ごと制約付きへ移す", () => {
+    const db = createV6Schema();
     try {
       db.exec(`
+        ALTER TABLE auxiliary_sessions DROP COLUMN run_state;
+        ALTER TABLE auxiliary_sessions ADD COLUMN run_state TEXT NOT NULL DEFAULT 'idle';
+        INSERT INTO auxiliary_sessions (id, parent_session_id, created_at, updated_at, run_state)
+          VALUES ('aux', 'main', 'now', 'now', 'running');
+        INSERT INTO auxiliary_session_messages (auxiliary_session_id, seq, role, body, created_at)
+          VALUES ('aux', 0, 'assistant', '{"text":"aux history"}', 'now');
+        PRAGMA foreign_keys = OFF;
+        INSERT INTO session_messages_v6 (session_id, seq, role, body, created_at)
+          VALUES ('main', 0, 'assistant', '{"text":"main history"}', 'now');
         PRAGMA foreign_keys = ON;
       `);
+      const schema = db.prepare(
+        "SELECT sql FROM sqlite_schema WHERE name = 'auxiliary_sessions'",
+      );
+      const original = schema.get();
+      assert.throws(() => ensureV6Schema(db), /foreign key violations/i);
+      assert.deepEqual(schema.get(), original);
+      assert.equal(
+        db
+          .prepare("SELECT run_state FROM auxiliary_sessions WHERE id = 'aux'")
+          .get()?.run_state,
+        "running",
+      );
 
+      db.exec(`
+        INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision,
+          model_id, approval_mode, created_at, updated_at, last_active_at)
+          VALUES ('main', 'Main', 'active', 'codex', 1, 'model', 'never', 'now', 'now', 'now');
+      `);
+      ensureV6Schema(db);
+      ensureV6Schema(db);
+      assert.equal(
+        db
+          .prepare("SELECT run_state FROM auxiliary_sessions WHERE id = 'aux'")
+          .get()?.run_state,
+        "running",
+      );
+      assert.throws(
+        () => db.exec("UPDATE auxiliary_sessions SET run_state = 'invalid'"),
+        /CHECK constraint failed/,
+      );
+      assert.equal(
+        db.prepare("SELECT body FROM auxiliary_session_messages").get()?.body,
+        '{"text":"aux history"}',
+      );
+      assert.equal(
+        db.prepare("SELECT body FROM session_messages_v6").get()?.body,
+        '{"text":"main history"}',
+      );
+      assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+    } finally {
+      db.close();
+    }
+  });
+
+  /** 旧Auxiliaryの会話と下書きの移行を、旧監査イベントの失敗ごと巻き戻して同じDBで再試行する。 */
+  it("旧Auxiliaryの会話をTurnに紐付け、失敗時は旧データを残して再試行できる", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
       for (const statement of CREATE_V6_SCHEMA_SQL) {
         if (
           statement !== CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL &&
           statement !== CREATE_V6_SESSION_TURNS_TABLE_SQL
-        ) {
+        )
           db.exec(statement);
-        }
       }
-
       db.exec(`
         CREATE TABLE auxiliary_sessions (
           id TEXT PRIMARY KEY,
           parent_session_id TEXT NOT NULL,
-          status TEXT NOT NULL,
-          updated_at TEXT,
-          payload_json TEXT NOT NULL,
-          FOREIGN KEY (parent_session_id) REFERENCES sessions_v6(id) ON DELETE CASCADE
+          status TEXT NOT NULL CHECK (status IN ('active', 'closed')),
+          updated_at TEXT NOT NULL,
+          payload_json TEXT NOT NULL
         );
-
         CREATE TABLE audit_events_v6 (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          id INTEGER PRIMARY KEY,
           session_id TEXT,
+          auxiliary_session_id TEXT,
           event_type TEXT NOT NULL,
-          provider_id TEXT NOT NULL DEFAULT '',
-          summary TEXT NOT NULL DEFAULT '',
-          metadata_json TEXT NOT NULL DEFAULT '{}',
+          provider_id TEXT NOT NULL,
+          metadata_json TEXT NOT NULL,
           created_at TEXT NOT NULL
         );
-
-        INSERT INTO sessions_v6 (
-          id,
-          title,
-          state,
-          provider_id,
-          catalog_revision,
-          model_id,
-          approval_mode,
-          created_at,
-          updated_at,
-          last_active_at
-        ) VALUES (
-          'session-1',
-          'Session 1',
-          'active',
-          'codex',
-          1,
-          'gpt-5',
-          'on-request',
-          '2026-07-04T00:00:00.000Z',
-          '2026-07-04T00:00:00.000Z',
-          '2026-07-04T00:00:00.000Z'
-        );
-        INSERT INTO auxiliary_sessions (
-          id,
-          parent_session_id,
-          status,
-          updated_at,
-          payload_json
-        ) VALUES (
-          'aux-rollback',
-          'session-1',
-          'active',
-          NULL,
-          '{}'
-        );
-        INSERT INTO audit_events_v6 (
-          session_id,
-          event_type,
-          provider_id,
-          summary,
-          metadata_json,
-          created_at
-        ) VALUES (
-          'session-1',
-          'session_turn',
-          'codex',
-          'summary',
-          '{"prompt":"kept"}',
-          '2026-07-04T00:00:00.000Z'
-        );
+        INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision,
+          model_id, approval_mode, created_at, updated_at, last_active_at)
+          VALUES ('main', 'Main', 'active', 'codex', 1, 'model', 'never', 'now', 'now', 'now');
+        INSERT INTO audit_events_v6 VALUES (7, NULL, 'aux', 'session_turn', 'codex', 'broken', 'now');
       `);
+      const payload = JSON.stringify({
+        id: "aux",
+        parentSessionId: "main",
+        threadId: "aux-thread",
+        composerDraft: "retained draft",
+        messages: [
+          { role: "user", text: "question", isBookmarked: true },
+          { role: "assistant", text: "answer" },
+        ],
+      });
+      db.prepare(
+        "INSERT INTO auxiliary_sessions VALUES ('aux', 'main', 'closed', '2026-07-04', ?)",
+      ).run(payload);
+      const before = tableNames(db);
 
-      assert.throws(() => ensureV6Schema(db), /NOT NULL constraint failed/);
-
-      assert.deepEqual(columnNames(db, "auxiliary_sessions"), [
-        "id",
-        "parent_session_id",
-        "status",
-        "updated_at",
-        "payload_json",
-      ]);
+      assert.throws(() => ensureV6Schema(db), /malformed JSON/);
+      assert.deepEqual(tableNames(db), before);
       assert.equal(
-        tableNames(db).includes("auxiliary_sessions_v6_rebuild"),
+        db
+          .prepare(
+            "SELECT payload_json FROM auxiliary_sessions WHERE id = 'aux'",
+          )
+          .get()?.payload_json,
+        payload,
+      );
+      assert.equal(
+        db
+          .prepare("SELECT metadata_json FROM audit_events_v6 WHERE id = 7")
+          .get()?.metadata_json,
+        "broken",
+      );
+
+      db.prepare(
+        "UPDATE audit_events_v6 SET metadata_json = ? WHERE id = 7",
+      ).run(
+        JSON.stringify({
+          phase: "completed",
+          assistantText: "answer",
+          userMessageSeq: 0,
+          threadId: "aux-thread",
+        }),
+      );
+      ensureV6Schema(db);
+      const draft = db.prepare(
+        "SELECT incarnation, draft_text FROM auxiliary_session_drafts WHERE auxiliary_session_id = 'aux'",
+      );
+      const restored = draft.get();
+      assert.equal(restored?.draft_text, "retained draft");
+      ensureV6Schema(db);
+      assert.deepEqual(draft.get(), restored);
+      assert.equal(
+        db
+          .prepare("SELECT created_at FROM auxiliary_sessions WHERE id = 'aux'")
+          .get()?.created_at,
+        "2026-07-04",
+      );
+      assert.deepEqual(
+        db
+          .prepare(
+            "SELECT auxiliary_session_id, assistant_message_seq FROM session_turns_v6 WHERE id = 7",
+          )
+          .get(),
+        Object.assign(Object.create(null), {
+          auxiliary_session_id: "aux",
+          assistant_message_seq: 1,
+        }),
+      );
+      const message = db.prepare(
+        "SELECT json_extract(body, '$.isBookmarked') AS bookmarked FROM auxiliary_session_messages WHERE auxiliary_session_id = 'aux' AND seq = 0",
+      );
+      assert.equal(message.get()?.bookmarked, 1);
+      assert.equal(tableNames(db).includes("audit_events_v6"), false);
+      assert.equal(
+        columnNames(db, "auxiliary_sessions").includes("payload_json"),
         false,
       );
-      const auxiliaryRow = db
-        .prepare("SELECT id, updated_at FROM auxiliary_sessions WHERE id = ?")
-        .get("aux-rollback") as
-        { id: string; updated_at: string | null } | undefined;
-      assert.equal(auxiliaryRow?.id, "aux-rollback");
-      assert.equal(auxiliaryRow?.updated_at, null);
-      const auditRow = db
-        .prepare(
-          "SELECT metadata_json FROM audit_events_v6 WHERE session_id = ?",
-        )
-        .get("session-1") as { metadata_json: string } | undefined;
-      assert.equal(auditRow?.metadata_json, '{"prompt":"kept"}');
+      assert.throws(
+        () => db.exec("UPDATE auxiliary_sessions SET run_state = 'invalid'"),
+        /CHECK constraint failed/,
+      );
+      assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     } finally {
       db.close();
     }

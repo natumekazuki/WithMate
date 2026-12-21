@@ -15,6 +15,10 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 
 import { CharacterStorage } from "../../src-electron/character/character-storage.js";
+import {
+  APP_DATABASE_V6_FILENAME,
+  ensureV6Schema,
+} from "../../src-electron/storage/database-schema-v6.js";
 import { UNKNOWN_CHARACTER_OWNER_ID } from "../../src-shared/character/character-owner.js";
 import {
   CHARACTER_DEFINITION_MAX_CHARACTERS,
@@ -880,7 +884,7 @@ describe("CharacterStorage", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "legacy default metadataに依存せず明示されたactive Characterだけをlaunch解決する"
+  // claim = "廃止した既定フラグを持つDBを更新した後も、既存の定義を読み、明示したactive Characterを起動できる"
   // oracle = { type = "contract", ref = "src-electron/character-storage.ts#resolveLaunchCharacter" }
   // fault = "legacy default行やarchived Characterを起動対象として返す"
   // observable = "resolveLaunchCharacter結果、archive後のstate、一覧"
@@ -888,16 +892,17 @@ describe("CharacterStorage", () => {
   // scope = "character-launch-resolution"
   // lifecycle = "permanent"
   // impact = "起動時に意図しないCharacterが選択される"
-  // distinction = "明示id解決とlegacy default列の非参照を同時に確認する"
+  // distinction = "更新後にCharacterStorageを開き直して定義本文と起動選択を確認する"
   // @end-test-value
-  /** 旧既定フラグは読み替えも更新もせず、起動用には明示された有効な Character だけを解決することを確かめる。 */
-  it("legacy default metadataを参照・更新せず、明示Characterだけlaunch解決する", async () => {
+  /** 旧既定フラグがあるDBを更新して開き直し、定義と明示指定による起動を維持する。 */
+  it("旧既定フラグを撤去したV6でCharacterStorageを開き直せる", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
+    const v6Path = path.join(path.dirname(dbPath), APP_DATABASE_V6_FILENAME);
     let storage: CharacterStorage | null = null;
     let db: DatabaseSync | null = null;
 
     try {
-      storage = new CharacterStorage(dbPath, userDataPath);
+      storage = new CharacterStorage(v6Path, userDataPath);
       const mia = await storage.createCharacter({
         name: "Mia",
         definitionMarkdown: validDefinition("Mia"),
@@ -936,27 +941,43 @@ describe("CharacterStorage", () => {
         /Updated persona/,
       );
 
-      db = new DatabaseSync(dbPath);
+      storage.close();
+      db = new DatabaseSync(v6Path);
+      db.exec(`
+        ALTER TABLE characters ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1));
+        CREATE UNIQUE INDEX idx_v6_characters_single_default ON characters(is_default) WHERE is_default = 1;
+        CREATE UNIQUE INDEX idx_characters_single_default ON characters(is_default) WHERE is_default = 1;
+      `);
       db.prepare("UPDATE characters SET is_default = 1 WHERE id = ?").run(
         mia.id,
       );
+      ensureV6Schema(db);
+      db.prepare(
+        `INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision, model_id,
+        approval_mode, character_id, character_snapshot_json, created_at, updated_at, last_active_at)
+        VALUES ('main', 'Main', 'active', 'codex', 1, 'model', 'never', ?, '{}', 'now', 'now', 'now')`,
+      ).run(mia.id);
+      ensureV6Schema(db);
+      assert.equal(
+        db
+          .prepare("SELECT character_id FROM sessions_v6 WHERE id = 'main'")
+          .get()?.character_id,
+        mia.id,
+      );
+      assert.equal(
+        db
+          .prepare(
+            "SELECT name FROM pragma_table_info('characters') WHERE name = 'is_default'",
+          )
+          .get(),
+        undefined,
+      );
+      storage = new CharacterStorage(v6Path, userDataPath);
 
       const yui = await storage.createCharacter({
         name: "Yui",
         definitionMarkdown: validDefinition("Yui"),
       });
-      assert.deepEqual(
-        (
-          db
-            .prepare("SELECT id, is_default FROM characters ORDER BY id")
-            .all() as Array<{ id: string; is_default: number }>
-        ).map((row) => ({ ...row })),
-        [
-          { id: mia.id, is_default: 1 },
-          { id: noa.id, is_default: 0 },
-          { id: yui.id, is_default: 0 },
-        ],
-      );
       assert.equal(await storage.resolveLaunchCharacter({}), null);
       assert.equal(
         (await storage.resolveLaunchCharacter({ characterId: mia.id }))?.id,
@@ -967,14 +988,6 @@ describe("CharacterStorage", () => {
       assert.equal(
         await storage.resolveLaunchCharacter({ characterId: mia.id }),
         null,
-      );
-      assert.equal(
-        (
-          db
-            .prepare("SELECT is_default FROM characters WHERE id = ?")
-            .get(mia.id) as { is_default: number }
-        ).is_default,
-        1,
       );
       assert.deepEqual(
         storage.listCharacters().map((character) => character.id),
