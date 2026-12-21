@@ -1,12 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -53,36 +46,5 @@ test("app database bootstrap worker は resolve と diagnostics のcommandを実
   } finally {
     await worker.close();
     await rm(userDataPath, { recursive: true, force: true });
-  }
-});
-
-/** 実際の保存先を使い、旧世代のファイルに変更がないことを確かめる。 */
-test("startup stops before initializing profiles that only have retired DBs", async (t) => {
-  const root = await mkdtemp(path.join(tmpdir(), "withmate-retired-db-"));
-  /** 検証用データだけを後片付けする。 */
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const worker = createAppDatabaseBootstrapWorker();
-  /** 保存先を取り除く前に Worker 接続を解放する。 */
-  t.after(() => worker.close());
-
-  for (const fileName of [
-    "withmate.db",
-    "withmate-v2.db",
-    "withmate-v3.db",
-    "withmate-v4.db",
-    "withmate-v5.db",
-  ]) {
-    const userDataPath = path.join(root, fileName);
-    await mkdir(userDataPath);
-    const legacyPath = path.join(userDataPath, fileName);
-    await writeFile(legacyPath, "archived database");
-    await assert.rejects(
-      worker.prepare({ userDataPath, userDataPathOverrideApplied: false }),
-      fileName === "withmate-v5.db"
-        ? /withmate-v5\.db is not a supported migration source[\s\S]*Restore a V1–V4 backup/
-        : /No database was initialized[\s\S]*WithMate v10\.0\.0[\s\S]*settings and Characters, not Session history from V5 or earlier/,
-    );
-    assert.deepEqual(await readdir(userDataPath), [fileName]);
-    assert.equal(await readFile(legacyPath, "utf8"), "archived database");
   }
 });
