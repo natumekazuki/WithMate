@@ -148,8 +148,6 @@ test("MainQueryService は session skills/custom agents と preview/terminal を
       ({
         providers: {},
         codingProviderSettings: {},
-        memoryExtractionProviderSettings: {},
-        characterReflectionProviderSettings: {},
       }) as never,
     /** スキルの探索先ワークスペースを記録し、候補を返さない。 */
     async discoverSessionSkills(workspacePath) {
@@ -252,8 +250,6 @@ test("MainQueryService は bounded summary page と Character usage を clone �
       ({
         providers: {},
         codingProviderSettings: {},
-        memoryExtractionProviderSettings: {},
-        characterReflectionProviderSettings: {},
       }) as never,
     /** 技能の一覧取得が本テストに候補を持ち込まないようにする。 */
     discoverSessionSkills: async () => [],
@@ -327,8 +323,6 @@ test("MainQueryService は path 参照なし draft の preview を早期 return 
       ({
         providers: {},
         codingProviderSettings: {},
-        memoryExtractionProviderSettings: {},
-        characterReflectionProviderSettings: {},
       }) as never,
     /** スキル候補は入力プレビューに提供しない。 */
     discoverSessionSkills: async () => [],
@@ -479,8 +473,6 @@ test("MainQueryService は一覧を summary に射影して detail payload を�
       ({
         providers: {},
         codingProviderSettings: {},
-        memoryExtractionProviderSettings: {},
-        characterReflectionProviderSettings: {},
       }) as never,
     /** 一覧のための技能候補は用意しない。 */
     discoverSessionSkills: async () => [],
@@ -540,8 +532,6 @@ test("MainQueryService は対象 session detail だけを clone して返す", a
       ({
         providers: {},
         codingProviderSettings: {},
-        memoryExtractionProviderSettings: {},
-        characterReflectionProviderSettings: {},
       }) as never,
     /** 詳細取得のフィクスチャにスキル候補を提供しない。 */
     discoverSessionSkills: async () => [],

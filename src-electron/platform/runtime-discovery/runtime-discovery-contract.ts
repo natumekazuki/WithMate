@@ -30,7 +30,7 @@ export const RUNTIME_DISCOVERY_SLOT_COUNT = 64;
 export type RuntimeBuildChannel =
   "installed" | "development" | "visual-check" | "unknown";
 /** 検出レジストリを共有するランタイムの種別。既知の種別以外も登録できる。 */
-export type RuntimeKind = "memory" | (string & {});
+export type RuntimeKind = "agent-runtime" | (string & {});
 
 /** 同一アプリケーション内でも種別と起動世代を区別する、登録の識別子の組。 */
 export type RuntimeDiscoveryIdentity = {

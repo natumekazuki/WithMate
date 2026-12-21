@@ -59,13 +59,11 @@ test("MainBroadcastFacade は payload を組み立てて WindowBroadcastService 
         }) as never,
       /** 取得結果としてプロバイダーのないカタログを返す。 */
       getModelCatalog: async () => ({ providers: [] }),
-      /** 配信内容と照合する四つのプロバイダー設定区分を用意する。 */
+      /** 配信内容と照合するプロバイダー設定を用意する。 */
       getAppSettings: async () =>
         ({
           providers: {},
           codingProviderSettings: {},
-          memoryExtractionProviderSettings: {},
-          characterReflectionProviderSettings: {},
         }) as never,
       /** 一つのテンプレートを返し、通知先への引き渡しを確認できるようにする。 */
       listPromptTemplates: async () => [{ id: "template-1" }] as never,
@@ -90,8 +88,6 @@ test("MainBroadcastFacade は payload を組み立てて WindowBroadcastService 
     assert.deepEqual(payloads.settings, {
       providers: {},
       codingProviderSettings: {},
-      memoryExtractionProviderSettings: {},
-      characterReflectionProviderSettings: {},
     });
     assert.deepEqual(payloads.templates, [{ id: "template-1" }]);
     assert.deepEqual(payloads.windows, ["s-1", "s-2"]);

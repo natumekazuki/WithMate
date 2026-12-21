@@ -408,7 +408,7 @@ test("live配信はowner詳細とHome／Monitorの固定サイズstatusに分離
   const owner = createWindow();
   const unrelated = createWindow();
   const settings = createWindow();
-  const memoryReview = createWindow();
+  const otherHomeMode = createWindow();
   const state = createLiveState();
   const service = new WindowBroadcastService({
     /** 用途外の窓への漏れを検出するため、開いている全種類の窓を返す。 */
@@ -418,14 +418,14 @@ test("live配信はowner詳細とHome／Monitorの固定サイズstatusに分離
       owner.window,
       unrelated.window,
       settings.window,
-      memoryReview.window,
+      otherHomeMode.window,
     ],
     /** Home 系の集合に監視窓と詳細不要な管理窓を含める。 */
     getHomeWindows: () => [
       home.window,
       monitor.window,
       settings.window,
-      memoryReview.window,
+      otherHomeMode.window,
     ],
     /** Home 系の中から主要 Home を解決する。 */
     getPrimaryHomeWindow: () => home.window,
@@ -454,7 +454,7 @@ test("live配信はowner詳細とHome／Monitorの固定サイズstatusに分離
   assert.deepEqual(home.sent, [expectedStatus]);
   assert.deepEqual(monitor.sent, [expectedStatus]);
   assert.equal(
-    unrelated.sent.length + settings.sent.length + memoryReview.sent.length,
+    unrelated.sent.length + settings.sent.length + otherHomeMode.sent.length,
     0,
   );
   const size = JSON.stringify(home.sent[0]).length;

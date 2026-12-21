@@ -22,11 +22,6 @@ test("MainBootstrapService は runtime side effect なしで起動シーケン�
   const activeModelCatalog = { providers: [] } satisfies ModelCatalogSnapshot;
 
   const service = new MainBootstrapService({
-    /** Mateが稼働中の状態を返し、起動処理がこの参照を呼んだ場合も記録する。 */
-    getMateState() {
-      calls.push("getMateState");
-      return "active";
-    },
     /** 永続ストアの初期化を記録し、後で配信内容と照合するカタログを返す。 */
     async initializePersistentStores() {
       calls.push("initializePersistentStores");
