@@ -5974,6 +5974,8 @@ var auxiliarySessionTargetSchema = object({
 }).strict();
 /** MainとAuxiliaryを区別し、Auxiliaryには所属するMainの個体も要求する。 */
 var sessionTargetSchema = discriminatedUnion("kind", [mainSessionTargetSchema, auxiliarySessionTargetSchema]);
+/** null は初期フレームを選び、Main の指定は特定の直接の相手を選ぶ。ALL はスレッドではない。 */
+var mainConversationThreadSchema = mainSessionTargetSchema.nullable();
 // src-shared/session/session-command.ts
 /** 実行 ID は要求照合と保存先で同じ UUID を使う。 */
 var sessionCommandExecutionIdSchema = string().trim().toLowerCase().regex(SESSION_TURN_CLIENT_REQUEST_ID_PATTERN, "Expected a UUID.");
@@ -15789,30 +15791,6 @@ var coordinationRequestSchema = discriminatedUnion("operation", [
 		body: text
 	}).strict()
 ]);
-// src-shared/session/conversation-threads.ts
-var sequence = number().int().nonnegative();
-/** null は初期フレームを選び、Main の指定は特定の直接の相手を選ぶ。ALL はスレッドではない。 */
-var mainConversationThreadSchema = mainSessionTargetSchema.nullable();
-object({ target: sessionTargetSchema }).strict();
-object({
-	ok: literal(true),
-	initialMessageIndexes: array(sequence),
-	children: array(object({
-		target: sessionTargetSchema,
-		title: string(),
-		sessionRole: _enum(["task-coordinator", "executor"]).optional(),
-		character: object({
-			name: string(),
-			iconPath: string()
-		}).optional(),
-		isProcessing: boolean().optional(),
-		lastActivityAt: number().int().optional(),
-		hasUnreadResult: boolean().optional(),
-		messageIndexes: array(sequence),
-		inboundTurnIds: array(string()),
-		sentMessageIndexes: array(sequence)
-	}))
-});
 // src-shared/session/session-reply.ts
 var turnId$3 = string().regex(/^[1-9]\d*$/);
 /** 返信先を、保存メッセージの連番、または配送の受付UUIDのいずれかで指定する。 */

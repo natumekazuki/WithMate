@@ -2709,41 +2709,40 @@ test("saved Coordination details cross the real application and both public sche
 
 // @test-value v2
 // kind = "regression"
-// claim = "配布Session CLIのバンドルと公開schema出力にGUI専用の実行読取定義が混入しない"
-// oracle = { type = "contract", ref = "src-shared/session/session-execution-window-contract.ts; src-shared/session/session-execution-read.ts" }
-// fault = "Window専用の実行読取スキーマや役割定数がsession-execution-read.tsへ戻り、GUI項目変更が配布CLIに波及する"
+// claim = "配布Session CLIのバンドルと公開schema出力にGUI固有の実行読取・会話スレッド操作やフィールドが混入しない"
+// oracle = { type = "contract", ref = "src-shared/session/session-execution-window-contract.ts; src-shared/session/session-execution-read.ts; src-shared/session/conversation-threads.ts" }
+// fault = "GUI専用の実行読取・会話スレッドスキーマが公開契約側へ戻り、GUI項目変更が配布CLIに波及する"
 // observable = "resources/cli/withmate-session.mjsの本文と配布CLIのschemaコマンド出力"
 // observation_boundary = "public-boundary"
 // scope = "session-cli-window-contract-separation"
 // lifecycle = "permanent"
 // @end-test-value
-/** GUI専用の実行読取契約が配布CLIバンドルや公開操作一覧へ漏れ込まないことを検査する。 */
+/** GUI固有の操作名と結果フィールドが配布CLIバンドルや公開操作一覧へ漏れ込まないことを検査する。 */
 test("bundled Session CLI excludes GUI-only execution read definitions", async () => {
   const bundlePath = new URL(
     "../../resources/cli/withmate-session.mjs",
     import.meta.url,
   );
   const bundleSource = await readFile(bundlePath, "utf8");
-  for (const leaked of [
-    "src-shared/session/session-role.ts",
-    "SESSION_ROLE_VALUES",
-    "sentWindowRequestSchemas",
-    "sentInstructionCard",
-    "sentInstructionBody",
-    "windowSnapshot",
-    "windowOrigin",
-    "windowSteerOrigin",
+  const guiOnlyOperations = [
     "read_turn_input_display",
+    "read_conversation_threads",
     "list_sent_instruction_cards",
     "read_sent_instruction_bodies",
+  ];
+  for (const leaked of [
+    ...guiOnlyOperations,
     "managedResultSenders",
     "retryInputUnchanged",
     "isFixedStart",
+    "initialMessageIndexes",
+    "inboundTurnIds",
+    "sentMessageIndexes",
   ]) {
     assert.equal(
       bundleSource.includes(leaked),
       false,
-      `GUI-only token leaked into bundled CLI: ${leaked}`,
+      `GUI-only field or operation leaked into bundled CLI: ${leaked}`,
     );
   }
   const bundle = (await import(bundlePath.href)) as {
@@ -2765,12 +2764,7 @@ test("bundled Session CLI excludes GUI-only execution read definitions", async (
   const parsed = JSON.parse(schemaOutput) as {
     operations: Record<string, unknown>;
   };
-  for (const operation of [
-    "read_turn_input_display",
-    "read_conversation_threads",
-    "list_sent_instruction_cards",
-    "read_sent_instruction_bodies",
-  ]) {
+  for (const operation of guiOnlyOperations) {
     assert.equal(Object.hasOwn(parsed.operations, operation), false, operation);
   }
 });

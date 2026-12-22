@@ -3,10 +3,12 @@ import {
   sessionCommandCheckInSchema,
   sessionCommandCompletionSchema,
 } from "./session-command.js";
-import { sessionTargetSchema } from "./session-target.js";
+import {
+  mainConversationThreadSchema,
+  sessionTargetSchema,
+} from "./session-target.js";
 import { sessionHistoryOperationRequestSchemas } from "../session-history/session-history-contract.js";
 import { providerOutputSchema } from "./provider-output.js";
-import { mainConversationThreadSchema } from "./conversation-threads.js";
 import { sessionReplySchema } from "./session-reply.js";
 import { CODEX_SANDBOX_MODE_VALUES } from "../settings/codex-sandbox-mode.js";
 import { sessionScheduleActorSchema } from "./session-schedule.js";
