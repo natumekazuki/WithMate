@@ -1445,7 +1445,9 @@ describe("CopilotAdapter env", () => {
       });
       const input = createRunSessionInput();
       await adapter.runSessionTurn(input);
-      sdk.clients[0].sessions[0].delayDisconnect = true;
+      /** 停止しても応答しない native Session の切断を再現する。 */
+      sdk.clients[0].sessions[0].disconnect = () =>
+        new Promise<void>(() => undefined);
 
       if (scope === "session") {
         await adapter.invalidateSessionThread(input.session.id);
@@ -1456,6 +1458,8 @@ describe("CopilotAdapter env", () => {
       assert.equal(sdk.clients[0].stopCalls, 1, scope);
       await adapter.runSessionTurn(input);
       assert.equal(sdk.clients.length, 2, scope);
+      assert.equal(sdk.clients[0].sessions[0].sends.length, 1, scope);
+      assert.equal(sdk.clients[1].sessions[0].sends.length, 1, scope);
     }
   });
 
@@ -1495,10 +1499,10 @@ describe("CopilotAdapter env", () => {
     assert.equal(oldClient.stopCalls, 1);
     assert.equal(newClient.stopCalls + newClient.forceCalls, 0);
     assert.equal(newClient.sessions[0].disconnectCalls, 0);
-    await adapter.runSessionTurn(input);
-    assert.equal(sdk.clients.length, 2);
-    assert.equal(newClient.sessions.length, 1);
-    assert.equal(newClient.sessions[0].sends.length, 2);
+    // 再実行で所属を登録し直す前に無効化し、新接続の所属・client・Session が旧 cleanup 後も残っていることを確かめる。
+    await adapter.invalidateSessionThread(input.session.id);
+    assert.equal(newClient.stopCalls, 1);
+    assert.equal(newClient.sessions[0].disconnectCalls, 1);
   });
 
   // @test-value v2
@@ -1594,11 +1598,49 @@ describe("CopilotAdapter env", () => {
     }
     for (const input of inputs) await adapter.runSessionTurn(input);
     assert.equal(sdk.clients.length, 4);
+    for (const client of sdk.clients) {
+      assert.equal(client.sessions.length, 1);
+      assert.equal(
+        client.sessions[0].sends.length,
+        1,
+        "切断済み Session を再利用しない",
+      );
+    }
+  });
+
+  /** Session の binding 切替の bootstrap が失敗して旧 client が所属を失っても、全体の無効化は両方の client を停止する。 */
+  it("provider-wide invalidationは所属を失った旧clientも停止する", async () => {
+    const sdk = new FakeCopilotSdk({
+      autoComplete: true,
+      /** 二番目の binding の接続準備だけを失敗させる。 */
+      configureClient: (client, index) => {
+        if (index !== 1) return;
+        client.createSession = async () => {
+          throw new Error("bootstrap failed");
+        };
+      },
+    });
+    const adapter = new CopilotAdapter({ createClient: sdk.createClient });
+    const first = createRunSessionInput({
+      agentRuntimeBinding: copilotTestBinding("first"),
+    });
+    const switched = {
+      ...first,
+      agentRuntimeBinding: copilotTestBinding("switched"),
+    };
+    await adapter.runSessionTurn(first);
+    await assert.rejects(adapter.runSessionTurn(switched), /bootstrap failed/);
+    assert.equal(sdk.clients.length, 2);
+
+    await adapter.invalidateAllSessionThreads();
+
+    assert.equal(sdk.clients[0].stopCalls, 1);
+    assert.equal(sdk.clients[1].stopCalls, 1);
   });
 
   // @test-value v2
   // kind = "invariant"
-  // claim = "全体無効化は通常停止の失敗・拒否・期限超過・無応答のどれでもclientを強制停止へ進め、接続を解放する"
+  // claim = "全体無効化は通常停止の失敗・拒否・期限超過・無応答のどれでもclientを強制停止へ進め、強制停止の拒否・同期例外・無応答でも接続を解放する"
   // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: stopCopilotClient" }
   // fault = "停止失敗やforceStopの拒否・無応答がcleanupを止める、または強制停止へ進まず接続を残す"
   // observable = "client.forceStopの呼出件数と、無効化後の再実行でのclient作成数"
@@ -1615,6 +1657,7 @@ describe("CopilotAdapter env", () => {
       ["pending", "pending"],
       ["failed-kill", "normal"],
       ["failed-kill", "reject"],
+      ["failed-kill", "sync-throw"],
       ["reject", "normal"],
     ] as const) {
       const label = `${stopMode}/${forceMode}`;

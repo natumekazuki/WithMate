@@ -168,7 +168,7 @@ export class FakeClient {
   readonly forceStarted = deferred<void>();
   readonly forceReply = deferred<void>();
   stopMode: "normal" | "pending" | "reject" | "failed-kill" = "normal";
-  forceMode: "normal" | "pending" | "reject" = "normal";
+  forceMode: "normal" | "pending" | "reject" | "sync-throw" = "normal";
   stopCalls = 0;
   forceCalls = 0;
   deferRpcClosure = false;
@@ -207,10 +207,17 @@ export class FakeClient {
     await this.child.exited.promise;
     return [];
   }
-  /** 強制停止では設定した故障を再現し、終了が確定する前にプロセスハンドルを失い得る。 */
-  async forceStop() {
+  /** 強制停止の呼出を数え、設定に応じて同期例外を投げるか、非同期の停止処理へ進む。 */
+  forceStop(): Promise<void> {
     this.forceCalls += 1;
     this.forceStarted.resolve();
+    if (this.forceMode === "sync-throw") {
+      throw new Error("force stop threw synchronously");
+    }
+    return this.finishForceStop();
+  }
+  /** 強制停止では設定した故障を再現し、終了が確定する前にプロセスハンドルを失い得る。 */
+  private async finishForceStop() {
     if (this.forceMode === "pending") await this.forceReply.promise;
     if (this.forceMode === "reject") throw new Error("force stop unavailable");
     this.closeTransport();

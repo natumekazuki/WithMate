@@ -1432,7 +1432,7 @@ test("Auxiliary作成はcancelの永続化lookup中に割り込んだcreateと�
 // claim = "Auxiliary作成のcancel先着はcommitを止め、処理終了後はレコードを回収して旧世代の同一要求を拒否する"
 // oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
 // fault = "cancel受付前に作成を開始する、またはcancel後の同一要求を再実行する"
-// observable = "取消結果、作成拒否、保存行なし、処理終了前後のgetAuxiliaryCreation状態（取消済みから回収後のexpiredへ）"
+// observable = "取消結果、作成拒否、保存行なし、取消時の通知、処理終了後のgetAuxiliaryCreation状態（回収後のexpired）"
 // observation_boundary = "public-boundary"
 // scope = "auxiliary-creation-lifecycle"
 // lifecycle = "permanent"
