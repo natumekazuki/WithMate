@@ -913,18 +913,18 @@ test("MCP tools list distinguishes read-only queries, policy replacement, and ho
 
 // @test-value v2
 // kind = "contract"
-// claim = "子作成・通常送信のCLI/MCPは同じ入力項目を公開し、Model・Depthを受け付ける閉じた入力契約を示す"
+// claim = "CLIとMCPは全操作で同じ公開入力スキーマを示し、子作成・通常送信ではModel・Depthを受け付ける閉じた入力契約を示す"
 // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
 // fault = "一方の入口だけで入力項目が増減する、Model・Depthの指定を公開しなくなる、または未宣言項目を許容すると通知する"
 // observable = "SDK MCPのtools/listとCLI schemaの入力項目・必須項目、およびadditionalProperties"
 // observation_boundary = "public-boundary"
-// scope = "SDK MCPとbound CLIのcreate_child/enqueueの公開schema"
+// scope = "SDK MCPのtools/listとbound CLIのschema"
 // lifecycle = "permanent"
 // impact = "入口によって送信・作成の入力が変わるか、未対応の指定を有効な入力と誤認する"
 // distinction = "実Storageの受付テストは実行結果を確認するが、利用者へ公開される入力の一致と閉じた境界までは確認しない"
 // @end-test-value
-/** 子作成と通常送信は CLI と MCP で同じ入力・必須項目を公開し、Model・Depth を含みつつ未宣言フィールドを許容しないと示す。 */
-test("CLI and MCP publish matching closed input schemas for create and send", async () => {
+/** 全操作の公開入力スキーマを揃え、子作成と通常送信には Model・Depth を示しつつ未宣言フィールドを許容しない。 */
+test("CLI and MCP publish the same input schemas for all Session operations", async () => {
   /** スキーマを調べただけで Session 操作へ進む回帰を検出する。 */
   const runtimeCall: typeof callAgentRuntime = async () => {
     throw new Error("Schema discovery must not dispatch");
@@ -949,19 +949,27 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
         success: Record<string, unknown>;
       }
     >;
+    assert.deepEqual(
+      tools.map(({ name }) => name).sort(),
+      Object.keys(cliOperations)
+        .map((operation) => `session.${operation}`)
+        .sort(),
+    );
+    for (const { name, inputSchema } of tools) {
+      assert.deepEqual(
+        inputSchema,
+        cliOperations[name.slice("session.".length)].input,
+        name,
+      );
+    }
     for (const operation of [
       "create_child",
       "enqueue",
       "start_subagent",
       "list_subagents",
     ]) {
-      const published = tools.find(
-        (tool) => tool.name === `session.${operation}`,
-      );
-      assert.ok(published, operation);
       const cliInput = cliOperations[operation].input;
-      const mcpInput = published.inputSchema;
-      const fields = Object.keys(cliInput.properties ?? {}).sort();
+      const fields = Object.keys(cliInput.properties ?? {});
       if (operation !== "list_subagents")
         assert.ok(
           fields.includes("model") &&
@@ -969,18 +977,7 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
             fields.includes("codexSpeed"),
           operation,
         );
-      assert.deepEqual(
-        Object.keys(mcpInput.properties ?? {}).sort(),
-        fields,
-        operation,
-      );
-      assert.deepEqual(
-        [...(mcpInput.required ?? [])].sort(),
-        [...(cliInput.required ?? [])].sort(),
-        operation,
-      );
       assert.equal(cliInput.additionalProperties, false, operation);
-      assert.equal(mcpInput.additionalProperties, false, operation);
     }
     // 通常 Turn 専用の commandCheckIn は get_execution 出力に含め、Steer 専用の list_sent_steers 出力からは両入口で除外する。
     const mcpSteers = tools.find(
@@ -1818,8 +1815,14 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         });
       }
     }
-    for (const operation of ["enqueue", "get_receipt"] as const) {
-      const input = { ...inputs[operation], requestId: "request-1" };
+    for (const [operation, input] of [
+      ["enqueue", { ...inputs.enqueue, requestId: "request-1" }],
+      ["get_receipt", { ...inputs.get_receipt, requestId: "request-1" }],
+      [
+        "coordination_create",
+        { ...inputs.coordination_create, operationId: "not-a-uuid" },
+      ],
+    ] as const) {
       const before = calls.length;
       const invalidId = await cli(
         operation.replaceAll("_", "-"),
@@ -1827,12 +1830,14 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         runtimeCall,
       );
       assert.equal(invalidId.exit, 2);
+      assert.equal(invalidId.value.code, "SESSION_INVALID_REQUEST");
       assert.equal(invalidId.value.effect, "none");
       const invalidTool = await client.callTool({
         name: `session.${operation}`,
         arguments: input,
       });
       assert.equal(invalidTool.isError, true);
+      assert.deepEqual(invalidTool.structuredContent, invalidId.value);
       assert.equal(calls.length, before);
     }
     const bundle = (await import(
@@ -1996,10 +2001,10 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
 
 // @test-value v2
 // kind = "contract"
-// claim = "MCPとCLIはenqueueの明示配送タイミングを保持し、不正値は送信前に拒否し、遅延receiptの送信元状態を返す"
+// claim = "MCPと配布CLIはenqueueの明示配送タイミングと本文の正規化を維持し、不正値は共通エラーで送信前に拒否し、遅延receiptの送信元状態を返す"
 // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
 // fault = "片側入口がdeliveryTimingを削除または不正値をdispatchし、sourceTurnPhaseを欠落させる"
-// observable = "両入口のdispatch body、receipt.sourceTurnPhase、不正値でのdispatch件数不変、公開schemaとhelp"
+// observable = "両入口のdispatch body、receipt.sourceTurnPhase、不正値の構造化エラーとdispatch件数不変、公開schemaとhelp"
 // observation_boundary = "public-boundary"
 // scope = "SDK MCPとbound CLIのenqueue/get_receipt入力・結果・利用説明"
 // lifecycle = "permanent"
@@ -2007,6 +2012,9 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
 // @end-test-value
 /** 両入口で明示の配信タイミングと送信元 Turn の状態を保持し、未定義の値を runtime に渡さない。スキーマと CLI ヘルプにも有効な候補が載ることを確認する。 */
 test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", async () => {
+  const { runWithMateSessionCli: runBundled } = (await import(
+    new URL("../../resources/cli/withmate-session.mjs", import.meta.url).href
+  )) as { runWithMateSessionCli: typeof runWithMateSessionCli };
   const calls: unknown[] = [];
   const target = {
     kind: "main",
@@ -2046,7 +2054,7 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
     await server.connect(b);
     await client.connect(a);
     const tools = await client.listTools();
-    const schema = await cli("schema", {}, runtimeCall);
+    const schema = await cli("schema", {}, runtimeCall, env, runBundled);
     const cliInput = (
       schema.value.operations as Record<
         string,
@@ -2068,7 +2076,7 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
     assert.equal(mcpInput.required?.includes("deliveryTiming"), false);
     let help = "";
     assert.equal(
-      await runWithMateSessionCli(["help"], {
+      await runBundled(["help"], {
         stdout: {
           /** 配信タイミングの案内を照合するため、CLI ヘルプの出力を取り込む。 */
           write: (value) => {
@@ -2088,10 +2096,10 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
       const input = {
         target,
         requestId,
-        message: "report",
+        message: "  report  ",
         ...(deliveryTiming ? { deliveryTiming } : {}),
       };
-      const command = await cli("enqueue", input, runtimeCall);
+      const command = await cli("enqueue", input, runtimeCall, env, runBundled);
       const tool = await client.callTool({
         name: "session.enqueue",
         arguments: input,
@@ -2099,7 +2107,8 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
       assert.equal(command.exit, 0);
       assert.equal(tool.isError, undefined);
       assert.deepEqual(command.value, tool.structuredContent);
-      assert.deepEqual(calls.slice(-2), [input, input]);
+      const normalized = { ...input, message: "report" };
+      assert.deepEqual(calls.slice(-2), [normalized, normalized]);
       assert.equal(
         (command.value.receipt as { sourceTurnPhase: string }).sourceTurnPhase,
         "running",
@@ -2107,7 +2116,13 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
     }
     for (phase of ["completed", "failed", "canceled", "unknown"]) {
       const input = { target, requestId };
-      const command = await cli("get-receipt", input, runtimeCall);
+      const command = await cli(
+        "get-receipt",
+        input,
+        runtimeCall,
+        env,
+        runBundled,
+      );
       const tool = await client.callTool({
         name: "session.get_receipt",
         arguments: input,
@@ -2122,14 +2137,16 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
     for (const deliveryTiming of ["later", null, 1]) {
       const before = calls.length;
       const input = { target, requestId, message: "report", deliveryTiming };
-      const command = await cli("enqueue", input, runtimeCall);
+      const command = await cli("enqueue", input, runtimeCall, env, runBundled);
       const tool = await client.callTool({
         name: "session.enqueue",
         arguments: input,
       });
       assert.equal(command.exit, 2);
+      assert.equal(command.value.code, "SESSION_INVALID_REQUEST");
       assert.equal(command.value.effect, "none");
       assert.equal(tool.isError, true);
+      assert.deepEqual(tool.structuredContent, command.value);
       assert.equal(calls.length, before);
     }
   } finally {
