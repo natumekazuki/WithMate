@@ -112,7 +112,7 @@ test("Coordination status IPC projects the saved state without transferring or a
   const temporary = await mkdtemp(
     join(tmpdir(), "withmate-coordination-status-"),
   );
-  const dbPath = join(temporary, "withmate-v6.db");
+  const dbPath = join(temporary, "withmate.sqlite");
   const bundle = createV6StorageWorkerBundle({
     dbPath,
     userDataPath: temporary,

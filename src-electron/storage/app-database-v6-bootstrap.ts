@@ -9,8 +9,11 @@ import {
   readV6DatabaseUserVersion,
   resolveV6FreshDatabasePath,
 } from "./database-schema-v6.js";
-import { openAppDatabase } from "./sqlite-connection.js";
-import { assertRetiredMemoryAffectDatabasePath } from "./migrations/memory-affect-removal.js";
+import {
+  assertManagedDatabaseFile,
+  openAppDatabase,
+  replaceAppDatabaseContents,
+} from "./sqlite-connection.js";
 
 /** 確定した V6 DB のパスと、この呼び出しで新規作成したかどうかを示す。 */
 export type V6FreshDatabaseBootstrapResult = {
@@ -30,7 +33,7 @@ export async function createOrVerifyV6FreshDatabase(
 ): Promise<V6FreshDatabaseBootstrapResult> {
   const dbPath = resolveV6FreshDatabasePath(userDataPath);
   if (existsSync(dbPath)) {
-    assertRetiredMemoryAffectDatabasePath(dbPath);
+    assertManagedDatabaseFile(dbPath);
     if (readV6DatabaseUserVersion(dbPath) === 6) {
       const db = openAppDatabase(dbPath);
       try {
@@ -41,7 +44,7 @@ export async function createOrVerifyV6FreshDatabase(
     }
     if (!isValidV6Database(dbPath)) {
       throw new Error(
-        "withmate-v6.db exists but does not match the V6 foundation schema.",
+        `${APP_DATABASE_V6_FILENAME} exists but does not match the V6 foundation schema.`,
       );
     }
     return { dbPath, created: false };
@@ -83,7 +86,7 @@ export async function createOrVerifyV6FreshDatabase(
 
     if (!isValidV6Database(tempDbPath)) {
       throw new Error(
-        "Failed to create a valid withmate-v6.db foundation database.",
+        `Failed to create a valid ${APP_DATABASE_V6_FILENAME} foundation database.`,
       );
     }
 
@@ -100,4 +103,12 @@ export async function createOrVerifyV6FreshDatabase(
   } finally {
     rmSync(tempDirectoryPath, { recursive: true, force: true });
   }
+}
+
+/** 明示 Reset では検証済みの空スキーマを使い、稼働ファイルと旧名の引継ぎ状態を保つ。 */
+export async function resetExistingV6Database(
+  userDataPath: string,
+): Promise<void> {
+  const dbPath = resolveV6FreshDatabasePath(userDataPath);
+  await replaceAppDatabaseContents(dbPath, ensureV6Schema);
 }

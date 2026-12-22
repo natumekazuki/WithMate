@@ -66,53 +66,6 @@ function installReleasedLegacyAuxiliarySessionsTable(db: DatabaseSync): void {
 describe("companion removal database", () => {
   // @test-value v2
   // kind = "invariant"
-  // claim = "normalized Auxiliary message bodyのlive attachment参照をCompanion removal inventoryで保護する"
-  // oracle = { type = "contract", ref = "Companion removal live file reference protection" }
-  // fault = "他DBにある通常Auxiliaryの添付参照を見落としてCompanion cleanupが参照先を削除する"
-  // observable = "normalized auxiliary_session_messagesから収集したsurvivingFilePaths"
-  // observation_boundary = "public-boundary"
-  // scope = "normalized auxiliary live references"
-  // lifecycle = "permanent"
-  // impact = "legacy removal targetとの混在時に通常会話の添付ファイルを失わない"
-  // distinction = "旧payload_json fixtureではなく現行normalized message tableと同じschemaを使う"
-  // risk_tags = ["irreversible-data-loss"]
-  // @end-test-value
-  /** 正規化された通常Auxiliaryのメッセージから、生きている添付パスが保全対象に入ることを確認する。 */
-  it("preserves normalized Auxiliary message attachment references", () => {
-    const db = new DatabaseSync(":memory:");
-    const liveAttachment = path.join(
-      os.tmpdir(),
-      "withmate-live-aux-attachment.txt",
-    );
-    const message = {
-      role: "user",
-      text: `Please review [attachment](<${liveAttachment.replaceAll("\\", "/")}>)`,
-    };
-    try {
-      ensureV6Schema(db);
-      db.prepare(
-        `INSERT INTO auxiliary_sessions
-        (id, parent_session_id, created_at, updated_at)
-        VALUES ('live-aux', 'live-parent', 'now', 'now')`,
-      ).run();
-      db.prepare(
-        `INSERT INTO auxiliary_session_messages
-        (auxiliary_session_id, seq, role, body, created_at)
-        VALUES ('live-aux', 0, 'user', ?, 'now')`,
-      ).run(JSON.stringify(message));
-
-      const target = collectCompanionRemovalDatabaseTarget(db);
-
-      assert.deepEqual(target.survivingFilePaths, [
-        liveAttachment.replaceAll("\\", "/"),
-      ]);
-    } finally {
-      db.close();
-    }
-  });
-
-  // @test-value v2
-  // kind = "invariant"
   // claim = "専用行・親Auxiliary・blob参照を特定し、共有blobと通常sessionを保全する"
   // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/729" }
   // fault = "Companion専有blobまたは通常sessionを削除対象として誤分類する"
@@ -143,23 +96,10 @@ describe("companion removal database", () => {
         INSERT INTO session_turn_provider_outputs_v6 (turn_id, seq, kind, payload_blob_id, created_at) VALUES (last_insert_rowid(), 0, 'operation', 'shared', 'now');
       `);
       const target = collectCompanionRemovalDatabaseTarget(db);
-      assert.deepEqual(target.sessions, [
-        {
-          id: "c1",
-          groupId: "g1",
-          repoRoot: "/repo",
-          targetBranch: "main",
-          baseSnapshotRef: "refs/base",
-          baseSnapshotCommit: "abc",
-          companionBranch: "companion/c1",
-          worktreePath: "/tmp/wt",
-        },
-      ]);
+      assert.deepEqual(target.companionSessionIds, ["c1"]);
       assert.deepEqual(target.auxiliarySessionIds, ["a1"]);
       assert.deepEqual(target.ownedBlobIds, ["owned", "shared"]);
       assert.deepEqual(target.survivingBlobIds, ["shared"]);
-      assert.deepEqual(target.preservedSessionIds, ["normal"]);
-      assert.deepEqual(target.survivingFilePaths, ["/normal/session"]);
     } finally {
       db.close();
     }
@@ -219,7 +159,6 @@ describe("companion removal database", () => {
       assert.equal(payloadReads, 0);
       assert.deepEqual(target.ownedBlobIds, ["owned", "shared"]);
       assert.deepEqual(target.survivingBlobIds, ["live-only", "shared"]);
-      assert.deepEqual(target.preservedSessionIds, ["normal"]);
       assert.deepEqual(target.auxiliarySessionIds, ["a1"]);
     } finally {
       db.close();

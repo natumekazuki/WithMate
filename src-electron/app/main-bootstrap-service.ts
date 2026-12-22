@@ -1,6 +1,5 @@
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import type { AppBootStatus } from "../../src-shared/window/app-boot-state.js";
-import type { MateStorageState } from "../../src-shared/mate/mate-state.js";
 
 /** アプリ起動時の永続データ初期化、復旧と公開順序を組み立てる操作。 */
 type MainBootstrapServiceDeps = {
@@ -12,7 +11,6 @@ type MainBootstrapServiceDeps = {
   registerIpcHandlers(): void;
   /** IPC 登録後にモデル一覧の初期値を通知する。 */
   broadcastModelCatalog(snapshot: ModelCatalogSnapshot): void;
-  getMateState: () => MateStorageState | Promise<MateStorageState>;
   onBootStatus?: (status: AppBootStatus) => void;
 };
 
@@ -20,19 +18,6 @@ type MainBootstrapServiceDeps = {
 export class MainBootstrapService {
   /** 起動処理に使う操作を受け取る。実際の初期化は ready を処理するまで開始しない。 */
   constructor(private readonly deps: MainBootstrapServiceDeps) {}
-
-  /** 成長反映タイマーを作成せず、完了する Promise だけを返す。 */
-  async ensureGrowthApplyTimer(): Promise<void> {
-    await Promise.resolve();
-  }
-
-  /** 現在は成長反映タイマーを保持しないため、解除する状態はない。 */
-  clearGrowthApplyTimer(): void {}
-
-  /** 成長反映タイマーを再生成せず、完了する Promise だけを返す。 */
-  async restartGrowthApplyTimer(): Promise<void> {
-    await Promise.resolve();
-  }
 
   /** 保存データの初期化開始を通知し、ストア準備、Session 復旧、IPC 登録、モデル一覧通知の順に進める。 */
   async handleReady(): Promise<void> {
@@ -46,10 +31,5 @@ export class MainBootstrapService {
     await this.deps.recoverInterruptedSessions();
     this.deps.registerIpcHandlers();
     this.deps.broadcastModelCatalog(activeModelCatalog);
-  }
-
-  /** テストでも通常のタイマー解除と同じ経路を呼ぶ。 */
-  clearGrowthApplyTimerForTest(): void {
-    this.clearGrowthApplyTimer();
   }
 }

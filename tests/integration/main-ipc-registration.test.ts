@@ -1768,23 +1768,11 @@ test("registerMainIpcHandlers は保持する public IPC だけを登録する",
   assert.ok(handlers.has(WITHMATE_RUN_SESSION_TURN_CHANNEL));
 
   const removedChannels = [
-    "withmate:open-memory-management-window",
     "withmate:open-mate-talk-window",
-    "withmate:get-memory-management-snapshot",
-    "withmate:get-memory-management-page",
-    "withmate:get-mate-growth-settings",
-    "withmate:update-mate-growth-settings",
     "withmate:get-mate-embedding-settings",
     "withmate:list-provider-instruction-targets",
     "withmate:upsert-provider-instruction-target",
-    "withmate:apply-mate-growth",
-    "withmate:list-mate-growth-events",
-    "withmate:correct-mate-growth-event",
-    "withmate:disable-mate-growth-event",
-    "withmate:forget-mate-growth-event",
     "withmate:start-mate-embedding-download",
-    "withmate:delete-session-memory",
-    "withmate:delete-project-memory-entry",
     "withmate:forget-mate-profile-item",
     "withmate:run-mate-talk-turn",
   ];

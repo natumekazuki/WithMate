@@ -87,7 +87,7 @@ const deferred = () => {
 async function fixture(provider = "codex") {
   const directory = await mkdtemp(join(tmpdir(), "withmate-parent-steer-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     workerUrl: new URL(
       "../../src-electron/storage/storage-worker-entry.ts",

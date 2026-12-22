@@ -1,63 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { extractComposerAttachmentReferenceCandidates } from "../../../src-shared/files/path-reference.js";
-
-/** 旧Companion Sessionから得た、会話IDと専用Git資産の照合に使う情報。 */
-export interface CompanionRemovalSessionTarget {
-  id: string;
-  groupId: string;
-  repoRoot: string;
-  targetBranch: string;
-  baseSnapshotRef: string;
-  baseSnapshotCommit: string;
-  companionBranch: string;
-  worktreePath: string;
-}
-
-/** 旧CompanionのDB整理に使う候補と、通常会話・共有資産を維持するための参照情報。 */
+/** V6 DB 内の退役対象と、存続する Blob 参照。 */
 export interface CompanionRemovalDatabaseTarget {
-  sessions: CompanionRemovalSessionTarget[];
+  companionSessionIds: string[];
   auxiliarySessionIds: string[];
-  preservedSessionIds: string[];
   ownedBlobIds: string[];
   survivingBlobIds: string[];
-  survivingFilePaths: string[];
   ownedMemoryEntryIds: string[];
-  survivingMemoryEntryIds: string[];
-  ownedProtectedObjectIds: string[];
-  survivingProtectedObjectIds: string[];
   dropTables: string[];
 }
 
 /** 旧SQLiteスキーマの異なる列構成を扱うための未正規化行。 */
 type Row = Record<string, unknown>;
-
-/** 稼働中の会話では、ローカル添付ファイルと通常の Markdown リンクの両方を引き続き利用できる。 */
-export function collectCompanionRemovalFileReferences(value: string): string[] {
-  const result = extractComposerAttachmentReferenceCandidates(value).map(
-    (reference) => reference.path,
-  );
-  /** Markdownのノードを順に調べ、リンク先が絶対ローカルパスなら保護候補に加える。 */
-  const visit = (node: { url?: string; children?: unknown[] }): void => {
-    if (typeof node.url === "string") {
-      try {
-        const target = node.url.startsWith("file:")
-          ? fileURLToPath(node.url)
-          : decodeURIComponent(node.url);
-        if (path.isAbsolute(target))
-          result.push(target.replace(/:\d+(?::\d+)?$/, ""));
-      } catch {
-        /* 無効な URL からローカル添付ファイルは解決できない。 */
-      }
-    }
-    for (const child of node.children ?? [])
-      visit(child as Parameters<typeof visit>[0]);
-  };
-  visit(fromMarkdown(value));
-  return result.filter((target) => path.isAbsolute(target));
-}
 
 /** 名前に含まれる引用符をエスケープし、動的SQLに使うSQLite識別子を返す。 */
 const identifier = (value: string): string =>
@@ -97,7 +50,6 @@ function* rows(
   );
   if (selectedColumns.length === 0) return;
   // 削除に必要なメタデータだけを射影する。プロバイダーのペイロードは JS ヒープの上限を超え得る。
-  // 添付ファイルの保護に必要な会話本文は一行ずつ読み取る。
   yield* db
     .prepare(
       `SELECT ${selectedColumns.map(identifier).join(", ")} FROM ${identifier(table)}`,
@@ -200,46 +152,20 @@ function collectBlobReferences(
   return { owned, surviving };
 }
 
-/** 既存のストレージ所有者がデータベースを開いている間に、削除用のメタデータを読み取る。 */
-export interface CollectCompanionRemovalDatabaseTargetOptions {
-  includeFileReferences?: boolean;
-}
-
-/** 旧Companion専用資産と存続データの参照をDBの読み取りで判別する。通常SessionとのID衝突や共有メモリの依存があれば失敗する。 */
+/** V6 内の旧Companion所有行と存続する Blob 参照を判別する。通常SessionとのID衝突や共有メモリの依存があれば失敗する。 */
 export function collectCompanionRemovalDatabaseTarget(
   db: DatabaseSync,
-  options: CollectCompanionRemovalDatabaseTargetOptions = {},
 ): CompanionRemovalDatabaseTarget {
-  const includeFileReferences = options.includeFileReferences ?? true;
   const names = tableNames(db);
-  const sessions: CompanionRemovalSessionTarget[] = [];
-  const companionSessionIds = new Set<string>();
-  if (names.has("companion_sessions")) {
-    for (const row of rows(db, "companion_sessions", [
-      "id",
-      "group_id",
-      "repo_root",
-      "target_branch",
-      "base_snapshot_ref",
-      "base_snapshot_commit",
-      "companion_branch",
-      "worktree_path",
-    ])) {
-      const id = text(row, "id");
-      if (!id) continue;
-      companionSessionIds.add(id);
-      sessions.push({
-        id,
-        groupId: text(row, "group_id"),
-        repoRoot: text(row, "repo_root"),
-        targetBranch: text(row, "target_branch"),
-        baseSnapshotRef: text(row, "base_snapshot_ref"),
-        baseSnapshotCommit: text(row, "base_snapshot_commit"),
-        companionBranch: text(row, "companion_branch"),
-        worktreePath: text(row, "worktree_path"),
-      });
-    }
-  }
+  const companionSessionIds = new Set(
+    names.has("companion_sessions")
+      ? unique(
+          Array.from(rows(db, "companion_sessions", ["id"]), (row) =>
+            text(row, "id"),
+          ),
+        )
+      : [],
+  );
   const auxiliarySessionIds = new Set<string>();
   if (names.has("auxiliary_sessions")) {
     const auxiliaryColumns = columns(db, "auxiliary_sessions");
@@ -268,111 +194,8 @@ export function collectCompanionRemovalDatabaseTarget(
       }
     }
   }
-  const preservedSessionIds = new Set<string>();
-  const survivingFilePaths = new Set<string>();
-  /** 保存済み本文や下書きから、存続する会話が参照するローカルパスを保護候補に加える。 */
-  function preserveTextReferences(value: string): void {
-    for (const reference of collectCompanionRemovalFileReferences(value))
-      survivingFilePaths.add(reference);
-  }
-  /** 旧ペイロードからworkspace・許可先・添付への参照を集め、削除対象から除く根拠にする。 */
-  function preservePaths(value: unknown): void {
-    if (!value || typeof value !== "object") return;
-    const record = value as Row;
-    for (const field of ["workspacePath", "sessionFolderPath"]) {
-      if (typeof record[field] === "string")
-        survivingFilePaths.add(record[field]);
-    }
-    if (Array.isArray(record.allowedAdditionalDirectories)) {
-      for (const directory of record.allowedAdditionalDirectories)
-        if (typeof directory === "string") survivingFilePaths.add(directory);
-    }
-    for (const field of ["draft", "composerDraft"])
-      if (typeof record[field] === "string")
-        preserveTextReferences(record[field]);
-    if (Array.isArray(record.messages)) {
-      for (const message of record.messages)
-        if (message && typeof message.text === "string")
-          preserveTextReferences(message.text);
-    }
-  }
-  for (const table of ["sessions", "sessions_v6", "auxiliary_sessions"]) {
-    if (!names.has(table)) continue;
-    const requestedColumns = includeFileReferences
-      ? [
-          "id",
-          "workspace_path",
-          "session_folder_path",
-          "folder_path",
-          "allowed_additional_directories_json",
-          "payload_json",
-          "messages_json",
-        ]
-      : ["id"];
-    for (const row of rows(db, table, requestedColumns)) {
-      const id = text(row, "id");
-      if (id && !deletedSessionIds.has(id)) preservedSessionIds.add(id);
-      if (!includeFileReferences || deletedSessionIds.has(id)) continue;
-      for (const column of [
-        "workspace_path",
-        "session_folder_path",
-        "folder_path",
-      ]) {
-        const filePath = text(row, column);
-        if (filePath && !deletedSessionIds.has(id))
-          survivingFilePaths.add(filePath);
-      }
-      if (text(row, "allowed_additional_directories_json")) {
-        preservePaths({
-          allowedAdditionalDirectories: JSON.parse(
-            text(row, "allowed_additional_directories_json"),
-          ),
-        });
-      }
-      if (text(row, "payload_json"))
-        preservePaths(JSON.parse(text(row, "payload_json")));
-      if (text(row, "messages_json"))
-        preservePaths({ messages: JSON.parse(text(row, "messages_json")) });
-    }
-  }
-  for (const table of includeFileReferences
-    ? [
-        "session_messages",
-        "session_messages_v6",
-        "auxiliary_session_drafts",
-        "auxiliary_session_messages",
-      ]
-    : []) {
-    if (!names.has(table)) continue;
-    for (const row of rows(db, table, [
-      ...CONVERSATION_OWNER_COLUMNS,
-      "text",
-      "body",
-      "text_preview",
-      "draft_text",
-    ])) {
-      if (deletedConversationRow(row, deletedSessionIds)) continue;
-      if (table === "auxiliary_session_messages") {
-        const body = text(row, "body");
-        if (!body) continue;
-        const message = JSON.parse(body) as Row;
-        if (
-          !message ||
-          typeof message !== "object" ||
-          typeof message.text !== "string"
-        ) {
-          throw new Error("A normalized Auxiliary message body is invalid.");
-        }
-        preserveTextReferences(message.text);
-        continue;
-      }
-      for (const field of ["text", "body", "text_preview", "draft_text"])
-        preserveTextReferences(text(row, field));
-    }
-  }
   const blobRefs = collectBlobReferences(db, names, deletedSessionIds);
   const ownedMemorySet = new Set<string>();
-  const survivingMemorySet = new Set<string>();
   if (names.has("memory_entries_v6")) {
     for (const row of rows(db, "memory_entries_v6", [
       "id",
@@ -383,7 +206,7 @@ export function collectCompanionRemovalDatabaseTarget(
         text(row, "scope_type") === "session" &&
         deletedSessionIds.has(text(row, "scope_id"));
       const id = text(row, "id");
-      if (id) (owned ? ownedMemorySet : survivingMemorySet).add(id);
+      if (id && owned) ownedMemorySet.add(id);
     }
     for (const row of rows(db, "memory_entries_v6", [
       "id",
@@ -399,31 +222,13 @@ export function collectCompanionRemovalDatabaseTarget(
       }
     }
   }
-  const ownedProtectedObjectIds = new Set<string>();
-  const survivingProtectedObjectIds = new Set<string>();
-  if (names.has("memory_protected_objects_v6")) {
-    for (const row of rows(db, "memory_protected_objects_v6", [
-      "object_id",
-      "entry_id",
-    ])) {
-      (ownedMemorySet.has(text(row, "entry_id"))
-        ? ownedProtectedObjectIds
-        : survivingProtectedObjectIds
-      ).add(text(row, "object_id"));
-    }
-  }
   return {
-    sessions,
+    companionSessionIds: unique(companionSessionIds),
     auxiliarySessionIds: unique(auxiliarySessionIds),
-    preservedSessionIds: unique(preservedSessionIds),
     ownedBlobIds: unique(blobRefs.owned),
     survivingBlobIds: unique(blobRefs.surviving),
-    survivingFilePaths: unique(survivingFilePaths),
     ownedMemoryEntryIds: unique(ownedMemorySet),
-    survivingMemoryEntryIds: unique(survivingMemorySet),
-    ownedProtectedObjectIds: unique(ownedProtectedObjectIds),
-    survivingProtectedObjectIds: unique(survivingProtectedObjectIds),
-    // 既存の V3・V6 の外部キー制約により Companion のグループや Session のルートの削除が拒否されないよう、
+    // 既存の外部キー制約により Companion のグループや Session のルートの削除が拒否されないよう、
     // 従属するテーブルから先に削除する。
     dropTables: [...COMPANION_TABLES].filter((name) => names.has(name)),
   };
@@ -443,24 +248,14 @@ function deleteByIds(
   ).run(...ids);
 }
 
-/** ファイルシステムと Git での削除が成功してから適用する。このトランザクションは DB 操作だけを含む。 */
+/** 共有行を残し、V6 DB の退役対象をトランザクションで削除する。 */
 export function applyCompanionRemovalDatabaseTarget(
   db: DatabaseSync,
-  target: Pick<
-    CompanionRemovalDatabaseTarget,
-    | "sessions"
-    | "auxiliarySessionIds"
-    | "ownedBlobIds"
-    | "ownedMemoryEntryIds"
-    | "dropTables"
-    | "survivingBlobIds"
-  >,
+  target: CompanionRemovalDatabaseTarget,
   survivingBlobIds: Iterable<string> = target.survivingBlobIds,
 ): void {
   const names = tableNames(db);
-  const companionSessionIds = new Set(
-    target.sessions.map((session) => session.id),
-  );
+  const companionSessionIds = new Set(target.companionSessionIds);
   const auxiliaryIds = new Set(target.auxiliarySessionIds);
   const deletedIds = new Set([...companionSessionIds, ...auxiliaryIds]);
   const survive = new Set(survivingBlobIds);

@@ -79,7 +79,7 @@ const exec = promisify(execFile);
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "withmate-policy-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     workerUrl: new URL(
       "../../src-electron/storage/storage-worker-entry.ts",

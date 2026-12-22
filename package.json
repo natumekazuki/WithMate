@@ -1,6 +1,6 @@
 {
   "name": "withmate",
-  "version": "10.0.1",
+  "version": "10.1.0",
   "description": "キャラクターロールプレイ対応 coding agent デスクトップアプリ",
   "private": true,
   "main": "dist-electron/src-electron/main.js",
@@ -11,7 +11,7 @@
     "build:cli": "tsx scripts/build/build-managed-cli.ts",
     "build:pdf-reader": "vite build --config vite.pdf-reader.config.ts",
     "build:renderer": "vite build && npm run build:pdf-reader",
-    "build:electron": "npm run build:cli && tsc -p tsconfig.electron.json",
+    "build:electron": "npm run build:cli && node -e \"require('node:fs').rmSync('dist-electron', { recursive: true, force: true })\" && tsc -p tsconfig.electron.json",
     "build": "npm run build:renderer && npm run build:electron",
     "electron:dev": "npm run build:electron && npm run build:pdf-reader && tsx scripts/dev/run-electron-dev.ts",
     "electron:start": "npm run build && electron dist-electron/src-electron/main.js",
@@ -20,7 +20,6 @@
     "dist:mac": "npm run icon:generate && npm run stage:provider-binaries && npm run build && electron-builder --mac dmg",
     "dist:dir": "npm run icon:generate && npm run stage:provider-binaries && npm run build && electron-builder --dir",
     "preview": "vite preview",
-    "benchmark:data-loading": "tsx scripts/benchmarks/benchmark-data-loading.ts",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write --ignore-unknown",
     "format:check": "prettier --check --ignore-unknown",
@@ -111,6 +110,7 @@
     "files": [
       "dist/**",
       "dist-electron/**",
+      "!dist-electron/installer/**",
       "!dist-electron/src-electron/session-graph/**",
       "!dist-electron/src-shared/session-graph/**",
       "!dist-electron/src-electron/ipc/session-graph-window.js{,.map}",
@@ -156,6 +156,12 @@
     "win": {
       "icon": "build/icon.ico",
       "artifactName": "${productName} Setup ${version}.${ext}",
+      "extraResources": [
+        {
+          "from": "dist-electron/installer/withmate-db-handoff.mjs",
+          "to": "withmate-db-handoff.mjs"
+        }
+      ],
       "target": [
         "nsis"
       ]

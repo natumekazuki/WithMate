@@ -118,8 +118,6 @@ import { registerHtmlPreviewScheme } from "./files/html-preview-service.js";
 import { readSessionHtmlPreview } from "./files/session-html-preview-reader.js";
 import { createHtmlPreviewResources } from "./files/html-preview-resources.js";
 import type { SessionTurnRecord } from "../src-shared/session/session-turn-state.js";
-import { AppSettingsStorage } from "./app/app-settings-storage.js";
-import { PromptTemplateStorage } from "./prompt-templates/prompt-template-storage.js";
 import {
   createV6StorageWorkerBundle,
   type V6StorageWorkerBundle,
@@ -140,11 +138,9 @@ import {
 } from "./auxiliary/auxiliary-session-service.js";
 import { AuxiliaryLiveRunParents } from "./auxiliary/auxiliary-live-run-parents.js";
 import { admitSessionTurn } from "./session/session-turn-admission.js";
-import { AuxiliarySessionStorage } from "./auxiliary/auxiliary-session-storage.js";
 import { CharacterService } from "./character/character-service.js";
 import { refreshSessionCharacterRuntimeSnapshot } from "./character/character-runtime-service.js";
 import { CharacterWorkspaceOperationCoordinator } from "./character/character-workspace-operation-coordinator.js";
-import { CharacterStorage } from "./character/character-storage.js";
 import {
   CharacterAuthoringService,
   CHARACTER_AUTHORING_SKILL_NAME,
@@ -161,7 +157,6 @@ import {
   resolveComposerPreview,
 } from "./files/composer-attachments.js";
 import { areDirectoryPathsEquivalent } from "./files/additional-directories.js";
-import { ModelCatalogStorage } from "./settings/model-catalog-storage.js";
 import {
   openLocalPathWithDefaultApp,
   openResolvedDirectoryInFileManager,
@@ -170,7 +165,6 @@ import {
   resolveOpenPathTarget,
 } from "./files/open-path.js";
 import { launchTerminalAtPath } from "./files/open-terminal.js";
-import { SessionStorage } from "./session/session-storage.js";
 import {
   SessionRuntimeService,
   stopWindowSessionRun,
@@ -258,8 +252,6 @@ import {
   resolveSessionFilesDirectory,
   saveSessionFile,
 } from "./files/session-files.js";
-import { MateStorage } from "./mate/mate-storage.js";
-import { MateProfileItemStorage } from "./mate/mate-profile-item-storage.js";
 import { WindowEntryLoader } from "./windows/window-entry-loader.js";
 import { AuxWindowService } from "./auxiliary/aux-window-service.js";
 import { registerMainIpcHandlers } from "./ipc/register-main-ipc.js";
@@ -442,24 +434,11 @@ import {
   WITHMATE_SESSION_FILE_PREVIEW_NAVIGATION_EVENT,
   WITHMATE_TERMINAL_EVENT,
 } from "../src-shared/ipc/withmate-ipc-channels.js";
-import { CREATE_V2_SCHEMA_SQL } from "./storage/database-schema-v2.js";
 import {
   registerPdfReaderProtocol,
   registerPdfReaderScheme,
 } from "./windows/pdf-reader-protocol.js";
-import {
-  CREATE_V3_SCHEMA_SQL,
-  isValidV3Database,
-} from "./storage/database-schema-v3.js";
-import { isValidV4Database } from "./storage/database-schema-v4.js";
-import { ensureV6Schema } from "./storage/database-schema-v6.js";
-import {
-  markMainThreadAsNonStorageOwner,
-  openAppDatabase,
-  SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS,
-  truncateAppDatabaseWal,
-  truncateAppDatabaseWalIfLargerThan,
-} from "./storage/sqlite-connection.js";
+import { markMainThreadAsNonStorageOwner } from "./storage/sqlite-connection.js";
 
 markMainThreadAsNonStorageOwner();
 registerPdfReaderScheme();
@@ -3186,68 +3165,11 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
               ...input,
               diagnosticSink: logStorageOperationDiagnostic,
             }),
-          /** 指定 DB からモデルカタログを扱うストアを構成する。 */
-          createModelCatalogStorage: (nextDbPath) =>
-            new ModelCatalogStorage(nextDbPath),
-          /** 指定 DB とユーザーデータのルートを Character ストアへ渡す。 */
-          createCharacterStorage: (nextDbPath, nextUserDataPath) =>
-            new CharacterStorage(nextDbPath, nextUserDataPath),
-          /** 指定 DB に紐づく通常 Session ストアを作成する。 */
-          createSessionStorage: (nextDbPath) => new SessionStorage(nextDbPath),
-          /** 指定 DB に紐づく Auxiliary Session ストアを作成する。 */
-          createAuxiliarySessionStorage: (nextDbPath) =>
-            new AuxiliarySessionStorage(nextDbPath),
-          /** 指定 DB に紐づくアプリ設定ストアを作成する。 */
-          createAppSettingsStorage: (nextDbPath) =>
-            new AppSettingsStorage(nextDbPath),
-          /** 指定 DB とユーザーデータのルートを Mate ストアへ渡す。 */
-          createMateStorage: (nextDbPath, nextUserDataPath) =>
-            new MateStorage(nextDbPath, nextUserDataPath),
-          /** V2 のスキーマ文を対象 DB に適用し、成功・失敗にかかわらず接続を閉じる。 */
-          ensureV2Schema: (nextDbPath) => {
-            const db = openAppDatabase(nextDbPath);
-            try {
-              for (const statement of CREATE_V2_SCHEMA_SQL) {
-                db.exec(statement);
-              }
-            } finally {
-              db.close();
-            }
-          },
-          /** V3 のスキーマ文を対象 DB に適用し、処理後に接続を解放する。 */
-          ensureV3Schema: (nextDbPath) => {
-            const db = openAppDatabase(nextDbPath);
-            try {
-              for (const statement of CREATE_V3_SCHEMA_SQL) {
-                db.exec(statement);
-              }
-            } finally {
-              db.close();
-            }
-          },
-          /** 対象 DB を V6 のスキーマに揃え、処理後に接続を解放する。 */
-          ensureV6Schema: (nextDbPath) => {
-            const db = openAppDatabase(nextDbPath);
-            try {
-              ensureV6Schema(db);
-            } finally {
-              db.close();
-            }
-          },
           /** 永続世代を閉じる前に、承認・質問の状態をリセットし、実行監視を破棄する。 */
           onBeforeClose: () => {
             sessionApprovalService?.reset();
             sessionElicitationService?.reset();
             sessionObservabilityService?.dispose();
-          },
-          truncateWal: truncateAppDatabaseWal,
-          /** ストアの後処理で指定されたファイルを、既に存在しなくても削除済みとして扱う。 */
-          async removeFile(filePath) {
-            await rm(filePath, { force: true });
-          },
-          /** ストアの後処理で指定されたディレクトリとその中身を削除する。 */
-          async removeDirectory(directoryPath) {
-            await rm(directoryPath, { recursive: true, force: true });
           },
         }),
       /** Main の IPC と起動時依存を配線するブートストラップサービスを作成する。 */
@@ -4399,7 +4321,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       /** 保存世代と Crew 表示の改訂番号を組み合わせ、ページの継続可否を判定できる値を返す。 */
                       getGeneration: () => {
                         assertPersistentStoreOwnerIsActive(owner, "Home Crew");
-                        return `${owner.storageWorker?.client.generationId ?? "legacy"}:${requireWindowBroadcastService().getHomeCrewRevision()}`;
+                        return `${owner.storageWorker.client.generationId}:${requireWindowBroadcastService().getHomeCrewRevision()}`;
                       },
                       /** Crew 一覧に投影するため、開いている Session Window の識別情報を列挙する。 */
                       listOpenSessionWindows: () =>
@@ -5469,14 +5391,15 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   ),
               },
               mate: {
-                /** Mate が設定済みかどうかを現在の永続ストアから取得する。 */
-                getMateState: () => requireMateStorage().getMateState(),
-                /** 現在保存された Mate のプロフィールを読み取る。 */
-                getMateProfile: () => requireMateStorage().getMateProfile(),
-                createMate,
-                updateMate,
-                setMateAvatar,
-                resetMate,
+                /** V6 では旧 Mate プロフィールを読み込まない。 */
+                getMateState: () => "profile_unavailable",
+                /** V6 にはプロフィールの保存先がない。 */
+                getMateProfile: () => null,
+                createMate: rejectUnavailableMateProfile,
+                updateMate: rejectUnavailableMateProfile,
+                setMateAvatar: rejectUnavailableMateProfile,
+                /** 旧データは Reset に巻き込まない。 */
+                resetMate: async () => {},
               },
               character: {
                 /** 指定した一覧条件で Character を取得し、条件なしはサービスの既定値を使う。 */
@@ -5505,8 +5428,6 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 startCharacterAuthoringSession,
               },
             },
-            /** 起動判定に使う Mate の状態を現在のストアから取得する。 */
-            getMateState: () => requireMateStorage().getMateState(),
           }),
         ),
     });
@@ -6133,19 +6054,11 @@ function requireAppSettingsStorage(): PersistentStoreBundle["appSettingsStorage"
   return mainStoreContext.appSettingsStorage;
 }
 
-/** 現在の DB にプロンプトテンプレートのストアを遅延初期化する。 */
-function requirePromptTemplateStorage(): NonNullable<
-  typeof mainStoreContext.promptTemplateStorage
-> {
-  if (!mainStoreContext.promptTemplateStorage) {
-    if (!mainStoreContext.dbPath) {
-      throw new Error("Saved data is not initialized.");
-    }
-    mainStoreContext.setPromptTemplateStorage(
-      new PromptTemplateStorage(mainStoreContext.dbPath),
-    );
-  }
-  return mainStoreContext.promptTemplateStorage!;
+/** 稼働用 Worker のプロンプトテンプレートストアを取得する。 */
+function requirePromptTemplateStorage() {
+  const storage = mainStoreContext.storageWorker?.stores.prompt;
+  if (!storage) throw new Error("Prompt template storage is not initialized.");
+  return storage;
 }
 
 /** 保存済みのプロンプトテンプレート一覧を取得する。 */
@@ -6209,15 +6122,6 @@ async function resetAppSettings(): Promise<AppSettings> {
   requireMainObservabilityFacade().configureProviderQuotaPolling(settings);
   applyLaunchAtLoginSetting(app, settings.launchAtLoginEnabled, app.isPackaged);
   return settings;
-}
-
-/** 現行の Mate ストアを返し、未初期化なら読み書きを拒否する。 */
-function requireMateStorage(): PersistentStoreBundle["mateStorage"] {
-  if (!mainStoreContext.mateStorage) {
-    throw new Error("Mate storage is not initialized.");
-  }
-
-  return mainStoreContext.mateStorage;
 }
 
 /** 現在の Character ストアを取得し、未初期化なら例外にする。 */
@@ -6299,31 +6203,9 @@ function requireManagedSkillDistributionService(): ManagedSkillDistributionServi
   return managedSkillDistributionService;
 }
 
-/** Mate の初回プロフィールを保存し、保存結果を返す。 */
-async function createMate(
-  input: Parameters<MateStorage["createMate"]>[0],
-): ReturnType<MateStorage["createMate"]> {
-  const profile = await requireMateStorage().createMate(input);
-  return profile;
-}
-
-/** 現在の Mate プロフィールに指定の変更を適用する。 */
-async function updateMate(
-  input: Parameters<MateStorage["updateMate"]>[0],
-): ReturnType<MateStorage["updateMate"]> {
-  return requireMateStorage().updateMate(input);
-}
-
-/** Mate のアバター画像を保存する。 */
-async function setMateAvatar(
-  input: Parameters<MateStorage["setMateAvatar"]>[0],
-): ReturnType<MateStorage["setMateAvatar"]> {
-  return requireMateStorage().setMateAvatar(input);
-}
-
-/** 現在のストアを使って Mate のプロフィールと関連ファイルをリセットする。 */
-async function resetMate(): Promise<void> {
-  await requireMateStorage().resetMate();
+/** V6 がサポートしない旧 Mate への書き込みを拒否する。 */
+async function rejectUnavailableMateProfile(): Promise<never> {
+  throw new Error("Mate profile persistence is not available.");
 }
 
 /** Character 制作 Session を作成し、その Window を開いて一覧更新を配信する。 */
@@ -6334,26 +6216,6 @@ async function startCharacterAuthoringSession(
   await openSessionWindow(result.session.id);
   void broadcastSessions([result.session.id]);
   return result;
-}
-
-/** 旧保存形式の Mate 項目ストアを必要時に構成し、Worker 世代では利用を拒否する。 */
-function requireMateProfileItemStorage(): NonNullable<
-  typeof mainStoreContext.mateProfileItemStorage
-> {
-  if (mainStoreContext.storageWorker) {
-    throw new Error("Mate profile items are not available in this runtime.");
-  }
-  if (!mainStoreContext.dbPath) {
-    throw new Error("Saved data is not initialized.");
-  }
-
-  if (!mainStoreContext.mateProfileItemStorage) {
-    mainStoreContext.setMateProfileItemStorage(
-      new MateProfileItemStorage(mainStoreContext.dbPath),
-    );
-  }
-
-  return mainStoreContext.mateProfileItemStorage!;
 }
 
 /** Main Window ランタイムが管理する renderer エントリのローダーを取得する。 */
@@ -8142,14 +8004,8 @@ function applyPersistentStoreBundle(
 
 /** 定期間隔で WAL を保守し、永続ストア所有者がいなければ対象 DB をタイムアウト付きで処理する。 */
 function startWalMaintenance(): void {
-  mainStoreContext.startWalMaintenance(async (owner, currentDbPath) => {
-    if (owner) {
-      await owner.truncateWal();
-    } else {
-      truncateAppDatabaseWalIfLargerThan(currentDbPath, undefined, {
-        busyTimeoutMs: SQLITE_MAINTENANCE_BUSY_TIMEOUT_MS,
-      });
-    }
+  mainStoreContext.startWalMaintenance(async (owner) => {
+    await owner?.truncateWal();
   }, WAL_MAINTENANCE_INTERVAL_MS);
 }
 
@@ -8208,8 +8064,8 @@ async function closePersistentStores(): Promise<void> {
   await sessionObservabilityService?.waitForProviderQuotaRefreshes();
   sessionTurnQueueService = null;
   mainSessionTurnQueueFacade = null;
-  await mainStoreContext.close((bundle, currentDbPath) =>
-    requirePersistentStoreLifecycleService().close(bundle, currentDbPath),
+  await mainStoreContext.close((worker) =>
+    requirePersistentStoreLifecycleService().close(worker),
   );
   characterService = null;
   characterAuthoringService = null;
@@ -8267,26 +8123,11 @@ async function recreateDatabaseFile(): Promise<ModelCatalogSnapshot> {
   }
 
   stopWalMaintenance();
-  if (!mainStoreContext.storageWorker) {
-    await mainStoreContext.promptTemplateStorage?.close();
-    await mainStoreContext.mateProfileItemStorage?.close();
-  }
-  await requireMateStorage().deleteMateProjectionDirectory();
-  mainStoreContext.setMateProfileItemStorage(null);
   await providerModelDiscoveryService?.close();
   providerModelDiscoveryService = null;
   const bundle = await requirePersistentStoreLifecycleService().recreate(
     mainStoreContext.dbPath,
-    {
-      storageWorker: mainStoreContext.storageWorker,
-      modelCatalogStorage: mainStoreContext.modelCatalogStorage,
-      characterStorage: mainStoreContext.characterStorage,
-      sessionStorage: mainStoreContext.sessionStorage,
-      sessionTurnStorage: mainStoreContext.sessionTurnStorage,
-      auxiliarySessionStorage: mainStoreContext.auxiliarySessionStorage,
-      appSettingsStorage: mainStoreContext.appSettingsStorage,
-      mateStorage: mainStoreContext.mateStorage,
-    },
+    mainStoreContext.storageWorker,
     app.getPath("userData"),
   );
 
@@ -9509,7 +9350,6 @@ async function inspectCurrentAppDatabase(): Promise<AppDatabaseDiagnostics> {
   try {
     return await worker.inspect({
       userDataPath: app.getPath("userData"),
-      activeDatabasePath: mainStoreContext.dbPath,
       userDataPathOverrideApplied: Boolean(userDataPathOverride),
     });
   } finally {
@@ -9547,7 +9387,7 @@ if (!hasSingleInstanceLock) {
     try {
       const bootstrapWorker = createAppDatabaseBootstrapWorker();
       try {
-        const resolved = await bootstrapWorker.resolveOrMigrate(
+        const resolved = await bootstrapWorker.prepare(
           {
             userDataPath: app.getPath("userData"),
             userDataPathOverrideApplied: Boolean(userDataPathOverride),
@@ -9658,8 +9498,7 @@ if (!hasSingleInstanceLock) {
         kind: "failed",
         stage: "failed",
         title: "WithMate could not start",
-        detail:
-          "Database migration or startup initialization failed. See the logs for details.",
+        detail: "Startup initialization failed. See the logs for details.",
         error: serializedError,
       });
     }

@@ -99,7 +99,7 @@ function replaceAuxiliaryIncarnation(
   directory: string,
   auxiliaryId: string,
 ): void {
-  const db = openAppDatabase(join(directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(directory, "withmate.sqlite"));
   try {
     db.prepare("UPDATE auxiliary_sessions SET created_at = ? WHERE id = ?").run(
       "2026-11-29T06:00:00.000Z",
@@ -210,7 +210,7 @@ async function setup(
   /** 同じ SQLite を新しい storage generation で開き直す。 */
   const open = () =>
     createV6StorageWorkerBundle({
-      dbPath: join(directory, "withmate-v6.db"),
+      dbPath: join(directory, "withmate.sqlite"),
       userDataPath: directory,
     });
   let bundle = open();
@@ -1668,7 +1668,7 @@ test("command discovery pages and ranks the exact owner through MCP and bundled 
   await accept(task.auxTarget, "echo needle old parent");
   const stale = await task.begin(task.auxTarget);
   const mainIncarnation = randomUUID();
-  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
   try {
     db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
       mainIncarnation,
@@ -1827,7 +1827,7 @@ test("Home only counts newly rejected command notifications, not failed Turns", 
   }
   const [rejected, started, queued] = ids;
   // 受付時は書き込み可能だった宛先が、完了通知の前に読み取り専用になった。
-  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
   try {
     const changeAccess = db.prepare(
       "UPDATE sessions_v6 SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', ?) WHERE id = ?",
@@ -1955,7 +1955,7 @@ test("Home keeps historical Auxiliary result and logs without counting its error
     ),
     [current.executionId],
   );
-  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
   try {
     db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
       randomUUID(),
@@ -2639,7 +2639,7 @@ test("command result files never expose a transition rejected at SQLite commit",
     recipient: task.recipient,
   });
   const id = accepted.executionId;
-  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
   try {
     db.exec(`
       CREATE TABLE fixture_commit_guard (missing_owner TEXT REFERENCES sessions_v6(id) DEFERRABLE INITIALLY DEFERRED);
@@ -2690,7 +2690,7 @@ test(
     const task = await setup(t);
     const main = await task.begin(task.target);
     const store = task.store().command;
-    const dbPath = join(task.directory, "withmate-v6.db");
+    const dbPath = join(task.directory, "withmate.sqlite");
     const started = join(task.directory, "old-command-started");
     const run = await store.accept({
       executionId: randomUUID(),
@@ -3021,7 +3021,7 @@ for (const legacy of [false, true]) {
     }
     if (legacy) {
       // 隔離した DB から発火時の種別だけを除いて、旧版の履歴を再現する。
-      const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+      const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
       try {
         db.exec(
           "ALTER TABLE session_schedule_runs_v9 DROP COLUMN command_rejected",
@@ -3339,7 +3339,7 @@ test(
     const failedNow = "2030-01-01T00:07:00.000Z";
     const [due] = (await task.store().schedule.listDue(failedNow)).due;
     assert.ok(due);
-    const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+    const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
     try {
       db.exec(
         "CREATE TRIGGER fixture_fail_schedule BEFORE INSERT ON session_schedule_runs_v9 BEGIN SELECT RAISE(ABORT, 'fixture failure'); END",
@@ -3383,7 +3383,7 @@ test(
 
     const revoked = randomUUID();
     const storage = new SessionCommandStorage(
-      join(task.directory, "withmate-v6.db"),
+      join(task.directory, "withmate.sqlite"),
       task.directory,
     );
     let checks = 0;
@@ -4276,7 +4276,7 @@ test(
     const clock = createVirtualClock();
     const task = await setup(t, { commandClock: clock });
     const main = await task.begin(task.target);
-    const dbPath = join(task.directory, "withmate-v6.db");
+    const dbPath = join(task.directory, "withmate.sqlite");
 
     // 1. まず新形式で完了済み・待機中・予約の土台を作り、SQLite 上で旧形式（checkInMinutes 削除）へ戻す。
     const terminalId = randomUUID();
@@ -5732,7 +5732,7 @@ test(
           if (isAux) assert.ok(auxMeta);
 
           const lockDb = openAppDatabase(
-            join(task.directory, "withmate-v6.db"),
+            join(task.directory, "withmate.sqlite"),
           );
           let lockHeld = false;
           let blocker: Promise<unknown> | undefined;

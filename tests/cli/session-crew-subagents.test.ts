@@ -45,7 +45,7 @@ import {
 /** 管理子の Crew 状態を別の呼出元から読めても、詳細・回答・停止・送信は引き続き拒否する。 */
 test("bundled CLI and managed MCP read only current Crew Subagent status", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-crew-subagents-"));
-  const dbPath = join(directory, "withmate-v6.db");
+  const dbPath = join(directory, "withmate.sqlite");
   const storage = createV6StorageWorkerBundle({
     dbPath,
     userDataPath: directory,

@@ -27,7 +27,7 @@ import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "withmate-delayed-delivery-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     workerUrl: new URL(
       "../../src-electron/storage/storage-worker-entry.ts",

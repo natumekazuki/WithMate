@@ -30,12 +30,10 @@ import type {
 } from "../../src-shared/character/character-catalog.js";
 import { AuxiliarySessionService as AuxiliarySessionServiceImpl } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js";
 import {
   appendSessionFilesDirectoryForSessionId,
   resolveSessionFilesDirectory,
 } from "../../src-electron/files/session-files.js";
-import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
 import { CurrentExecutionSelections } from "../../src-electron/session/current-execution-selections.js";
@@ -561,7 +559,7 @@ test("Auxiliary draft storage はCAS保存と送信consumeを分離する", asyn
     path.join(os.tmpdir(), "withmate-auxiliary-draft-cas-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorage(dbPath);
+  const parentStorage = new SessionStorageV6(dbPath);
   parentStorage.upsertSession(
     buildNewSession({
       id: "session-1",
@@ -656,7 +654,7 @@ test("Auxiliary draft はread-only親と不整合ownerを更新しない", async
     path.join(os.tmpdir(), "withmate-auxiliary-draft-boundary-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorage(dbPath);
+  const parentStorage = new SessionStorageV6(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   const parent = buildNewSession({
     id: "session-1",
@@ -678,7 +676,7 @@ test("Auxiliary draft はread-only親と不整合ownerを更新しない", async
   const db = new DatabaseSync(dbPath);
   try {
     db.prepare(
-      "UPDATE sessions SET access_mode = 'legacy_readonly' WHERE id = ?",
+      "UPDATE sessions_v6 SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', 'legacy_readonly') WHERE id = ?",
     ).run(parent.id);
     assert.equal(
       storage.saveAuxiliaryDraft({
@@ -700,9 +698,9 @@ test("Auxiliary draft はread-only親と不整合ownerを更新しない", async
       }).outcome,
       "rejected",
     );
-    db.prepare("UPDATE sessions SET access_mode = 'active' WHERE id = ?").run(
-      parent.id,
-    );
+    db.prepare(
+      "UPDATE sessions_v6 SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', 'active') WHERE id = ?",
+    ).run(parent.id);
     db.prepare(
       "UPDATE auxiliary_session_drafts SET parent_session_id = 'other-parent' WHERE auxiliary_session_id = ?",
     ).run(session.id);
@@ -754,7 +752,7 @@ test("Auxiliary draft recency は旧full保存後も一覧と最新会話選択�
     path.join(os.tmpdir(), "withmate-auxiliary-draft-recency-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorage(dbPath);
+  const parentStorage = new SessionStorageV6(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   try {
     parentStorage.upsertSession(
@@ -830,7 +828,7 @@ test("Auxiliary turn draft operation は失敗時復元と後続save保全を行
     path.join(os.tmpdir(), "withmate-auxiliary-turn-draft-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorage(dbPath);
+  const parentStorage = new SessionStorageV6(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   parentStorage.upsertSession(
     buildNewSession({
@@ -1237,7 +1235,7 @@ test("Auxiliary実行中inputはMainの許可とdurable revisionを検証し失�
     path.join(os.tmpdir(), "withmate-auxiliary-steer-draft-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorage(dbPath);
+  const parentStorage = new SessionStorageV6(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   const parent = parentStorage.upsertSession(
     buildNewSession({
@@ -1343,7 +1341,7 @@ test("Auxiliary ACK待ち中の編集は受付停止後も成功・拒否の現�
     path.join(os.tmpdir(), "withmate-auxiliary-ack-draft-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorage(dbPath);
+  const parentStorage = new SessionStorageV6(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   const parent = parentStorage.upsertSession(
     buildNewSession({
@@ -1481,7 +1479,7 @@ test("Auxiliary送信の終了待ちは実SQLiteのconsumeと復元保存まで�
     path.join(os.tmpdir(), "withmate-auxiliary-send-settlement-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorage(dbPath);
+  const parentStorage = new SessionStorageV6(dbPath);
   let auxiliaryStorage: AuxiliarySessionStorage | null =
     new AuxiliarySessionStorage(dbPath);
   const parent = buildNewSession({
@@ -3222,11 +3220,11 @@ test("AuxiliarySessionService は latest-session の取得失敗と runtime opti
     path.join(os.tmpdir(), "withmate-auxiliary-latest-failure-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorage | null = null;
+  let sessionStorage: SessionStorageV6 | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorage(dbPath);
+    sessionStorage = new SessionStorageV6(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -3301,11 +3299,11 @@ test("AuxiliarySessionService は現行 enum 外の runtime option を拒否し�
     path.join(os.tmpdir(), "withmate-auxiliary-runtime-option-fallback-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorage | null = null;
+  let sessionStorage: SessionStorageV6 | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorage(dbPath);
+    sessionStorage = new SessionStorageV6(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parentTemplate = {
       ...buildNewSession({
@@ -3602,12 +3600,12 @@ test("Auxiliary draft migration はactive/closedを移行しmalformed payloadを
         2,
       );
       assert.equal(
-        (
-          rollback
-            .prepare("SELECT COUNT(*) AS count FROM auxiliary_session_drafts")
-            .get() as { count: number }
-        ).count,
-        0,
+        rollback
+          .prepare(
+            "SELECT name FROM sqlite_schema WHERE name = 'auxiliary_session_drafts'",
+          )
+          .get(),
+        undefined,
       );
       const row = rollback
         .prepare("SELECT payload_json FROM auxiliary_sessions WHERE id = ?")
@@ -4070,7 +4068,7 @@ test("Auxiliary runtime metadata CAS は payload の本文と draft を保持し
 
 // @test-value v2
 // kind = "invariant"
-// claim = "親Sessionのdeleteはlegacy/V6どちらの正規storage経路でもAuxiliaryと独立draftを同時に除去する"
+// claim = "V6の親SessionのdeleteはAuxiliaryと独立draftを同時に除去する"
 // oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "親削除でAuxiliary本文だけを消し、独立draft rowを孤児として残す"
 // observable = "親削除後のAuxiliary readとdraft read"
@@ -4078,50 +4076,45 @@ test("Auxiliary runtime metadata CAS は payload の本文と draft を保持し
 // scope = "auxiliary-draft-parent-delete"
 // lifecycle = "permanent"
 // @end-test-value
-/** 旧・V6 いずれの親セッション削除でも補助セッション本体と独立した下書きの両方が消えることを確かめる。 */
-test("legacy/V6親削除はAuxiliary draft rowも除去する", async () => {
-  for (const kind of ["legacy", "v6"] as const) {
-    const directory = await mkdtemp(
-      path.join(os.tmpdir(), `withmate-auxiliary-parent-delete-${kind}-`),
+/** V6 の親セッション削除で補助セッション本体と独立した下書きの両方が消えることを確かめる。 */
+test("V6親削除はAuxiliary draft rowも除去する", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "withmate-auxiliary-parent-delete-"),
+  );
+  const dbPath = path.join(directory, "app.db");
+  const parentStorage = new SessionStorageV6(dbPath);
+  const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
+  try {
+    const parent = buildNewSession({
+      id: "parent-delete",
+      taskTitle: "parent",
+      workspaceLabel: "workspace",
+      workspacePath: "C:/workspace",
+      branch: "main",
+      characterId: "mate",
+      character: "Mate",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+      approvalMode: DEFAULT_APPROVAL_MODE,
+    });
+    parentStorage.upsertSession(parent);
+    const auxiliary = auxiliaryStorage.upsertAuxiliarySession(
+      buildAuxiliarySession({
+        parentSessionId: parent.id,
+        composerDraft: "orphan check",
+      }),
     );
-    const dbPath = path.join(directory, "app.db");
-    const parentStorage =
-      kind === "legacy"
-        ? new SessionStorage(dbPath)
-        : new SessionStorageV6(dbPath);
-    const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
-    try {
-      const parent = buildNewSession({
-        id: `parent-delete-${kind}`,
-        taskTitle: "parent",
-        workspaceLabel: "workspace",
-        workspacePath: "C:/workspace",
-        branch: "main",
-        characterId: "mate",
-        character: "Mate",
-        characterIconPath: "",
-        characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
-        approvalMode: DEFAULT_APPROVAL_MODE,
-      });
-      parentStorage.upsertSession(parent);
-      const auxiliary = auxiliaryStorage.upsertAuxiliarySession(
-        buildAuxiliarySession({
-          parentSessionId: parent.id,
-          composerDraft: "orphan check",
-        }),
-      );
-      assert.equal(
-        auxiliaryStorage.getAuxiliaryDraft(auxiliary.id)?.text,
-        "orphan check",
-      );
-      parentStorage.deleteSession(parent.id);
-      assert.equal(auxiliaryStorage.getAuxiliarySession(auxiliary.id), null);
-      assert.equal(auxiliaryStorage.getAuxiliaryDraft(auxiliary.id), null);
-    } finally {
-      auxiliaryStorage.close();
-      parentStorage.close();
-      await removeDirectoryWithRetry(directory);
-    }
+    assert.equal(
+      auxiliaryStorage.getAuxiliaryDraft(auxiliary.id)?.text,
+      "orphan check",
+    );
+    parentStorage.deleteSession(parent.id);
+    assert.equal(auxiliaryStorage.getAuxiliarySession(auxiliary.id), null);
+    assert.equal(auxiliaryStorage.getAuxiliaryDraft(auxiliary.id), null);
+  } finally {
+    auxiliaryStorage.close();
+    parentStorage.close();
+    await removeDirectoryWithRetry(directory);
   }
 });
 
@@ -4144,7 +4137,7 @@ test("Auxiliaryの削除後更新は行を復活させず現存行のmetadata更
   );
   const dbPath = path.join(directory, "withmate.db");
   const storage = new AuxiliarySessionStorage(dbPath);
-  const parentStorage = new SessionStorage(dbPath);
+  const parentStorage = new SessionStorageV6(dbPath);
   try {
     const session = buildAuxiliarySession({
       id: "aux-existing-row-cas",
@@ -4179,7 +4172,7 @@ test("Auxiliaryの削除後更新は行を復活させず現存行のmetadata更
     const rawDb = new DatabaseSync(dbPath);
     try {
       rawDb
-        .prepare("DELETE FROM sessions WHERE id = ?")
+        .prepare("DELETE FROM sessions_v6 WHERE id = ?")
         .run(session.parentSessionId);
     } finally {
       rawDb.close();
@@ -4259,37 +4252,6 @@ test("Auxiliaryの削除後更新は行を復活させず現存行のmetadata更
       expectedSession: updated!,
     });
     assert.equal(metadataUpdated?.updatedAt, "2026-08-02T00:01:00.000Z");
-    const v6Db = new DatabaseSync(dbPath);
-    try {
-      ensureV6Schema(v6Db);
-      assert.ok(
-        v6Db
-          .prepare("SELECT id FROM sessions WHERE id = ?")
-          .get(session.parentSessionId),
-      );
-      assert.equal(
-        v6Db
-          .prepare("SELECT id FROM sessions_v6 WHERE id = ?")
-          .get(session.parentSessionId),
-        undefined,
-      );
-      assert.equal(
-        storage.updateAuxiliarySessionIfMatches({
-          session: {
-            ...metadataUpdated!,
-            title: "legacy parent must not authorize V6 update",
-          },
-          expectedSession: metadataUpdated!,
-        }),
-        null,
-      );
-      assert.equal(
-        storage.getAuxiliarySession(session.id)?.title,
-        metadataUpdated?.title,
-      );
-    } finally {
-      v6Db.close();
-    }
   } finally {
     storage.close();
     parentStorage.close();
@@ -4316,7 +4278,7 @@ test("Auxiliary serviceはcaptured ownerへ更新し親削除後の更新を拒�
   );
   const dbPath = path.join(directory, "withmate.db");
   const storage = new AuxiliarySessionStorage(dbPath);
-  const parentStorage = new SessionStorage(dbPath);
+  const parentStorage = new SessionStorageV6(dbPath);
   try {
     const session = buildAuxiliarySession({
       id: "aux-service-owner-barrier",
@@ -4370,7 +4332,7 @@ test("Auxiliary serviceはcaptured ownerへ更新し親削除後の更新を拒�
       path.join(directory, "replacement.db"),
     );
     activeStorage = replacementStorage;
-    const replacementParentStorage = new SessionStorage(
+    const replacementParentStorage = new SessionStorageV6(
       path.join(directory, "replacement.db"),
     );
     try {

@@ -35,7 +35,7 @@ import type { WithMateWindowAuxiliaryApi } from "../../src-shared/ipc/withmate-w
 test("新規Auxiliaryの初回draft保存からqueue受付まで成立する", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-fresh-auxiliary-"));
   const bundle = createV6StorageWorkerBundle({
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
   });
   const dom = new JSDOM("<div id='root'></div>");
