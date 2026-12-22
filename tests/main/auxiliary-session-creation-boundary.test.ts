@@ -13,6 +13,7 @@ import {
 } from "../../src-shared/session/session-state.js";
 import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
+import type { SessionApprovalChoice } from "../../src-shared/settings/session-approval-choice.js";
 import { DEFAULT_CODEX_SANDBOX_MODE } from "../../src-shared/settings/codex-sandbox-mode.js";
 import type {
   CharacterCatalogEntry,
@@ -194,7 +195,7 @@ function characterCandidates(): CharacterCatalogEntry[] {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Claude Auxiliaryは有効な承認方針だけ保存し、Reviewerを伴う変更は確認済みの場合に一括保存する"
+// claim = "Claude Auxiliaryは共通選択と矛盾する更新を拒否し、旧承認方針への変更では確認時の状態を再照合する"
 // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
 // fault = "非対応や未確認の組合せを保存するか、確認済み変更を保存できない"
 // observable = "作成・更新APIのrejectとACK、SQLiteの作成件数・保存approvalMode・codexReviewer"
@@ -204,7 +205,7 @@ function characterCandidates(): CharacterCatalogEntry[] {
 // impact = "見かけ上正常な新規Auxiliaryが送信不能になることを防ぐ"
 // distinction = "共通enumや送信時validationでは作成APIが保存前に拒否することを保証できず、短い実DB確認で維持する"
 // @end-test-value
-/** Claudeで非対応の承認方針を保存せず、確認を伴うReviewer変更だけを原子的に反映することを確かめる。 */
+/** Claudeの共通選択と旧承認方針への変更を、実際の保存値で確認する。 */
 test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作成する", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-claude-approval-"),
@@ -273,6 +274,7 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
       approvalMode: SessionExecutionOptions["approvalMode"],
       codexReviewer: SessionExecutionOptions["codexReviewer"],
       previousApprovalMode?: SessionExecutionOptions["approvalMode"],
+      approvalChoice?: SessionApprovalChoice,
     ) =>
       service.setAuxiliaryExecutionOptions({
         auxiliarySessionId: created.id,
@@ -286,6 +288,7 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
         ...(previousApprovalMode
           ? { confirmedReviewerChange: { previousApprovalMode } }
           : {}),
+        approvalChoice,
       });
     assert.deepEqual(await update("on-request", "auto-review"), {
       status: "accepted",
@@ -334,6 +337,21 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
       "on-request",
     );
     await update("never", "auto-review");
+    await assert.rejects(
+      update("on-request", "auto-review", undefined, "user"),
+      /Approval choice does not match/,
+    );
+    assert.equal(
+      storage.getAuxiliarySession(created.id)?.approvalMode,
+      "never",
+    );
+    await update("on-request", "user", undefined, "user");
+    assert.equal(
+      storage.getAuxiliarySession(created.id)?.codexReviewer,
+      "user",
+    );
+    await update("on-request", "auto-review", undefined, "auto-review");
+    await update("never", "auto-review", undefined, "auto-run");
     await assert.rejects(
       update("plan", "user"),
       /reviewer is not supported with this approval mode/,

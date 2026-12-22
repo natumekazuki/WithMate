@@ -185,19 +185,6 @@ export function applyAuxiliarySessionRuntimeOptionsPatch(
   return applyAuxiliarySessionPatch(session, patch, updatedAt);
 }
 
-/** Auxiliary自身の承認方式だけを更新し、他の実行設定を保つ。 */
-export function applyAuxiliarySessionApprovalModeChange(
-  session: AuxiliarySession,
-  approvalMode: ApprovalMode,
-  updatedAt: string,
-): AuxiliarySession {
-  return applyAuxiliarySessionRuntimeOptionsPatch(
-    session,
-    { approvalMode },
-    updatedAt,
-  );
-}
-
 /** AuxiliaryのCodex Sandbox設定と更新時刻を反映する。 */
 export function applyAuxiliarySessionCodexSandboxModeChange(
   session: AuxiliarySession,
@@ -222,19 +209,6 @@ export function applyAuxiliarySessionCodexSpeedChange(
   return applyAuxiliarySessionRuntimeOptionsPatch(
     session,
     { codexSpeed },
-    updatedAt,
-  );
-}
-
-/** Codexの判断役を置き換え、承認モードや明示指定の状態には触れない。 */
-export function applyAuxiliarySessionCodexReviewerChange(
-  session: AuxiliarySession,
-  codexReviewer: CodexReviewer,
-  updatedAt: string,
-): AuxiliarySession {
-  return applyAuxiliarySessionRuntimeOptionsPatch(
-    session,
-    { codexReviewer },
     updatedAt,
   );
 }
