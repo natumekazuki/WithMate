@@ -525,8 +525,10 @@ test("validates MCP form constraints, unsupported shapes and URL mode", async ()
   helper.close();
 });
 
-// コールバックからの回答はブラウザーの日付入力欄を通るとは限らない。
-/** MCP への回答境界で暦上存在する日付とタイムゾーン付き日時を受理し、不正値を返信せずに拒否する。 */
+/**
+ * MCP への回答境界で暦上存在する日付とタイムゾーン付き日時を受理し、不正値を返信せずに拒否する。
+ * コールバックからの回答はブラウザーの日付入力欄を通るとは限らない。
+ */
 test("validates MCP calendar dates and timezone-qualified datetimes at the reply boundary", async () => {
   const cases: {
     format: "date" | "date-time";

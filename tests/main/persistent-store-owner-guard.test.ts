@@ -32,7 +32,10 @@ function createSession(id: string): Session {
 
 /** 永続ストアの所有者が交代した後の更新の扱いを検証する。 */
 describe("persistent store owner guard", () => {
-  /** 旧ストアへの保存と次の更新を保留したまま所有者を替えると、両方が拒否され、旧応答も新ストアやキャッシュへ反映されない。 */
+  /**
+   * 旧ストアへの保存と次の更新を保留したまま所有者を替えると、両方が拒否され、旧応答も新ストアやキャッシュへ反映されない。
+   * DB を作り直した後にも、前の DB への書き込みが完了したという応答は届き得る。
+   */
   it("rejects late old-owner acknowledgements without projecting into the new owner", async () => {
     const oldOwner = { id: "old" };
     const newOwner = { id: "new" };

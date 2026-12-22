@@ -61,7 +61,10 @@ test("renameDirectoryNoReplace explicitly rejects unsupported platforms", () => 
   }
 });
 
-/** 存在しない宛先への改名で、Unicode のパスと中身およびディレクトリの同一性を保つことを確認する。 */
+/**
+ * 存在しない宛先への改名で、Unicode のパスと中身およびディレクトリの同一性を保つことを確認する。
+ * 移動直後に異常終了しても、移動前に記録したデバイスと inode で同じ SessionFolder か照合できる必要がある。
+ */
 test("renameDirectoryNoReplace moves into a missing destination without changing directory identity", (context) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "withmate-no-replace-"));
   /** 改名後の宛先を含む一時領域を片付ける。 */
@@ -84,8 +87,10 @@ test("renameDirectoryNoReplace moves into a missing destination without changing
   );
 });
 
-// 通常の rename では空のディレクトリを置き換えられる環境がある。
-/** 宛先の種類を問わず衝突を報告し、改名前の両方の実体と内容を保持することを確認する。 */
+/**
+ * 宛先の種類を問わず衝突を報告し、改名前の両方の実体と内容を保持することを確認する。
+ * 通常の rename では空のディレクトリを置き換えられる環境がある。
+ */
 test("renameDirectoryNoReplace preserves every existing destination entry", (context) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "withmate-no-replace-"));
   /** 衝突の検証で残る元と宛先を一時領域ごと片付ける。 */

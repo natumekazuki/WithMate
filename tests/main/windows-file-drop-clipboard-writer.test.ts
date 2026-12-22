@@ -29,7 +29,10 @@ const writeStarted = (
   ...overrides,
 });
 
-/** 単一ファイルのパスと操作マーカーが揃うときだけ、検証スクリプトが一致を返す。 */
+/**
+ * 単一ファイルのパスと操作マーカーが揃うときだけ、検証スクリプトが一致を返す。
+ * PowerShell では要素が一件だけのときに配列が単一の値に変わることがあり、複数件だけでは検出できない。
+ */
 test(
   "Windows file-drop検証scriptは同じDataObjectのfile一覧とmarkerを照合する",
   { skip: process.platform !== "win32" },
@@ -238,7 +241,10 @@ function createProcessHarness() {
   return { children, writer };
 }
 
-/** 読取プロセスを先に用意しても、書込側の終了までは照合用入力を渡さない。 */
+/**
+ * 読取プロセスを先に用意しても、書込側の終了までは照合用入力を渡さない。
+ * 書込側の準備通知はクリップボードの更新前に届くので、そこで読み戻すと古い内容を照合してしまう。
+ */
 test("Windows file-drop helperは並行準備したreaderをwriter終了後に解放する", async () => {
   const { writer, children } = createProcessHarness();
   const pending = writer.copyFile("C:\\資料\\報告書.txt");

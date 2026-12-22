@@ -2463,7 +2463,10 @@ it("runtimeは取消・reset・終端で全approval callbackを回収する", as
   }
 });
 
-/** 次の承認を FIFO で発行するときも、本文内の挿入位置を要求到着時の値で保持することを確認する。 */
+/**
+ * 次の承認を FIFO で発行するときも、本文内の挿入位置を要求到着時の値で保持することを確認する。
+ * 表示時の本文長を使うと、待機中に届いた別の説明に承認要求が結び付いて見える。
+ */
 it("承認の本文位置を受信時に固定してFIFOの交代まで保持する", async () => {
   const session = createSession();
   const owner = new SessionObservabilityService({
@@ -2597,7 +2600,10 @@ it("turn終端でprovider別のquota更新を予約する", async () => {
   }
 });
 
-/** 差分の更新・削除を Main の完全なステップ一覧へ統合し、制御だけの更新では既存の投影を失わないことを確認する。 */
+/**
+ * 差分の更新・削除を Main の完全なステップ一覧へ統合し、制御だけの更新では既存の投影を失わないことを確認する。
+ * 再接続した Window は、それまでに配信された差分を持っていない。
+ */
 it("変更progressをMainの完全snapshotへ統合しcontrolでも保持する", async () => {
   const session = createSession();
   const owner = new SessionObservabilityService({
@@ -2733,7 +2739,10 @@ it("変更progressをMainの完全snapshotへ統合しcontrolでも保持する"
   }
 });
 
-/** 実行中に変更した次回の設定と追加ディレクトリが旧 Turn の失敗保存で戻らず、次のキューへ渡ることを確認する。 */
+/**
+ * 実行中に変更した次回の設定と追加ディレクトリが旧 Turn の失敗保存で戻らず、次のキューへ渡ることを確認する。
+ * 次回向けの変更で実行中の Turn の権限まで広げてはならない。
+ */
 it("実行中の次設定とdirs変更は現在Turnの失敗後も次queueへ適用する", async () => {
   const session = createSession({
     provider: "copilot",
@@ -2852,7 +2861,10 @@ it("実行中の次設定とdirs変更は現在Turnの失敗後も次queueへ適
   ]);
 });
 
-/** Main・Auxiliary のキューが起動した後、追加入力可否の投影に保存 ID とプロバイダー固有 ID を別々に保持することを確認する。 */
+/**
+ * Main・Auxiliary のキューが起動した後、追加入力可否の投影に保存 ID とプロバイダー固有 ID を別々に保持することを確認する。
+ * 進捗と受付の照合には保存 ID を使い、Provider に追加入力を渡すときは固有 ID を使う。
+ */
 it("queued runtimeは保存turn IDとnative turn IDをlive stateで区別する", async () => {
   for (const auxiliary of [false, true]) {
     const session = createSession({ incarnationId: "owner" });
@@ -3208,7 +3220,10 @@ it("queue待ち後のModelとサービス無効化を開始前に拒否する", 
   }
 });
 
-/** 開始前の取消・準備タイムアウトと、atomic 開始応答が不明になった場合を区別し、実行中状態を残さないことを確かめる。 */
+/**
+ * 開始前の取消・準備タイムアウトと、atomic 開始応答が不明になった場合を区別し、実行中状態を残さないことを確かめる。
+ * 取消の猶予が切れても準備が続いていれば、後続の実行と重なるおそれがある。
+ */
 it("queued runtimeはatomic前の確定取消と結果不明を区別する", async () => {
   for (const mode of [
     "before-start",
@@ -3319,7 +3334,10 @@ it("queued runtimeはatomic前の確定取消と結果不明を区別する", as
   }
 });
 
-/** atomic 開始と終端保存のどちらで応答が失われても、保存結果を推測した再処理や代替保存を行わない。 */
+/**
+ * atomic 開始と終端保存のどちらで応答が失われても、保存結果を推測した再処理や代替保存を行わない。
+ * 応答がなくても書き込みは済んでいる可能性があり、失敗と決めつけると後続の配送まで進んでしまう。
+ */
 it("queued runtimeは開始とterminal保存の不明結果を救済しない", async () => {
   for (const stage of ["start", "terminal"] as const) {
     const session = createSession({ incarnationId: "owner" });
@@ -4010,7 +4028,10 @@ describe("SessionRuntimeService", () => {
       }
   });
 
-  /** 失敗の部分結果にスレッドがない場合もライブ進捗のスレッドを最小 Turn に保存し、失敗保存・終端通知・掃除の順を保つ。 */
+  /**
+   * 失敗の部分結果にスレッドがない場合もライブ進捗のスレッドを最小 Turn に保存し、失敗保存・終端通知・掃除の順を保つ。
+   * 失敗した Turn の実行先と、次回の会話を続けるスレッドは必ずしも同じではない。
+   */
   it("failed 最小turn は partial threadId が無くても live progress の threadId を維持する", async () => {
     const session = createSession({
       provider: "codex",
@@ -4135,7 +4156,10 @@ describe("SessionRuntimeService", () => {
     assert.equal(service.isRunInFlight(session.id), false);
   });
 
-  /** Main と Auxiliary の送信位置用スコープを、終端保存中は有効に保ち、保存の成功と失敗のどちらでも一度だけ解放する。 */
+  /**
+   * Main と Auxiliary の送信位置用スコープを、終端保存中は有効に保ち、保存の成功と失敗のどちらでも一度だけ解放する。
+   * 終端の照合には送信時の本文が必要だが、保存が失敗した場合にも本文を保持し続けてはならない。
+   */
   it("Main/Auxの送信位置用scopeを終端保存の成否に関わらず解放する", async () => {
     for (const kind of ["main", "auxiliary"] as const) {
       const session = createSession({
@@ -4191,7 +4215,10 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  /** 取消期限を超えても、受け取り済みのライブ操作と途中本文を最終の通常成果物に退避する。 */
+  /**
+   * 取消期限を超えても、受け取り済みのライブ操作と途中本文を最終の通常成果物に退避する。
+   * 終了を確認できないまま期限を迎えても、個々の操作まで取り消されたとは限らない。
+   */
   it("取消deadlineは取得済みlive操作を通常artifactに保存する", async () => {
     const session = createSession();
     let progressSeen = false;
@@ -4513,7 +4540,10 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  /** Provider から完了が届いた後も、実際の後片付けを終えるまで同じ Session への再送とアプリ終了を保護する。 */
+  /**
+   * Provider から完了が届いた後も、実際の後片付けを終えるまで同じ Session への再送とアプリ終了を保護する。
+   * 応答が完了した後も Provider のプロセスが残り、次の実行と競合することがある。
+   */
   it("completed後もprovider cleanupの実終了まで再送とquitを保護する", async () => {
     let stored = createSession({ incarnationId: "run-cleanup-incarnation" });
     let live: LiveSessionRunState | null = null;
@@ -4842,7 +4872,10 @@ describe("SessionRuntimeService", () => {
     );
   });
 
-  /** キュー Steer は捕捉添付を使用し、追記 ACK を失っても確定済み本文と返信先を終端に一度だけ残すことを確認する。 */
+  /**
+   * キュー Steer は捕捉添付を使用し、追記 ACK を失っても確定済み本文と返信先を終端に一度だけ残すことを確認する。
+   * Steer は進行中の Turn に加わるため、新しい Turn 用に予約した会話枠は使わない。
+   */
   it("queued steerは捕捉添付とcommit済み入力をterminalへ維持する", async () => {
     let stored = createSession({ threadId: "thread-existing" });
     let live: LiveSessionRunState | null = null;
@@ -5982,7 +6015,10 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  /** 保存済みで有効化されていても未対応の Provider を開始前に拒否し、実アダプター・書込み・バインディングのいずれにも進まない。 */
+  /**
+   * 保存済みで有効化されていても未対応の Provider を開始前に拒否し、実アダプター・書込み・バインディングのいずれにも進まない。
+   * モデル名が同じでも、Codex に代替させると別の契約先へ入力を送ってしまう。
+   */
   it("未対応Providerの保存Sessionは実Adapterを呼ばずturn開始前に拒否する", async () => {
     const session = createSession({ provider: "custom", model: "gpt-5.4" });
     let adapterCalls = 0;
@@ -6073,7 +6109,10 @@ describe("SessionRuntimeService", () => {
     assert.equal(bindingIssues, 0);
   });
 
-  /** 各送信が直前の保存を使い、終端書込みの確定後に通知してから呼び出し元へ返り、次の Turn を受け付けることを確認する。 */
+  /**
+   * 各送信が直前の保存を使い、終端書込みの確定後に通知してから呼び出し元へ返り、次の Turn を受け付けることを確認する。
+   * 通知を受けた側は、すぐに履歴を読み直して結果を参照する。
+   */
   it("各turnの保存済み状態を用い、terminal commit後に通知して次turnを受け付ける", async () => {
     let storedSession = createSession();
     let turnId = 0;
@@ -7044,7 +7083,10 @@ describe("SessionRuntimeService", () => {
     );
   });
 
-  /** 成功・失敗・キャンセルのいずれでも、終了後は推論とタスクを残して進行ステップを空にすることを確かめる。 */
+  /**
+   * 成功・失敗・キャンセルのいずれでも、終了後は推論とタスクを残して進行ステップを空にすることを確かめる。
+   * 終了後の画面では、操作の表示元がライブ進捗から保存済みの履歴に切り替わる。
+   */
   it("全terminal後のretained liveはReasoning/tasksを保持してstepsを空にする", async () => {
     for (const outcome of ["completed", "failed", "canceled"] as const) {
       const session = createSession();
@@ -8132,7 +8174,10 @@ describe("SessionRuntimeService", () => {
     assert.equal(notificationCount, 0);
   });
 
-  /** アダプターの実行後に古いスレッドのエラーが発生した場合は、途中結果がなくても同じ Turn を再実行しないことを確かめる。 */
+  /**
+   * アダプターの実行後に古いスレッドのエラーが発生した場合は、途中結果がなくても同じ Turn を再実行しないことを確かめる。
+   * 途中結果が空でも、呼び出し後は入力が未実行だったと判断できない。
+   */
   it("adapter呼出後のstale errorはpartialがなくても再実行しない", async () => {
     const session = createSession({
       provider: "copilot",

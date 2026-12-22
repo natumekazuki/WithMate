@@ -49,7 +49,10 @@ test("applySessionDocumentTitle は document がある場合だけ title を同�
   }
 });
 
-/** Session ID しかない読み込み中は汎用タイトルを使い、名前を取得した後はその名前を表示する。 */
+/**
+ * Session ID しかない読み込み中は汎用タイトルを使い、名前を取得した後はその名前を表示する。
+ * 内部 ID を表示せず、ウィンドウ作成時のタイトルと役割名を揃える。
+ */
 test("resolveAgentSessionDocumentTitle は hydrate 前でも sessionId fallback を返す", () => {
   assert.equal(
     resolveAgentSessionDocumentTitle({

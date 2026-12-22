@@ -330,7 +330,10 @@ describe("home-session-projection", () => {
     );
   });
 
-  /** 検索に一致するMonitorがなければ、分類ごとの空表示文言はすべて空文字を返す。 */
+  /**
+   * 検索に一致するMonitorがなければ、分類ごとの空表示文言はすべて空文字を返す。
+   * 分類ごとの空表示を重ねず、読み込み中やエラーの通知は別に表示する。
+   */
   it("一致する monitor が無い時の empty message を返す", () => {
     const projection = buildHomeSessionProjection(
       [createSession({ id: "a", taskTitle: "Alpha" })],

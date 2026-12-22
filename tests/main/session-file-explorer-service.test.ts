@@ -1735,8 +1735,10 @@ test("SessionFileExplorerService は認可した directory と異なる実体の
   }
 });
 
-// 実ファイルの採番では丸めで一致する隣接値を選べないため、識別子だけを差し替える。
-/** 大きな整数の実体識別子を丸めず比較し、異なるハンドルを拒否することを検証する。 */
+/**
+ * 大きな整数の実体識別子を丸めず比較し、異なるハンドルを拒否することを検証する。
+ * 実ファイルの採番では丸めで一致する隣接値を選べないため、識別子だけを差し替える。
+ */
 test("SessionFileExplorerService はNumberで一致する大きなidentityを区別する", async () => {
   const basePath = await mkdtemp(
     path.join(os.tmpdir(), "withmate-exact-identity-"),

@@ -752,8 +752,10 @@ test("a peer page that arrives before the receipt joins does not duplicate the a
   }
 });
 
-// ローカルの送信記録があると受付が保持され、外部受付を破棄するタイミングを判別できない。
-/** 相手枠の保存ページだけでは、全体表示を支える外部受付を片付けない。 */
+/**
+ * 相手枠の保存ページだけでは、全体表示を支える外部受付を片付けない。
+ * ローカルの送信記録があると受付が保持され、外部受付を破棄するタイミングを判別できない。
+ */
 test("a peer saved page does not retire an external receipt needed in All", async () => {
   const f = peerColumnFixture();
   const [peer] = f.peers;
@@ -7211,7 +7213,10 @@ test("conversation columns はlive eventとapprovalをsession IDごとに分離�
   }
 });
 
-/** 実サービスの変更通知が単件照会の応答に先行しても、予約済み送信が正本の応答へ合流する。 */
+/**
+ * 実サービスの変更通知が単件照会の応答に先行しても、予約済み送信が正本の応答へ合流する。
+ * 単件照会自体が変更通知を起こすため、そのたびに照会結果を破棄すると待機表示が消えない。
+ */
 test("completed receipt reads converge even when queue notifications arrive before replies", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
   const globals = {

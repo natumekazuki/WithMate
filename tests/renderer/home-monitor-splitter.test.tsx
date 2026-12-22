@@ -1301,7 +1301,10 @@ test("Monitorは外側resizeで最小高と小領域一覧のfocusを保つ", as
   });
 });
 
-/** 縮小直後の操作が、以前の高さでなく補正後の境界を起点にすることを確認する。 */
+/**
+ * 縮小直後の操作が、以前の高さでなく補正後の境界を起点にすることを確認する。
+ * ResizeObserver の通知前に操作すると仕切りが跳ねる場合を見逃さないよう、通知を待たずに入力する。
+ */
 test("Monitorは縮小直後の最初の入力を現在の高さへ合わせる", async () => {
   await withMonitor(async ({ dom, root }) => {
     let containerHeight = 1020;

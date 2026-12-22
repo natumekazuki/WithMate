@@ -1684,7 +1684,10 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
   }
 });
 
-/** 実 Instructions モーダル（LaunchDialogShell）と確認 dialog で遷移保留・未保存保護・左右既読停止・閉鎖後再評価を検証する。 */
+/**
+ * 実 Instructions モーダル（LaunchDialogShell）と確認 dialog で遷移保留・未保存保護・左右既読停止・閉鎖後再評価を検証する。
+ * ポータルに表示していても、対象の Auxiliary が変わるとエディターが作り直されて未保存の入力が失われる。
+ */
 test("Instructionsモーダル編集中は選択・入力・未読を保ち閉鎖後に現行親子照合で正しい返信だけ遷移・既読にする", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
     url: "http://localhost/",

@@ -224,7 +224,10 @@ test("standard image nodes resolve Japanese paths with spaces and retain graph m
   assert.equal(revoked.filter((url) => url === "blob:resolved-2").length, 1);
 });
 
-/** 標準画像ノードとサブグラフが共存しても、HTML の改行や名前空間と相対リンクを失わないことを確認する。 */
+/**
+ * 標準画像ノードとサブグラフが共存しても、HTML の改行や名前空間と相対リンクを失わないことを確認する。
+ * Mermaid のラベルには HTML の改行が含まれるため、画像の差し替え時に SVG を XML として読み直すと図全体が表示できなくなる。
+ */
 test("image diagrams preserve subgraphs, HTML line breaks and relative links", async () => {
   const controller = new AbortController();
   try {
@@ -408,7 +411,10 @@ test("HTML label images share resolution and retain dimensions and graph relatio
   }
 });
 
-/** HTML 画像の取得失敗を代替画像で示しつつ、正常画像と辺を保ち、画像復元時も除去された属性を戻さないことを確認する。 */
+/**
+ * HTML 画像の取得失敗を代替画像で示しつつ、正常画像と辺を保ち、画像復元時も除去された属性を戻さないことを確認する。
+ * srcset を戻すと、ブラウザーが共通の画像取得処理を通さずに別の候補を読み込めてしまう。
+ */
 test("HTML image failures retain the graph without restoring unsafe attributes", async () => {
   const controller = new AbortController();
   try {

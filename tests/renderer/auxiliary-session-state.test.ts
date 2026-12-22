@@ -143,7 +143,10 @@ test("normalizeAuxiliarySession は不正な新形式snapshotを識別する", (
   assert.equal(session?.characterRuntimeSnapshotInvalid, true);
 });
 
-/** 新形式のIDとスナップショットの不一致・片方欠落を拒み、両方がない旧形式は区別する。 */
+/**
+ * 新形式のIDとスナップショットの不一致・片方欠落を拒み、両方がない旧形式は区別する。
+ * 新形式の不整合を旧形式とみなすと、別の Character の情報を親のもので置き換えてしまう。
+ */
 test("normalizeAuxiliarySession は新形式Character identityの不一致と片欠けを識別する", () => {
   const snapshot = {
     characterId: "char-snapshot",

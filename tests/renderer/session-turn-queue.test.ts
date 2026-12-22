@@ -1123,7 +1123,10 @@ test("failed preparation cancels only invalidated unaccepted captures", async ()
   }
 });
 
-/** Workspace 検証中に失効した送信は取り消し、同じ対象への実際の失敗だけを表示する。 */
+/**
+ * Workspace 検証中に失効した送信は取り消し、同じ対象への実際の失敗だけを表示する。
+ * 同じ Workspace の次の検証が始まると、先の検証は成功応答でも false を返すため、障害とみなす前に送信対象の失効を調べる。
+ */
 test("workspace validation distinguishes invalidated submissions from real failures", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>");
   const globals = {

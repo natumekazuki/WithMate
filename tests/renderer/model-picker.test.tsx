@@ -67,7 +67,10 @@ async function createPickerView(html: string) {
   };
 }
 
-/** 開いた一覧に許可設定の変更を反映しながら、現在の選択、検索フォーカス、表示したSDK定義を保つことを確かめる。 */
+/**
+ * 開いた一覧に許可設定の変更を反映しながら、現在の選択、検索フォーカス、表示したSDK定義を保つことを確かめる。
+ * 開く前に無効なモデルを候補から除くと、一覧を開いたまま再有効化しても選べない。
+ */
 test("開いているModel候補に再有効化と無効化を適用しSDK候補定義と現在値を保持する", async () => {
   const { dom, root, close } = await createPickerView(
     '<!doctype html><div id="root"></div>',
@@ -236,7 +239,10 @@ test("開いているModel候補に再有効化と無効化を適用しSDK候補
   }
 });
 
-/** 大量の候補を仮想化し、空状態を区別しつつ検索、IME、Escapeで選択や焦点を不意に変えないことを確かめる。 */
+/**
+ * 大量の候補を仮想化し、空状態を区別しつつ検索、IME、Escapeで選択や焦点を不意に変えないことを確かめる。
+ * 操作中に候補が入れ替わらないよう、初回取得が済んだら結果が空でも候補を固定する。
+ */
 test("Model picker virtualizes, freezes open options and preserves keyboard/IME selection", async () => {
   const { dom, root, close } = await createPickerView(
     '<!doctype html><body><div id="root"></div><button id="outside">Outside</button></body>',

@@ -183,7 +183,10 @@ test("resolveProviderCodingAdapter は providerId に応じて adapter を返す
   }
 });
 
-/** 未対応 ID と利用できない登録済み ID を区別し、指定なしの場合だけ既定へ解決する。 */
+/**
+ * 未対応 ID と利用できない登録済み ID を区別し、指定なしの場合だけ既定へ解決する。
+ * 指定先を既定値で代替すると、別のサービスに会話を送ってしまう。
+ */
 test("実行用catalogは指定Providerが見つからなければ拒否する", async () => {
   const providers: ModelCatalogProvider[] = [
     {

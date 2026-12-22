@@ -2003,7 +2003,10 @@ test("History detail はref種別、commit metadata、changed file tree、file d
   }
 });
 
-/** 履歴行とツールバーの両方から比較を起動し、候補のフォーカスを扱って固定OIDを独立ウィンドウのDiffへ渡す。 */
+/**
+ * 履歴行とツールバーの両方から比較を起動し、候補のフォーカスを扱って固定OIDを独立ウィンドウのDiffへ渡す。
+ * 比較後にブランチが進んでも、変更一覧と差分が同じコミットを指すようにする。
+ */
 test("History Compareはentryとtoolbarから起動し、固定comparisonをdetached diff callbackへ渡す", async () => {
   const { dom, restore } = installDom();
   const comparisonRepository: FileRootGitHistoryRepository = {
@@ -2835,7 +2838,10 @@ test("History refreshはdetailとCompare snapshotを保持する", async () => {
   }
 });
 
-/** 既読ページの範囲を新しいカーソル列でまとめて置換し、途中ページの失敗で既読一覧を失わない。 */
+/**
+ * 既読ページの範囲を新しいカーソル列でまとめて置換し、途中ページの失敗で既読一覧を失わない。
+ * 先頭にコミットが増えると、更新前のオフセットは別の行を指してしまう。
+ */
 test("History refreshは既読page範囲をatomicに置換し失敗時は保持する", async () => {
   const { dom, restore } = installDom();
   const cursors: Array<string | null> = [];

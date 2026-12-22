@@ -68,7 +68,10 @@ test("multiple inline contents preserve block boundaries and ordering", () => {
   dom.window.close();
 });
 
-/** 見出しや参照、生成プレビューに原文を切り出せる範囲が付き、リンクなどの参照定義の位置も保持することを確認する。 */
+/**
+ * 見出しや参照、生成プレビューに原文を切り出せる範囲が付き、リンクなどの参照定義の位置も保持することを確認する。
+ * 画面に出ない参照定義の URL で検索しても、本文中の対応するリンクを強調できるようにする。
+ */
 test("MessageRichText は検索用原文範囲を意味要素・生成表示のshellへ渡す", () => {
   const text = [
     "---",
@@ -1035,7 +1038,10 @@ test("handleMarkdownLinkContextMenu はkeyboard起点のmenu位置をanchorか�
   });
 });
 
-/** リンクの右クリックが対象をメニューへ渡し、リンクやファイルのコピー結果を会話列外のlive statusへ表示する。アンマウント時には通知を除去する。 */
+/**
+ * リンクの右クリックが対象をメニューへ渡し、リンクやファイルのコピー結果を会話列外のlive statusへ表示する。アンマウント時には通知を除去する。
+ * 会話列の中に置いた通知は、列の重なり順によって Auxiliary の裏に隠れてしまう。
+ */
 test("MessageRichText はlink・fileのcopy結果を会話列外のstatus通知で表示する", async () => {
   const dom = new JSDOM(
     '<!doctype html><div class="session-concurrent-chat-column" style="isolation:isolate"><div id="root"></div></div>',
@@ -1671,7 +1677,10 @@ test("MessageRichText は外部画像を直接表示し解決元のないロー�
   assert.match(html, /src="https:\/\/cdn\.example\.test\/image\.png"/);
 });
 
-/** Windows画像パスの区切りがバックスラッシュ、スラッシュ、percent encodingのどれでも同じfile URLをresolverへ渡し、返された画像を描画する。 */
+/**
+ * Windows画像パスの区切りがバックスラッシュ、スラッシュ、percent encodingのどれでも同じfile URLをresolverへ渡し、返された画像を描画する。
+ * Markdown の解析で区切りが %5C に変わると、ドライブ文字を未知の URL スキームと誤認しやすい。
+ */
 test("MessageRichText はバックスラッシュのWindows画像pathをresolverへ渡す", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     pretendToBeVisual: true,
@@ -2428,7 +2437,10 @@ test("MessageRichText はresolver未完了のunmountでtimerと遅延blobを解�
   }
 });
 
-/** リンクcallbackの変更や末尾の追記でも同じ画像DOMと読込済み状態を保ち、クリックは古いclosureではなく最新callbackへ届く。 */
+/**
+ * リンクcallbackの変更や末尾の追記でも同じ画像DOMと読込済み状態を保ち、クリックは古いclosureではなく最新callbackへ届く。
+ * コールバックを更新するたびに描画用のコンポーネント型を作り直すと、既存の画像まで再マウントされる。
+ */
 test("MessageRichText は画像DOMを保持し、更新後のlink callbackを使う", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     pretendToBeVisual: true,
@@ -2798,7 +2810,10 @@ test("MessageRichText の画像はlightboxで拡大操作でき、Escapeと背�
   }
 });
 
-/** リンク付き画像の拡大や終了で親リンクを開かず、終了後は画像にフォーカスを戻す。明示した親リンクのクリックは引き続き動く。 */
+/**
+ * リンク付き画像の拡大や終了で親リンクを開かず、終了後は画像にフォーカスを戻す。明示した親リンクのクリックは引き続き動く。
+ * 拡大画面を別の DOM に置いても、背景のクリックは Portal を通って React ツリーの親に伝わる。
+ */
 test("MessageRichText のリンク付き画像は拡大と終了を親リンクから分離する", async () => {
   for (const target of ["images/image.png", "https://example.com/image.png"]) {
     const dom = new JSDOM('<!doctype html><div id="root"></div>', {

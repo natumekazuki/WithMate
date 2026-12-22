@@ -256,7 +256,10 @@ it("rejects foreign source and target identities", async () => {
   }
 });
 
-/** 未処理 inbox、稼働中の子孫、進まない一覧カーソル、事前取消のいずれでも、移行先への書き込みを始めない。 */
+/**
+ * 未処理 inbox、稼働中の子孫、進まない一覧カーソル、事前取消のいずれでも、移行先への書き込みを始めない。
+ * 確定した履歴だけを移すと、未配送の入力や処理中の結果が抜け落ちる。
+ */
 it("rejects pending children, active threads, malformed traversal and cancellation before importing", async () => {
   const pending = fixture();
   pending.pending("child");

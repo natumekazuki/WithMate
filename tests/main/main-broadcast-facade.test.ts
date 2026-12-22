@@ -113,7 +113,10 @@ test("MainBroadcastFacade は invalidation ID の上限超過を all に収束�
   assert.deepEqual(payloads, [{ scope: "all" }, { scope: "all" }]);
 });
 
-/** 監視一覧向けの通知が一般経路へ流れず、ID 正規化と上限超過の全体収束を保って監視専用経路へ渡ることを確かめる。 */
+/**
+ * 監視一覧向けの通知が一般経路へ流れず、ID 正規化と上限超過の全体収束を保って監視専用経路へ渡ることを確かめる。
+ * 一般経路で通知すると、開いている会話ウィンドウまで本文を再取得してしまう。
+ */
 test("MainBroadcastFacade は broadcastMonitorSessions を監視専用経路へ委譲する", () => {
   const monitorPayloads: SessionSummaryInvalidation[] = [];
   const sessionPayloads: SessionSummaryInvalidation[] = [];

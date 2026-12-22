@@ -137,7 +137,10 @@ test("paste collector repeats confirmation for a changed file and allows cancel"
   assert.deepEqual(attachments, []);
 });
 
-/** 実ファイル由来でない画像は時刻や順序をまたいで内容ごとに再利用され、明示名を持つ実ファイルの衝突や保存済み候補の改変は見逃さないことを確かめる。 */
+/**
+ * 実ファイル由来でない画像は時刻や順序をまたいで内容ごとに再利用され、明示名を持つ実ファイルの衝突や保存済み候補の改変は見逃さないことを確かめる。
+ * 候補を上書きすると、同じパスを参照する過去のメッセージの画像まで変わってしまう。
+ */
 test("clipboard images reuse content-addressed files while file-backed images keep conflict handling", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-paste-image-"));
   try {

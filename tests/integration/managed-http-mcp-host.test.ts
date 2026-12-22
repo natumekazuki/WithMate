@@ -247,7 +247,10 @@ test("HTTP session selectors never replace captured turn credentials", async () 
   }
 });
 
-/** 異なる runtime 世代への token 発行を拒否し、binding 撤回とホスト停止の双方で共有失効状態が更新されることを確認する。 */
+/**
+ * 異なる runtime 世代への token 発行を拒否し、binding 撤回とホスト停止の双方で共有失効状態が更新されることを確認する。
+ * 接続を閉じるだけでは、Worker で待機中の書き込みまで止められない。
+ */
 test("binding revocation and host shutdown revoke the captured shared state", async () => {
   const f = await fixture();
   try {

@@ -17,7 +17,10 @@ import type {
   MessageArtifact,
 } from "../../src-shared/session/session-state.js";
 
-/** 配信本文を更新しても既存履歴の参照を維持し、保存の確定後は最終本文を同じ描画キーの一行に引き継ぐことを確認する。 */
+/**
+ * 配信本文を更新しても既存履歴の参照を維持し、保存の確定後は最終本文を同じ描画キーの一行に引き継ぐことを確認する。
+ * 別の行として描画し直すと、配信中に折りたたんだ状態などを引き継げない。
+ */
 test("live assistant projection は確定履歴を保持して保存済み応答へkeyを引き継ぐ", () => {
   const messages: Message[] = [{ role: "user", text: "request" }];
   const history = buildMessageListProjection(messages, [], "session-1");

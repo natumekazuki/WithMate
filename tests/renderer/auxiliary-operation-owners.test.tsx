@@ -532,7 +532,10 @@ test("running Auxiliaryの設定変更は次のreceiptだけへ捕捉される",
   assert.equal(state.retained, 0);
 });
 
-/** 受付時の永続下書きだけを消費し、ACK待ちの追加編集を消費後の版へ保存する。 */
+/**
+ * 受付時の永続下書きだけを消費し、ACK待ちの追加編集を消費後の版へ保存する。
+ * 下書きを消費すると版が進むため、消費前の版を指定して追編集を保存すると照合に失敗する。
+ */
 test("Auxiliary queue ACKは実draft hookの捕捉版だけをconsumeし、追編集を保存する", async (t) => {
   const h = await mountDrafts(t);
   const state = bindingFor({ ...session(), runState: "running" });

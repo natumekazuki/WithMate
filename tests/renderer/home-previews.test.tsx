@@ -347,7 +347,10 @@ test("Previews keeps the latest refresh and recovers a failed refresh without di
   assert.equal(sessionUnsubscribed, true);
 });
 
-/** プレビュー数で並べ替えても展開中の親行を保ち、全閉鎖でゼロ件の親を消さず、Session Window 通知から新しい一覧に更新することを確認する。 */
+/**
+ * プレビュー数で並べ替えても展開中の親行を保ち、全閉鎖でゼロ件の親を消さず、Session Window 通知から新しい一覧に更新することを確認する。
+ * プレビュー数が同じ親は、直前の表示順ではなく取得順に並べる。
+ */
 test("Previews retains open sessions after Close All and reacts to Session Window changes", async () => {
   const detached = group("detached");
   detached.previews.push({

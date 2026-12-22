@@ -233,7 +233,10 @@ it("OpenCode model references preserve native variants and omit unspecified Dept
   });
 });
 
-/** 生成用の入力を一件も流さず、能力情報だけを得て query を閉じることを確かめる。 */
+/**
+ * 生成用の入力を一件も流さず、能力情報だけを得て query を閉じることを確かめる。
+ * 一覧の更新だけで生成料金が発生したり、ツールが実行されたりしないようにする。
+ */
 it("Claude discovery reads metadata with a never-yielding prompt and closes the query", async () => {
   let closed = 0;
   let pendingInput: Promise<IteratorResult<SDKUserMessage>> | undefined;

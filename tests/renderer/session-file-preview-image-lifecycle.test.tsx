@@ -917,7 +917,10 @@ test("MMD File Preview はMermaid表示経路とSourceを切り替える", async
   }
 });
 
-/** HTML と HTM の再読み込みで隔離ビューが作り直され、検索時は原文表示に切り替わり、元のプレビューモードにも戻れることを確かめる。 */
+/**
+ * HTML と HTM の再読み込みで隔離ビューが作り直され、検索時は原文表示に切り替わり、元のプレビューモードにも戻れることを確かめる。
+ * HTML の内容が同じでも、前の JavaScript の実行状態を引き継がないようにする。
+ */
 test("HTML File PreviewはReloadでviewを再生成し原文SourceとFindを保持する", async () => {
   for (const name of ["page.html", "page.HTM"]) {
     const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -2050,7 +2053,10 @@ function dispatchPointerEvent(
   target.dispatchEvent(event);
 }
 
-/** 単体 Mermaid と Markdown 内の図のどちらも、拡縮では検索位置を保持し、本文が更新されれば一致位置を再計算することを確かめる。 */
+/**
+ * 単体 Mermaid と Markdown 内の図のどちらも、拡縮では検索位置を保持し、本文が更新されれば一致位置を再計算することを確かめる。
+ * 倍率表示の変化も本文の変更とみなすと、図を拡大するたびに検索位置が先頭の一致へ戻ってしまう。
+ */
 test("rich previewは図の拡縮で検索位置を保持し本文更新には追従する", async () => {
   const mermaid = (await import("mermaid")).default;
   const originalRender = mermaid.render;

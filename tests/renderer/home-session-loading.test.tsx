@@ -975,7 +975,10 @@ test("Open summary失敗でも一覧を保ちRandomだけ停止し、回復後�
   }
 });
 
-/** ページ追加と別に待っている履歴・Open要約が後で届いても、Randomの開始条件に反映されることを確認する。 */
+/**
+ * ページ追加と別に待っている履歴・Open要約が後で届いても、Randomの開始条件に反映されることを確認する。
+ * ページ追加を理由に取得中の要約を破棄すると、使用中の Character を候補から除外できない。
+ */
 test("履歴とopen summaryの遅延中に追加pageが成功してもRandom開始へ反映する", async () => {
   const pendingUsage =
     deferred<Array<{ characterId: string; sessionKind: "default" }>>();

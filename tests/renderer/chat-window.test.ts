@@ -2359,7 +2359,10 @@ test("ChatWindow は未選択Auxiliaryの可視labelを空にして作成入口�
   dom.window.close();
 });
 
-/** ポインターによる既定動作を停止してもスプリッターがフォーカスを得て、活性化を通知する。 */
+/**
+ * ポインターによる既定動作を停止してもスプリッターがフォーカスを得て、活性化を通知する。
+ * フォーカスが端末に残ると、仕切りを操作するつもりで押した矢印キーや Enter がシェルに届く。
+ */
 test("ChatDockSplitter はpointer操作でfocusを取得してactivateを通知する", async () => {
   const previousActEnvironment = (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }

@@ -1121,7 +1121,10 @@ test("HomeのMonitorはMainとAuxiliaryの実行状態をlive通知から同期�
   }
 });
 
-/** HomeApp の左下 PR ショートカットが、対象指定なしで PR 窓を開きつつ Home の状態と待機・Retry 復帰を保つ。 */
+/**
+ * HomeApp の左下 PR ショートカットが、対象指定なしで PR 窓を開きつつ Home の状態と待機・Retry 復帰を保つ。
+ * すでに PR 窓が開いているときは、閲覧中の PR を切り替えずにその窓へ戻るための入口になる。
+ */
 test("HomeAppの左下PRショートカットはタブやPRフィルタを変えずにopenHomeLocalPr(undefined)を呼ぶ", async () => {
   const { dom, rootElement, cleanup } = setupHomeAppDom();
 

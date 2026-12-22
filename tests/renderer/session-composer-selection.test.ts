@@ -50,7 +50,9 @@ test("buildSkillPromptInsertionState は空 draft に snippet と末尾改行を
   });
 });
 
-/** 既存文の先頭の空白を整理し、前置した指示と既存文の境目にカーソルを移す。 */
+/**
+ * 既存文の先頭の空白を整理して指示を前置し、カーソルは結合後の文末に置く。
+ */
 test("buildSkillPromptInsertionState は先頭空白を除いて既存 draft の前に snippet を入れる", () => {
   assert.deepEqual(
     buildSkillPromptInsertionState("copilot", "review", "  直して"),

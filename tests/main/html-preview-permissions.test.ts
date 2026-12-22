@@ -186,7 +186,10 @@ test("permission approval remains frame- and media-specific and expires with the
   }
 });
 
-/** 画面と機器を利用者の選択どおりに返し、遷移後の選択は無効にすることを確かめる。 */
+/**
+ * 画面と機器を利用者の選択どおりに返し、遷移後の選択は無効にすることを確かめる。
+ * シリアルポートの選択イベントは要求元フレームを示さないため、ページ本体と埋め込み先の両方を表示する。
+ */
 test("display and device handlers require explicit selection and cancel stale choices", async () => {
   const h = await harness();
   try {

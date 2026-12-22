@@ -62,7 +62,10 @@ test("OpenCode checks the CLI version before resolving the unchanged native envi
   }
 });
 
-/** 対応版でも相対パス・空・複数行の DB 出力を拒否し、開始前に取り消された場合は CLI を呼ばないことを確かめる。 */
+/**
+ * 対応版でも相対パス・空・複数行の DB 出力を拒否し、開始前に取り消された場合は CLI を呼ばないことを確かめる。
+ * このパスを基に、同じ DB を使うサーバーの起動を直列化する。
+ */
 test("OpenCode rejects invalid database announcements and pre-aborted lookup", async () => {
   for (const output of [
     "relative.sqlite",
@@ -102,7 +105,10 @@ test("OpenCode rejects invalid database announcements and pre-aborted lookup", a
   assert.equal(count, 0);
 });
 
-/** Windows の PATH にある既知の npm shim は対応するネイティブ実行物へ解決し、未知の形式へ変わったら CLI を起動せず拒否することを確かめる。 */
+/**
+ * Windows の PATH にある既知の npm shim は対応するネイティブ実行物へ解決し、未知の形式へ変わったら CLI を起動せず拒否することを確かめる。
+ * shim をシェルで実行すると、CLI の起動以外に書き加えられた処理まで動いてしまう。
+ */
 test("OpenCode resolves the official npm shim but does not bypass unknown Windows commands", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-opencode-path-"));
   try {

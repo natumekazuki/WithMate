@@ -438,7 +438,10 @@ test("live配送は再openとowner lookup失敗でも宛先境界を維持する
   });
 });
 
-/** 監視一覧専用の無効化通知が Home にだけ届き、会話窓や設定窓へ漏れないことを確かめる。 */
+/**
+ * 監視一覧専用の無効化通知が Home にだけ届き、会話窓や設定窓へ漏れないことを確かめる。
+ * 一覧の復元だけで会話窓の購読処理が本文を再取得するのを防ぐ。
+ */
 test("broadcastMonitorSessionInvalidation は Home にだけ配信する", () => {
   const home = createWindow();
   const settings = createWindow();

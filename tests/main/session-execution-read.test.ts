@@ -1203,7 +1203,10 @@ test("Main child candidates keep their own avatar and reflect run completion", a
   });
 });
 
-/** Main が作成した子だけを相手枠に含め、相手を特定できない履歴は初期枠に残す。 */
+/**
+ * Main が作成した子だけを相手枠に含め、相手を特定できない履歴は初期枠に残す。
+ * GUI からの Steer は予約分も含め、実際の対象 Turn の枠を引き継ぐ。Agent の追加入力にはこの規則を適用しない。
+ */
 test("Main conversation frames keep only created children and preserve unattributed history in the initial frame", async () => {
   await fixture(({ sessions, turns, queue, read }) => {
     const parent = sessions.insertSession({

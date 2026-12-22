@@ -57,7 +57,10 @@ function readLogs(logsPath: string): AppLogInput[] {
   );
 }
 
-/** 仮想時計で集計境界をまたぎ、大量の診断を一行にまとめて空区間を出力しないことを確かめる。 */
+/**
+ * 仮想時計で集計境界をまたぎ、大量の診断を一行にまとめて空区間を出力しないことを確かめる。
+ * 進捗が届くたびに診断を同期書き込みすると、Main の応答が滞る。
+ */
 test("通常診断は固定区間の集計に縮約する", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const logs: AppLogInput[] = [];
@@ -176,7 +179,10 @@ test("操作容量超過は有限overflowへ集計してsampleもboundedに保�
   }
 });
 
-/** 集計が満杯でも失敗と致命的エラーを待たずに書き出し、失敗を最終集計にも数えることを確かめる。 */
+/**
+ * 集計が満杯でも失敗と致命的エラーを待たずに書き出し、失敗を最終集計にも数えることを確かめる。
+ * 異常終了すると、次の集計時刻まで待った診断は記録に残らない。
+ */
 test("失敗とfatalは集計の容量とtimerに依存しない", () => {
   const logsPath = mkdtempSync(path.join(tmpdir(), "withmate-storage-log-"));
   const logger = appLogger(logsPath);

@@ -16,7 +16,9 @@ import {
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 
-/** 共有 Worker で到着後に失効した Turn の読み書きを効果なしで拒否し、次の有効な Turn は妨げないことを確認する。 */
+/**
+ * Main の受付後、共有 Worker に届く前に失効した Turn の読み書きは、何も変更せずに拒否する。次の有効な Turn は妨げない。
+ */
 test("shared storage checks captured turn admission on arrival without blocking the next turn", async () => {
   const directory = await mkdtemp(
     join(tmpdir(), "withmate-shared-turn-worker-"),

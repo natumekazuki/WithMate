@@ -26,7 +26,10 @@ const resolveEnvironment: typeof resolveOpenCodeEnvironment = async (
   env: options.env ?? {},
 });
 
-/** 起動通知では IPv4 ループバックの HTTP オリジンだけを採用し、認証情報・パス・クエリ付きの URL も拒否する。 */
+/**
+ * 起動通知では IPv4 ループバックの HTTP オリジンだけを採用し、認証情報・パス・クエリ付きの URL も拒否する。
+ * 通知された宛先には、このサーバー専用のパスワードを送る。
+ */
 test("OpenCode startup URL is restricted to owned IPv4 loopback", () => {
   assert.equal(
     parseOpenCodeServerUrl({ url: "http://127.0.0.1:12345" }),
@@ -45,7 +48,10 @@ test("OpenCode startup URL is restricted to owned IPv4 loopback", () => {
   }
 });
 
-/** 同じ DB の起動を直列化し、各子プロセス固有のパスワードで認証しながら、実際の終了通知までクリーンアップ済みと扱わない。 */
+/**
+ * 同じ DB の起動を直列化し、各子プロセス固有のパスワードで認証しながら、実際の終了通知までクリーンアップ済みと扱わない。
+ * 並行して起動すると、同じ DB に対するマイグレーションが競合する。
+ */
 test("OpenCode authenticates, serializes bootstrap and preserves cleanup confirmation", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-opencode-日本語 "),

@@ -164,7 +164,10 @@ test("Mermaidの拡縮・100%・Fitは図ごとに独立する", async () => {
   });
 });
 
-/** SVG と HTML のリンクで元の宛先だけを委譲し、中クリックやパニングでナビゲーションしないことを確認する。 */
+/**
+ * SVG と HTML のリンクで元の宛先だけを委譲し、中クリックやパニングでナビゲーションしないことを確認する。
+ * 相対リンクの基準はブラウザーの表示先ではなく、図を含むファイルの場所になる。
+ */
 test("Mermaid linkはraw targetを委譲しauxiliary clickとpanで遷移しない", async () => {
   const opened: string[] = [];
   await withViewport(

@@ -308,7 +308,10 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
   }
 });
 
-/** 実 xterm の Web リンクと OSC 8 を Ctrl＋左クリックでのみ開き、許可されない URI や通常クリックは開かず、失敗を alert に出すことを確認する。 */
+/**
+ * 実 xterm の Web リンクと OSC 8 を Ctrl＋左クリックでのみ開き、許可されない URI や通常クリックは開かず、失敗を alert に出すことを確認する。
+ * 通常の文字選択で意図せず外部ページを開かないようにする。
+ */
 it("端末出力のWebリンクをCtrl＋左クリックで開き、失敗を表示する", async (context) => {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
     pretendToBeVisual: true,

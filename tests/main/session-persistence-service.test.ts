@@ -1974,7 +1974,10 @@ describe("SessionPersistenceService", () => {
     );
   });
 
-  /** 保存済み承認モードが never の間は、タイトル変更に別の Reviewer が混ざっても、返却値と保存結果が現在のキャッシュの Reviewer を維持することを確認する。 */
+  /**
+   * 保存済み承認モードが never の間は、タイトル変更に別の Reviewer が混ざっても、返却値と保存結果が現在のキャッシュの Reviewer を維持することを確認する。
+   * 対話的な承認に戻したときに、古い画面から届いた別の Reviewer が有効になるのを防ぐ。
+   */
   it("updateSession は保存済みApprovalがneverの間Reviewerを保持する", async () => {
     const storedSession = createSession({
       approvalMode: "never",
@@ -2395,7 +2398,10 @@ describe("SessionPersistenceService", () => {
     assert.equal(storedSessions[0]?.taskTitle, legacySession.taskTitle);
   });
 
-  /** 親 Session の削除結果が従属 Auxiliary の ID を返し、親子のウィンドウ、実行時の紐付け、Provider キャッシュも片付けることを確認する。 */
+  /**
+   * 親 Session の削除結果が従属 Auxiliary の ID を返し、親子のウィンドウ、実行時の紐付け、Provider キャッシュも片付けることを確認する。
+   * 呼び出し側は、返された ID を使って削除済みの Auxiliary の通知を取り下げる。
+   */
   it("deleteSession は関連状態を片付けて window close を呼ぶ", async () => {
     const session = createSession();
     const storedSessions: Session[] = [session];

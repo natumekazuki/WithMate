@@ -78,7 +78,10 @@ test("PDF reader assets stay inside their bundle and carry the isolated CSP", as
   }
 });
 
-/** PDF リーダーは指定の iframe 文書に限定し、一般の画面遷移には制限を広げないことを確認する。 */
+/**
+ * PDF リーダーは指定の iframe 文書に限定し、一般の画面遷移には制限を広げないことを確認する。
+ * CSP の connect-src だけでは、文書自体の遷移による外部通信を防げない。
+ */
 test("PDF navigation is confined to its iframe document without changing normal navigation", () => {
   assert.equal(
     shouldBlockPdfReaderNavigation({

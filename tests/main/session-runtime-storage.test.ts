@@ -265,7 +265,10 @@ it("steerとterminalは非所有データを保ち失敗をatomicに戻す", asy
   });
 });
 
-/** 更新前の所有者と状態が一致する場合に限り、タイトルや履歴を保ったまま実行情報を確定することを確かめる。 */
+/**
+ * 更新前の所有者と状態が一致する場合に限り、タイトルや履歴を保ったまま実行情報を確定することを確かめる。
+ * 遅れて終わった開始準備や失敗処理が、別の実行の状態を上書きするのを防ぐ。
+ */
 it("run checkpointはCASとread-onlyを保護する", async () => {
   await withStore((storage, db, incarnationId) => {
     storage.setSessionTitle("session", incarnationId, "User renamed title");

@@ -4,7 +4,10 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { usePastedFileReplacement } from "../../src/chat/use-pasted-file-replacement.js";
 
-/** 明示的な置換確認でも、所有者の切替で旧要求を取り消し、アンマウント時に未応答の Promise を cancel で解決する。 */
+/**
+ * 明示的な置換確認でも、所有者の切替で旧要求を取り消し、アンマウント時に未応答の Promise を cancel で解決する。
+ * 衝突判定の間に添付先が変わると、元の添付先では確認に答えられなくなる。
+ */
 test(
   "paste replacement cancels stale owners and settles on unmount",
   { timeout: 3000 },

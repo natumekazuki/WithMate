@@ -274,7 +274,10 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
   }
 });
 
-/** 回答にチェックを付けて非表示中に相談が取り下げられても選択を保ち、結果不明からの明示再試行が同じ要求を送ることを確認する。 */
+/**
+ * 回答にチェックを付けて非表示中に相談が取り下げられても選択を保ち、結果不明からの明示再試行が同じ要求を送ることを確認する。
+ * 応答を失っても回答は保存済みかもしれないため、操作 ID を変えると二重に登録しかねない。
+ */
 test("Coordination keeps withdrawn answer draft and retries the same operation", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');
   const globals = [

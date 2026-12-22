@@ -38,7 +38,10 @@ test("PDF files are classified by extension or signature", () => {
   );
 });
 
-/** 現在のPDFフレームからの通知だけを受け付け、ホスト側の操作には利用者の明示選択を求めることを確認する。 */
+/**
+ * 現在のPDFフレームからの通知だけを受け付け、ホスト側の操作には利用者の明示選択を求めることを確認する。
+ * 選択の通知からボタンを押すまでに範囲が変わり得るので、コピーや引用には押下後の要求に対応する回答を使う。
+ */
 test("PDF frame proposals require matching identity and explicit host actions", async () => {
   const dom = new JSDOM(
     "<!doctype html><body><header id='actions'></header><div id='root'></div></body>",
@@ -334,7 +337,10 @@ test("PDF settings and host Find reach the existing frame without retransferring
   }
 });
 
-/** リーダー起動の待機期限とエラーを確認し、失敗または終了した旧リーダーの通知が交換後に反映されないことを確かめる。 */
+/**
+ * リーダー起動の待機期限とエラーを確認し、失敗または終了した旧リーダーの通知が交換後に反映されないことを確かめる。
+ * 起動期限は ready を待つためのもので、PDF 自体の読み込みに時間がかかっても起動失敗とはみなさない。
+ */
 test("PDF startup waits finitely and a failed or removed reader cannot affect its replacement", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const dom = new JSDOM("<!doctype html><body><div id='root'></div></body>", {

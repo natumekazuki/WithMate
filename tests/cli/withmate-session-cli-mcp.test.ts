@@ -827,7 +827,10 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
   }
 });
 
-/** 照会や方針の更新だけでなく、予約からも生じ得るホストコマンドの作用を示す。 */
+/**
+ * 照会や方針の更新だけでなく、予約からも生じ得るホストコマンドの作用を示す。
+ * 設定の置換や解除では既存の値が失われるため、単なる追加とは区別する。
+ */
 test("MCP tools list distinguishes read-only queries, policy replacement, and host command effects", async () => {
   const server = createWithMateSessionMcpServer({ env, connection });
   const client = new Client({

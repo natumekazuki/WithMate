@@ -401,7 +401,10 @@ it("retrieves Claude quota without a prompt and waits for child close", async ()
   assert.deepEqual(await promptResult, { done: true, value: undefined });
 });
 
-/** 設定を安全に検証できない場合や取消済みの場合は、利用枠用 SDK を起動しない。 */
+/**
+ * 設定を安全に検証できない場合や取消済みの場合は、利用枠用 SDK を起動しない。
+ * プロンプトを送らない照会でも、管理設定によってフックや MCP が強制される場合がある。
+ */
 it("rejects unverified, managed or canceled Claude quota requests before query", async () => {
   for (const outcome of ["managed", "failure", "canceled"] as const) {
     let calls = 0;
@@ -972,7 +975,9 @@ it("Claude common output keeps block identity and text finality after stream fai
   }
 });
 
-/** 同じ通知の再送では確定根拠を残し、本文が変わった場合だけ古い根拠を無効にする。 */
+/**
+ * 同じ通知の再送では確定根拠を残す。本文が同じでもブロックの位置が変われば、変更前の result では最終回答を特定できない。
+ */
 it("Claude invalidates stale result evidence only after a real same-message change", async () => {
   for (const update of [
     "duplicate",
@@ -1032,7 +1037,10 @@ it("Claude invalidates stale result evidence only after a real same-message chan
   }
 });
 
-/** 本文が同じでも別ブロックは独立したまま、操作通知や途中失敗を越えて残す。 */
+/**
+ * 本文が同じでも別ブロックは独立したまま、操作通知や途中失敗を越えて残す。
+ * SDK のブロック単位の通知は、メッセージ全体の置き換えではない。
+ */
 it("Claude retains separate same-message block notifications through a tool and failure", async () => {
   for (const failed of [false, true]) {
     const adapter = new ClaudeAdapter({
@@ -1276,7 +1284,10 @@ it("Claude codingは送信UUIDの結果まで入力を保持する", async (t) =
   }
 });
 
-/** 送信に対応する result だけで閉じず、子タスクの報告と親の取りまとめが済んだ後の idle を待つ。 */
+/**
+ * 送信に対応する result だけで閉じず、子タスクの報告と親の取りまとめが済んだ後の idle を待つ。
+ * 子の一覧が空になった後にも報告が届くため、一覧だけでは終了を判定できない。
+ */
 it("Claudeは複数の子報告と親の取りまとめ後のidleまで待つ", async () => {
   for (const resultFirst of [true, false]) {
     let inputEnd: Promise<IteratorResult<SDKUserMessage>> | undefined;
@@ -1542,7 +1553,10 @@ it("Claudeは子の承認を中継しambient監視を完了待ちに含めない
   assert.equal(completed.assistantText, "Final");
 });
 
-/** 別通知の後に本来の結果を得られない場合、起動・通信失敗や取消を部分結果とともに返す。 */
+/**
+ * 別通知の後に本来の結果を得られない場合、起動・通信失敗や取消を部分結果とともに返す。
+ * 起動時の失敗には、送信した入力の UUID が付かないことがある。
+ */
 it("Claude codingは通知後の失敗・取消・EOFと起動失敗を保持する", async () => {
   for (const outcome of ["eof", "failed", "canceled", "startup"] as const) {
     const controller = new AbortController();
@@ -1639,7 +1653,10 @@ it("Claudeの長い本文をprogressと成功結果に保持する", async () =>
   assert.ok(received.every((text) => text === body));
 });
 
-/** 前景 Turn に専用 MCP 設定と再開情報を渡し、画面や保存用応答には認証情報を出さない。 */
+/**
+ * 前景 Turn に専用 MCP 設定と再開情報を渡し、画面や保存用応答には認証情報を出さない。
+ * 専用設定だけに限定すると、利用者が設定した他の MCP サーバーを見つけられなくなる。
+ */
 it("Claude foregroundのHTTP MCP設定とtoken秘匿化を保つ", async () => {
   const request = input("saved-thread");
   request.agentRuntimeBinding = {
@@ -2279,7 +2296,10 @@ it("lets cancellation dominate a later successful SDK result", async () => {
   );
 });
 
-/** SDK の取消後も子プロセスが終了するまで実行結果を確定しない。 */
+/**
+ * SDK の取消後も子プロセスが終了するまで実行結果を確定しない。
+ * SDK が停止を通知しても、子が生きている間に再送すると同じ作業領域で処理が競合する。
+ */
 it("keeps the canceled provider promise pending until child exit", async () => {
   const controller = new AbortController();
   const child = Object.assign(new EventEmitter(), {
@@ -2640,7 +2660,10 @@ it("does not prompt for approvals or questions in Preapproved Only", async () =>
   await adapter.runSessionTurn(request);
 });
 
-/** 捕捉済みの希望速度を SDK へ渡し、実際に選択された速度を成果物に記録する。 */
+/**
+ * 捕捉済みの希望速度を SDK へ渡し、実際に選択された速度を成果物に記録する。
+ * Standard でも明示的に無効化しないと、利用者の設定から Fast を引き継いで追加料金が発生し得る。
+ */
 it("applies captured Claude speed and reports native speed outcomes", async () => {
   for (const [codexSpeed, state, label] of [
     ["standard", "off", "Standard"],
@@ -2829,7 +2852,10 @@ it("preserves streamed partial text when the SDK ends before result", async () =
   });
 });
 
-/** 複数の Bash 操作を順に有限のプレビューで記録する一方、回答本文は切り詰めない。 */
+/**
+ * 複数の Bash 操作を順に有限のプレビューで記録する一方、回答本文は切り詰めない。
+ * 長いコマンドを繰り返すと、進捗と履歴の両方に全文を残すだけで Main のメモリを圧迫する。
+ */
 it("ClaudeはBash summaryとoperation previewをboundedにし本文と操作順序を保つ", async () => {
   const command = "x".repeat(1024 * 1024);
   const body = "answer".repeat(20000);

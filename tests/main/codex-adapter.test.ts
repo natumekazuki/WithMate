@@ -825,7 +825,10 @@ it("CodexのHTTP MCP credentialと既存native設定の境界を保つ", async (
     assert.doesNotMatch(JSON.stringify(output), /opaque-http-token/);
   }));
 
-/** 通知バーストの途中で予約した macrotask が実行され、live には一件の変更を未変更の step と一緒に再送しない。 */
+/**
+ * 通知バーストの途中で予約した macrotask が実行され、live には一件の変更を未変更の step と一緒に再送しない。
+ * 受信済みの通知が続くと、解決済みの Promise を await するだけでは Main のタイマーに処理が回らない。
+ */
 it(
   "Codexは変更stepだけを渡しevent burst中にもmacrotaskへyieldする",
   { timeout: 10_000 },
@@ -1524,8 +1527,10 @@ it(
     }),
 );
 
-// FakeTransport では開始応答前の通知と実際の EOF の競合を再現できない。
-/** 実 stdio が EOF になる前に受信した本文・操作詳細を順に適用し、終端通知があった場合だけ成功とする。 */
+/**
+ * 実 stdio が EOF になる前に受信した本文・操作詳細を順に適用し、終端通知があった場合だけ成功とする。
+ * FakeTransport では開始応答前の通知と実際の EOF の競合を再現できない。
+ */
 it(
   "実stdioのEOF前completedと取得済み本文・Detailsを保持する",
   { timeout: 10_000 },
@@ -1588,7 +1593,10 @@ setInterval(() => {}, 1000);
     }),
 );
 
-/** live timer を止めても現在 thread の一時エラーだけが即時に秘匿表示され、正常な item の到着で表示が解除される。 */
+/**
+ * live timer を止めても現在 thread の一時エラーだけが即時に秘匿表示され、正常な item の到着で表示が解除される。
+ * 通常の進捗とまとめると、次の通知で回復したときにエラーが表示前に消えてしまう。
+ */
 it("Codexはlive timer前に一時errorを通知して回復時に解除する", async (context) =>
   workspace(async (directory) => {
     const transport = new FakeTransport();
@@ -1869,7 +1877,10 @@ it("final配送後のterminal control rejectionをpartial付き失敗へ伝播�
     }
   }));
 
-/** 外部取消の入力閉鎖 callback が同期例外を投げても、取消フラグと取得済み本文を持つ部分結果に回収する。 */
+/**
+ * 外部取消の入力閉鎖 callback が同期例外を投げても、取消フラグと取得済み本文を持つ部分結果に回収する。
+ * Promise を返す前に投げた例外は、非同期の拒否と違って AbortSignal のリスナーから漏れ得る。
+ */
 it("abort controlの同期throwを取消partial結果へ閉じ込める", async () =>
   workspace(async (directory) => {
     const transport = new FakeTransport();
@@ -2065,7 +2076,10 @@ it("同scopeのitem再開だけでretry diagnosticを解除しterminal failure�
     assert.equal(state.streamErrorMessage, "provider failed");
   }
 });
-/** 再開時はスレッドを維持しつつ、この Turn に保存された指示を組み立て済みの入力に含めて送る。 */
+/**
+ * 再開時はスレッドを維持しつつ、この Turn に保存された指示を組み立て済みの入力に含めて送る。
+ * 過去の Turn まで返すと、長いスレッドでは再開応答が受信上限を超えてしまう。
+ */
 it("foregroundは保存thread resumeとnative設定、履歴結果を維持する", async () =>
   workspace(async (directory) => {
     const fresh = new FakeTransport();
@@ -2781,7 +2795,10 @@ it("native token usageはthread baselineからturn差分を集計する", () => 
   assert.deepEqual(state.usage, breakdown(30, 12));
 });
 
-/** 実 stdio で終端より遅れた steer の成功 ACK を破棄せず、元 turn の受理履歴と info 診断まで残す。 */
+/**
+ * 実 stdio で終端より遅れた steer の成功 ACK を破棄せず、元 turn の受理履歴と info 診断まで残す。
+ * 実際の通信では、終端通知で接続を閉じると応答待ちの RPC まで失敗し、受理済みの入力を再送しかねない。
+ */
 it(
   "steer成功ACKはterminalが先に届いても受理結果を保持する",
   { timeout: 5_000 },
@@ -2854,7 +2871,10 @@ setInterval(() => {}, 1000);
     }),
 );
 
-/** 開始 ACK 前の実 stdio バーストをまとめて Worker へ渡し、別 thread を除いた全本文と承認後のツール結果を保持する。 */
+/**
+ * 開始 ACK 前の実 stdio バーストをまとめて Worker へ渡し、別 thread を除いた全本文と承認後のツール結果を保持する。
+ * FakeTransport では、開始応答を待つ間に通知が実際の受信キューにたまる状況を再現できない。
+ */
 it(
   "実stdioの小delta burstを全量処理して承認後にturnを完了する",
   { timeout: 10_000 },

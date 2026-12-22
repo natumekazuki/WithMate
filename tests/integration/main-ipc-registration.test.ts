@@ -1913,7 +1913,10 @@ test("Additional Directory検証IPCは所有Sessionだけを認可しHome専用A
   assert.deepEqual(validated, [directoryPath]);
 });
 
-/** Windows でドライブ未指定の rooted path を検証前に拒否し、ドライブ付き絶対パスと UNC を検証へ渡すことを確かめる。 */
+/**
+ * Windows でドライブ未指定の rooted path を検証前に拒否し、ドライブ付き絶対パスと UNC を検証へ渡すことを確かめる。
+ * ドライブを省くと、検証時と利用時で別のドライブを指すおそれがある。
+ */
 test(
   "WindowsのAdditional Directory入力はdrive付きとUNCだけをfilesystem検証へ渡す",
   { skip: process.platform !== "win32" },

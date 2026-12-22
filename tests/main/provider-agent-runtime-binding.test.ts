@@ -11,7 +11,10 @@ import {
   boundProviderRawItem,
 } from "../../src-electron/session/provider-payload-limits.js";
 
-/** 秘匿対象がプレビューの打ち切り位置にまたがっても断片を残さず、キーと値を伏せて元のオブジェクトを保持する。 */
+/**
+ * 秘匿対象がプレビューの打ち切り位置にまたがっても断片を残さず、キーと値を伏せて元のオブジェクトを保持する。
+ * 先に切り詰めると秘密値の一部しか残らず、完全一致による置換から漏れてしまう。
+ */
 it("raw preview境界のsecretを断片なしで秘匿化し入力を変更しない", () => {
   const secret = "Z9sensitive[+].secret";
   const shorterSecret = "tiny[+]";

@@ -46,7 +46,10 @@ test("Reviewerを正規化してSDK値とprovider別選択肢へ写像する", (
   );
 });
 
-/** 保存済み方針が never の間は受け取った Reviewer を無視し、承認を求める場合だけ選択値を正規化して採用する。 */
+/**
+ * 保存済み方針が never の間は受け取った Reviewer を無視し、承認を求める場合だけ選択値を正規化して採用する。
+ * 古い Session の更新で保持値が変わると、承認を再開したときに意図しない Reviewer が有効になる。
+ */
 test("保存済みApprovalがneverの間はReviewer更新を現在値へ固定する", () => {
   assert.equal(
     resolveCodexReviewerUpdate(

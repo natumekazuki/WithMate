@@ -104,7 +104,10 @@ describe("resolveTerminalShell", () => {
     }
   });
 
-  /** 相対やroot-relativeの標準ルートを無視し、完全修飾パスだけを使い、存在しない親ディレクトリーでは探索を続ける。 */
+  /**
+   * 相対やroot-relativeの標準ルートを無視し、完全修飾パスだけを使い、存在しない親ディレクトリーでは探索を続ける。
+   * Windows ではドライブを省いたルート相対パスも絶対パスと判定されるが、指す先は現在のドライブに依存する。
+   */
   it("searches only fully qualified roots and continues past missing directories", async () => {
     for (const directory of ["D:\\tools", "\\\\server\\share\\tools"]) {
       assert.equal(
@@ -455,7 +458,10 @@ describe("TerminalService", () => {
     assert.equal(pty.kills, 0);
   });
 
-  /** 大きい正常寸法はspawn・resizeへ渡し、範囲外の数値は操作だけ拒否して既存PTYを残す。 */
+  /**
+   * 大きい正常寸法はspawn・resizeへ渡し、範囲外の数値は操作だけ拒否して既存PTYを残す。
+   * 寸法の上限は、Windows 版の node-pty が使う符号付き SHORT に合わせている。
+   */
   it("accepts large fitted dimensions and rejects invalid native coordinates without ending the PTY", async () => {
     const { service, pty, window, spawns } = setup();
     await service.create("owner", {

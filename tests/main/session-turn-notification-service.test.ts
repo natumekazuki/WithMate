@@ -544,7 +544,10 @@ describe("SessionTurnNotificationService", () => {
     assert.deepEqual(harness.openedSessions, []);
   });
 
-  /** 二種類の非同期設定の失敗を順序によらず隔離し、プレビューだけの失敗では固定文を使う。 */
+  /**
+   * 二種類の非同期設定の失敗を順序によらず隔離し、プレビューだけの失敗では固定文を使う。
+   * 失敗を別々のタイミングで起こし、先の失敗で処理を抜けても後の Promise の拒否が未処理にならないかを調べる。
+   */
   it("通知設定の並行失敗をどちらの順序でも処理する", async () => {
     for (const order of [
       "enabled-first",

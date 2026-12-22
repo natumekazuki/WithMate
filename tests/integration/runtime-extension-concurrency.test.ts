@@ -206,7 +206,10 @@ test("five small Session calls share the existing normal request pool", async ()
   }
 });
 
-/** Glossary・大きい本文・長さ不明の本文が同じ一枠を共有し、占有中でも通常の小さい Session 要求は通る。 */
+/**
+ * Glossary・大きい本文・長さ不明の本文が同じ一枠を共有し、占有中でも通常の小さい Session 要求は通る。
+ * 小さな Glossary 要求も認証後にこの枠を使うことで、受信枠を増やさず同時実行を一件に保つ。
+ */
 test("Glossary and large or unknown bodies retain their single shared slot", async () => {
   let gate = deferred(),
     entered = deferred();
@@ -252,7 +255,10 @@ test("Glossary and large or unknown bodies retain their single shared slot", asy
   }
 });
 
-/** 不正な長さ、上限超過、不正資格情報は処理へ渡さず、途中切断した受信枠を後続要求で再利用できることを確認する。 */
+/**
+ * 不正な長さ、上限超過、不正資格情報は処理へ渡さず、途中切断した受信枠を後続要求で再利用できることを確認する。
+ * 送信元が申告した長さは受信枠を選ぶ目安であり、認証や実際の本文長の検査には代えられない。
+ */
 test("declared lengths never bypass body caps or runtime credentials", async () => {
   let dispatches = 0;
   const runtime = await fixture(

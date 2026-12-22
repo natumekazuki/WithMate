@@ -1411,7 +1411,9 @@ test("createWithMateWindowApi はAuxiliary selection eventを検証してunwrap�
   assert.equal(listeners.has("withmate:auxiliary-session-selection"), false);
 });
 
-/** Auxiliary を開く通知が親と対象の両 ID を正規化し、不正な入力を転送せず、登録した IPC リスナーを解除することを確かめる。 */
+/**
+ * Auxiliary を開く通知では親と対象の両 ID を正規化し、不正な入力を転送しない。画面の再購読までに届く遷移を取りこぼさないよう、購読解除後も IPC リスナーは残す。
+ */
 test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwrapする", () => {
   const { ipcRenderer, listeners } = createIpcRendererStub();
   const sent: unknown[][] = [];

@@ -184,7 +184,10 @@ test("storage worker client rejects a stale generation response", async () => {
   }
 });
 
-/** 更新を送った後に Worker が終了し、結果を確定できない場合に呼び出しを拒否する。 */
+/**
+ * 更新を送った後に Worker が終了し、結果を確定できない場合に呼び出しを拒否する。
+ * 応答を失っても更新は反映済みかもしれないため、未実行とみなして再送しない。
+ */
 test("storage worker client rejects sent mutations after worker exit", async () => {
   const client = new StorageWorkerClient(createFixtureWorkerUrl(), {
     workerData: {},
@@ -482,8 +485,10 @@ test("storage worker resource lanes isolate unrelated work and serialize each re
   }
 });
 
-// クライアントは終了開始後の要求を送らないため、Worker に直接送る。
-/** 終了要求が処理中のリソースを待ち、その間に届く新規要求を明示的に拒否することを確認する。 */
+/**
+ * 終了要求が処理中のリソースを待ち、その間に届く新規要求を明示的に拒否することを確認する。
+ * クライアントは終了開始後の要求を送らないため、Worker に直接送る。
+ */
 test(
   "storage worker entry drains a pending resource lane before shutdown",
   { timeout: 10_000 },

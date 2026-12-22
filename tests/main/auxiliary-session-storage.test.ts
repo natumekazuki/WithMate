@@ -2532,7 +2532,10 @@ test("Auxiliary Reviewerは親から継承した後に独立して保存する",
   }
 });
 
-/** 保存済みの Approval が never の間は、名前と一緒に別の Reviewer を送っても名前だけが更新されることを確かめる。 */
+/**
+ * 保存済みの Approval が never の間は、名前と一緒に別の Reviewer を送っても名前だけが更新されることを確かめる。
+ * 対話的な承認に戻したとき、意図しない Reviewer が有効になるのを防ぐ。
+ */
 test("Auxiliary更新は保存済みApprovalがneverの間Reviewerを保持する", async () => {
   const tempDirectory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-reviewer-never-"),
@@ -3476,7 +3479,10 @@ test("親削除はAuxiliary draft rowも除去する", async () => {
   }
 });
 
-/** 削除後に古い読取結果で更新しても行が復活せず、現存する行には親と下書きの境界を保ってメタデータを更新できることを確かめる。 */
+/**
+ * 削除後に古い読取結果で更新しても行が復活せず、現存する行には親と下書きの境界を保ってメタデータを更新できることを確かめる。
+ * 通常の削除では子も消えるため、親の存在確認を試すケースでは親の行だけを直接削除する。
+ */
 test("Auxiliaryの削除後更新は行を復活させず現存行のmetadata更新に成功する", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-existing-row-cas-"),
@@ -3841,7 +3847,10 @@ test("Auxiliary artifact詳細はmessage投影と分離して再読込できる"
   }
 });
 
-/** 補助セッションのメタデータだけを変えても、既存メッセージの SQLite 行 ID・作成時刻・本文が同じであることを確かめる。 */
+/**
+ * 補助セッションのメタデータだけを変えても、既存メッセージの SQLite 行 ID・作成時刻・本文が同じであることを確かめる。
+ * 本文の再読だけでは、タイトル変更のたびに長い履歴を全行書き直す処理を見逃してしまう。
+ */
 test("Auxiliary metadata更新は変更のないmessage行を保持する", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-message-stability-"),

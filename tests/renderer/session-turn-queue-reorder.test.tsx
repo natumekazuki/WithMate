@@ -226,7 +226,10 @@ test("queue projection follows persisted execution order without moving history"
   }
 });
 
-/** 保存前の表示を変えず二重送信を止め、保存後は移動先と端の操作可否にフォーカスを合わせる。 */
+/**
+ * 保存前の表示を変えず二重送信を止め、保存後は移動先と端の操作可否にフォーカスを合わせる。
+ * 操作中に待機順が変わった場合に保存側で競合を検出できるよう、変更前の受付 ID の並びも渡す。
+ */
 test("queue move keeps receipt focus and waits for the saved order", async () => {
   const view = await mount();
   try {

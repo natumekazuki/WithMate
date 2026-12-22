@@ -136,7 +136,10 @@ test("StateMutationRevision はrefetch待機中の楽観またはsubscription更
   assert.equal(revisions.isCurrent(refetchStartedAt), false);
 });
 
-/** ローカルのピン保持を指定した場合でも本体は再取得結果に更新し、保持指定がなければ取得した Session をそのまま返す。 */
+/**
+ * ローカルのピン保持を指定した場合でも本体は再取得結果に更新し、保持指定がなければ取得した Session をそのまま返す。
+ * 再取得の応答を待つ間に変更したピンを、古い状態に戻さないための指定である。
+ */
 test("session refetch は局所的なpin projectionを維持して権威ある本体状態を反映する", () => {
   const current = createSession({
     isPinned: true,

@@ -8,7 +8,10 @@ import {
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
 
-/** 実行中の別入力を保護し、Main/Aux の再送を同じ要求 ID で確定する。 */
+/**
+ * 実行中の別入力を保護し、Main/Aux の再送を同じ要求 ID で確定する。
+ * 応答がなくても再送は受け付けられている可能性があり、新しい ID を発行すると二重に登録しかねない。
+ */
 test(
   "実行中でもMain/Auxの確定失敗Resendを受け付け、未知の受付は同じIDで回復する",
   { timeout: 10_000 },

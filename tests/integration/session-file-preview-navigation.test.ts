@@ -249,7 +249,10 @@ async function createNavigation() {
   };
 }
 
-/** 追加ルートのリンク先を変更してから解除しても、開いていた Preview は確定済みの実ファイルだけを読め、別ファイルと失効した Explorer ルートは拒否されることを確かめる。 */
+/**
+ * 追加ルートのリンク先を変更してから解除しても、開いていた Preview は確定済みの実ファイルだけを読め、別ファイルと失効した Explorer ルートは拒否されることを確かめる。
+ * 解除で変わるのはエージェントの作業範囲で、利用者がすでに開いたファイルの閲覧権限とは別に扱う。
+ */
 test("通常Previewのfile読込は作業root解除から独立しWindow対象に束縛される", async () => {
   const h = await createNavigation();
   try {

@@ -9,7 +9,10 @@ import {
   getSandboxOptionsForProviderSelection,
 } from "../../src-shared/settings/provider-runtime-options.js";
 
-/** Claude の固有モードが選択肢から漏れず、Claude と Codex がそれぞれの既定の承認方式を維持することを確かめる。 */
+/**
+ * Claude の固有モードが選択肢から漏れず、Claude と Codex がそれぞれの既定の承認方式を維持することを確かめる。
+ * Claude の Accept Edits、Preapproved Only、Plan は新規選択用ではなく、保存済みの設定を引き継ぐために受け付ける。
+ */
 test("Claude preserves accepted internal approval values and the on-request default", () => {
   assert.deepEqual(
     new Set(getApprovalOptionsForProvider("claude").map(({ value }) => value)),

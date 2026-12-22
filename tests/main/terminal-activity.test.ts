@@ -26,7 +26,10 @@ it("preserves shell activity across focus reports and returns to idle after empt
   assert.equal(tracker.getActivity(), "idle");
 });
 
-/** 実入力やフォーカス通知との混在入力は古い idle 通知を無効にし、新しい busy の後に届く idle だけで入力待ちに戻る。 */
+/**
+ * 実入力やフォーカス通知との混在入力は古い idle 通知を無効にし、新しい busy の後に届く idle だけで入力待ちに戻る。
+ * 遅れて届いた idle を受け入れると、編集中やコマンド開始直前の端末を確認なしで閉じてしまう。
+ */
 it("invalidates idle for keyboard or mixed input until the shell returns from read-line", () => {
   for (const input of [
     "a",

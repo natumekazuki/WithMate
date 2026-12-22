@@ -323,7 +323,10 @@ test("同時publishはpartial artifactを公開せずcapacityを守る", async (
     await b.cleanupGeneration();
   }));
 
-/** 容量に達したときは専用エラーを返し、追加の資格情報ファイルにセキュリティ処理を実行しない。 */
+/**
+ * 容量に達したときは専用エラーを返し、追加の資格情報ファイルにセキュリティ処理を実行しない。
+ * 登録できない資格情報を先に作成すると、公開に失敗した後も秘密を含むファイルが残り得る。
+ */
 test("capacity fullではsecurity callback前に失敗する", async () =>
   withRoot(async (root) => {
     await publishRuntimeDiscoveryEntry(options(root, UUIDS[0], UUIDS[1]));
@@ -399,7 +402,10 @@ test("publication commit後のlock解放失敗はowner entryをrollbackする", 
     }
   }));
 
-/** テスト時計を進めて heartbeat を更新すると、lease の時刻は進むが初回公開時の ACL 処理は繰り返さない。 */
+/**
+ * テスト時計を進めて heartbeat を更新すると、lease の時刻は進むが初回公開時の ACL 処理は繰り返さない。
+ * 定期更新のたびに ACL を設定すると、共通ロックを長く占有して稼働中のランタイムまで期限切れになり得る。
+ */
 test("heartbeatはACL処理を再実行せずfake clockのleaseを更新する", async () =>
   withRoot(async (root) => {
     let now = 0;

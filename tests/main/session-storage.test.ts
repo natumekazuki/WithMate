@@ -276,7 +276,10 @@ describe("SessionStorage", () => {
     }
   });
 
-  /** メッセージテーブルを読めない状態にしても ID 指定で本文なしの summary が返り、存在しない ID は null になる。 */
+  /**
+   * メッセージテーブルを読めない状態にしても ID 指定で本文なしの summary が返り、存在しない ID は null になる。
+   * 長い会話を復元し終える前に、Session の画面や関連ファイルを表示できるようにする。
+   */
   it("ID指定のsummary読取はmessage tableに依存しない", async () => {
     const tempDirectory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-session-summary-"),

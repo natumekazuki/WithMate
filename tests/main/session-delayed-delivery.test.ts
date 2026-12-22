@@ -575,7 +575,10 @@ test("reopened Worker resumes saved eligible delayed receipt without another sen
   }
 });
 
-/** 保存済みの取消と実行の解放を区別し、解放待ちの表示と後続の配送順を確認する。 */
+/**
+ * 保存済みの取消と実行の解放を区別し、解放待ちの表示と後続の配送順を確認する。
+ * 取消を保存しても送信元が動いている間は、宛先による成果物の確認や変更と競合し得る。
+ */
 test("saved cancellation still waits for exact source execution release", async () => {
   const f = await fixture();
   let queue: SessionTurnQueueService | undefined;

@@ -2236,7 +2236,10 @@ test("SessionMessageColumn はbookmark controlをnative buttonで操作する", 
   }
 });
 
-/** 縮小ボタンは本文の操作として置き、別のDetailsを縮小の持ち主にしない。 */
+/**
+ * 縮小ボタンは本文の操作として置き、別のDetailsを縮小の持ち主にしない。
+ * カード全体を基準にすると、本文を通り過ぎても縮小ボタンが展開中の Details に重なって追従する。
+ */
 test("SessionMessageColumn は個別collapse controlを本文wrapper内に保ちDetailsをownerに含めない", async () => {
   const messages = [createArtifactMessage()];
   messages[0]!.text = "long message ".repeat(80);
@@ -7044,8 +7047,10 @@ test("SessionComposerExpanded は Hide を描画せず、Send を設定グルー
   assert.equal(sendButton.disabled, true);
 });
 
-// ここではキュー受付を渡さない。実行中も次の送信向けに設定を変えられる場合とは区別する。
-/** 実行操作に続く右端に末尾移動と表示切替を置き、実行中の設定変更は無効にする。 */
+/**
+ * 実行操作に続く右端に末尾移動と表示切替を置き、実行中の設定変更は無効にする。
+ * ここではキュー受付を渡さない。実行中も次の送信向けに設定を変えられる場合とは区別する。
+ */
 test("SessionComposerExpanded は実行中の操作後に jump button と表示切替を右側 group へ描画する", () => {
   /** 同一の展開Composerを実行中・待機中・ブロック中で描き分ける。 */
   const renderComposer = (isRunning: boolean, composerBlocked = false) =>
@@ -7668,8 +7673,10 @@ test("SessionActionDockCompactRow は実行状態が変わっても Main / Auxil
   }
 });
 
-// キュー受付があると実行中でも次の送信用に Model と Depth を選べるため、ここでは渡さない。
-/** ModelとDepthの保持値を変えず、操作ごとに許可・制限を独立して適用する。 */
+/**
+ * ModelとDepthの保持値を変えず、操作ごとに許可・制限を独立して適用する。
+ * キュー受付があると実行中でも次の送信用に Model と Depth を選べるため、ここでは渡さない。
+ */
 test("SessionComposerExpanded は Model/Depth の値を保持し各利用制限を独立に適用する", () => {
   for (const isRunning of [false, true]) {
     for (const composerBlocked of [false, true]) {

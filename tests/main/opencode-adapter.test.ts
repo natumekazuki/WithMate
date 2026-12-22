@@ -599,7 +599,10 @@ async function migrationFixture(turn: RunSessionTurnInput) {
   };
 }
 
-/** ネイティブのルート要求は、通常のプロンプトとともに固定指示を受け取る。 */
+/**
+ * ネイティブのルート要求は、通常のプロンプトとともに固定指示を受け取る。
+ * 接続前のイベントは再配信されないため、入力より先に購読を始めないと終端を取りこぼす。
+ */
 it("OpenCode completes only the current root request and replaces provisional text", async () => {
   const turn = { ...input(), sessionInstructions: "OpenCode 固定指示 🧭" };
   const run = fixture(turn);
@@ -680,7 +683,10 @@ it("OpenCode does not interrupt a completed native Turn when its diff is aborted
   assert.equal(run.calls.includes("interrupt"), false);
 });
 
-/** 降順の最初のページで入力が見つからない場合、次のページをカーソルだけで照会して履歴を復元する。 */
+/**
+ * 降順の最初のページで入力が見つからない場合、次のページをカーソルだけで照会して履歴を復元する。
+ * OpenCode の履歴 API では cursor と order を同時に指定できない。
+ */
 it("OpenCode continues descending message pages with the cursor alone", async () => {
   const turn = input();
   const run = fixture(turn);
@@ -792,7 +798,10 @@ it("OpenCode rejects unattributable current input on a later page", async () => 
   }
 });
 
-/** イベント切断で本文の途中結果とネイティブスレッドを保持し、入力をもう一度送らない。 */
+/**
+ * イベント切断で本文の途中結果とネイティブスレッドを保持し、入力をもう一度送らない。
+ * 切断しても送信済みの操作は実行されている可能性があり、再送すると二重実行になり得る。
+ */
 it("OpenCode preserves partial result and does not resend after stream EOF", async () => {
   const turn = input("native:root");
   const run = fixture(turn, { disconnect: true });
@@ -807,7 +816,10 @@ it("OpenCode preserves partial result and does not resend after stream EOF", asy
   assert.ok(!run.calls.includes("create"));
 });
 
-/** 次の入力前に同一所有者に帰属する旧入力だけを取り消し、帰属不能なら送信前に止める。 */
+/**
+ * 次の入力前に同一所有者に帰属する旧入力だけを取り消し、帰属不能なら送信前に止める。
+ * 受信箱に残った未配送の入力は、次の Turn で遅れて実行されることがある。
+ */
 it("OpenCode cancels only attributable pending inputs before the next prompt", async () => {
   const turn = input("native:root");
   const known = fixture(turn, { pendingInbox: true });
@@ -1234,7 +1246,10 @@ it("OpenCode native conversions preserve model and permission boundaries", () =>
   );
 });
 
-/** 新規会話と再開のどちらでも、入力前にネイティブ子起動の拒否を設定する。 */
+/**
+ * 新規会話と再開のどちらでも、入力前にネイティブ子起動の拒否を設定する。
+ * WithMate ではネイティブの子から結果を受け取れる保証がない。
+ */
 it("OpenCode passes the native subagent deny when creating and before prompting a resumed session", async () => {
   const expected = { action: "subagent", resource: "*", effect: "deny" };
   for (const thread of ["", "native:root"]) {

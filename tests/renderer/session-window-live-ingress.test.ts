@@ -75,7 +75,10 @@ const flush = async () => {
   await Promise.resolve();
 };
 
-/** 同じウィンドウの購読と同じ owner の初回取得は共有され、遅い旧取得や別 owner の本文が最新の表示を上書きしないことを確認する。 */
+/**
+ * 同じウィンドウの購読と同じ owner の初回取得は共有され、遅い旧取得や別 owner の本文が最新の表示を上書きしないことを確認する。
+ * 購読先ごとに公開 API を呼ぶと、長い応答の全文が preload の境界で何度もコピーされる。
+ */
 test("Window liveはcallbackとinitial getを共有しownerを分離する", async () => {
   const f = fixture();
   const main: Array<LiveSessionRunState | null> = [];
