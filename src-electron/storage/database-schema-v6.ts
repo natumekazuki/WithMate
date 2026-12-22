@@ -28,8 +28,6 @@ export { CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL } from "../auxiliary/auxiliary-s
 
 /** 通常起動で使用するV6 DBのファイル名。 */
 export const APP_DATABASE_V6_FILENAME = "withmate.sqlite";
-/** ファイル名の引継ぎ元。稼働用としては開かない。 */
-export const LEGACY_V6_DATABASE_FILENAME = "withmate-v6.db";
 /** 新規作成と既存ファイル判定に使うSQLiteユーザー版番号。 */
 export const APP_DATABASE_V6_SCHEMA_VERSION = 6;
 
