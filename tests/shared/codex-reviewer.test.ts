@@ -2,13 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  isCodexReviewerControlDisabled,
   mapCodexReviewerToApprovalsReviewer,
   normalizeCodexReviewer,
   resolveCodexReviewerUpdate,
 } from "../../src-shared/settings/codex-reviewer.js";
 import { getApprovalReviewerOptionsForProvider } from "../../src-shared/settings/provider-runtime-options.js";
-import { buildSessionWithApprovalMode } from "../../src/settings/runtime-option-state.js";
 
 // @test-value v2
 // kind = "contract"
@@ -55,44 +53,6 @@ test("Reviewerを正規化してSDK値とprovider別選択肢へ写像する", (
   assert.deepEqual(
     getApprovalReviewerOptionsForProvider("copilot", "on-request"),
     [],
-  );
-});
-
-// @test-value v1
-// kind = "invariant"
-// claim = "approvalModeがneverの間はReviewer controlだけが無効になり、保存済みReviewer値は保持される"
-// oracle = { type = "contract", ref = "CODEX-AUTO-REVIEW-AR-3" }
-// failure_mode = "neverへの変更でReviewer値がUserへ上書きされる、またはinteractiveへ戻しても以前の選択を再利用できない"
-// scope = "codex-reviewer-control-state"
-// lifecycle = "permanent"
-// @end-test-value
-/** 承認を never に変えても保存済みの Auto Review は残り、承認を求めるモードでは Reviewer の操作を再び有効にする。 */
-test("neverではReviewer変更を無効化し保存値をinteractive復帰後も保持する", () => {
-  const session = {
-    approvalMode: "on-request" as const,
-    codexReviewer: "auto-review" as const,
-  };
-  const neverSession = buildSessionWithApprovalMode(
-    session,
-    "never",
-    "2026-09-04T00:00:00.000Z",
-  );
-  assert.equal(neverSession?.codexReviewer, "auto-review");
-  assert.equal(
-    isCodexReviewerControlDisabled({
-      approvalMode: "never",
-      isRunning: false,
-      composerBlocked: false,
-    }),
-    true,
-  );
-  assert.equal(
-    isCodexReviewerControlDisabled({
-      approvalMode: "on-request",
-      isRunning: false,
-      composerBlocked: false,
-    }),
-    false,
   );
 });
 

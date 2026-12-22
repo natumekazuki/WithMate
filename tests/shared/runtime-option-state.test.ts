@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  buildSessionWithApprovalMode,
   buildSessionWithCodexSandboxMode,
   buildSessionWithModelChange,
   buildSessionWithReasoningEffort,
@@ -29,47 +28,6 @@ const providerCatalog = {
     },
   ],
 } satisfies ModelCatalogProvider;
-
-/** 承認の選択が変われば、Session の識別情報を維持しつつ新しい方針と指定時刻を反映する。 */
-test("buildSessionWithApprovalMode は approval mode と updatedAt を反映する", () => {
-  const session = {
-    id: "session-1",
-    approvalMode: "on-request" as const,
-    provider: "codex",
-    updatedAt: "2026-06-07T00:00:00.000Z",
-  };
-
-  const nextSession = buildSessionWithApprovalMode(
-    session,
-    "never",
-    "2026-06-07T01:00:00.000Z",
-  );
-
-  assert.deepEqual(nextSession, {
-    id: "session-1",
-    approvalMode: "never",
-    provider: "codex",
-    updatedAt: "2026-06-07T01:00:00.000Z",
-  });
-});
-
-/** 現在と同じ承認方針は更新不要を表す null を返し、時刻だけの変更を作らない。 */
-test("buildSessionWithApprovalMode は同じ approval mode なら no-op を返す", () => {
-  const session = {
-    id: "session-1",
-    approvalMode: "on-request" as const,
-    updatedAt: "2026-06-07T00:00:00.000Z",
-  };
-
-  assert.equal(
-    buildSessionWithApprovalMode(
-      session,
-      "on-request",
-      "2026-06-07T01:00:00.000Z",
-    ),
-    null,
-  );
-});
 
 /** Codex の Sandbox を read-only に変えた場合、元の Session に新しいモードと時刻を反映する。 */
 test("buildSessionWithCodexSandboxMode は sandbox mode と updatedAt を反映する", () => {

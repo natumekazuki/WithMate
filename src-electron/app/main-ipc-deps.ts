@@ -1,7 +1,6 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { RendererLogInput } from "../../src-shared/window/app-log-types.js";
 
-import type { SessionTurnRecord } from "../../src-shared/session/session-turn-state.js";
 import type {
   CancelSessionRunRequest,
   LiveApprovalDecision,
@@ -11,17 +10,8 @@ import type {
   RunSessionTurnRequest,
   SessionContextTelemetry,
 } from "../../src-shared/session/runtime-state.js";
-import type {
-  SessionCharacterUsage,
-  SessionSummaryPageRequest,
-  HomeSessionSummaryPageResult,
-  SessionSummary,
-} from "../../src-shared/session/session-state.js";
+import type { SessionSummary } from "../../src-shared/session/session-state.js";
 import type { AppDatabaseDiagnostics } from "../../src-shared/window/app-database-diagnostics-state.js";
-import type {
-  MarkdownLinkContextMenuRequest,
-  MarkdownLinkContextMenuResult,
-} from "../../src-shared/window/markdown-link-context-menu.js";
 import type {
   AuxiliarySession,
   AuxiliarySessionSummary,
@@ -46,67 +36,8 @@ import type {
 import type { ChatLayoutPreferenceUpdate } from "../../src-shared/settings/chat-layout-preference.js";
 import type { AppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import type {
-  SessionDirectoryEntry,
-  SessionDirectoryRequest,
-  SessionFileChunkRequest,
-  SessionImageResourceRequest,
-  SessionImageChunkRequest,
-  SessionPdfResourceRequest,
-  SessionPdfChunkRequest,
-  SessionFileChunkResult,
-  SessionFileDescriptor,
-  SessionFilePreviewImageActionRequest,
-  SessionFilePreviewImageContextMenuResult,
-  SessionFilePreviewImageCopyResult,
-  SessionFileOpenRequest,
-  SessionFilePreviewWindowOpenRequest,
-  SessionFilePreviewWindowOpenResult,
-  SessionFilePreviewWindowPayload,
-  SessionFilePreviewResourceRequest,
-  SessionFileResourceRequest,
-  SessionFileRoot,
-  SessionFilePin,
-  SessionFilePinReference,
-  SessionFileRootResourceRequest,
-  SessionFileTreePathActionContextMenuResult,
-  SessionFileTreePathActionRequest,
-  FileRootChangesRequest,
-  FileRootChangesRepositoriesRequest,
-  FileRootChangesRepositoriesResult,
-  FileRootChangesResult,
-  FileRootFileDiffRequest,
-  FileRootFileDiffResult,
-  FileRootGitHistoryCommitDetailRequest,
-  FileRootGitHistoryCommitDetailResult,
-  FileRootGitHistoryCommitsRequest,
-  FileRootGitHistoryCommitsResult,
-  FileRootGitHistoryComparisonRequest,
-  FileRootGitHistoryComparisonResult,
-  FileRootGitHistoryDiffRequest,
-  FileRootGitHistoryDiffResult,
-  FileRootGitHistoryRepositoriesRequest,
-  FileRootGitHistoryRepositoriesResult,
-} from "../../src-shared/file-explorer/file-explorer-contract.js";
-import type {
-  SessionFileObjectCopyContextMenuRequest,
-  SessionFileObjectCopyContextMenuResult,
-  SessionFileObjectCopyRequest,
-  SessionFileObjectCopyResult,
-} from "../../src-shared/file-explorer/session-file-object-copy-contract.js";
-import type {
-  GlossaryListResult,
-  GlossaryOperationResult,
-  GlossarySearchRequest,
-  SessionGlossaryProjection,
-} from "../../src-shared/glossary/glossary-contract.js";
-import type {
-  DiscoveredCustomAgent,
-  DiscoveredSkill,
-} from "../../src-shared/session/runtime-state.js";
-import type {
   CreateSessionRequest,
   DiffPreviewPayload,
-  MessageArtifact,
   Session,
   SetSessionPinnedRequest,
 } from "../../src-shared/session/session-state.js";
@@ -125,12 +56,7 @@ import type {
   ImageFilePickerPurpose,
   OpenPathOptions,
   ResetAppDatabaseRequest,
-  SavePastedSessionFileRequest,
-  SavePastedSessionFileResult,
   OpenPathResult,
-  OpenSessionWindowIdsPageRequest,
-  OpenSessionWindowIdsPageResult,
-  SessionMonitorPageResult,
   SessionMonitorContextMenuRequest,
   SessionMonitorContextMenuResult,
 } from "../../src-shared/window/withmate-window-types.js";
@@ -150,12 +76,16 @@ import type {
 } from "../../src-shared/prompt-template.js";
 import type {
   LogIpcErrorInput,
+  MainIpcFilePreviewWindowDeps,
   MainIpcRegistrationDeps,
   MainIpcWindowDeps,
 } from "../ipc/contracts.js";
 import { createAuxiliaryIpcDeps } from "../ipc/auxiliary.js";
 import { createCatalogIpcDeps } from "../ipc/catalog.js";
-import { createSessionQueryIpcDeps } from "../ipc/session-query.js";
+import {
+  createSessionQueryIpcDeps,
+  type MainIpcSessionQueryServiceDeps,
+} from "../ipc/session-query.js";
 import {
   createSessionRuntimeIpcDeps,
   type MainIpcSessionRuntimeServiceDeps,
@@ -220,14 +150,8 @@ export type MainIpcWindowDepsArgs = {
   openDiffWindow(diffPreview: DiffPreviewPayload): Promise<BrowserWindow>;
   /** 渡されたプレビューウィンドウが指定セッションに属するかを判定する。 */
   isFilePreviewWindow(window: BrowserWindow, sessionId: string): boolean;
-  /** 指定セッションのプレビューにひも付くリソースを、要求されたパス表現で取得する。 */
-  getFilePreviewWindowResource(
-    window: BrowserWindow,
-    sessionId: string,
-    representation?: "source" | "absolute",
-  ): SessionFilePreviewResourceRequest | null;
-  /** プレビュー用トークンと送信元ウィンドウの組み合わせが一致するかを判定する。 */
-  isFilePreviewTokenWindow(window: BrowserWindow, token: string): boolean;
+  getFilePreviewWindowResource: MainIpcFilePreviewWindowDeps["getFilePreviewWindowResource"];
+  isFilePreviewTokenWindow: MainIpcFilePreviewWindowDeps["isFilePreviewTokenWindow"];
   /** 初期位置を指定できるフォルダー選択ダイアログを開き、取り消し時は null を返す。 */
   pickDirectory(
     targetWindow: MaybeWindow,
@@ -247,71 +171,25 @@ export type MainIpcWindowDepsArgs = {
     targetWindow: MaybeWindow,
     initialPath: string | null,
   ): Promise<string[]>;
-  /** Session Folder を起点にファイルを選択し、その範囲内のパスだけを返す。 */
-  pickSessionFiles(
-    targetWindow: MaybeWindow,
-    sessionId: string,
-  ): Promise<string[]>;
-  /** Session Folder 内からフォルダーを選択し、範囲内の選択がなければ null を返す。 */
-  pickSessionFolder(
-    targetWindow: MaybeWindow,
-    sessionId: string,
-  ): Promise<string | null>;
-  /** Session Folder 内から画像を選択し、範囲内の選択がなければ null を返す。 */
-  pickSessionImageFile(
-    targetWindow: MaybeWindow,
-    sessionId: string,
-  ): Promise<string | null>;
+  pickSessionFiles: MainIpcWindowDeps["pickSessionFiles"];
+  pickSessionFolder: MainIpcWindowDeps["pickSessionFolder"];
+  pickSessionImageFile: MainIpcWindowDeps["pickSessionImageFile"];
   /** 用途に応じた画像ファイル選択ダイアログを開き、取り消し時は null を返す。 */
   pickImageFile(
     targetWindow: MaybeWindow,
     initialPath: string | null,
     purpose: ImageFilePickerPurpose,
   ): Promise<string | null>;
-  /** 選択されたファイルを Session Folder にコピーし、コピー先のパスを返す。 */
-  copyFilesToSessionFiles(
-    sessionId: string,
-    sourcePaths: string[],
-  ): Promise<string[]>;
-  /** 貼り付けられたデータをセッションの添付ファイルとして保存する。 */
-  savePastedSessionFile(
-    request: SavePastedSessionFileRequest,
-  ): Promise<SavePastedSessionFileResult>;
-  /** Session Folder を OS のファイルマネージャーで開く。 */
-  openSessionFilesDirectory(sessionId: string): Promise<void>;
-  /** Session Folder を作業ディレクトリとする端末を開く。 */
-  openSessionFilesTerminal(sessionId: string): Promise<void>;
-  /** 送信元プレビューの指定位置にある画像をクリップボードにコピーする。 */
-  copySessionFilePreviewImage(
-    event: IpcMainInvokeEvent,
-    request: SessionFilePreviewImageActionRequest,
-  ): Awaitable<SessionFilePreviewImageCopyResult>;
-  /** プレビュー画像のメニューを開き、画像リソースを使う操作に送信元の再検証を渡す。 */
-  showSessionFilePreviewImageContextMenu(
-    event: IpcMainInvokeEvent,
-    request: SessionFilePreviewImageActionRequest,
-    assertSender: () => Promise<void>,
-  ): Awaitable<SessionFilePreviewImageContextMenuResult>;
-  /** 指定のセッションリソースを OS 上のファイルとしてクリップボードに載せる。 */
-  copySessionFileObject(
-    event: IpcMainInvokeEvent,
-    request: SessionFileObjectCopyRequest,
-  ): Awaitable<SessionFileObjectCopyResult>;
-  /** セッションのファイル自体をコピーするためのネイティブメニューを開く。 */
-  showSessionFileObjectCopyContextMenu(
-    event: IpcMainInvokeEvent,
-    request: SessionFileObjectCopyContextMenuRequest,
-  ): Awaitable<SessionFileObjectCopyContextMenuResult>;
-  /** ファイルツリーの項目で使えるパス操作をネイティブメニューに表示する。 */
-  showSessionFileTreeContextMenu(
-    event: IpcMainInvokeEvent,
-    request: SessionFileTreePathActionRequest,
-  ): Awaitable<SessionFileTreePathActionContextMenuResult>;
-  /** Markdown リンクに対する操作を、送信元の位置情報を使ってメニューに表示する。 */
-  showMarkdownLinkContextMenu(
-    event: IpcMainInvokeEvent,
-    request: MarkdownLinkContextMenuRequest,
-  ): Awaitable<MarkdownLinkContextMenuResult>;
+  copyFilesToSessionFiles: MainIpcWindowDeps["copyFilesToSessionFiles"];
+  savePastedSessionFile: MainIpcWindowDeps["savePastedSessionFile"];
+  openSessionFilesDirectory: MainIpcWindowDeps["openSessionFilesDirectory"];
+  openSessionFilesTerminal: MainIpcWindowDeps["openSessionFilesTerminal"];
+  copySessionFilePreviewImage: MainIpcSessionQueryServiceDeps["copySessionFilePreviewImage"];
+  showSessionFilePreviewImageContextMenu: MainIpcSessionQueryServiceDeps["showSessionFilePreviewImageContextMenu"];
+  copySessionFileObject: MainIpcSessionQueryServiceDeps["copySessionFileObject"];
+  showSessionFileObjectCopyContextMenu: MainIpcSessionQueryServiceDeps["showSessionFileObjectCopyContextMenu"];
+  showSessionFileTreeContextMenu: MainIpcSessionQueryServiceDeps["showSessionFileTreeContextMenu"];
+  showMarkdownLinkContextMenu: MainIpcSessionQueryServiceDeps["showMarkdownLinkContextMenu"];
   /** ローカルパスや URL を対象の種類に応じて開き、操作結果を返す。 */
   openPathTarget(
     target: string,
@@ -377,165 +255,16 @@ export type MainIpcPromptTemplateDepsArgs = {
   deletePromptTemplate(id: string): Awaitable<PromptTemplate[]>;
 };
 
-/** セッションの表示データ、会話、参照可能なファイルを扱う IPC の依存。 */
-export type MainIpcSessionQueryDepsArgs = {
-  getConversationOwnerSessionId?: import("../ipc/contracts.js").MainIpcSessionQueryDeps["getConversationOwnerSessionId"];
-  getConversationPage?: import("../ipc/contracts.js").MainIpcSessionQueryDeps["getConversationPage"];
-  resolveConversationQueryOwner?: import("../ipc/contracts.js").MainIpcSessionQueryDeps["resolveConversationQueryOwner"];
-  /** 指定範囲とカーソルに従って Home 用のセッション要約を取得する。 */
-  listSessionSummaryPage(
-    request?: SessionSummaryPageRequest | null,
-  ): Awaitable<HomeSessionSummaryPageResult>;
-  /** 監視対象セッションとその補助セッションの状態をページ単位で取得する。 */
-  listSessionMonitorPage(request: {
-    cursor: string | null;
-    limit: number;
-  }): Awaitable<SessionMonitorPageResult>;
-  /** 保存されているセッションの Character 利用状況を取得する。 */
-  listSessionCharacterUsage(): Awaitable<SessionCharacterUsage[]>;
-  /** 指定セッションに最後に記録されたターンを取得し、なければ null を返す。 */
-  getLatestSessionTurn(sessionId: string): Awaitable<SessionTurnRecord | null>;
-  getUnreadSessionResult: import("../ipc/contracts.js").MainIpcSessionQueryDeps["getUnreadSessionResult"];
-  markSessionResultRead: import("../ipc/contracts.js").MainIpcSessionQueryDeps["markSessionResultRead"];
-  /** 指定セッションの実行環境で見つかったスキルを取得する。 */
-  listSessionSkills(sessionId: string): Promise<DiscoveredSkill[]>;
-  /** 指定セッションの実行環境で見つかったカスタムエージェントを取得する。 */
-  listSessionCustomAgents(sessionId: string): Promise<DiscoveredCustomAgent[]>;
-  /** セッションを指定せず、プロバイダーとワークスペースを基にスキルを取得する。 */
-  listWorkspaceSkills(
-    providerId: string,
-    workspacePath: string,
-  ): Promise<DiscoveredSkill[]>;
-  /** セッションを指定せず、プロバイダーとワークスペースを基にカスタムエージェントを取得する。 */
-  listWorkspaceCustomAgents(
-    providerId: string,
-    workspacePath: string,
-  ): Promise<DiscoveredCustomAgent[]>;
-  /** ウィンドウが開いているセッションの ID をページ単位で取得する。 */
-  listOpenSessionWindowIdsPage(
-    request?: OpenSessionWindowIdsPageRequest | null,
-  ): OpenSessionWindowIdsPageResult;
-  /** 指定セッションの表示用データを取得し、見つからなければ null を返す。 */
-  getSession(sessionId: string): Awaitable<Session | null>;
-  /** 一覧や見出しで使うセッション要約を取得し、見つからなければ null を返す。 */
-  getSessionSummary(sessionId: string): Awaitable<SessionSummary | null>;
-  /** セッションが参照するチェックアウトと用語集の表示状態を取得する。 */
-  getSessionGlossaryProjection(
-    sessionId: string,
-  ): Awaitable<SessionGlossaryProjection>;
-  /** セッションが参照する用語集を検索し、検索結果または操作エラーを返す。 */
-  searchSessionGlossary(
-    sessionId: string,
-    request: GlossarySearchRequest,
-  ): Awaitable<GlossaryOperationResult<GlossaryListResult>>;
-  /** セッションへの用語集の変更通知に必要な購読を確保する。 */
-  ensureSessionGlossarySubscription(sessionId: string): Awaitable<void>;
-  /** ファイル参照範囲を所有するセッションの ID を取得する。 */
-  getSessionFileExplorerOwnerSessionId(
-    sessionId: string,
-  ): Awaitable<string | null>;
-  /** 指定セッションのファイルエクスプローラーで参照できるルートを列挙する。 */
-  listSessionFileRoots(sessionId: string): Awaitable<SessionFileRoot[]>;
-  /** 指定セッションに保存されたファイルのピン留めを列挙する。 */
-  listSessionFilePins(sessionId: string): Awaitable<SessionFilePin[]>;
-  /** ルート内の指定リソースをピン留めし、登録した情報を返す。 */
-  pinSessionFile(
-    request: SessionFileRootResourceRequest,
-  ): Awaitable<SessionFilePin>;
-  /** 指定セッションから参照に一致するピン留めを取り除く。 */
-  unpinSessionFile(
-    request: SessionFilePinReference & { sessionId: string },
-  ): Awaitable<void>;
-  /** セッションの参照範囲にある指定ディレクトリの直下を列挙する。 */
-  listSessionDirectory(
-    request: SessionDirectoryRequest,
-  ): Awaitable<SessionDirectoryEntry[]>;
-  /** プレビュー対象の属性を、作業ファイルかコミット内のファイルかに応じて取得する。 */
-  inspectSessionFile(
-    request: SessionFilePreviewResourceRequest,
-  ): Awaitable<SessionFileDescriptor>;
-  /** 指定された画像リソースの読み取りに必要な属性を取得する。 */
-  inspectSessionImage(
-    request: SessionImageResourceRequest,
-  ): Awaitable<SessionFileDescriptor>;
-  /** セッション内の指定リソースから HTML プレビュー用データを取得する。 */
-  readSessionHtmlPreview(
-    request: import("../../src-shared/file-explorer/session-html-preview-contract.js").SessionHtmlPreviewRequest,
-  ): Awaitable<
-    import("../../src-shared/file-explorer/session-html-preview-contract.js").SessionHtmlPreviewResult
-  >;
-  /** 画像リソースから要求された範囲を分割読み取りする。 */
-  readSessionImageChunk(
-    request: SessionImageChunkRequest,
-  ): Awaitable<SessionFileChunkResult>;
-  /** 指定された PDF リソースの読み取りに必要な属性を取得する。 */
-  inspectSessionPdf(
-    request: SessionPdfResourceRequest,
-  ): Awaitable<SessionFileDescriptor>;
-  /** PDF リソースから要求された範囲を分割読み取りする。 */
-  readSessionPdfChunk(
-    request: SessionPdfChunkRequest,
-  ): Awaitable<SessionFileChunkResult>;
-  /** 作業ファイルまたはコミット内のファイルから要求された範囲を読み取る。 */
-  readSessionFileChunk(
-    request: SessionFileChunkRequest,
-  ): Awaitable<SessionFileChunkResult>;
-  /** 指定されたセッションのファイルを開き、操作結果を返す。 */
-  openSessionFile(request: SessionFileOpenRequest): Awaitable<OpenPathResult>;
-  /** 指定リソースの専用プレビューを開き、リンク元を再検証する手段を渡す。 */
-  openSessionFilePreviewWindow(
-    request: SessionFilePreviewWindowOpenRequest,
-    assertLinkSender: () => Promise<void>,
-  ): Awaitable<SessionFilePreviewWindowOpenResult>;
-  /** プレビュー用トークンに対応する起動データを取得し、なければ null を返す。 */
-  getSessionFilePreviewWindowPayload(
-    token: string,
-  ): SessionFilePreviewWindowPayload | null;
-  /** 指定ルートの対象リポジトリで、作業ツリーなどの Git 変更一覧を取得する。 */
-  listFileRootChanges(
-    request: FileRootChangesRequest,
-  ): Awaitable<FileRootChangesResult>;
-  /** 指定ルートで Git 変更を表示できるリポジトリを列挙する。 */
-  listFileRootChangesRepositories(
-    request: FileRootChangesRepositoriesRequest,
-  ): Awaitable<FileRootChangesRepositoriesResult>;
-  /** 変更一覧で選ばれたファイルの Git 差分を取得する。 */
-  getFileRootDiff(
-    request: FileRootFileDiffRequest,
-  ): Awaitable<FileRootFileDiffResult>;
-  /** 指定ルートでコミット履歴を参照できるリポジトリを列挙する。 */
-  listFileRootGitHistoryRepositories(
-    request: FileRootGitHistoryRepositoriesRequest,
-  ): Awaitable<FileRootGitHistoryRepositoriesResult>;
-  /** 履歴で選ばれたリポジトリのコミット一覧を取得する。 */
-  listFileRootGitHistoryCommits(
-    request: FileRootGitHistoryCommitsRequest,
-  ): Awaitable<FileRootGitHistoryCommitsResult>;
-  /** 選択されたコミットの詳細と変更ファイル一覧を取得する。 */
-  getFileRootGitHistoryCommitDetail(
-    request: FileRootGitHistoryCommitDetailRequest,
-  ): Awaitable<FileRootGitHistoryCommitDetailResult>;
-  /** 履歴で指定された比較対象間の変更一覧を取得する。 */
-  getFileRootGitHistoryComparison(
-    request: FileRootGitHistoryComparisonRequest,
-  ): Awaitable<FileRootGitHistoryComparisonResult>;
-  /** コミット履歴の変更で指定されたファイルの差分を取得する。 */
-  getFileRootGitHistoryDiff(
-    request: FileRootGitHistoryDiffRequest,
-  ): Awaitable<FileRootGitHistoryDiffResult>;
-  /** 保存されたメッセージの位置から付随する成果物を取得し、なければ null を返す。 */
-  getSessionMessageArtifact(
-    sessionId: string,
-    messageIndex: number,
-  ): Awaitable<MessageArtifact | null>;
-  /** 差分表示トークンにひも付くデータを取得し、なければ null を返す。 */
-  getDiffPreview(token: string): DiffPreviewPayload | null;
-  /** Composer の入力が指定セッションでどう解釈されるかを、送信せず確認する。 */
-  previewComposerInput(
-    sessionId: string,
-    userMessage: string,
-  ): Promise<unknown>;
-};
+/** セッションの表示データ、会話、参照可能なファイルを扱う IPC の依存。プレビューやメニューの 6 操作は Window 側から注入する。 */
+export type MainIpcSessionQueryDepsArgs = Omit<
+  MainIpcSessionQueryServiceDeps,
+  | "copySessionFilePreviewImage"
+  | "showSessionFilePreviewImageContextMenu"
+  | "copySessionFileObject"
+  | "showSessionFileObjectCopyContextMenu"
+  | "showSessionFileTreeContextMenu"
+  | "showMarkdownLinkContextMenu"
+>;
 
 /** 通常セッションに属する補助セッションの参照、編集、実行に必要な依存。 */
 export type MainIpcAuxiliaryDepsArgs = {

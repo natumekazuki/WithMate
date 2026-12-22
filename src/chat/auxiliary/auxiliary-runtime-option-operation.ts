@@ -1,13 +1,8 @@
-import type { ApprovalMode } from "../../../src-shared/settings/approval-mode.js";
 import type { CodexSandboxMode } from "../../../src-shared/settings/codex-sandbox-mode.js";
 import type { CodexSpeed } from "../../../src-shared/settings/codex-speed.js";
-import type { CodexReviewer } from "../../../src-shared/settings/codex-reviewer.js";
 import {
-  applyAuxiliarySessionApprovalModeChange,
-  applyAuxiliarySessionRuntimeOptionsPatch,
   applyAuxiliarySessionCodexSandboxModeChange,
   applyAuxiliarySessionCodexSpeedChange,
-  applyAuxiliarySessionCodexReviewerChange,
   applyAuxiliarySessionModelChange,
   applyAuxiliarySessionReasoningEffortChange,
   type AuxiliarySession,
@@ -19,7 +14,6 @@ import type {
 } from "../../../src-shared/settings/model-catalog.js";
 import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-api.js";
 import { captureSessionExecutionOptions } from "../../../src-shared/session/session-execution-options.js";
-import type { ConfirmedReviewerChange } from "../../../src-shared/session/session-mutation-contract.js";
 import type { SessionApprovalChoice } from "../../../src-shared/settings/session-approval-choice.js";
 import type { AuxiliarySessionBinding } from "../use-auxiliary-workspace.js";
 
@@ -41,7 +35,6 @@ export class AuxiliaryExecutionOptionsOwner {
     >;
     isReadOnly: boolean;
     recipe: (current: AuxiliarySession) => AuxiliarySession;
-    confirmedReviewerChange?: ConfirmedReviewerChange;
     approvalChoice?: SessionApprovalChoice;
     onFeedback: (feedback: { ownerId: string; message: string } | null) => void;
   }): Promise<void> {
@@ -51,15 +44,6 @@ export class AuxiliaryExecutionOptionsOwner {
     const next = input.recipe(current);
     if (next === current) return;
     if (
-      input.confirmedReviewerChange &&
-      (current.provider !== "claude" ||
-        current.codexReviewer !== "auto-review" ||
-        current.approvalMode !==
-          input.confirmedReviewerChange.previousApprovalMode)
-    )
-      return;
-    if (
-      !input.confirmedReviewerChange &&
       !input.approvalChoice &&
       current.approvalMode === "never" &&
       next.codexReviewer !== current.codexReviewer
@@ -85,9 +69,6 @@ export class AuxiliaryExecutionOptionsOwner {
         parentSessionId: current.parentSessionId,
         createdAt: current.createdAt,
         executionOptions: captureSessionExecutionOptions(next),
-        ...(input.confirmedReviewerChange
-          ? { confirmedReviewerChange: input.confirmedReviewerChange }
-          : {}),
         ...(input.approvalChoice
           ? { approvalChoice: input.approvalChoice }
           : {}),
@@ -130,35 +111,10 @@ export class AuxiliaryExecutionOptionsOwner {
   }
 }
 
-/** 選択中の補助会話へ変更処理と、必要なら確認済みのレビュー担当変更を渡す境界。 */
+/** 次の送信に使う実行設定の変更を、選択中の補助会話に適用する。 */
 type UpdateActiveAuxiliarySession = (
   recipe: (current: AuxiliarySession) => AuxiliarySession,
-  confirmedReviewerChange?: ConfirmedReviewerChange,
 ) => Promise<void>;
-
-/** 補助会話の承認モードを更新し、確認済みの担当変更があればユーザーへの切り替えも同時に適用する。 */
-export async function runAuxiliaryApprovalModeChangeOperation(input: {
-  approvalMode: ApprovalMode;
-  confirmedReviewerChange?: ConfirmedReviewerChange;
-  updateActiveAuxiliarySession: UpdateActiveAuxiliarySession;
-  createTimestampLabel: () => string;
-}): Promise<void> {
-  await input.updateActiveAuxiliarySession(
-    (current) =>
-      input.confirmedReviewerChange
-        ? applyAuxiliarySessionRuntimeOptionsPatch(
-            current,
-            { approvalMode: input.approvalMode, codexReviewer: "user" },
-            input.createTimestampLabel(),
-          )
-        : applyAuxiliarySessionApprovalModeChange(
-            current,
-            input.approvalMode,
-            input.createTimestampLabel(),
-          ),
-    input.confirmedReviewerChange,
-  );
-}
 
 /** 補助会話の Codex サンドボックス設定を更新経路に渡す。 */
 export async function runAuxiliarySandboxModeChangeOperation(input: {
@@ -188,21 +144,6 @@ export async function runAuxiliaryCodexSpeedChangeOperation(input: {
       input.createTimestampLabel(),
     ),
   );
-}
-
-/** Auxiliary に保存するネイティブの承認判断者を更新する。 */
-export async function runAuxiliaryCodexReviewerChangeOperation(input: {
-  codexReviewer: CodexReviewer;
-  updateActiveAuxiliarySession: UpdateActiveAuxiliarySession;
-  createTimestampLabel: () => string;
-}): Promise<void> {
-  await input.updateActiveAuxiliarySession((current) => {
-    return applyAuxiliarySessionCodexReviewerChange(
-      current,
-      input.codexReviewer,
-      input.createTimestampLabel(),
-    );
-  });
 }
 
 /** カタログで選択したモデルを補助会話の実行設定に反映する。 */

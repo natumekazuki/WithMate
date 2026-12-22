@@ -190,6 +190,17 @@ test(
       notifyFlushAck?.();
     };
     const sent: Array<{ id: string; text: string }> = [];
+    const selections: Array<
+      | Parameters<WithMateWindowApi["setSessionExecutionOptions"]>[0]
+      | Parameters<WithMateWindowApi["setAuxiliaryExecutionOptions"]>[0]
+    > = [];
+    /** 保存側に届いた選択を、送信時の捕捉値とは別に記録する。 */
+    const saveSelection = async (request: (typeof selections)[number]) => {
+      selections.push(request);
+      return { status: "accepted" as const, checkpointSaved: true };
+    };
+    api.setSessionExecutionOptions = saveSelection;
+    api.setAuxiliaryExecutionOptions = saveSelection;
     let heldAdmission: Promise<void> | null = null;
     let notifyAdmissionStarted: (() => void) | undefined;
     let notifyAdmissionCompleted: ((id: string) => void) | undefined;
@@ -317,6 +328,18 @@ test(
         button.click();
       });
       assert.equal(textarea().getAttribute("aria-label"), "Message");
+    };
+    /** Auto Run からの変更が保存要求だけでなく次の送信にも反映されるか調べる。 */
+    const chooseAutoReview = async () => {
+      const select = dom.window.document.querySelector<HTMLSelectElement>(
+        'select[aria-label="Approval"]',
+      );
+      assert.ok(select && !select.disabled);
+      assert.equal(select.value, "auto-run");
+      await act(async () => {
+        select.value = "auto-review";
+        select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      });
     };
     /** 対象 Composer の回復コントロールから、ラベルに対応する操作を取り出す。 */
     const recoveryButton = (label: string) => {
@@ -455,6 +478,7 @@ test(
         "restored auxiliary draft",
         "an existing persisted draft must hydrate before any editing",
       );
+      await chooseAutoReview();
       const auxiliaryScroll = await readHistory("auxiliary");
       await act(async () => {
         dom.window.document
@@ -469,6 +493,8 @@ test(
         "a restored draft must be sendable without editing first",
       );
       assert.equal(sent[0].text, "restored auxiliary draft");
+      const auxiliaryId = sent[0].id;
+      assert.match(auxiliaryId, /^benchmark-aux-/);
       assert.equal(textarea().value, "");
       assert.equal(
         auxiliaryScroll.scrollTop,
@@ -506,6 +532,7 @@ test(
       await target("Auxiliary");
       assert.equal(textarea().value, "auxiliary draft");
       await target("Main");
+      await chooseAutoReview();
       const mainScroll = await readHistory("main");
       await act(async () => {
         textarea().dispatchEvent(
@@ -521,6 +548,30 @@ test(
         id: "benchmark-main",
         text: "hello latest",
       });
+      assert.deepEqual(
+        selections.map((request) => [
+          "sessionId" in request
+            ? request.sessionId
+            : request.auxiliarySessionId,
+          request.approvalChoice,
+          request.executionOptions.approvalMode,
+          request.executionOptions.codexReviewer,
+        ]),
+        [
+          [auxiliaryId, "auto-review", "on-request", "auto-review"],
+          ["benchmark-main", "auto-review", "on-request", "auto-review"],
+        ],
+      );
+      assert.deepEqual(
+        Array.from(receipts.values(), ({ sessionId, captured }) => [
+          sessionId,
+          captured.request.executionOptions,
+        ]),
+        [
+          [auxiliaryId, selections[0]!.executionOptions],
+          ["benchmark-main", selections[1]!.executionOptions],
+        ],
+      );
       assert.equal(
         mainScroll.scrollTop,
         800,
