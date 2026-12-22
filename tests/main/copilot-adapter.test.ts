@@ -8,7 +8,6 @@ import { describe, it } from "node:test";
 
 import type {
   CopilotClient,
-  CopilotSession,
   PermissionRequest,
   SessionEvent,
 } from "@github/copilot-sdk";
@@ -24,10 +23,7 @@ import type {
 } from "../../src-shared/session/runtime-state.js";
 import type { LiveBackgroundTask } from "../../src-shared/session/runtime-state.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
-import type {
-  ModelCatalogProvider,
-  ResolvedModelSelection,
-} from "../../src-shared/settings/model-catalog.js";
+import type { ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import {
   applyCopilotAutoSpeedPreference,
@@ -68,6 +64,10 @@ import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
 import { createAuxiliaryRuntimeFixture } from "./fixtures/auxiliary-runtime.js";
+import {
+  FakeCopilotSdk,
+  copilotTestBinding,
+} from "./fixtures/copilot-fake-sdk.js";
 import {
   ProviderTurnError,
   type ProviderPromptComposition,
@@ -371,21 +371,7 @@ it("Copilot keeps the prompt result when a pending Auto speed switch fails", asy
       return "sent";
     },
   };
-  const adapter = new CopilotAdapter();
-  (
-    adapter as unknown as {
-      /** 実行する SDK Session だけを合成のイベント配送に差し替える。 */
-      getSession(): Promise<unknown>;
-    }
-  ).getSession = async () => ({
-    session,
-    selection: {
-      requestedModel: "auto",
-      resolvedModel: "auto",
-      requestedReasoningEffort: "",
-      resolvedReasoningEffort: "",
-    },
-  });
+  const adapter = createAdapterWithSession(session);
   const result = await adapter.runSessionTurn(input, (_state, changes) => {
     live.push(...changes.steps.upserts);
   });
@@ -641,41 +627,17 @@ function interactionTurn(
       requests.push(request);
       return response;
     };
-  const adapter = new CopilotAdapter({
+  const adapter = createAdapterWithSession(session, {
     turnCancelGraceMs: 0,
     /** SDK 応答やスキーマの診断をメッセージ単位で記録する。 */
     log: (entry) => {
       logs.push(entry.message);
     },
   });
-  const ports = adapter as unknown as {
-    /** Turn が取得する native Session と client をテスト用に差し替える。 */
-    getSession(): Promise<unknown>;
-    /** 再試行を経由せず一回の実 adapter 処理を実行する。 */
-    runSessionTurnOnce(
-      input: RunSessionTurnInput,
-      prompt: ProviderPromptComposition,
-    ): Promise<RunSessionTurnResult>;
-  };
-  ports.getSession = async () => ({
-    session,
-    selection: {
-      requestedModel: "gpt-4.1",
-      resolvedModel: "gpt-4.1",
-      requestedReasoningEffort: "high",
-      resolvedReasoningEffort: "high",
-    },
-    client: {
-      /** テスト用 client の正常停止をエラーなしで完了する。 */
-      stop: async () => [],
-      /** 通信のない client には強制停止時の副作用もない。 */
-      forceStop: async () => {},
-    },
-    clientKey: "interaction-client",
-  });
+
   return {
     /** 用意した入力と固定プロンプトで実際の Turn を開始する。 */
-    run: () => ports.runSessionTurnOnce(input, EMPTY_PROMPT),
+    run: () => adapter.runSessionTurn(input),
     requests,
     replies,
     interests,
@@ -970,6 +932,28 @@ function resolveCustomAgents(
   };
 }
 
+/** 用意した native Session だけを返す SDK client を `createClient` 入口へ差し込んだ adapter を作る。 */
+function createAdapterWithSession(
+  session: unknown,
+  options: ConstructorParameters<typeof CopilotAdapter>[0] = {},
+): CopilotAdapter {
+  const client = {
+    /** 新規作成の要求にも用意した Session を返す。 */
+    createSession: async () => session,
+    /** 既存 thread の再開要求にも同じ Session を返す。 */
+    resumeSession: async () => session,
+    /** 通信のない client の正常停止はエラーなしで完了する。 */
+    stop: async () => [],
+    /** 通信のない client には強制停止時の副作用もない。 */
+    forceStop: async () => {},
+  } as unknown as CopilotClient;
+  return new CopilotAdapter({
+    ...options,
+    /** 同じ疑似 client を毎回返す。 */
+    createClient: () => client,
+  });
+}
+
 /** Copilot の Session 設定を実行入力に捕捉し、モデル、Depth、Agent、thread や binding をケース別に差し替えられるようにする。 */
 function createRunSessionInput(options?: {
   customAgentName?: string;
@@ -977,6 +961,7 @@ function createRunSessionInput(options?: {
   model?: string;
   reasoningEffort?: RunSessionTurnInput["session"]["reasoningEffort"];
   agentRuntimeBinding?: RunSessionTurnInput["agentRuntimeBinding"];
+  sessionId?: string;
 }): RunSessionTurnInput {
   const defaultAgentRuntimeBinding: NonNullable<
     RunSessionTurnInput["agentRuntimeBinding"]
@@ -994,6 +979,7 @@ function createRunSessionInput(options?: {
     model = "gpt-4.1",
     reasoningEffort = "high",
     agentRuntimeBinding = defaultAgentRuntimeBinding,
+    sessionId,
   } = options ?? {};
   const session = {
     ...buildNewSession({
@@ -1012,6 +998,7 @@ function createRunSessionInput(options?: {
       customAgentName,
     }),
     threadId,
+    ...(sessionId ? { id: sessionId } : {}),
   };
 
   return {
@@ -1308,23 +1295,15 @@ describe("CopilotAdapter env", () => {
   // claim = "Copilot clients are separated by runtime owner selector"
   // oracle = { type = "contract", ref = "multi-instance-runtime-discovery" }
   // fault = "Copilot client cache reuses a client across owners"
-  // observable = "client identity, keys and environment across retries and owners"
-  // observation_boundary = "component-behavior"
+  // observable = "createClient呼出数・作成時のenv・親プロセスenvの不変"
+  // observation_boundary = "public-boundary"
   // scope = "copilot-provider-adapter"
   // lifecycle = "permanent"
   // @end-test-value
   /** runtime 所有者と世代が一致する場合だけ client を再利用し、親プロセスには Session の参照を残さない。 */
-  it("Session generation ごとに実行 client を分離する", () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      /** 実行用 client とキーを取り出し、所有者による分離を照合する。 */
-      getClient(
-        providerId: string,
-        input: RunSessionTurnInput,
-      ): {
-        client: { resolvedEnv: Record<string, string | undefined> };
-        clientKey: string;
-      };
-    };
+  it("Session generation ごとに実行 client を分離する", async () => {
+    const sdk = new FakeCopilotSdk({ autoComplete: true });
+    const adapter = new CopilotAdapter({ createClient: sdk.createClient });
     const before = process.env[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV];
     const bindingA = {
       bindingId: "binding-a",
@@ -1349,41 +1328,40 @@ describe("CopilotAdapter env", () => {
       },
     };
     const inputA = createRunSessionInput({ agentRuntimeBinding: bindingA });
-    const inputB = { ...inputA, agentRuntimeBinding: bindingB };
+    const inputB = createRunSessionInput({
+      agentRuntimeBinding: bindingB,
+      sessionId: "session-b",
+    });
 
-    const clientA = adapter.getClient("copilot", inputA);
-    const clientARetry = adapter.getClient("copilot", inputA);
-    const clientB = adapter.getClient("copilot", inputB);
+    await adapter.runSessionTurn(inputA);
+    await adapter.runSessionTurn(inputA);
+    assert.equal(sdk.clients.length, 1, "同じ所有者の再実行は接続を再利用する");
+    await adapter.runSessionTurn(inputB);
 
-    assert.equal(clientA.client, clientARetry.client);
-    assert.notEqual(clientA.client, clientB.client);
-    assert.notEqual(clientA.clientKey, clientB.clientKey);
+    assert.equal(sdk.clients.length, 2);
+    const [envA, envB] = sdk.clientOptions.map((options) => options?.env);
     assert.equal(
-      clientA.client.resolvedEnv[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV],
+      envA?.[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV],
       bindingA.bindingReference,
     );
     assert.equal(
-      clientB.client.resolvedEnv[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV],
+      envB?.[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV],
       bindingB.bindingReference,
     );
     assert.equal(
-      clientA.client.resolvedEnv[
-        WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID_ENV
-      ],
+      envA?.[WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID_ENV],
       "app-instance-a",
     );
     assert.equal(
-      clientA.client.resolvedEnv[WITHMATE_AGENT_RUNTIME_GENERATION_ID_ENV],
+      envA?.[WITHMATE_AGENT_RUNTIME_GENERATION_ID_ENV],
       "memory-generation-a",
     );
     assert.equal(
-      clientB.client.resolvedEnv[
-        WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID_ENV
-      ],
+      envB?.[WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID_ENV],
       "app-instance-b",
     );
     assert.equal(
-      clientB.client.resolvedEnv[WITHMATE_AGENT_RUNTIME_GENERATION_ID_ENV],
+      envB?.[WITHMATE_AGENT_RUNTIME_GENERATION_ID_ENV],
       "memory-generation-b",
     );
     assert.equal(
@@ -1392,138 +1370,97 @@ describe("CopilotAdapter env", () => {
     );
   });
 
-  /** binding のない実行入力を拒否し、client キャッシュを空のまま保つ。 */
-  it("supported Sessionのbinding欠落をclient cache参照前に拒否する", () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      clients: Map<string, unknown>;
-      /** binding が必須のコード経路を直接呼び出す。 */
-      getClient(providerId: string, input: RunSessionTurnInput): unknown;
-    };
+  /** binding のない実行入力は接続を作る前に拒否する。 */
+  it("supported Sessionのbinding欠落をclient作成前に拒否する", async () => {
+    const sdk = new FakeCopilotSdk({ autoComplete: true });
+    const adapter = new CopilotAdapter({ createClient: sdk.createClient });
     const input = createRunSessionInput();
 
-    assert.throws(
-      () =>
-        adapter.getClient("copilot", {
-          ...input,
-          agentRuntimeBinding: undefined,
-        }),
+    await assert.rejects(
+      adapter.runSessionTurn({ ...input, agentRuntimeBinding: undefined }),
       /requires an Agent runtime binding/,
     );
-    assert.equal(adapter.clients.size, 0);
+    assert.equal(sdk.clients.length, 0);
   });
 
-  /** 単一 Session の無効化では対応する接続・bound client だけを終了し、背景用 client を残す。 */
-  it("Session invalidationでbound clientを停止しbackground clientを維持する", async () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      clients: Map<
-        string,
-        {
-          /** キーごとに停止対象の client を観測する。 */
-          stop(): Promise<Error[]>;
-        }
-      >;
-      sessions: Map<
-        string,
-        {
-          session: {
-            /** キャッシュされた native Session の切断を検出する。 */
-            disconnect(): Promise<void>;
-          };
-          settingsKey: string;
-          backgroundTasks: Map<string, LiveBackgroundTask>;
-        }
-      >;
-      clientKeysBySession: Map<string, string>;
-      /** 対象 Session だけの接続を解放する。 */
-      invalidateSessionThread(sessionId: string): Promise<void>;
-    };
-    let disconnected = false;
-    let boundStopped = false;
-    let backgroundStopped = false;
-    adapter.clients.set("bound", {
-      /** bound client が停止されたことを記録する。 */
-      stop: async () => {
-        boundStopped = true;
-        return [];
-      },
+  // @test-value v2
+  // kind = "invariant"
+  // claim = "単一Sessionの無効化は対象のnative Sessionとbound clientだけを停止し、他Sessionの接続は継続する"
+  // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: session lifecycle" }
+  // fault = "無効化が他Sessionのclientを止める、または対象の接続を残して再実行に使い回す"
+  // observable = "各clientのstop/disconnect件数、無効化後の再実行でのclient作成数とSession再利用"
+  // observation_boundary = "public-boundary"
+  // scope = "copilot-session-invalidation"
+  // lifecycle = "permanent"
+  // impact = "無関係な会話の実行中接続を巻き込んで失敗させることを防ぐ"
+  // distinction = "adapter内部のcache構造ではなく、createClientで注入した接続の停止と再利用で観測する"
+  // @end-test-value
+  /** 単一 Session の無効化では対象の接続だけを終了し、別 Session の client と native Session は次の実行でも使う。 */
+  it("Session invalidationで対象のclientだけを停止し他Sessionの接続を維持する", async () => {
+    const sdk = new FakeCopilotSdk({ autoComplete: true });
+    const adapter = new CopilotAdapter({ createClient: sdk.createClient });
+    const target = createRunSessionInput({
+      agentRuntimeBinding: copilotTestBinding("target"),
     });
-    adapter.clients.set("background", {
-      /** 背景用 client まで停止された場合を検出する。 */
-      stop: async () => {
-        backgroundStopped = true;
-        return [];
-      },
+    const other = createRunSessionInput({
+      agentRuntimeBinding: copilotTestBinding("other"),
+      sessionId: "session-other",
     });
-    adapter.sessions.set("session-a", {
-      session: {
-        /** 対象の native Session が切断されたことを記録する。 */
-        disconnect: async () => {
-          disconnected = true;
-        },
-      },
-      settingsKey: "settings",
-      backgroundTasks: new Map(),
-    });
-    adapter.clientKeysBySession.set("session-a", "bound");
+    await adapter.runSessionTurn(target);
+    await adapter.runSessionTurn(other);
+    const [targetClient, otherClient] = sdk.clients;
 
-    await adapter.invalidateSessionThread("session-a");
+    await adapter.invalidateSessionThread(target.session.id);
 
-    assert.equal(disconnected, true);
-    assert.equal(boundStopped, true);
-    assert.equal(backgroundStopped, false);
-    assert.deepEqual([...adapter.clients.keys()], ["background"]);
-    assert.equal(adapter.clientKeysBySession.has("session-a"), false);
+    assert.equal(targetClient.sessions[0].disconnectCalls, 1);
+    assert.equal(targetClient.stopCalls, 1);
+    assert.equal(otherClient.sessions[0].disconnectCalls, 0);
+    assert.equal(otherClient.stopCalls + otherClient.forceCalls, 0);
+
+    await adapter.runSessionTurn(target);
+    await adapter.runSessionTurn(other);
+    assert.equal(sdk.clients.length, 3, "対象だけが新しい接続を作る");
+    assert.equal(otherClient.sessions.length, 1);
+    assert.equal(otherClient.sessions[0].sends.length, 2);
   });
 
-  /** native Session の切断応答が戻らなくても、期限で待機を打ち切り対応する client の停止と解放へ進む。 */
-  it("Session disconnectがsettleしなくても期限後にbound client停止へ進む", async () => {
-    const adapter = new CopilotAdapter({
-      sessionDisconnectTimeoutMs: 0,
-    }) as unknown as {
-      clients: Map<
-        string,
-        {
-          /** 切断が完了しない場合も停止できる client を差し込む。 */
-          stop(): Promise<Error[]>;
-        }
-      >;
-      sessions: Map<
-        string,
-        {
-          session: {
-            /** 期限処理を検証する native Session の切断口を表す。 */
-            disconnect(): Promise<void>;
-          };
-          settingsKey: string;
-          backgroundTasks: Map<string, LiveBackgroundTask>;
-        }
-      >;
-      clientKeysBySession: Map<string, string>;
-      /** 単一 Session の期限付き cleanup を実行する。 */
-      invalidateSessionThread(sessionId: string): Promise<void>;
-    };
-    let stopped = false;
-    adapter.clients.set("bound", {
-      /** 未完了の切断後に client 停止へ到達したことを記録する。 */
-      stop: async () => {
-        stopped = true;
-        return [];
-      },
-    });
-    adapter.sessions.set("session-a", {
-      session: {
-        /** 切断の応答が返らない native Session を再現する。 */
-        disconnect: () => new Promise<void>(() => undefined),
-      },
-      settingsKey: "settings",
-      backgroundTasks: new Map(),
-    });
-    adapter.clientKeysBySession.set("session-a", "bound");
+  // @test-value v2
+  // kind = "invariant"
+  // claim = "native Sessionの切断が戻らなくても期限後にclient停止へ進み、無効化後は新しい接続で実行できる"
+  // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: session lifecycle" }
+  // fault = "切断の無応答がclient停止と接続の解放を止める"
+  // observable = "client停止件数、無効化後の再実行でのclient作成数"
+  // observation_boundary = "public-boundary"
+  // scope = "copilot-session-invalidation"
+  // lifecycle = "permanent"
+  // distinction = "単一Sessionと全体無効化は別の経路で切断を待つため、両方の入口で確認する"
+  // @end-test-value
+  /** 切断応答が戻らない Session があっても、単一・全体のどちらの無効化も期限後に client を停止して完了する。 */
+  it("Session disconnectがsettleしなくても期限後にclient停止へ進む", async () => {
+    for (const scope of ["session", "provider-wide"] as const) {
+      const sdk = new FakeCopilotSdk({ autoComplete: true });
+      const adapter = new CopilotAdapter({
+        createClient: sdk.createClient,
+        sessionDisconnectTimeoutMs: 0,
+      });
+      const input = createRunSessionInput();
+      await adapter.runSessionTurn(input);
+      /** 停止しても応答しない native Session の切断を再現する。 */
+      sdk.clients[0].sessions[0].disconnect = () =>
+        new Promise<void>(() => undefined);
 
-    await adapter.invalidateSessionThread("session-a");
+      if (scope === "session") {
+        await adapter.invalidateSessionThread(input.session.id);
+      } else {
+        await adapter.invalidateAllSessionThreads();
+      }
 
-    assert.equal(stopped, true);
-    assert.equal(adapter.clients.size, 0);
+      assert.equal(sdk.clients[0].stopCalls, 1, scope);
+      await adapter.runSessionTurn(input);
+      assert.equal(sdk.clients.length, 2, scope);
+      assert.equal(sdk.clients[0].sessions[0].sends.length, 1, scope);
+      assert.equal(sdk.clients[1].sessions[0].sends.length, 1, scope);
+    }
   });
 
   // @test-value v2
@@ -1531,511 +1468,235 @@ describe("CopilotAdapter env", () => {
   // claim = "Copilot session invalidation中の同一key再接続は旧cleanupで新clientを削除しない"
   // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: session lifecycle" }
   // fault = "旧sessionのcleanupが再接続済みclientを停止し、後続turnを失敗させる"
-  // observable = "adapterのsession/client registryとstop呼出の最終状態"
-  // observation_boundary = "implementation"
+  // observable = "旧・新clientのstop件数と、旧cleanup完了後の再実行での新client・Session再利用"
+  // observation_boundary = "public-boundary"
   // scope = "copilot-session-invalidation"
   // lifecycle = "permanent"
   // distinction = "単一sessionのcleanupでは検出できない同一key再接続競合を検証する"
   // @end-test-value
   /** 旧接続の切断中に同じキーで再接続しても、旧 cleanup は新しい Session と client を停止・削除しない。 */
   it("Session invalidation中の同一key再接続を旧cleanupで削除しない", async () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      clients: Map<
-        string,
-        {
-          /** キーの再利用前後で別 client の停止を検出する。 */
-          stop(): Promise<Error[]>;
-        }
-      >;
-      sessions: Map<
-        string,
-        {
-          session: {
-            /** 新旧 Session の競合を作る native 切断口を表す。 */
-            disconnect(): Promise<void>;
-          };
-          settingsKey: string;
-          backgroundTasks: Map<string, LiveBackgroundTask>;
-        }
-      >;
-      clientKeysBySession: Map<string, string>;
-      /** 旧 Session の切断だけを開始する。 */
-      invalidateSessionThread(sessionId: string): Promise<void>;
-    };
-    /** 旧切断の待機を後で解除するための初期値を置く。 */
-    let releaseDisconnect: () => void = () => undefined;
-    const disconnectBarrier = new Promise<void>((resolve) => {
-      releaseDisconnect = () => resolve();
-    });
-    /** 旧切断へ入った時点を後で通知するための初期値を置く。 */
-    let signalDisconnectStarted: () => void = () => undefined;
-    const disconnectStarted = new Promise<void>((resolve) => {
-      signalDisconnectStarted = () => resolve();
-    });
-    let oldClientStopped = false;
-    let newClientStopped = false;
-    const oldClient = {
-      /** 置き換え済みの旧 client が停止したことを記録する。 */
-      stop: async () => {
-        oldClientStopped = true;
-        return [];
-      },
-    };
-    const newClient = {
-      /** 新しい client に誤って停止が届いた場合を記録する。 */
-      stop: async () => {
-        newClientStopped = true;
-        return [];
-      },
-    };
-    const newCachedSession = {
-      session: {
-        /** 競合中に再登録する新しい Session は待たずに切断できるようにする。 */
-        disconnect: async () => undefined,
-      },
-      settingsKey: "new-settings",
-      backgroundTasks: new Map<string, LiveBackgroundTask>(),
-    };
-    adapter.clients.set("bound", oldClient);
-    adapter.sessions.set("session-a", {
-      session: {
-        /** 旧 Session の切断開始を通知し、再接続を差し込むまで保留する。 */
-        disconnect: () => {
-          signalDisconnectStarted();
-          return disconnectBarrier;
-        },
-      },
-      settingsKey: "old-settings",
-      backgroundTasks: new Map(),
-    });
-    adapter.clientKeysBySession.set("session-a", "bound");
+    const sdk = new FakeCopilotSdk({ autoComplete: true });
+    const adapter = new CopilotAdapter({ createClient: sdk.createClient });
+    const input = createRunSessionInput();
+    await adapter.runSessionTurn(input);
+    const oldClient = sdk.clients[0];
+    const oldSession = oldClient.sessions[0];
+    oldSession.delayDisconnect = true;
 
-    const invalidation = adapter.invalidateSessionThread("session-a");
-    assert.equal(adapter.clients.has("bound"), false);
-    assert.equal(adapter.sessions.has("session-a"), false);
-    assert.equal(adapter.clientKeysBySession.has("session-a"), false);
-
-    adapter.clients.set("bound", newClient);
-    adapter.sessions.set("session-a", newCachedSession);
-    adapter.clientKeysBySession.set("session-a", "bound");
-    await disconnectStarted;
-    releaseDisconnect();
+    const invalidation = adapter.invalidateSessionThread(input.session.id);
+    await oldSession.disconnectStarted.promise;
+    await adapter.runSessionTurn(input);
+    assert.equal(
+      sdk.clients.length,
+      2,
+      "旧cleanup中の再実行は新しい接続を作る",
+    );
+    const newClient = sdk.clients[1];
+    oldSession.disconnectReply.resolve();
     await invalidation;
 
-    assert.equal(oldClientStopped, true);
-    assert.equal(newClientStopped, false);
-    assert.equal(adapter.clients.get("bound"), newClient);
-    assert.equal(adapter.sessions.get("session-a"), newCachedSession);
-    assert.equal(adapter.clientKeysBySession.get("session-a"), "bound");
+    assert.equal(oldClient.stopCalls, 1);
+    assert.equal(newClient.stopCalls + newClient.forceCalls, 0);
+    assert.equal(newClient.sessions[0].disconnectCalls, 0);
+    // 再実行で所属を登録し直す前に無効化し、新接続の所属・client・Session が旧 cleanup 後も残っていることを確かめる。
+    await adapter.invalidateSessionThread(input.session.id);
+    assert.equal(newClient.stopCalls, 1);
+    assert.equal(newClient.sessions[0].disconnectCalls, 1);
   });
 
-  /** 回復可能な接続失敗後は同じ binding とキーを使いながら、新しい client で再試行する。 */
-  it("recoverable connection retryではclientを再生成して同じbinding generationを使う", async () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      /** 同じ binding で再取得した client とキーを比較する。 */
-      getClient(
-        providerId: string,
-        input: RunSessionTurnInput,
-      ): {
-        client: { resolvedEnv: Record<string, string | undefined> };
-        clientKey: string;
-      };
-      clientKeysBySession: Map<string, string>;
-      /** 回復可能な切断を再試行前のリセットへ渡す。 */
-      resetRecoverableConnection(input: RunSessionTurnInput): Promise<void>;
-    };
-    const binding = {
-      bindingId: "binding-a",
-      bindingReference: "opaque-reference-a",
-      providerId: "copilot",
-      executionGeneration: "generation-a",
-      transport: "env" as const,
-      expiresAt: null,
-    };
-    const input = createRunSessionInput({ agentRuntimeBinding: binding });
-    const first = adapter.getClient("copilot", input);
-    adapter.clientKeysBySession.set(input.session.id, first.clientKey);
-
-    await adapter.resetRecoverableConnection(input);
-    const retried = adapter.getClient("copilot", input);
-
-    assert.equal(retried.clientKey, first.clientKey);
-    assert.notEqual(retried.client, first.client);
-    assert.equal(
-      retried.client.resolvedEnv[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV],
-      binding.bindingReference,
-    );
-  });
-
-  /** Session の関連付けがない bootstrap 失敗でも、再試行はキャッシュ内の旧 client ではなく同じ binding の新 client を使う。 */
-  it("session bootstrap失敗時のrecoverable retryでもcache済みclientを再生成する", async () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      /** bootstrap 前後の client 本体とキャッシュキーを取り出す。 */
-      getClient(
-        providerId: string,
-        input: RunSessionTurnInput,
-      ): {
-        client: { resolvedEnv: Record<string, string | undefined> };
-        clientKey: string;
-      };
-      clients: Map<string, unknown>;
-      clientKeysBySession: Map<string, string>;
-      /** 所有関係のない client が残った状態を再試行向けにリセットする。 */
-      resetRecoverableConnection(input: RunSessionTurnInput): Promise<void>;
-    };
-    const binding = {
-      bindingId: "binding-a",
-      bindingReference: "opaque-reference-a",
-      providerId: "copilot",
-      executionGeneration: "generation-a",
-      transport: "env" as const,
-      expiresAt: null,
-    };
-    const input = createRunSessionInput({ agentRuntimeBinding: binding });
-    const first = adapter.getClient("copilot", input);
-
-    assert.equal(adapter.clientKeysBySession.has(input.session.id), false);
-    assert.equal(adapter.clients.has(first.clientKey), true);
-
-    await adapter.resetRecoverableConnection(input);
-    const retried = adapter.getClient("copilot", input);
-
-    assert.equal(retried.clientKey, first.clientKey);
-    assert.notEqual(retried.client, first.client);
-    assert.equal(
-      retried.client.resolvedEnv[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV],
-      binding.bindingReference,
-    );
-  });
-
-  /** native Session の作成が失敗しても、回復に使う client の所有キーは先に Session に関連付けられている。 */
-  it("session bootstrap失敗前にclient ownershipをSessionへ関連付ける", async () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      clientKeysBySession: Map<string, string>;
-      /** bootstrap を試すため固定キーの client を差し込む。 */
-      getClient(): { client: unknown; clientKey: string };
-      /** native Session の初期化と client 所有権の確定を実行する。 */
-      getSession(
-        input: RunSessionTurnInput,
-        prompt: ProviderPromptComposition,
-      ): Promise<unknown>;
-    };
-    adapter.getClient = () => ({
-      client: {
-        /** 新規 native Session の初期化が失敗するケースを作る。 */
-        createSession: async () => {
-          throw new Error("bootstrap failed");
+  // @test-value v2
+  // kind = "invariant"
+  // claim = "回復可能な接続失敗の再試行は旧clientを停止し、同じbindingの新clientで実行する"
+  // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: runSessionTurn" }
+  // fault = "再試行がcache済みの壊れたclientを再利用する、または別のbindingで接続する"
+  // observable = "client作成数、旧clientのstop件数、各client作成時のbinding参照、再試行後の応答"
+  // observation_boundary = "public-boundary"
+  // scope = "copilot-recoverable-retry"
+  // lifecycle = "permanent"
+  // distinction = "再試行の回数と送信重複はcancel lifecycle側で検証し、ここでは接続の交換とbinding継続を確認する"
+  // @end-test-value
+  /** Session 準備の接続失敗は、起動時でもキャッシュ済み Session の復帰時でも、旧 client を止めて同じ binding の client へ交換する。 */
+  it("recoverable connection retryでは同じbindingの新clientへ交換する", async () => {
+    for (const stage of ["bootstrap", "cached session"] as const) {
+      const sdk = new FakeCopilotSdk({
+        autoComplete: true,
+        /** 起動段階の失敗は最初の client にだけ与える。 */
+        configureClient: (client, index) => {
+          if (stage === "bootstrap" && index === 0) {
+            client.createSession = async () => {
+              throw new Error("Connection is closed.");
+            };
+          }
         },
-        /** 誤って再開経路へ入った場合も正常終了させない。 */
-        resumeSession: async () => {
+      });
+      const adapter = new CopilotAdapter({ createClient: sdk.createClient });
+      const binding = copilotTestBinding("retry");
+      const input = createRunSessionInput({ agentRuntimeBinding: binding });
+      if (stage === "cached session") {
+        await adapter.runSessionTurn(input);
+        sdk.clients[0].sessions[0].rpc.eventLog.registerInterest = async () => {
+          throw new Error("Connection is closed.");
+        };
+      }
+
+      const result = await adapter.runSessionTurn(input);
+
+      assert.equal(result.assistantText, "answer", stage);
+      assert.equal(sdk.clients.length, 2, stage);
+      assert.equal(sdk.clients[0].stopCalls, 1, stage);
+      assert.equal(sdk.clients[1].stopCalls, 0, stage);
+      for (const options of sdk.clientOptions) {
+        assert.equal(
+          options?.env?.[WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE_ENV],
+          binding.bindingReference,
+          stage,
+        );
+      }
+    }
+  });
+
+  /** native Session の作成が失敗しても、その client は Session の所有物として無効化で停止できる。 */
+  it("session bootstrap失敗後もclient ownershipをSessionへ関連付ける", async () => {
+    const sdk = new FakeCopilotSdk({
+      /** 新規 native Session の初期化が失敗するケースを作る。 */
+      configureClient: (client) => {
+        client.createSession = async () => {
           throw new Error("bootstrap failed");
-        },
+        };
       },
-      clientKey: "bootstrap-client",
     });
+    const adapter = new CopilotAdapter({ createClient: sdk.createClient });
     const input = createRunSessionInput({ threadId: "" });
 
-    await assert.rejects(
-      () => adapter.getSession(input, EMPTY_PROMPT),
-      /bootstrap failed/,
-    );
+    await assert.rejects(adapter.runSessionTurn(input), /bootstrap failed/);
+    assert.equal(sdk.clients.length, 1);
+    assert.equal(sdk.clients[0].stopCalls, 0);
 
-    assert.equal(
-      adapter.clientKeysBySession.get(input.session.id),
-      "bootstrap-client",
-    );
+    await adapter.invalidateSessionThread(input.session.id);
+
+    assert.equal(sdk.clients[0].stopCalls, 1);
   });
 
-  /** プロバイダー全体の無効化では native Session を切断し、bound と背景用両方の client を停止して全関連付けを除く。 */
+  /** プロバイダー全体の無効化では全 Session を切断して全 client を停止し、次の実行は新しい接続で始める。 */
   it("provider-wide invalidationで全sessionとclientを停止する", async () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      clients: Map<
-        string,
-        {
-          /** プロバイダー全体で管理している client の停止口を表す。 */
-          stop(): Promise<Error[]>;
-        }
-      >;
-      sessions: Map<
-        string,
-        {
-          session: {
-            /** 全体無効化に含まれる native Session の切断口を表す。 */
-            disconnect(): Promise<void>;
-          };
-          settingsKey: string;
-          backgroundTasks: Map<string, LiveBackgroundTask>;
-          unsubscribeBackgroundObserver?: () => void;
-        }
-      >;
-      clientKeysBySession: Map<string, string>;
-      /** Copilot 全接続の cleanup を実行する。 */
-      invalidateAllSessionThreads(): Promise<void>;
+    const sdk = new FakeCopilotSdk({ autoComplete: true });
+    const adapter = new CopilotAdapter({ createClient: sdk.createClient });
+    const inputs = ["a", "b"].map((name) =>
+      createRunSessionInput({
+        agentRuntimeBinding: copilotTestBinding(name),
+        sessionId: `session-${name}`,
+      }),
+    );
+    for (const input of inputs) await adapter.runSessionTurn(input);
+
+    await adapter.invalidateAllSessionThreads();
+
+    for (const client of sdk.clients) {
+      assert.equal(client.sessions[0].disconnectCalls, 1);
+      assert.equal(client.stopCalls, 1);
+    }
+    for (const input of inputs) await adapter.runSessionTurn(input);
+    assert.equal(sdk.clients.length, 4);
+    for (const client of sdk.clients) {
+      assert.equal(client.sessions.length, 1);
+      assert.equal(
+        client.sessions[0].sends.length,
+        1,
+        "切断済み Session を再利用しない",
+      );
+    }
+  });
+
+  /** Session の binding 切替の bootstrap が失敗して旧 client が所属を失っても、全体の無効化は両方の client を停止する。 */
+  it("provider-wide invalidationは所属を失った旧clientも停止する", async () => {
+    const sdk = new FakeCopilotSdk({
+      autoComplete: true,
+      /** 二番目の binding の接続準備だけを失敗させる。 */
+      configureClient: (client, index) => {
+        if (index !== 1) return;
+        client.createSession = async () => {
+          throw new Error("bootstrap failed");
+        };
+      },
+    });
+    const adapter = new CopilotAdapter({ createClient: sdk.createClient });
+    const first = createRunSessionInput({
+      agentRuntimeBinding: copilotTestBinding("first"),
+    });
+    const switched = {
+      ...first,
+      agentRuntimeBinding: copilotTestBinding("switched"),
     };
-    let disconnectCount = 0;
-    let stopCount = 0;
-    adapter.clients.set("bound", {
-      /** 全体無効化で bound client が停止対象になったことを数える。 */
-      stop: async () => {
-        stopCount += 1;
-        return [];
-      },
-    });
-    adapter.clients.set("background", {
-      /** 全体無効化で背景用 client も停止したことを数える。 */
-      stop: async () => {
-        stopCount += 1;
-        return [];
-      },
-    });
-    adapter.sessions.set("session-a", {
-      session: {
-        /** プロバイダー全体の処理が Session の切断を呼んだことを数える。 */
-        disconnect: async () => {
-          disconnectCount += 1;
+    await adapter.runSessionTurn(first);
+    await assert.rejects(adapter.runSessionTurn(switched), /bootstrap failed/);
+    assert.equal(sdk.clients.length, 2);
+
+    await adapter.invalidateAllSessionThreads();
+
+    assert.equal(sdk.clients[0].stopCalls, 1);
+    assert.equal(sdk.clients[1].stopCalls, 1);
+  });
+
+  // @test-value v2
+  // kind = "invariant"
+  // claim = "全体無効化は通常停止の失敗・拒否・期限超過・無応答のどれでもclientを強制停止へ進め、強制停止の拒否・同期例外・無応答でも接続を解放する"
+  // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: stopCopilotClient" }
+  // fault = "停止失敗やforceStopの拒否・無応答がcleanupを止める、または強制停止へ進まず接続を残す"
+  // observable = "client.forceStopの呼出件数と、無効化後の再実行でのclient作成数"
+  // observation_boundary = "public-boundary"
+  // scope = "copilot-client-stop"
+  // lifecycle = "permanent"
+  // impact = "停止できない旧接続が残って次のTurnと競合することを防ぐ"
+  // distinction = "停止の失敗形態ごとに同じ解放契約を表で確認する"
+  // @end-test-value
+  /** 通常停止が期限切れ・エラー結果・reject のいずれでも強制停止を一度呼び、強制停止の失敗や無応答でも client を解放する。 */
+  it("provider-wide invalidationはstopの失敗形態にかかわらずclientを解放する", async () => {
+    for (const [stopMode, forceMode] of [
+      ["pending", "normal"],
+      ["pending", "pending"],
+      ["failed-kill", "normal"],
+      ["failed-kill", "reject"],
+      ["failed-kill", "sync-throw"],
+      ["reject", "normal"],
+    ] as const) {
+      const label = `${stopMode}/${forceMode}`;
+      const sdk = new FakeCopilotSdk({
+        autoComplete: true,
+        /** 停止の失敗形態を最初の client に与える。 */
+        configureClient: (client, index) => {
+          if (index > 0) return;
+          client.stopMode = stopMode;
+          client.forceMode = forceMode;
         },
-      },
-      settingsKey: "settings",
-      backgroundTasks: new Map(),
-    });
-    adapter.clientKeysBySession.set("session-a", "bound");
+      });
+      const adapter = new CopilotAdapter({
+        createClient: sdk.createClient,
+        clientStopTimeoutMs: 0,
+      });
+      const input = createRunSessionInput();
+      await adapter.runSessionTurn(input);
 
-    await adapter.invalidateAllSessionThreads();
+      await adapter.invalidateAllSessionThreads();
 
-    assert.equal(disconnectCount, 1);
-    assert.equal(stopCount, 2);
-    assert.equal(adapter.sessions.size, 0);
-    assert.equal(adapter.clients.size, 0);
-    assert.equal(adapter.clientKeysBySession.size, 0);
+      assert.equal(sdk.clients[0].forceCalls, 1, label);
+      await adapter.runSessionTurn(input);
+      assert.equal(sdk.clients.length, 2, label);
+    }
   });
 
-  /** 全体無効化は未完了の Session 切断を無期限に待たず、client を停止して両キャッシュを空にする。 */
-  it("provider-wide invalidationはdisconnectがsettleしなくても完了する", async () => {
-    const adapter = new CopilotAdapter({
-      sessionDisconnectTimeoutMs: 0,
-    }) as unknown as {
-      clients: Map<
-        string,
-        {
-          /** Session 切断が保留でも終了できる client の停止口を表す。 */
-          stop(): Promise<Error[]>;
-        }
-      >;
-      sessions: Map<
-        string,
-        {
-          session: {
-            /** 完了しない native Session の切断を差し込めるようにする。 */
-            disconnect(): Promise<void>;
-          };
-          settingsKey: string;
-          backgroundTasks: Map<string, LiveBackgroundTask>;
-        }
-      >;
-      /** 応答のない Session を含む全体 cleanup を実行する。 */
-      invalidateAllSessionThreads(): Promise<void>;
-    };
-    let stopped = false;
-    adapter.clients.set("bound", {
-      /** Session 切断の期限後に client 停止が行われたことを記録する。 */
-      stop: async () => {
-        stopped = true;
-        return [];
-      },
-    });
-    adapter.sessions.set("session-a", {
-      session: {
-        /** 全体 cleanup に切断応答を返さない Session を混ぜる。 */
-        disconnect: () => new Promise<void>(() => undefined),
-      },
-      settingsKey: "settings",
-      backgroundTasks: new Map(),
-    });
-
-    await adapter.invalidateAllSessionThreads();
-
-    assert.equal(stopped, true);
-    assert.equal(adapter.sessions.size, 0);
-    assert.equal(adapter.clients.size, 0);
-  });
-
-  /** 通常停止が期限切れになった client には強制停止を呼び、管理対象から除く。 */
-  it("provider-wide invalidationでgraceful stopが期限超過したclientをforce stopする", async () => {
-    const adapter = new CopilotAdapter({
-      clientStopTimeoutMs: 0,
-    }) as unknown as {
-      clients: Map<
-        string,
-        {
-          /** 長引く通常停止を注入する口。 */
-          stop(): Promise<Error[]>;
-          /** 通常停止の期限後に呼ばれる強制停止口。 */
-          forceStop(): Promise<void>;
-        }
-      >;
-      /** 通常停止の期限付き全体 cleanup を実行する。 */
-      invalidateAllSessionThreads(): Promise<void>;
-    };
-    let forceStopped = false;
-    adapter.clients.set("bound", {
-      /** 期限を超えても完了しない通常停止を再現する。 */
-      stop: () => new Promise<Error[]>(() => undefined),
-      /** 期限後に強制停止へ移ったことを記録する。 */
-      forceStop: async () => {
-        forceStopped = true;
-      },
-    });
-
-    await adapter.invalidateAllSessionThreads();
-
-    assert.equal(forceStopped, true);
-    assert.equal(adapter.clients.size, 0);
-  });
-
-  /** 通常停止も強制停止も完了しない client を無期限に待たず、強制停止を一度呼んでキャッシュを空にする。 */
-  it("provider-wide invalidationはforce stopがsettleしなくてもclientを解放する", async () => {
-    const adapter = new CopilotAdapter({
-      clientStopTimeoutMs: 0,
-    }) as unknown as {
-      clients: Map<
-        string,
-        {
-          /** 保留された通常停止を模擬する口。 */
-          stop(): Promise<Error[]>;
-          /** 強制停止の未完了を差し込む口。 */
-          forceStop(): Promise<void>;
-        }
-      >;
-      /** 強制停止の応答を待ち続けない全体 cleanup を実行する。 */
-      invalidateAllSessionThreads(): Promise<void>;
-    };
-    let forceStopCount = 0;
-    adapter.clients.set("never-settles", {
-      /** 強制停止が必要になるよう通常停止を保留する。 */
-      stop: () => new Promise<Error[]>(() => undefined),
-      /** 強制停止を数えたうえで、応答を未完了のままにする。 */
-      forceStop: () => {
-        forceStopCount += 1;
-        return new Promise<void>(() => undefined);
-      },
-    });
-
-    await adapter.invalidateAllSessionThreads();
-
-    assert.equal(forceStopCount, 1);
-    assert.equal(adapter.clients.size, 0);
-  });
-
-  /** 強制停止が同期的に例外を投げても、失敗した client を管理対象から解放する。 */
-  it("provider-wide invalidationはforce stopの同期throwでもclientを解放する", async () => {
-    const adapter = new CopilotAdapter({
-      clientStopTimeoutMs: 0,
-    }) as unknown as {
-      clients: Map<
-        string,
-        {
-          /** 正常終了しなかった通常停止を差し込む口。 */
-          stop(): Promise<Error[]>;
-          /** 同期例外を投げる強制停止口。 */
-          forceStop(): Promise<void>;
-        }
-      >;
-      /** 強制停止例外を含む全体 cleanup を実行する。 */
-      invalidateAllSessionThreads(): Promise<void>;
-    };
-    adapter.clients.set("force-throws", {
-      /** 通常停止で回収されたエラーを結果配列として返す。 */
-      stop: async () => [new Error("graceful cleanup failed")],
-      /** 強制停止そのものが同期例外で失敗する状況を作る。 */
-      forceStop: () => {
-        throw new Error("force cleanup failed");
-      },
-    });
-
-    await adapter.invalidateAllSessionThreads();
-
-    assert.equal(adapter.clients.size, 0);
-  });
-
-  /** 通常停止がエラー配列を返す場合も reject する場合も強制停止へ進み、両 client を解放する。 */
-  it("provider-wide invalidationでgraceful stopが失敗したclientをforce stopする", async () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      clients: Map<
-        string,
-        {
-          /** エラー結果と reject を返す通常停止口。 */
-          stop(): Promise<Error[]>;
-          /** 通常停止失敗後の強制停止を観測する口。 */
-          forceStop(): Promise<void>;
-        }
-      >;
-      /** 通常停止の二種類の失敗を含む全体 cleanup を起動する。 */
-      invalidateAllSessionThreads(): Promise<void>;
-    };
-    const forceStopped: string[] = [];
-    adapter.clients.set("reported-error", {
-      /** 通常停止を結果配列内のエラーとして失敗させる。 */
-      stop: async () => [new Error("graceful cleanup failed")],
-      /** 結果配列内のエラーから強制停止へ進んだ client を記録する。 */
-      forceStop: async () => {
-        forceStopped.push("reported-error");
-      },
-    });
-    adapter.clients.set("rejected", {
-      /** 通常停止の Promise が reject する失敗を作る。 */
-      stop: async () => {
-        throw new Error("graceful cleanup rejected");
-      },
-      /** Promise の reject から強制停止へ進んだ client を記録する。 */
-      forceStop: async () => {
-        forceStopped.push("rejected");
-      },
-    });
-
-    await adapter.invalidateAllSessionThreads();
-
-    assert.deepEqual(forceStopped.sort(), ["rejected", "reported-error"]);
-    assert.equal(adapter.clients.size, 0);
-  });
-
-  /** 同一入力とプロンプトから解決された native Session を再利用し、キャッシュを一件に保つ。 */
+  /** 同一入力とプロンプトから解決された native Session を再利用し、新しい接続を作らない。 */
   it("Copilot session は設定が同じならcacheを再利用する", async () => {
-    const adapter = new CopilotAdapter() as unknown as {
-      sessions: Map<string, unknown>;
-      /** 同じ client を返して Session の設定だけを比較できる境界を表す。 */
-      getClient(): { client: unknown; clientKey: string };
-      /** 設定に対応する native Session を取得し、その参照を比較できるようにする。 */
-      getSession(
-        input: RunSessionTurnInput,
-        prompt: ProviderPromptComposition,
-      ): Promise<{ session: { sessionId: string } }>;
-    };
-    let sessionIndex = 0;
-    /** 新規接続が発生するたびに異なる native Session ID を割り当てる。 */
-    const createSession = () => ({
-      sessionId: `session-${++sessionIndex}`,
-      /** 実接続を持たない native Session の切断を完了する。 */
-      disconnect: async () => undefined,
-      /** 画面のイベント配信を伴わない購読解除口を返す。 */
-      on: () => () => undefined,
-    });
-    adapter.getClient = () => ({
-      client: {
-        createSession,
-        /** 既存 thread を指定した場合はその ID を持つ native Session を返す。 */
-        resumeSession: async (threadId: string) => ({
-          ...createSession(),
-          sessionId: threadId,
-        }),
-      },
-      clientKey: "client-key",
-    });
+    const sdk = new FakeCopilotSdk({ autoComplete: true });
+    const adapter = new CopilotAdapter({ createClient: sdk.createClient });
     const input = createRunSessionInput();
 
-    const firstSession = await adapter.getSession(input, EMPTY_PROMPT);
-    const nextSession = await adapter.getSession(input, EMPTY_PROMPT);
-    assert.equal(nextSession.session, firstSession.session);
-    assert.equal(adapter.sessions.size, 1);
+    await adapter.runSessionTurn(input);
+    await adapter.runSessionTurn(input);
+
+    assert.equal(sdk.clients.length, 1);
+    assert.equal(sdk.clients[0].sessions.length, 1);
+    assert.equal(sdk.clients[0].sessions[0].sends.length, 2);
   });
 
   // @test-value v2
@@ -2895,30 +2556,13 @@ it("Copilot 多数eventでもnative metadataと全本文を保持する", async 
     /** 大量イベントの正常終了では実 SDK の取消処理を行わない。 */
     async abort() {},
   };
-  const adapter = new CopilotAdapter() as unknown as {
-    /** イベントを生成する native Session をテストへ差し替える。 */
-    getSession(): Promise<unknown>;
-    /** 再接続を介さず、実イベント取り込みと結果生成を一回実行する。 */
-    runSessionTurnOnce(
-      input: RunSessionTurnInput,
-      prompt: ProviderPromptComposition,
-    ): Promise<RunSessionTurnResult>;
-  };
-  adapter.getSession = async () => ({
-    session,
-    selection: {
-      requestedModel: "gpt-4.1",
-      requestedReasoningEffort: "high",
-      resolvedModel: "gpt-4.1",
-      resolvedReasoningEffort: "high",
-    },
-  });
+  const adapter = createAdapterWithSession(session);
   const input = createRunSessionInput();
   const contexts: unknown[] = [];
   input.onSessionContextTelemetry = (telemetry) => {
     contexts.push(telemetry);
   };
-  const completed = await adapter.runSessionTurnOnce(input, EMPTY_PROMPT);
+  const completed = await adapter.runSessionTurn(input);
   assert.deepEqual(contexts, [
     {
       provider: "copilot",
@@ -3009,21 +2653,7 @@ it("Copilot final projectionはbinding referenceを通常履歴から除去す�
       return "sent";
     },
   };
-  const adapter = new CopilotAdapter();
-  (
-    adapter as unknown as {
-      /** 秘匿対象を送る native Session を実 adapter の取得口へ差し込む。 */
-      getSession(): Promise<unknown>;
-    }
-  ).getSession = async () => ({
-    session,
-    selection: {
-      requestedModel: input.session.model,
-      resolvedModel: input.session.model,
-      requestedReasoningEffort: input.session.reasoningEffort,
-      resolvedReasoningEffort: input.session.reasoningEffort,
-    },
-  });
+  const adapter = createAdapterWithSession(session);
   const result = await adapter.runSessionTurn(input);
   assert.doesNotMatch(JSON.stringify(result), new RegExp(bindingReference));
   assert.match(
@@ -3061,17 +2691,18 @@ it("Copilot bootstrap失敗診断はbinding referenceを除去する", async () 
       expiresAt: null,
     },
   });
-  const adapter = new CopilotAdapter() as unknown as {
-    /** bootstrap の結果を毎回失敗として返せるようにする。 */
-    getSession(): Promise<never>;
-    /** 実 adapter の失敗時の戻り値と例外を確認する入口。 */
-    runSessionTurn(
-      inputValue: RunSessionTurnInput,
-    ): Promise<RunSessionTurnResult>;
-  };
-  adapter.getSession = async () => {
-    throw new Error(`bootstrap failed: ${bindingReference}`);
-  };
+  const adapter = new CopilotAdapter({
+    /** native Session の作成だけを失敗させ、binding 参照を含む例外を返す。 */
+    createClient: () =>
+      ({
+        /** 新規 native Session の作成を、binding 参照を含む例外で失敗させる。 */
+        createSession: async () => {
+          throw new Error(`bootstrap failed: ${bindingReference}`);
+        },
+        /** 通信のない client の正常停止はエラーなしで完了する。 */
+        stop: async () => [],
+      }) as unknown as CopilotClient,
+  });
 
   await assert.rejects(
     () => adapter.runSessionTurn(input),
@@ -3173,21 +2804,7 @@ it("Copilot tool errorは秘匿後にpreview化しliveと全terminal artifactを
         return "sent";
       },
     };
-    const adapter = new CopilotAdapter();
-    (
-      adapter as unknown as {
-        /** 実 adapter が境界長のツールエラーを含む合成 Session を使うよう差し替える。 */
-        getSession(): Promise<unknown>;
-      }
-    ).getSession = async () => ({
-      session,
-      selection: {
-        requestedModel: "gpt-4.1",
-        resolvedModel: "gpt-4.1",
-        requestedReasoningEffort: "high",
-        resolvedReasoningEffort: "high",
-      },
-    });
+    const adapter = createAdapterWithSession(session);
     let result: RunSessionTurnResult;
     try {
       result = await adapter.runSessionTurn(input, (state, changes) => {
@@ -3320,28 +2937,7 @@ it("Copilot 長文でもmetadataと正常・cancel partialを保持する", asyn
         return "sent";
       },
     };
-    const adapter = new CopilotAdapter() as unknown as {
-      /** 長文と診断を生成するテスト用 SDK Session を選択情報とともに返す。 */
-      getSession(): Promise<{
-        session: CopilotSession;
-        selection: ResolvedModelSelection;
-        client: CopilotClient;
-        clientKey: string;
-      }>;
-      /** 公開の実行経路から完了結果または取消時の部分結果を読む。 */
-      runSessionTurn(value: RunSessionTurnInput): Promise<RunSessionTurnResult>;
-    };
-    adapter.getSession = async () => ({
-      session: session as unknown as CopilotSession,
-      client: {} as CopilotClient,
-      clientKey: "fixture",
-      selection: {
-        requestedModel: "gpt-4.1",
-        resolvedModel: "gpt-4.1",
-        requestedReasoningEffort: "high",
-        resolvedReasoningEffort: "high",
-      },
-    });
+    const adapter = createAdapterWithSession(session);
     let completed: RunSessionTurnResult;
     try {
       completed = await adapter.runSessionTurn(input);
