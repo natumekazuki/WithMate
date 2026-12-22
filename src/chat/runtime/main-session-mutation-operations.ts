@@ -1,16 +1,13 @@
 import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-api.js";
 import type { SetSessionTitleResult } from "../../../src-shared/session/session-mutation-contract.js";
-import type { ConfirmedReviewerChange } from "../../../src-shared/session/session-mutation-contract.js";
 import {
   applyCopilotCustomAgentSelection,
   getSessionIncarnationId,
   type Session,
 } from "../../../src-shared/session/session-state.js";
-import type { ApprovalMode } from "../../../src-shared/settings/approval-mode.js";
 import type { CodexSandboxMode } from "../../../src-shared/settings/codex-sandbox-mode.js";
 import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provider-runtime-options.js";
 import type { CodexSpeed } from "../../../src-shared/settings/codex-speed.js";
-import type { CodexReviewer } from "../../../src-shared/settings/codex-reviewer.js";
 import {
   resolveSessionApprovalChoice,
   type SessionApprovalChoice,
@@ -21,8 +18,6 @@ import type {
   ModelReasoningEffort,
 } from "../../../src-shared/settings/model-catalog.js";
 import {
-  buildSessionWithApprovalMode,
-  buildSessionWithCodexReviewer,
   buildSessionWithCodexSandboxMode,
   buildSessionWithCodexSpeed,
   buildSessionWithModelChange,
@@ -32,15 +27,9 @@ import {
 /** メインセッションの実行設定で一度に適用する変更の種類と値。 */
 export type MainRuntimeOption =
   | { kind: "custom-agent"; value: string }
-  | {
-      kind: "approval-mode";
-      value: ApprovalMode;
-      confirmedReviewerChange?: ConfirmedReviewerChange;
-    }
   | { kind: "approval-choice"; value: SessionApprovalChoice }
   | { kind: "codex-sandbox-mode"; value: CodexSandboxMode }
   | { kind: "codex-speed"; value: CodexSpeed }
-  | { kind: "codex-reviewer"; value: CodexReviewer }
   | { kind: "model"; value: ModelCatalogItem }
   | { kind: "reasoning-effort"; value: ModelReasoningEffort };
 
@@ -52,7 +41,6 @@ export async function runMainRuntimeOptionOperation(input: {
   option: MainRuntimeOption;
   persist: (
     session: Session,
-    confirmedReviewerChange?: ConfirmedReviewerChange,
     approvalChoice?: SessionApprovalChoice,
   ) => Promise<Session>;
   createTimestampLabel: () => string;
@@ -78,7 +66,6 @@ export async function runMainRuntimeOptionOperation(input: {
       return null;
     return persist(
       { ...session, ...patch, updatedAt: createTimestampLabel() },
-      undefined,
       option.value,
     );
   }
@@ -96,30 +83,6 @@ export async function runMainRuntimeOptionOperation(input: {
         createTimestampLabel(),
       ),
     );
-  }
-
-  if (option.kind === "approval-mode") {
-    if (
-      option.confirmedReviewerChange &&
-      (session.provider !== "claude" ||
-        session.codexReviewer !== "auto-review" ||
-        session.approvalMode !==
-          option.confirmedReviewerChange.previousApprovalMode)
-    )
-      return null;
-    const next = buildSessionWithApprovalMode(
-      session,
-      option.value,
-      createTimestampLabel(),
-    );
-    return next
-      ? persist(
-          option.confirmedReviewerChange
-            ? { ...next, codexReviewer: "user" }
-            : next,
-          option.confirmedReviewerChange,
-        )
-      : null;
   }
 
   if (option.kind === "codex-sandbox-mode") {
@@ -147,19 +110,6 @@ export async function runMainRuntimeOptionOperation(input: {
   if (option.kind === "codex-speed") {
     if (session.provider !== "codex") return null;
     const next = buildSessionWithCodexSpeed(
-      session,
-      option.value,
-      createTimestampLabel(),
-    );
-    return next ? persist(next) : null;
-  }
-  if (option.kind === "codex-reviewer") {
-    if (
-      (session.provider !== "codex" && session.provider !== "claude") ||
-      session.approvalMode === "never"
-    )
-      return null;
-    const next = buildSessionWithCodexReviewer(
       session,
       option.value,
       createTimestampLabel(),

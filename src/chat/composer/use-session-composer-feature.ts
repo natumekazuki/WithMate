@@ -80,7 +80,6 @@ import {
   buildOnDraftCompositionHandlers,
 } from "../composer-draft-handlers.js";
 import type { SessionComposerExpandedProps } from "./session-composer.js";
-import type { ConfirmedReviewerChange } from "../../../src-shared/session/session-mutation-contract.js";
 import type { ChatWindowProps } from "../chat-window.js";
 import type { MainRuntimeOption } from "../runtime/main-session-mutation-operations.js";
 import { createEmptyComposerPreview } from "./composer-preview-config.js";
@@ -152,7 +151,6 @@ export type SessionComposerFeatureBridge = {
         session: AuxiliarySession | null;
         update: (
           recipe: (current: AuxiliarySession) => AuxiliarySession,
-          confirmedReviewerChange?: ConfirmedReviewerChange,
           approvalChoice?: SessionApprovalChoice,
         ) => Promise<void>;
         updateSelection?: (
@@ -518,20 +516,16 @@ export function useSessionComposerFeature(input: {
     /** 承認モードを現在の対象へ反映し、補助側ではプロバイダーに適用できる場合だけ設定を更新する。 */
     const onChangeApprovalMode = (value: SessionApprovalChoice) => {
       if (isAuxiliaryTarget) {
-        void auxiliaryRuntime.update(
-          (current) => {
-            const patch = resolveSessionApprovalChoice(current.provider, value);
-            return patch
-              ? applyAuxiliarySessionRuntimeOptionsPatch(
-                  current,
-                  patch,
-                  auxiliaryRuntime.timestamp(),
-                )
-              : current;
-          },
-          undefined,
-          value,
-        );
+        void auxiliaryRuntime.update((current) => {
+          const patch = resolveSessionApprovalChoice(current.provider, value);
+          return patch
+            ? applyAuxiliarySessionRuntimeOptionsPatch(
+                current,
+                patch,
+                auxiliaryRuntime.timestamp(),
+              )
+            : current;
+        }, value);
       } else {
         void bridge.operations.runtimeOptions.runMain({
           kind: "approval-choice",

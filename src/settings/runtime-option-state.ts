@@ -1,7 +1,5 @@
-import type { ApprovalMode } from "../../src-shared/settings/approval-mode.js";
 import type { CodexSandboxMode } from "../../src-shared/settings/codex-sandbox-mode.js";
 import type { CodexSpeed } from "../../src-shared/settings/codex-speed.js";
-import type { CodexReviewer } from "../../src-shared/settings/codex-reviewer.js";
 import {
   resolveModelItemChangeSelection,
   resolveModelSelection,
@@ -11,11 +9,6 @@ import {
   type ResolvedModelSelection,
 } from "../../src-shared/settings/model-catalog.js";
 
-/** 承認モードの更新可否を判定するために必要なセッション情報。 */
-type ApprovalModeSessionLike = {
-  approvalMode: ApprovalMode;
-};
-
 /** 現在の Codex サンドボックスモードを保持するセッションの最小形。 */
 type CodexSandboxModeSessionLike = {
   codexSandboxMode: CodexSandboxMode;
@@ -24,11 +17,6 @@ type CodexSandboxModeSessionLike = {
 /** 現在の Codex 実行速度を保持するセッションの最小形。 */
 type CodexSpeedSessionLike = {
   codexSpeed: CodexSpeed;
-};
-
-/** 現在の Codex 承認レビュー担当を保持するセッションの最小形。 */
-type CodexReviewerSessionLike = {
-  codexReviewer: CodexReviewer;
 };
 
 /** カタログで再解決する前のモデル ID と推論深度。 */
@@ -48,24 +36,6 @@ type ModelRuntimeSessionPatch = {
 type RuntimeOptionValueOption<TValue> = {
   value: TValue;
 };
-
-/** 承認モードが変わる場合だけ、更新時刻を付けたセッションのコピーを返す。 */
-export function buildSessionWithApprovalMode<
-  TSession extends ApprovalModeSessionLike,
->(
-  session: TSession,
-  approvalMode: ApprovalMode,
-  updatedAt: string,
-): (TSession & { approvalMode: ApprovalMode; updatedAt: string }) | null {
-  if (approvalMode === session.approvalMode) {
-    return null;
-  }
-  return {
-    ...session,
-    approvalMode,
-    updatedAt,
-  };
-}
 
 /** Codex のサンドボックスモードと更新時刻を差し替える。同じモードなら更新不要を示す null を返す。 */
 export function buildSessionWithCodexSandboxMode<
@@ -101,24 +71,6 @@ export function buildSessionWithCodexSpeed<
   return {
     ...session,
     codexSpeed,
-    updatedAt,
-  };
-}
-
-/** Codex の承認レビュー担当を変更する。同じ担当なら更新時刻を進めず null を返す。 */
-export function buildSessionWithCodexReviewer<
-  TSession extends CodexReviewerSessionLike,
->(
-  session: TSession,
-  codexReviewer: CodexReviewer,
-  updatedAt: string,
-): (TSession & { codexReviewer: CodexReviewer; updatedAt: string }) | null {
-  if (codexReviewer === session.codexReviewer) {
-    return null;
-  }
-  return {
-    ...session,
-    codexReviewer,
     updatedAt,
   };
 }

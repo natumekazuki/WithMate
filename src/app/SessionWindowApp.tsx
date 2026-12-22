@@ -2626,8 +2626,8 @@ export default function AgentSessionWindowApp() {
       isReadOnly: isSelectedSessionReadOnly,
       providerCatalog: selectedProviderCatalog,
       option,
-      /** 以前の失敗表示を消し、確認済みのレビュアー変更や承認の選択を添えて保存する。 */
-      persist: (nextSession, confirmedReviewerChange, approvalChoice) => {
+      /** 再試行の編集はローカルに留め、通常の選択だけを保存する。 */
+      persist: (nextSession, approvalChoice) => {
         if (local) {
           queueEditor.setRetryOptions(
             nextSession.id,
@@ -2637,11 +2637,7 @@ export default function AgentSessionWindowApp() {
         }
         setExecutionOptionsFeedback(null);
         return Promise.resolve(
-          selectMainExecutionOptions(
-            nextSession,
-            confirmedReviewerChange,
-            approvalChoice,
-          ),
+          selectMainExecutionOptions(nextSession, approvalChoice),
         );
       },
       createTimestampLabel: currentTimestampLabel,
@@ -2682,7 +2678,6 @@ export default function AgentSessionWindowApp() {
   /** 選択中のAuxiliaryに実行設定の変更を送り、その所有者に紐付けて保存結果を伝える。 */
   const updateAuxiliaryExecutionOptions = (
     recipe: (current: AuxiliarySession) => AuxiliarySession,
-    confirmedReviewerChange?: import("../../src-shared/session/session-mutation-contract.js").ConfirmedReviewerChange,
     approvalChoice?: import("../../src-shared/settings/session-approval-choice.js").SessionApprovalChoice,
   ) =>
     auxiliaryExecutionOptionsOwner.update({
@@ -2690,7 +2685,6 @@ export default function AgentSessionWindowApp() {
       binding: auxiliaryBinding,
       isReadOnly: isSelectedSessionReadOnly,
       recipe,
-      confirmedReviewerChange,
       approvalChoice,
       onFeedback: setExecutionOptionsFeedback,
     });
