@@ -18,16 +18,6 @@ const providerCatalog: ModelCatalogProvider = {
   ],
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "providerと現在の選択値からruntime optionsを構築し、Depth候補へ省略用Defaultを含める"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#sandbox-modes; src-shared/settings/provider-runtime-options.ts" }
-// fault = "provider非対応の設定が現れるか、既存sessionのmodelまたはreasoning表示が失われる"
-// observable = "sandbox、model、reasoning optionsとfallback label"
-// observation_boundary = "public-boundary"
-// scope = "runtime-selection-options"
-// lifecycle = "permanent"
-// @end-test-value
 /** Copilot の未選択を表示しつつ、二つの指定値を選べる。 */
 test("buildRuntimeSelectionOptions は Copilot の sandbox / model / reasoning / fallback を構築する", () => {
   const options = buildRuntimeSelectionOptions({
@@ -89,16 +79,6 @@ test("native Windows cannot newly select Claude Workspace Write", () => {
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Sandbox非対応のProviderでSandbox候補を空に保ち、modelとDepth候補を構築する"
-// oracle = { type = "contract", ref = "runtime-selection-options provider capability contract" }
-// fault = "非対応providerにsandbox選択肢を表示するか空の選択結果を返せない"
-// observable = "sandboxChoiceOptionsとmodelSelectOptions"
-// observation_boundary = "public-boundary"
-// scope = "runtime-selection-options non-Codex sandbox"
-// lifecycle = "permanent"
-// @end-test-value
 /** Sandbox のない Provider でもモデルと深度は選べる。 */
 test("buildRuntimeSelectionOptions は Sandbox 非対応でもモデルと深度を選べる", () => {
   const options = buildRuntimeSelectionOptions({

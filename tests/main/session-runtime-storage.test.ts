@@ -54,18 +54,6 @@ async function withStore(
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "turn終端の質問記録はSQLiteの通常履歴と表示pageに残り、再読込で操作可能なpendingへ戻らない"
-// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
-// fault = "message保存またはpage投影で質問記録を落とすか、保存pendingを操作可能として復元する"
-// observable = "実DB terminal append後のfull readと表示pageの質問文・選択肢・status"
-// observation_boundary = "public-boundary"
-// scope = "SessionStorageV6 question record persistence"
-// lifecycle = "permanent"
-// impact = "会話再表示時に質問の存在が失われるか、古いフォームへ再送できるように見える"
-// distinction = "runtimeとReact単体testではSQLiteの正規化・軽量page経路を通らない"
-// @end-test-value
 /** 終端で未回答の質問だけを失効させ、回答済みの質問とともに表示ページへ残すことを確かめる。 */
 it("質問記録はterminal保存と表示pageを通して保持される", async () => {
   await withStore((storage, _db, incarnationId) => {
@@ -120,18 +108,6 @@ it("質問記録はterminal保存と表示pageを通して保持される", asyn
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "metadata件数とtarget identityはfull readが保持するmessageのnormalized indexと一致し保存seqを返す"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts decodeMessage" }
-// fault = "tool/system除外行をindexに数えるかraw seqをnormalized indexと誤認する"
-// observable = "metadata.messageCountと指定indexのrole/text/historyIndex"
-// observation_boundary = "component-behavior"
-// scope = "Main Session storage query"
-// lifecycle = "permanent"
-// impact = "Characterのassistant保存確認が別messageを評価する"
-// distinction = "既存page testはraw seqを扱いnormalized full readとの対応を検証しない、小規模実DB testで継続確認する"
-// @end-test-value
 /** 保存番号が飛び、除外行が混じる DB からも、表示順に正しいメッセージを引けることを確かめる。 */
 it("metadataとidentityはnormalized indexを保存seqへ対応付ける", async () => {
   await withStore((storage, db, incarnationId) => {
@@ -184,18 +160,6 @@ it("metadataとidentityはnormalized indexを保存seqへ対応付ける", async
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "steerとterminalはowner/count/turnを照合し既存本文BookmarkとPinを維持してmessageとterminal turnをatomicに確定する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md 書込みとowner" }
-// fault = "古いcountを受理する、非所有履歴を上書きする、terminal turn失敗時messageだけをcommitする"
-// observable = "append ACK件数、保存message本文Bookmark、Pin、turn phase、失敗前後のmetadataとmessage"
-// observation_boundary = "component-behavior"
-// scope = "Main Session atomic append"
-// lifecycle = "permanent"
-// impact = "確定messageの欠落、重複や整理操作の喪失を防ぐ"
-// distinction = "full Session保存testでは対象限定appendとatomic turn失敗を通らず、この実DB testの負担は小さい"
-// @end-test-value
 /** turn 更新を DB で失敗させ、終端メッセージだけが先に確定しないことを確かめる。 */
 it("steerとterminalは非所有データを保ち失敗をatomicに戻す", async () => {
   await withStore((storage, db, incarnationId) => {
@@ -301,18 +265,6 @@ it("steerとterminalは非所有データを保ち失敗をatomicに戻す", asy
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "run metadata checkpointは期待owner/state/thread一致時だけ非所有metadataとmessageを保持して更新する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md 書込みとowner" }
-// fault = "owner/status/runState/threadのいずれかのCAS条件を省略する、非所有metadataを初期化する、read-only ownerを更新する"
-// observable = "各条件を単独で不一致にしたcheckpointのnull ACKと保存Session不変、成功時の限定metadata更新とTitle・Pinを含む非所有Session全体の保持"
-// observation_boundary = "component-behavior"
-// scope = "Main Session run checkpoint"
-// lifecycle = "permanent"
-// impact = "retryやsetup失敗処理が別実行の状態を壊す"
-// distinction = "provider metadata CASはrunStateを扱わずこの条件を検証しない、実DB一件の低コストtestで維持する"
-// @end-test-value
 /** 更新前の所有者と状態が一致する場合に限り、タイトルや履歴を保ったまま実行情報を確定することを確かめる。 */
 it("run checkpointはCASとread-onlyを保護する", async () => {
   await withStore((storage, db, incarnationId) => {

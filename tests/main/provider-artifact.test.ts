@@ -14,18 +14,6 @@ import type {
 import { buildArtifactFromOperations } from "../../src-electron/providers/provider-artifact.js";
 import { normalizeMessage } from "../../src-shared/session/session-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常履歴の新操作は取得済み結果を順序どおり保持し既存操作の欠損情報を補完しない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "optional結果情報を読取で落とすか旧履歴を成功・exitCode 0へ補完する"
-// observable = "normalizeMessage後のartifact操作配列とoptional結果情報"
-// observation_boundary = "public-boundary"
-// scope = "normal history artifact normalization"
-// lifecycle = "permanent"
-// impact = "履歴のコマンド結果を誤表示し再保存時に取得済み詳細を失う"
-// distinction = "型検査では既存JSONの欠損と新JSONの正規化結果を検証できない"
-// @end-test-value
 /** 履歴の正規化で新しい失敗・進行中操作は順序と取得済み詳細を保持し、旧操作には状態や終了コードを付け足さない。 */
 it("履歴の操作結果を保持し旧操作の未記録を補完しない", () => {
   const operations: MessageOperation[] = [
@@ -104,18 +92,6 @@ function createSession(): Session {
 
 /** Provider の実行結果から、操作履歴・差分・実行情報を成果物へ投影する経路を扱う。 */
 describe("provider artifact", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "artifactはoperationsとrun checksを保持する"
-  // oracle = { type = "contract", ref = "src-electron/providers/provider-artifact.ts: buildArtifactFromOperations" }
-  // fault = "操作や実行条件をartifactから落とす"
-  // observable = "artifact operationTimeline、runChecks"
-  // observation_boundary = "component-behavior"
-  // scope = "operations と run checks"
-  // lifecycle = "permanent"
-  // impact = "操作と実行条件を履歴から確認できない"
-  // distinction = "Provider SDK設定testではartifact projectionを観測しない"
-  // @end-test-value
   /** 成果物に操作と実行情報が揃うことを確認する。 */
   it("operations と実行条件から artifact を組み立てる", () => {
     const operations: MessageOperation[] = [

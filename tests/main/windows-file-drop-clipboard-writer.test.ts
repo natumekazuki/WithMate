@@ -29,18 +29,6 @@ const writeStarted = (
   ...overrides,
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "検証helperは取得したDataObjectの単一FileDropとoperation markerの一致だけを成功とする"
-// oracle = { type = "contract", ref = "docs/adr/013-explicit-local-path-open-policy.md: Decision" }
-// fault = "FileDropの配列が単一要素でscalar化する、複数fileや異なるpath・markerを一致と判定する"
-// observable = "実PowerShellで実行したproduction検証scriptのmatch結果と正常終了"
-// observation_boundary = "component-behavior"
-// scope = "Windows clipboard verification scriptのDataObject読取り"
-// lifecycle = "permanent"
-// impact = "コピー成功の誤表示や、正しい単一fileを結果不明とする誤判定を防ぐ"
-// distinction = "既存testはhelperのJSON結果をstubするため、PowerShellの配列処理と実際の照合式を確認できない"
-// @end-test-value
 /** 単一ファイルのパスと操作マーカーが揃うときだけ、検証スクリプトが一致を返す。 */
 test(
   "Windows file-drop検証scriptは同じDataObjectのfile一覧とmarkerを照合する",
@@ -188,17 +176,6 @@ test("Windows file-drop writerはwriteと別processの三形式read-back一致�
   ]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "writer process未開始では準備したreaderへclipboard読取りを許可せず失敗を返す"
-// oracle = { type = "contract", ref = "docs/adr/013-explicit-local-path-open-policy.md: Decision" }
-// fault = "writer未開始を成功または結果不明と誤分類し、readerを実行する"
-// observable = "copyFile結果とreaderに渡るwrite完了gateのfalse"
-// observation_boundary = "public-boundary"
-// scope = "WindowsFileDropClipboardWriter.copyFile"
-// lifecycle = "permanent"
-// distinction = "native process開始前の失敗をclipboard書込み後の不明と区別する"
-// @end-test-value
 /** 書き込みプロセス未開始では、準備済みの検証側が読み取りを許可されない。 */
 test("Windows file-drop writerはnative process未開始をeffect noneの失敗として返す", async () => {
   const modes: string[] = [];
@@ -261,18 +238,6 @@ function createProcessHarness() {
   return { children, writer };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "reader準備をwriterと並行開始しても、writer終了前は読取りを許可せずread-back一致後だけ成功する"
-// oracle = { type = "contract", ref = "docs/adr/013-explicit-local-path-open-policy.md: Decision; https://github.com/natumekazuki/WithMate/issues/771" }
-// fault = "reader起動をwriter終了まで待って遅延を直列化する、またはwriter終了前にread-backを開始する"
-// observable = "二つのprocess生成、reader stdinの未終了/終了、copyFileのcopied結果"
-// observation_boundary = "implementation"
-// scope = "Windows clipboard helper startup and read-back gate"
-// lifecycle = "permanent"
-// impact = "不要な起動待ちと書込み前のclipboard読取りによる結果誤判定を防ぐ"
-// distinction = "runHelper結果のstubで通らない実helper runnerのstdin gateをfake processで低コストに検証する"
-// @end-test-value
 /** 読取プロセスを先に用意しても、書込側の終了までは照合用入力を渡さない。 */
 test("Windows file-drop helperは並行準備したreaderをwriter終了後に解放する", async () => {
   const { writer, children } = createProcessHarness();
@@ -295,17 +260,6 @@ test("Windows file-drop helperは並行準備したreaderをwriter終了後に�
   assert.deepEqual(await pending, { status: "copied" });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "write開始markerのないwriter終了ではreaderへ対象を渡さず停止し、失敗を返す"
-// oracle = { type = "contract", ref = "docs/adr/013-explicit-local-path-open-policy.md: Decision" }
-// fault = "書込み未開始でもreaderを待機させ続ける、またはclipboard読取りを許可する"
-// observable = "reader kill、stdin未終了とcopyFileのfailed-before-write結果"
-// observation_boundary = "implementation"
-// scope = "Windows clipboard helper cancellation"
-// lifecycle = "permanent"
-// distinction = "process生成後かつnative write前の失敗で実runnerがreaderを回収することを検証する"
-// @end-test-value
 /** 書き込み開始を確認できなければ、検証待ちのプロセスを入力なしで停止する。 */
 test("Windows file-drop helperはwrite未開始なら待機readerを停止する", async () => {
   const { writer, children } = createProcessHarness();
@@ -318,17 +272,6 @@ test("Windows file-drop helperはwrite未開始なら待機readerを停止する
   assert.equal(children[1].stdin.writableEnded, false);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "write開始後にhelperがtimeoutした場合、processを停止して結果不明を返す"
-// oracle = { type = "contract", ref = "docs/adr/013-explicit-local-path-open-policy.md: Decision; https://github.com/natumekazuki/WithMate/issues/771" }
-// fault = "timeout後もhelper待ちを継続する、または未確認のcopyを成功とする"
-// observable = "両processのkillとcopyFileのeffect-unknown結果"
-// observation_boundary = "implementation"
-// scope = "Windows clipboard helper timeout"
-// lifecycle = "permanent"
-// distinction = "結果stubのtimedOutフラグでなく実runnerの8秒timerと終了処理を仮想時刻で確認する"
-// @end-test-value
 /** 書き込み開始を観測した後で時間切れになれば、両プロセスを停止して結果不明とする。 */
 test("Windows file-drop helperはtimeout時に停止してunknownを返す", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
@@ -344,17 +287,6 @@ test("Windows file-drop helperはtimeout時に停止してunknownを返す", asy
   assert.equal(children[1].stdin.writableEnded, false);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "operation markerの生成失敗ではnative helperを開始せず失敗を返す"
-// oracle = { type = "contract", ref = "docs/adr/013-explicit-local-path-open-policy.md: Decision" }
-// fault = "payloadを構築できないままclipboard helperを実行する"
-// observable = "copyFile結果とhelper呼出しがないこと"
-// observation_boundary = "public-boundary"
-// scope = "WindowsFileDropClipboardWriter.copyFile"
-// lifecycle = "permanent"
-// distinction = "process生成前のpayload準備例外を対象としprocess結果のstubでは代替しない"
-// @end-test-value
 /** 操作マーカーの準備が失敗した場合は、書き込み側も検証側も呼び出さない。 */
 test("Windows file-drop writerはpayload構築失敗でnative writeとread-backを開始しない", async () => {
   const modes: string[] = [];

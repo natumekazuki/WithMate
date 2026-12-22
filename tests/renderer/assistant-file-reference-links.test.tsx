@@ -16,18 +16,6 @@ import { resolveOpenPathTarget } from "../../src-electron/files/open-path.js";
 import { buildMessageCollapseTargets } from "../../src/chat/conversation/session-message-collapse.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じCodex本文内のHTML/PDF visualizeは同じ外枠と形式別rendererへ分岐し、その他の参照は元targetのlinkを維持する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#assistant-file-references" }
-// fault = "HTML用入口がPDFを奪う、形式間でheader操作が欠ける、未対応形式や通常linkを自動描画する、検索投影と表示labelがずれる"
-// observable = "混在本文の形式別shell・title・Reload名・link target、通常anchor、DOM検索indexとSource原文"
-// observation_boundary = "consumer"
-// scope = "MessageRichTextの複数形式visualize分岐と共有外枠"
-// lifecycle = "permanent"
-// impact = "複数形式の成果物が同じ応答で閲覧できず、元fileへの操作や会話検索を誤る"
-// distinction = "形式単体testとparser/型検査では、共通anchor入口による混在時の誤分岐と表示・検索の接続を確認できない。小さい静的DOMで保持コストを抑える"
-// @end-test-value
 /** HTML・PDFが共通の外枠にそれぞれ描画され、未対応形式と通常のリンクは元のリンク先を保つことを確認する。 */
 test("mixed visualize formats share their frame without changing ordinary file links", () => {
   const htmlPath = "file:///C:/work/a%20chart.HTM";
@@ -122,18 +110,6 @@ test("mixed visualize formats share their frame without changing ordinary file l
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "assistantのfile citationはpathを表示し、明示clickでだけ既存path callbackへ正確な対象を渡す"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#assistant-file-references" }
-// fault = "記法をリンク化できない、または表示だけでopenする、あるいはJSON escapeや属性をpathへ混入する"
-// observable = "anchorのtextContent・href、onOpenPathの呼出対象とMainで解決したlocal path"
-// observation_boundary = "component-behavior"
-// scope = "MessageRichTextのassistant file reference表示とclick"
-// lifecycle = "permanent"
-// impact = "生成成果物を開けない、誤ったfileへ移動する、明示操作なしで外部動作が起こる"
-// distinction = "parser単体や型検査では通常Markdown link componentへの接続と操作タイミングを観測できない"
-// @end-test-value
 /** ファイル引用がパスを表示し、クリックして初めて元のローカルパスを既存の操作へ渡すことを確認する。 */
 test("assistant citations use the existing explicit link action", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>");
@@ -197,18 +173,6 @@ test("assistant citations use the existing explicit link action", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex固有参照のPreviewと検索は一致し、他provider・通常用途・Sourceは固有解析を適用しない"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#assistant-file-references" }
-// fault = "表示と検索が異なる構文を選ぶ、他providerやuserの本文をCodex構文として誤変換する、Sourceから元情報を失う"
-// observable = "Preview DOM index・検索投影・collapse summary・SourceのtextContent・通常用途のanchor数"
-// observation_boundary = "consumer"
-// scope = "assistant file referenceの表示・検索・原文境界"
-// lifecycle = "permanent"
-// impact = "検索位置がずれたり他providerの本文の意味を変える。元応答を参照できなくなる"
-// distinction = "型検査はprovider値による動的な解析選択を検証できない。短い入力で表示・検索・Sourceの公開consumerを比較するため継続負担が小さい"
-// @end-test-value
 /** Codex応答だけにファイル参照を適用し、検索・折りたたみと表示を揃えつつ原文を保持することを確認する。 */
 test("assistant reference search matches preview while source and ordinary Markdown retain the notation", () => {
   const text =
@@ -358,18 +322,6 @@ test("assistant reference search matches preview while source and ordinary Markd
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex visualizeはHTMLの初回待ちを本文だけに示し、明示Reloadはボタンのbusyを示す。元pathを開け、失敗から回復し、stream追記で再読込しない"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#assistant-file-references" }
-// fault = "取得中に本文の待機が見えない、初回をReload実行中として表示する、明示Reloadのbusyを欠く、本文追記で再読込する、または失敗表示や回復を失う"
-// observable = "readSessionHtmlPreviewのrequest数と対象、file名labelと完全pathのtooltip・accessible name、Reloadのdisabled・busy・spinner、loading/error・共通preview、click結果と検索index"
-// observation_boundary = "component-behavior"
-// scope = "Codex HTML preview entryとsession readの接続・再試行"
-// lifecycle = "permanent"
-// impact = "HTML成果物が会話で利用できず、読込失敗時の回復やpath参照も失う"
-// distinction = "parserや型検査はReact lifecycleとread request、表示・検索の一致を検証できない。短いcomponent testでIPC以降をmockする"
-// @end-test-value
 /** 本文のストリーミングで読込をやり直さず、失敗後の明示的な再読込でプレビューが回復することを確認する。 */
 test("visualize preview preserves its session read across streaming and exposes failure recovery", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>");

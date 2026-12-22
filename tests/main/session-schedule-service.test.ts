@@ -485,16 +485,6 @@ async function fixture(t: TestContext, start: string) {
 const schedule = (value: unknown): SessionSchedule =>
   sessionScheduleSchema.parse(value);
 
-// @test-value v2
-// kind = "contract"
-// claim = "登録元Turnの終了とbinding失効後も予約が通常キューの新規Turnとして実行され、稼働中の重複Cron回は飛ばし、休止明けは最新一回だけを回収しpause中は回収しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "登録元のTurnやbinding失効で発火が止まる、重なったCron回を完了直後に後追いする、休止中の全回を再生する、pause中の分を回収する、同じ回を二重受付する"
-// observable = "実Workerの予約試行・通常キュー受付・追加入力判定・Provider入力来歴"
-// observation_boundary = "public-boundary"
-// scope = "SessionScheduleService → Storage Worker → SessionTurnQueueService"
-// lifecycle = "permanent"
-// @end-test-value
 /** Agent が登録した10分毎の予約を、登録 Turn の終了と admission 失効後に UTC 周期どおり起動し、重複スキップ・休止復帰・pause非回収を通す。 */
 test("予約は登録元Turn終了・失効後も発火し、稼働中の重複Cronを飛ばして休止明けは最新一回だけ回収する", async (t) => {
   const f = await fixture(t, "2030-01-01T10:01:00.000Z");
@@ -621,16 +611,6 @@ test("予約は登録元Turn終了・失効後も発火し、稼働中の重複C
   assert.deepEqual(f.errors, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実行境界で確定した失敗だけを5分→15分の最大2回まで再試行し、合成failed・結果不明・取消後・無効設定は再試行せず、一時的未受付失敗は同じ回の受理を回復する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "上限を超えて再試行する、再起動回復の合成failedや結果不明を再試行する、取消後もretryAtが残る、一時的未受付失敗でCronを停止する"
-// observable = "実Workerの試行履歴・再試行予定・通常キュー受付・自動停止理由"
-// observation_boundary = "public-boundary"
-// scope = "通常キューの終端保存・再起動回復と予約の再試行／受付回復"
-// lifecycle = "permanent"
-// @end-test-value
 /** 確定失敗の2回上限・結果不明・再起動合成failed・再試行取消・一時障害からの受理回復・無効設定による自動停止を実Workerで検証する。 */
 test("確定失敗だけを有限再試行し、合成failed・結果不明・無効設定・一時的未受付失敗を区別する", async (t) => {
   const base = Date.now();
@@ -1051,16 +1031,6 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
   assert.equal(runsPage.total, 2);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Agentは所属Mainの世代まで一致する自分の通常Sessionの予約だけを扱え、他個体と不存在は同じ確定拒否、未確定エラーは拒否と区別される"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "現在の親で過去の予約を付け替える、他個体の予約の有無や既存ID競合を漏らす、特殊SessionやManaged Subagentを予約できる、結果不明を変更なしと誤認する"
-// observable = "実Workerの応答・例外のcode/outcome・試行と受付"
-// observation_boundary = "public-boundary"
-// scope = "Storage Worker の予約操作・確定拒否判定・発火時の対象照合"
-// lifecycle = "permanent"
-// @end-test-value
 /** 親の世代だけが変わった Auxiliary の予約、他個体／不存在の同一拒否、特殊 Session・Managed Subagent 拒否、確定拒否と結果不明の分離を検証する。 */
 test("予約は所属Mainの世代まで照合し、拒否と結果不明・特殊Sessionを区別する", async (t) => {
   const f = await fixture(t, "2030-01-01T10:01:00.000Z");
@@ -1419,16 +1389,6 @@ test("手動実行の受付中に予約対象が失効したら新規の試行�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "一覧の対象・状態絞り込みと次回順がページング前に効き、変更通知の例外で保存が失敗せず、expectedRevision省略でも更新できる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "2ページ目以降で絞り込みや次回順が崩れる、expectedRevision必須で操作を拒否する、購読者の例外で保存が失敗する"
-// observable = "実Workerの一覧ページ・更新結果・subscribe通知"
-// observation_boundary = "public-boundary"
-// scope = "SessionScheduleService の一覧契約・任意revision更新・変更購読"
-// lifecycle = "permanent"
-// @end-test-value
 /** 一覧のページング前絞り込み・次回順、expectedRevision の任意指定と競合保護、変更購読と通知失敗隔離を検証する。 */
 test("一覧の絞り込みと次回順がページをまたいで効き、変更購読の失敗で保存を壊さない", async (t) => {
   const f = await fixture(t, "2030-03-01T00:00:00.000Z");
@@ -1555,16 +1515,6 @@ test("一覧の絞り込みと次回順がページをまたいで効き、変�
   );
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "毎分Cronの一時障害や周期をまたぐ事前検証でも最初の回を同じidentityで1回だけ受理し、正の再評価間隔を保ちつつ別予約と処理中到来を遅らせない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "未受付のまま次周期にすり替わる、遅い事前検証でstaleになる、delay=0の無限再評価に入る、別予約を遅らせる・取りこぼす"
-// observable = "固定時計での待ち時間・受理されたoccurrenceAt・受付回数・次回予定"
-// observation_boundary = "public-boundary"
-// scope = "SessionScheduleService と Storage Worker の未受付保持・タイマー再評価"
-// lifecycle = "permanent"
-// @end-test-value
 /** 毎分Cronの一時障害と周期をまたぐ遅い事前検証を通して、同じ07:00の1回受理・正の再評価間隔・別予約の非遅延を検証する。 */
 test("未受付の回が残っても正の間隔で再評価し、別予約と処理中到来を遅らせず最初の回を一回だけ受け付ける", async (t) => {
   const f = await fixture(t, "2030-04-01T06:59:15.000Z");
@@ -1698,16 +1648,6 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
   assert.equal(f.getActiveTimer()?.delayMs, 20_000);
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "本文のみの更新や同値triggerを再掲した更新は未受付の単発・Cron回を失わず、更新前の旧revisionが確定直前に競合しても旧入力では送出しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "本文のみ更新や同値trigger再掲で未受付回が消える・単発が過去拒否される、競合した旧入力が送出される"
-// observable = "更新後のnextAt・revision・受付履歴と実送出本文"
-// observation_boundary = "public-boundary"
-// scope = "SessionScheduleStorage.update と SessionScheduleService.fire の競合制御"
-// lifecycle = "permanent"
-// @end-test-value
 /** 未受付の単発・Cron予約に対する本文のみ更新および同値trigger再掲更新で予定回を保持し、事前検証中の再更新でも旧入力を送らないことを検証する。 */
 test("本文のみまたは同値trigger再掲の更新は未受付回を保持し、競合した旧revisionの入力を送出しない", async (t) => {
   const f = await fixture(t, "2030-05-01T06:59:00.000Z");
@@ -1847,16 +1787,6 @@ test("本文のみまたは同値trigger再掲の更新は未受付回を保持�
   assert.equal(cronAfterFire.latestRun?.status, "completed");
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "10:00分がキューに残ったまま終了し11:05に起動復帰した場合、10:00分を二重投入せず完了後に停止期間の最新11:00分を1回だけ回収し、稼働中重なり・結果不明・pause/cancel後は動かさない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "起動時の未完了判定で停止期間の11:00分を捨ててしまう、キュー先回復で11:00分が消える、結果不明やpause/cancel後に11:00分が発火する、稼働中の11:10分を後追いする"
-// observable = "実Workerの起動回復順・送出されたoccurrenceAt列・次回予定"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueService.start と SessionScheduleService の起動・復帰回復"
-// lifecycle = "permanent"
-// @end-test-value
 /** キュー残留で停止した10分Cronの11:05復帰を、通常キュー先回復・稼働中重なり・結果不明・pause/cancelと合わせて検証する。 */
 test("停止期間にキューが残った10分Cronは復帰後の前回確定後に最新1回だけ回収し、稼働中重なり・結果不明・pause/cancelと区別する", async (t) => {
   const f = await fixture(t, "2030-06-01T09:55:00.000Z");
@@ -2062,16 +1992,6 @@ test("停止期間にキューが残った10分Cronは復帰後の前回確定�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "自動再試行は実送出時点の添付参照をvalidateRetryAttachments境界で引き継ぎ、Workspaceと添付の一時I/O障害は未受付延期、既知の不正入力だけ理由付き停止にする"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "再試行で本文から新規添付を再探索する、失効済み添付権限を無視する、Workspaceや添付の一時I/O障害でCronを永久停止する"
-// observable = "再試行の添付一覧・検証呼出回数・一時障害後の同一回受理・既知不正でのpauseReason"
-// observation_boundary = "public-boundary"
-// scope = "MainSessionTurnQueueFacade.prepareScheduledDelivery と composer-attachments / WorkspaceDirectoryValidationService"
-// lifecycle = "permanent"
-// @end-test-value
 /** 自動再試行での添付参照引き継ぎ・再検証と、Workspace／添付における一時的I/O障害と既知の不正入力の区別を検証する。 */
 test("自動再試行は送出済み添付をvalidateRetryAttachmentsで引き継ぎ、Workspaceと添付の一時I/O障害を確定拒否と区別する", async (t) => {
   const f = await fixture(t, "2030-07-01T09:55:00.000Z");
@@ -2258,16 +2178,6 @@ test("自動再試行は送出済み添付をvalidateRetryAttachmentsで引き�
   assert.equal(afterMissingWs.latestRun?.status, "rejected");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "開始前に拒否された旧受付・旧入力の再試行は、その回の履歴に残すだけで、入力を直した現行Cronは止めない。同じ入力のままなら理由付きで止める"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "旧受付の開始前失敗や旧入力の再試行拒否を予約IDだけで判定し、修正済みの定義まで paused / nextAt null にする"
-// observable = "実Workerの予約状態・nextAt・pauseReason・直近試行"
-// observation_boundary = "public-boundary"
-// scope = "recordSessionScheduleSettlement と SessionScheduleStorage.reject"
-// lifecycle = "permanent"
-// @end-test-value
 /** 旧受付の開始前失敗と旧入力の再試行拒否が、入力を修正した現行 Cron を止めず、同じ入力の Cron だけを止めることを確かめる。 */
 test("旧受付・旧入力の拒否は入力を直した現行Cronを止めず、同じ入力のCronだけを止める", async (t) => {
   const f = await fixture(t, "2030-08-01T09:55:00.000Z");
@@ -2391,16 +2301,6 @@ test("旧受付・旧入力の拒否は入力を直した現行Cronを止めず�
   assert.equal(afterRetryRejected.latestRun?.status, "rejected");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "再試行待ち中の毎分Cronはスキップされる定期回ではなく実際の再試行予定時刻でページ境界をまたいで並ぶ"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "16:00失敗→16:05再試行の毎分Cronが16:01の定期回で16:03単発より先に並ぶ"
-// observable = "実Workerのlistページ順とnextAt/retryAt"
-// observation_boundary = "public-boundary"
-// scope = "SessionScheduleStorage.list のページング前ソート"
-// lifecycle = "permanent"
-// @end-test-value
 /** 毎分 Cron の確定失敗後、スキップされる定期回(16:01)ではなく再試行予定(16:05)で 16:03 単発より後ろに並ぶことを検証する。 */
 test("一覧の次回順は再試行待ち中のスキップ定期回ではなく実際の再試行予定時刻でページをまたいで並ぶ", async (t) => {
   const f = await fixture(t, "2030-08-01T15:59:00.000Z");
@@ -2448,16 +2348,6 @@ test("一覧の次回順は再試行待ち中のスキップ定期回ではな�
   assert.equal(page2.items[0]?.latestRun?.retryAt, "2030-08-01T16:05:00.000Z");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "予約の有効期間は開始前・期限以降の次回と実発火・settlement・再起動catchupを抑止し、編集・停止中編集後の再開・解除・単発範囲変更・旧preview定義互換を一貫して扱う"
-// oracle = { type = "contract", ref = "ISSUE-627" }
-// fault = "期限後に次回や実発火が残る、settlementがendsAt越えのnext_atを書く、期間外catchupが起きる、停止中編集や単発範囲変更や旧定義読込で壊れる"
-// observable = "実Workerの予約定義・nextAt・発火履歴・既受付状態・拒否コード"
-// observation_boundary = "public-boundary"
-// scope = "予約有効期間の永続化・発火・settlement・再起動catchup・互換性"
-// lifecycle = "permanent"
-// @end-test-value
 /** 有効期間の境界発火・期限後停止・settlement・停止中編集/再開・単発範囲変更・再起動catchup・旧preview定義互換を実Workerで検証する。 */
 test("予約の有効期間はCronと単発の発火・settlement・再起動catchup・編集と解除・旧定義互換を一貫制御する", async (t) => {
   const f = await fixture(t, "2030-08-01T09:00:00.000Z");

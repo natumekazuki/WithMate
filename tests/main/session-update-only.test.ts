@@ -144,18 +144,6 @@ function createService(
 
 /** 既存Sessionの更新と終端確定が、削除・ID再利用をまたいで古い行を復活させないことを検証する。 */
 describe("Session update-only persistence", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "既存Session限定のupdateは削除後にSessionを復活させない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
-  // fault = "削除後のstale updateがupsertとしてSession行を再作成する"
-  // observable = "updateのSessionNotFoundErrorとlistSessionsの結果"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-v6-update-only"
-  // lifecycle = "permanent"
-  // impact = "削除済みSessionのprovider bindingやcache投影の復活を防ぐ"
-  // distinction = "通常のupsert/create互換ではなく、production adapterのupdate-only API経由で削除済み行への更新拒否を確認する"
-  // @end-test-value
   /** 削除済みIDの更新をストレージが拒否し、そのIDが一覧に再作成されない。 */
   it("deleted session is not recreated by update-only storage", async () => {
     await withStorage(async (storage) => {
@@ -180,18 +168,6 @@ describe("Session update-only persistence", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "update待機中に単体削除または期間削除が確定した場合、再開したupdateはcacheとDBを復活させない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
-  // fault = "削除と競合するstale updateがDBへ再挿入されcacheへ投影される"
-  // observable = "update結果の拒否、storageの行、service cache、削除時のbinding失効と失敗updateによるbroadcast非追加"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-update-delete-race"
-  // lifecycle = "permanent"
-  // impact = "削除済みSessionのprovider binding・cache・messageが復活する"
-  // distinction = "storage単体ではなく実SessionPersistenceServiceのdeferred update経路を一時DBで確認する"
-  // @end-test-value
   /** 更新待ち中に個別・期間削除が確定したら、更新再開時にDBやキャッシュを復活させず、失敗の配信も追加しない。 */
   it("does not resurrect after deferred update and deletion", async () => {
     await withStorage(async (storage) => {
@@ -258,18 +234,6 @@ describe("Session update-only persistence", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "productionのSession storage command adapterによる成功したupdateはcacheとbroadcastへ反映される"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
-  // fault = "永続化成功後のcacheまたはbroadcast投影が欠落する"
-  // observable = "更新結果、service cache、broadcast対象、storageのSession行"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-command-adapter-success-projection"
-  // lifecycle = "permanent"
-  // impact = "更新済みSessionが画面へ反映されず、他windowへ通知されない"
-  // distinction = "Mainと同じproduction adapterを通るSessionPersistenceServiceの成功経路を確認する"
-  // @end-test-value
   /** 本番ストレージアダプターで成功した更新はDBとキャッシュに反映され、更新したIDを一度配信する。 */
   it("projects successful adapter update to cache and broadcast", async () => {
     await withStorage(async (storage) => {
@@ -307,18 +271,6 @@ describe("Session update-only persistence", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "同じSession IDを再利用した場合、旧incarnationの通常更新とterminal保存は新しい行へ適用されない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
-  // fault = "削除後に同じIDで再作成されたSessionへstale updateまたはterminal commitが本文・threadを上書きする"
-  // observable = "incarnationIdの差異、旧更新と旧terminal保存の拒否、新行・running marker・cache・broadcastの不変、現行incarnationによる更新成功"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-v6-incarnation-update-only"
-  // lifecycle = "permanent"
-  // impact = "削除済みSessionのstale処理が新しい会話へ混入することを防ぐ"
-  // distinction = "同じID・同じupdatedAt・同じ内容を再利用したABA競合を、通常更新とterminal保存の両方で確認する"
-  // @end-test-value
   /** 同じIDを再作成した場合は旧世代の通常・終端更新を拒否し、新世代の行と配信を保つ。 */
   it("rejects stale updates after same-id session recreation", async () => {
     await withStorage(async (storage, dbPath) => {
@@ -393,18 +345,6 @@ describe("Session update-only persistence", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "terminal updateは既存Sessionとrunning markerに対してのみatomicに確定する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
-  // fault = "削除済みSessionへのterminal保存がSessionやmarkerを再作成する、marker不一致時に本文・cacheが更新される、または成功時のcache・broadcast投影が欠落する"
-  // observable = "Session行とsession_turns_v6のphase、成功時のcache・broadcast、marker不一致と削除後のterminal保存拒否時のDB・cache・broadcast不変"
-  // observation_boundary = "public-boundary"
-  // scope = "session-terminal-update-only"
-  // lifecycle = "permanent"
-  // impact = "Session本文とterminal markerの不一致や、削除した会話の復活によるデータ保全違反を防ぐ"
-  // distinction = "既存terminal atomic commitのmarker更新と削除済みowner拒否を同じ一時V6 DBで確認する"
-  // @end-test-value
   /** 終端更新は現行行と一致するrunning markerを一緒に確定し、不一致や削除済みではDB・キャッシュ・配信を変えない。 */
   it("rejects deleted terminal owner and commits marker for existing owner", async () => {
     await withStorage(async (storage, dbPath) => {

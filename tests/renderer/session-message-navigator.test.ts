@@ -33,18 +33,6 @@ function createCharacterProfile(): CharacterProfile {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Messages navigator はbookmark filterの切替とnative rowのaccessible name、jump keyboard操作を提供する"
-// oracle = { type = "contract", ref = "src/chat/shell/session-context-pane.tsx: Messages navigator filter" }
-// fault = "filter buttonが状態を公開しない、bookmark rowを絞り込めない、または既存のrow keyboard jumpを失う"
-// observable = "Messages filter buttonのaria-pressed、表示row数/label、Arrow操作後のfocus、Enterで受け取ったjump key"
-// observation_boundary = "component-behavior"
-// scope = "Messages navigator bookmark filter"
-// lifecycle = "permanent"
-// impact = "右Paneからbookmarkを探せず、keyboard利用者の既存jump操作も壊れる"
-// distinction = "filter表示切替と既存Arrow/Enter操作を同じmounted componentで確認し、buildだけでは得られないUI contractを補う"
-// @end-test-value
 /** 全件表示とブックマーク表示の両方で、行の読み上げ名、上下移動、Enterによる移動先を確かめる。 */
 test("Messages navigator はaccessible nameを持つnative rowを上下キーとEnterで操作する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {

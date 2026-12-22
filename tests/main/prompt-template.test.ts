@@ -63,16 +63,6 @@ describe("PromptTemplateStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "PromptTemplateStorageは名前重複と存在しないIDへの更新・削除を拒否する"
-  // oracle = { type = "contract", ref = "PromptTemplateStorage mutation validation contract" }
-  // fault = "大文字小文字だけ異なる重複名や未知IDの操作が成功し、保存状態を壊す"
-  // observable = "各操作の例外と残存template件数"
-  // observation_boundary = "public-boundary"
-  // scope = "PromptTemplateStorage duplicate and missing ID validation"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 大文字小文字のみ異なる名前の作成と未知IDの更新・削除を拒否し、既存の1件を残す。 */
   it("大文字小文字だけ異なる重複名と存在しないIDの変更を拒否する", () => {
     const directory = mkdtempSync(join(tmpdir(), "withmate-prompt-templates-"));

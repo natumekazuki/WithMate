@@ -91,18 +91,6 @@ function setup(loadFilePreviewEntry: () => Promise<void> = async () => {}) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "全Previewは親Sessionで集約され、focusは表示内容を変更せず、親単位close後も新しく開ける"
-// oracle = { type = "contract", ref = "Issue #858 Home Previews parent grouping and independent window management" }
-// fault = "Auxを別親へ分離する、focusでresourceを再navigateする、一括closeで別親を閉じるか再openを禁止する"
-// observable = "公開一覧のownerとtoken、windowのfocus/minimize状態、navigation数、close後の一覧と再open結果"
-// observation_boundary = "public-boundary"
-// scope = "AuxWindowService Preview management"
-// lifecycle = "permanent"
-// impact = "Homeから作業中のPreview内容や別SessionのWindowを失わず整理できる"
-// distinction = "型検査では実Windowの復帰、親の隔離、close後の再admissionを保証できない"
-// @end-test-value
 /** Main と Auxiliary のプレビューを親単位で集約し、フォーカスは内容を変えず、一括終了後も他の親や新規起動に影響しないことを確認する。 */
 test("Preview一覧は親で集約しfocusとcloseを独立管理する", async () => {
   const { service, windows, changes, navigations } = setup();
@@ -172,18 +160,6 @@ test("Preview一覧は親で集約しfocusとcloseを独立管理する", async 
   assert.equal(service.listFilePreviewWindows().length, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Preview一覧はcommitと履歴比較の実path・revisionを区別し、load失敗したWindowを通知付きで除去する"
-// oracle = { type = "contract", ref = "Issue #858 identifying Preview paths and live registry updates" }
-// fault = "revisionを省いて同名履歴を識別不能にするか、load失敗のWindowを一覧へ残す"
-// observable = "一覧のpathと軽量summary key集合、load例外、失敗前後のchanged回数と一覧"
-// observation_boundary = "public-boundary"
-// scope = "AuxWindowService Preview projection and failed admission"
-// lifecycle = "permanent"
-// impact = "大きなpatch本文を一覧へ渡さず正しい履歴Windowを選べる"
-// distinction = "UI fixtureや型検査ではMain registryの投影と非同期load失敗後の通知を検証できない"
-// @end-test-value
 /** 同じパスの履歴窓を revision 付きの小さな一覧項目で識別し、読込み失敗時は窓を一覧から除去して通知することを確かめる。 */
 test("Preview一覧は履歴identityを表示しload失敗を通知する", async () => {
   const { service } = setup();
@@ -257,19 +233,6 @@ test("Preview一覧は履歴identityを表示しload失敗を通知する", asyn
   assert.equal(failed.changes(), 2);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Preview一覧と操作IPCはHome実Windowのみに許可し、不正IDをdelegateへ渡さない"
-// oracle = { type = "contract", ref = "Issue #858 Home-only Preview management IPC" }
-// fault = "MonitorやSession等から他SessionのPreview操作を許可する、空IDをdelegateへ渡す、入力のtokenやownerを落とす"
-// observable = "登録IPC handlerの返却一覧、delegate呼出し、許可外senderと不正IDの例外"
-// observation_boundary = "public-boundary"
-// scope = "Main Preview management IPC"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "他rendererへ全SessionのPreview管理権限を広げない"
-// distinction = "preload型はMainでのsender認可やruntime入力検証を保証しない"
-// @end-test-value
 /** プレビューの一覧取得・フォーカス・終了は実 Home 窓からだけ許可し、不正な ID を後続処理に渡さないことを確かめる。 */
 test("Preview管理IPCはHomeのみでIDを検証する", async () => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();

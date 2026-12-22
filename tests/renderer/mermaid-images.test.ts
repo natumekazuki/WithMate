@@ -144,18 +144,6 @@ test("Mermaid dark preview does not change other diagrams", async () => {
   assert.equal(light, before);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "標準image nodeの空白・日本語pathをresolverへ渡し、native metadataを保った図のimageに解決済みURIを描画する"
-// oracle = { type = "contract", ref = "Issue #777; docs/design/message-rich-text.md#mermaid-images" }
-// fault = "pathを分割または独自構文へ変換し、nodeのlabelやedgeを失うか解決済みimageをstrict SVGへ挿入しない"
-// observable = "resolver対象、生成SVGのimage hrefと読み上げlabel・edge、render sourceを実parserで読んだnative metadata"
-// observation_boundary = "public-boundary"
-// scope = "renderMermaidWithImagesと実Mermaid parser/renderer"
-// lifecycle = "permanent"
-// impact = "標準Mermaid図に添付されたローカル画像と図の関係を利用者が読めなくなる"
-// distinction = "既存Markdown img testはMermaidの標準node構文とstrict sanitizerを通らない。実rendererを使う小規模な図でCI負担を限定する"
-// @end-test-value
 /** 空白と日本語を含むパスをそのまま解決し、標準ノードの寸法・位置・制約、アクセシブル名と辺を保つことを確認する。 */
 test("standard image nodes resolve Japanese paths with spaces and retain graph metadata", async () => {
   const targets: string[] = [];
@@ -236,18 +224,6 @@ test("standard image nodes resolve Japanese paths with spaces and retain graph m
   assert.equal(revoked.filter((url) => url === "blob:resolved-2").length, 1);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "画像nodeを含む図でもsubgraph・HTML改行label・相対click linkを保ったSVGを返す"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#Mermaid Images; docs/design/message-rich-text.md#Link Handling" }
-// fault = "Mermaidが出力するHTML改行をXMLとして拒否し、画像と通常label・linkを含む図全体が表示不能になる"
-// observable = "生成SVGの画像URI・subgraph・改行要素・label文字列・相対link URIと名前空間"
-// observation_boundary = "public-boundary"
-// scope = "renderMermaidWithImagesと実Mermaid strict rendererのHTML label出力"
-// lifecycle = "permanent"
-// impact = "画像付きの説明図で一般的な複数行labelとfile linkを併用できなくなる"
-// distinction = "既存の画像testは単一行labelと画像のみ、link viewport testは生成済みSVGが入力。実render一件で画像とHTML label・linkの共存を検証する"
-// @end-test-value
 /** 標準画像ノードとサブグラフが共存しても、HTML の改行や名前空間と相対リンクを失わないことを確認する。 */
 test("image diagrams preserve subgraphs, HTML line breaks and relative links", async () => {
   const controller = new AbortController();
@@ -301,18 +277,6 @@ test("image diagrams preserve subgraphs, HTML line breaks and relative links", a
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "resolver拒否・例外・画像decode失敗では対象別errorを返し図のnodeとedgeを保持する"
-// oracle = { type = "contract", ref = "Issue #777; docs/design/message-rich-text.md#Image Handling" }
-// fault = "一画像の失敗で図全体をrejectするか対象pathを失う"
-// observable = "imageErrorsのnodeId/target/messageとSVGのedge・失敗image label"
-// observation_boundary = "public-boundary"
-// scope = "renderMermaidWithImagesのresource失敗と実Mermaid render"
-// lifecycle = "permanent"
-// impact = "認可されない画像や壊れた画像一件で利用者が残りの図まで読めなくなる"
-// distinction = "Markdown resource testはMermaidの複数image nodeを含む図の継続描画を観測しない。三失敗を一図にまとめる"
-// @end-test-value
 /** 解決先なし・解決時例外・デコード失敗を対象別に返し、図の辺と失敗画像の代替ラベルを保つことを確認する。 */
 test("resolution and decode failures identify each target without discarding the graph", async () => {
   const controller = new AbortController();
@@ -367,18 +331,6 @@ test("resolution and decode failures identify each target without discarding the
   controller.abort();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "flowchartのnode・edge・subgraph内HTML画像を共通resolverで解決し寸法・alt・図の関係を保つ"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#Mermaid Images" }
-// fault = "strictでlocal srcが失われるか、HTML属性の引用符とentityを誤解釈し図や画像寸法を壊す"
-// observable = "resolver対象path、imgのsrc・寸法・accessible name、subgraph・edgeと標準画像の存在"
-// observation_boundary = "public-boundary"
-// scope = "renderMermaidWithImagesと実Mermaid strict parser/renderer"
-// lifecycle = "permanent"
-// impact = "枠見出しやnode内の画像を使った図を読めなくなる"
-// distinction = "標準image node testはHTMLの属性とsubgraph titleを通らない。混在一図で三種のlabelと標準nodeの共存を確認する"
-// @end-test-value
 /** サブグラフ・ノード・辺の HTML ラベル画像と標準ノードを同じ解決経路に通し、解決対象・寸法・代替テキスト・図の関係を照合する。 */
 test("HTML label images share resolution and retain dimensions and graph relationships", async () => {
   const controller = new AbortController();
@@ -456,19 +408,6 @@ test("HTML label images share resolution and retain dimensions and graph relatio
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "HTML画像失敗は所有labelと対象を示して図を保ち、strictのscript・event除去とsrc専用の読込境界を維持する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#Mermaid Images; src/ui/markdown/mermaid-images.ts: renderMermaidWithImages" }
-// fault = "HTML画像の復元でunsafe属性やsrcsetを戻す、または一画像の失敗で図を破棄する"
-// observable = "失敗のowner/target、placeholder・正常画像src、script/event/srcsetの不在とedge"
-// observation_boundary = "public-boundary"
-// scope = "HTML img前処理・共通resolver・strict SVG後処理"
-// lifecycle = "permanent"
-// risk_tags = ["security"]
-// impact = "図から任意コード実行や共通画像制限の迂回が可能になるか、残りの内容まで表示不能になる"
-// distinction = "標準nodeの安全性testはHTML imgのsrcをstrict後に復元しない。二画像一図で成功・失敗と安全境界を観測する"
-// @end-test-value
 /** HTML 画像の取得失敗を代替画像で示しつつ、正常画像と辺を保ち、画像復元時も除去された属性を戻さないことを確認する。 */
 test("HTML image failures retain the graph without restoring unsafe attributes", async () => {
   const controller = new AbortController();
@@ -522,18 +461,6 @@ test("HTML image failures retain the graph without restoring unsafe attributes",
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "HTML画像の遅延resolver結果はcancel後に解放されstaleな図を返さない"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#Image Handling" }
-// fault = "HTML画像の独立した前処理がabortを無視して旧画像を表示するかblobを保持する"
-// observable = "AbortErrorとlate blob URLの解放回数"
-// observation_boundary = "public-boundary"
-// scope = "renderMermaidWithImagesのHTML画像pending cancel"
-// lifecycle = "permanent"
-// impact = "Source切替やclose後も旧画像の読込と保持が継続する"
-// distinction = "標準nodeのcancel testとは別のHTML前処理経路を遅延promise一件で確認する"
-// @end-test-value
 /** HTML ラベル画像の解決中に中断すると、図を返さず遅れて届いた blob を一度だけ解放することを確認する。 */
 test("HTML image cancellation disposes a late resource without returning a stale diagram", async () => {
   const controller = new AbortController();
@@ -564,18 +491,6 @@ test("HTML image cancellation disposes a late resource without returning a stale
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "世代cancel後にresolverが返すowned blob URLは破棄されstale SVGを返さない"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#Image Handling" }
-// fault = "遅延resolver結果をcancel後もrenderしblob URLを解放しない"
-// observable = "AbortErrorとrevokeObjectURLの対象・回数"
-// observation_boundary = "public-boundary"
-// scope = "renderMermaidWithImagesのpending resolver cancel"
-// lifecycle = "permanent"
-// impact = "切替前の画像を再表示し、長時間previewでblob resourceを保持する"
-// distinction = "Markdown img lifecycle testはMermaid非同期render queueとresolver結果を通らない。遅延promise一件だけを使う"
-// @end-test-value
 /** 標準画像ノードの解決中に中断しても、旧図を返さず遅れて得た blob を一度だけ破棄することを確認する。 */
 test("cancellation disposes a late resolved blob and rejects stale rendering", async () => {
   const controller = new AbortController();
@@ -603,19 +518,6 @@ test("cancellation disposes a late resolved blob and rejects stale rendering", a
   assert.equal(revoked.filter((url) => url === "blob:late-result").length, 1);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "画像nodeを含む悪意あるMermaid sourceもstrict rendererのlink・HTML sanitizationを維持する"
-// oracle = { type = "contract", ref = "src/ui/markdown/mermaid-images.ts: renderMermaidWithImages; docs/design/message-rich-text.md#Link Handling" }
-// fault = "image rewriteのためsecurityLevelを緩和しscript・event handler・javascript linkが生成SVGへ残る"
-// observable = "strict SVGのscript/event属性/unsafe href不在と解決image href"
-// observation_boundary = "public-boundary"
-// scope = "image rewriteを通る実Mermaid strict sanitizer"
-// lifecycle = "permanent"
-// risk_tags = ["security"]
-// impact = "ユーザー提供diagramからrendererで任意コードを実行できる"
-// distinction = "他のMarkdown testはMermaidのdirectiveとclick構文を評価しない。実strict render一回で安全境界を観測する"
-// @end-test-value
 /** 正常画像を解決した図でも strict のサニタイズが働き、実行可能な要素・属性やリンクを出力しないことを確認する。 */
 test("image rendering retains strict sanitization of hostile source", async () => {
   const controller = new AbortController();

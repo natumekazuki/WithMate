@@ -64,18 +64,6 @@ function createSession(): Session {
   return { taskTitle: "Main session" } as Session;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "session runtime featureはcomposerのblocked feedbackとworkspace/path noticeを共通error surfaceへ投影する"
-// oracle = { type = "contract", ref = "src/chat/composer/session-composer-feedback.ts; docs/design/desktop-ui.md: sendability" }
-// fault = "workspaceまたはpathの失敗がerror surfaceから欠落する、またはcomposerのblocked feedbackが表示されない"
-// observable = "buildSessionChatRuntimeFeatureのerrorNoticesに含まれるnoticeの内容とcallback identity"
-// observation_boundary = "public-boundary"
-// scope = "session-chat-runtime-error-notices"
-// lifecycle = "permanent"
-// impact = "送信失敗やworkspace/path復旧操作を利用者が確認できず、再試行できない"
-// distinction = "旧projection builderの巨大props配線ではなく、現runtime ownerの公開error surfaceを直接確認する"
-// @end-test-value
 /** 送信を止めた添付エラー、workspace の不在、パスを開けない結果が共通の通知一覧に揃い、再確認と閉じる操作も対応する通知へ届くことを確認する。 */
 test("session runtime feature は blocked feedback と workspace/path notice を共通error surfaceへ投影する", () => {
   /** workspace 通知の再検証先を、関数参照で識別できるようにする。 */
@@ -134,19 +122,6 @@ test("session runtime feature は blocked feedback と workspace/path notice を
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "session header ownerはauxiliary modeでparent sessionのrename/deleteを隠し、session action callbackを維持する"
-// oracle = { type = "characterization", ref = "99a1a9b09b23b54553790edeb63f390125d21ecb:src/chat/chat-header-visibility.ts resolveChatHeaderVisibility" }
-// fault = "auxiliary conversationで親sessionの操作が誤表示される、またはworkspace/session action callbackが別操作へ接続される"
-// observable = "useSessionHeaderOperationsが返すheader propsのvisibility flags、terminal/pin callback identity、描画したworkspace/session-file操作の呼出先"
-// observation_boundary = "public-boundary"
-// scope = "session-chat-header-auxiliary-actions"
-// lifecycle = "permanent"
-// impact = "補助会話から親sessionを誤って変更・削除する危険と、workspace/session操作不能が発生する"
-// distinction = "共通header componentの描画testとは分け、現在のheader hook ownerが受け取ったsession stateをaction surfaceへ投影する境界をReact hook harnessで確認する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** Auxiliary のヘッダーから親の名前変更と削除を隠し、許可された端末やファイル、workspace 操作の接続は保つことを確認する。 */
 test("session header owner は auxiliary の parent 操作を隠し action callback を維持する", async () => {
   const actionCalls: string[] = [];
@@ -609,18 +584,6 @@ function createAuxiliaryRuntimeSession(): AuxiliarySession {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "context pane ownerのLatest Command projectionはruntime/compositionを経由して共通ChatWindowへ到達する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md:287" }
-// fault = "useSessionContextPaneFeatureのcommand表示がruntimeまたはcompositionで欠落し、ChatWindowのright paneに最新commandが表示されない"
-// observable = "useSessionContextPaneFeatureから組み立てたChatWindowのright pane HTMLに含まれるtabとcommand summary"
-// observation_boundary = "component-behavior"
-// scope = "session-context-pane-owner-to-chat-window"
-// lifecycle = "permanent"
-// impact = "実行中のcommand安全確認面が空表示になり、利用者が実行対象を確認できない"
-// distinction = "下位projectionの値だけでなく、実hook・runtime feature・composition・ChatWindowの公開表示面を一度に通る"
-// @end-test-value
 /** 実行中セッションの最新コマンドがコンテキストペインのフックから共通 ChatWindow のタブと本文へ届くことを確認する。 */
 test("context pane owner は runtime/composition 経由で ChatWindow の Latest Command へ到達する", async () => {
   await withReactDom(async (root) => {
@@ -799,19 +762,6 @@ test("context pane owner は runtime/composition 経由で ChatWindow の Latest
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainと異なるIDのAuxiliaryでも実composerの事前検証・追加時再検証は親Window IDを使い、両targetの追加は共通のMain許可一覧更新へ接続する。別Windowからの検証は拒否する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Add Directory By Path; docs/design/electron-window-runtime.md MainIpcRegistration" }
-// fault = "Auxiliary IDをWindow所有者IDとしてIPCへ渡して有効pathを拒否する、Auxiliaryの追加を共通一覧へ接続しない、または別Windowを許可する"
-// observable = "実composerの入力・Addから実preloadと登録IPCへ届くID/path、実在directoryの検証結果、Main/Auxiliaryの許可リストと別Windowの拒否"
-// observation_boundary = "public-boundary"
-// scope = "Session composer featureから共通入力・preload・検証IPCへの所有者ID結線と共通一覧への追加"
-// lifecycle = "permanent"
-// impact = "Auxiliaryでdirectoryを追加できない不具合と、会話やWindowを越える権限の混線を防ぐ"
-// distinction = "共有入力へ成功callbackを注入するtestではなく実hook/adapter/component/preload/IPC認可とfilesystem検証を通す。型では区別できない2つのstring IDの結線を少数のDOM操作で継続確認する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** Main と Auxiliary のパス事前検証・追加時の再検証が同じ親 ID で実 IPC に届き、親の許可一覧を更新し、別ウィンドウからの呼び出しだけは拒否されることを確認する。 */
 test("session composerのMain/Auxiliaryパス検証と追加は親Mainへ接続する", async () => {
   await withReactDom(async (root) => {
@@ -981,18 +931,6 @@ test("session composerのMain/Auxiliaryパス検証と追加は親Mainへ接続�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "composer ownerはCodex Speedのselected valueを保持し、main/auxiliaryの操作routeを分け、running中はSpeedを変更不可にする"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md:342" }
-// fault = "Speedのselected valueが表示面へ渡らない、対象会話と異なるruntime optionへ書き込む、またはrunning中に変更できる"
-// observable = "composer surfaceのSpeed options/value、main/auxiliary operation log、running surfaceのSpeed select disabled state"
-// observation_boundary = "component-behavior"
-// scope = "session-composer-speed-owner-route"
-// lifecycle = "permanent"
-// impact = "実行対象とは異なる会話のruntime設定を変更する、または実行中のprovider optionを変更してrun条件を混線させる"
-// distinction = "runtime option helper単体ではなく、useSessionComposerFeatureのowner surfaceから実composer controlまで確認する"
-// @end-test-value
 /** Codex Speed の選択値と候補が表示へ渡り、変更は対象会話の設定だけに届き、実行中の選択欄は無効になることを確認する。 */
 test("session composer feature は Speed の値・route・running guard を維持する", async () => {
   await withReactDom(async (root) => {
@@ -1060,18 +998,6 @@ test("session composer feature は Speed の値・route・running guard を維�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "共通ApprovalとSandboxの選択は対象のMainまたはAuxiliaryへ配送し、AuxiliaryではApprovalとReviewerを一括で変更する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: runtime settings" }
-// fault = "Auto Review/Userを別の会話へ配送するか、旧Auto RunのままReviewerだけ変更する"
-// observable = "各Providerの実featureが描画する候補／現在値／Sandbox、Main operationの選択値、Auxiliary updateの実効設定"
-// observation_boundary = "component-behavior"
-// scope = "session composer Approval and target routing"
-// lifecycle = "permanent"
-// impact = "確認したApprovalとReviewerが次送信用に反映されない、または別の会話へ適用される"
-// distinction = "composerと各operationの個別testでは両者をつなぐfeatureのtarget別配送を検証できない"
-// @end-test-value
 /** 各 Provider の共通 Approval 候補と現在値を確認し、Main と Auxiliary の更新先を分け、補助では Approval と Reviewer を矛盾なく一緒に更新する。 */
 test("composer featureは共通Approvalの選択を対象会話へ配送する", async () => {
   await withReactDom(async (root) => {
@@ -1217,18 +1143,6 @@ test("composer featureは共通Approvalの選択を対象会話へ配送する",
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "composer featureは同じ表示surfaceからmainとauxiliaryのdraft、skill、send操作を対象会話へrouteする"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md:73" }
-// fault = "auxiliaryの入力やskillがmainへ書き込まれる、またはmainの送信がauxiliaryへ流れる"
-// observable = "useSessionComposerFeatureのbuildSurfaceから得たcomposer callbackのoperation log"
-// observation_boundary = "public-boundary"
-// scope = "session-composer-target-routing"
-// lifecycle = "permanent"
-// impact = "会話をまたいだdraft・skill・送信の混線により、ユーザーの入力または実行対象が失われる"
-// distinction = "helperのprops shapeではなく、現composer ownerのhook surfaceがtarget別operationへ到達する挙動を確認する"
-// @end-test-value
 /** 同じフックが作る操作面で draft の挿入位置、スキル、送信が Main と Auxiliary の間で混ざらず、それぞれ一回届くことを確認する。 */
 test("session composer feature は main と auxiliary の operation を target へ route する", async () => {
   await withReactDom(async (root) => {
@@ -1277,19 +1191,6 @@ test("session composer feature は main と auxiliary の operation を target �
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "composer featureは終了凍結中のskill挿入を拒否し、character-authoring sessionではuser-selectable skill/agent capabilityを公開しない"
-// oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md:104" }
-// fault = "quit flushの凍結中にskillがdraftへ挿入される、またはauthoring sessionから任意skill/agentを選択できる"
-// observable = "frozen registryのskill operation logとauthoring composer surfaceのpicker capability"
-// observation_boundary = "public-boundary"
-// scope = "session-composer-freeze-authoring-capability"
-// lifecycle = "permanent"
-// impact = "終了処理中の入力復活やauthoring policy外のskill/agent選択により、保存内容または固定authoring workflowが壊れる"
-// distinction = "controller単体のfreeze testではなく、実際のcomposer feature surfaceが挿入callbackを遮断しcapabilityを絞る境界を確認する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 終了時の凍結後は開いていたピッカーからのスキル挿入も拒否し、authoring 会話では任意のスキルやエージェントの選択能力を表示しないことを確認する。 */
 test("session composer feature は凍結中のskill挿入を拒否し authoring capability を絞る", async () => {
   await withReactDom(async (root) => {
@@ -1334,18 +1235,6 @@ test("session composer feature は凍結中のskill挿入を拒否し authoring 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "conversation featureのartifact開閉操作は対象message keyだけを変更し、会話を切り替えても展開状態を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#ui-implementation-boundary" }
-// fault = "開閉callbackがfeatureの状態へ接続されない、別messageの状態も変わる、または会話切替で展開状態が失われる"
-// observable = "同一hookの再renderと会話切替後に返るmessageColumn surfaceのexpandedArtifacts"
-// observation_boundary = "component-behavior"
-// scope = "session-conversation-artifact-expansion"
-// lifecycle = "permanent"
-// impact = "Detailsを開閉できなくなる、または別会話へ移動して戻るたびに閲覧状態が失われる"
-// distinction = "toggle helper単体や固定propsの描画では検出できない、featureのReact stateと実callback・投影の接続を確認する"
-// @end-test-value
 /** 成果物の詳細を開閉しても別のメッセージキーを変えず、表示する会話を往復しても各行の展開状態を保持することを確認する。 */
 test("session conversation feature はartifact開閉状態をmessage keyごとに保持する", async () => {
   await withReactDom(async (root) => {

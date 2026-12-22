@@ -77,18 +77,6 @@ function createAuxiliarySession(
 
 /** Homeの検索とMonitor分類の投影を、MainとAuxiliaryを含む保存状態から検証する。 */
 describe("home-session-projection", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Monitorは有効なMainまたはAuxiliary承認待ちをAttentionへ一度だけ分類し、同じ会話の取消を優先しつつ別Auxiliaryの承認を保持する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window / Issue #483" }
-  // fault = "承認待ちをRunningへ混ぜる、監視対象外Sessionを表示する、取消中の承認を表示する、または別Auxiliaryの承認まで隠す"
-  // observable = "Attention/Running/Stopped分類のsession ID、MainとAuxiliaryのkindとlabel、承認解除後の所属"
-  // observation_boundary = "public-boundary"
-  // scope = "Home summary正規化とMain/Auxiliary承認状態のMonitor投影"
-  // lifecycle = "permanent"
-  // impact = "ユーザー操作が必要な会話を見落とさず、取消済み要求への誤誘導を防ぐ"
-  // distinction = "型検査では検出できない複数会話の状態優先順位と排他的分類をpure projectionで確認する"
-  // @end-test-value
   /** 有効な承認待ちがある開いた親はAttentionだけに属し、取消中の会話や承認を解消した親は承認待ちに数えない。 */
   it("有効な承認待ちを会話別に判定しAttentionへ排他的に分類する", () => {
     const main = projectHomeSessionSummary({
@@ -155,18 +143,6 @@ describe("home-session-projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "取消待ちのMainとAuxiliaryは保存済みrunStateより優先されRunningに属し、対象別labelと実終了後のStopped復帰を保つ"
-  // oracle = { type = "contract", ref = "GitHub Issue #783 / docs/design/desktop-ui.md Home Window" }
-  // fault = "取消待ちをStoppedへ分類する、Auxiliaryの取消をMainへ混同する、実終了後も取消表示を残す"
-  // observable = "projectionのRunning/Stopped所属、Main state、Auxiliary stateと順序、summary正規化後の取消state"
-  // observation_boundary = "public-boundary"
-  // scope = "Home軽量summaryの正規化とMain/Auxiliary状態投影"
-  // lifecycle = "permanent"
-  // impact = "実処理が残りSendが拒否される会話を停止済みと誤認させる"
-  // distinction = "保存済みrunStateの既存testでは検出できないlive取消stateとの優先順位と対象分離を低コストなpure projectionで検証する"
-  // @end-test-value
   /** Main・Auxiliaryの取消中は保存runStateより優先して親をRunningに置き、取消状態がなくなるとFailedまたはIdleのStoppedへ戻す。 */
   it("取消待ちを対象別に投影し、最後の実終了でStoppedへ戻す", () => {
     const main = projectHomeSessionSummary({
@@ -241,18 +217,6 @@ describe("home-session-projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Homeでは通常失敗と旧interruptedを同じFailed状態へ投影し、実行中と未知状態は区別する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window の Monitor状態" }
-  // fault = "再起動時だけ別の失敗状態を表示するか、実行中と失敗を混同するか、未知enumを露出する"
-  // observable = "Mainの旧interrupted・error・running・未知とAuxiliaryのerrorを投影したkindとlabel"
-  // observation_boundary = "public-boundary"
-  // scope = "getHomeSessionState runState projection"
-  // lifecycle = "permanent"
-  // impact = "将来追加されたrunStateでも誤った既知状態を表示せず、診断用原値をUIへ漏らさない"
-  // distinction = "型上の既知enumだけでなく未知文字列入力の公開labelを直接確認する"
-  // @end-test-value
   /** 通常失敗と旧interruptedをFailedに揃え、実行中や未知の状態とは別のラベルを返す。 */
   it("runState に応じた Home session state を返す", () => {
     assert.deepEqual(
@@ -328,18 +292,6 @@ describe("home-session-projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Home Monitorはopen Agentの配下で実行中のAuxiliaryを親のrunning stateへ反映する"
-  // oracle = { type = "contract", ref = "Home Session Monitor Auxiliary running state projection" }
-  // fault = "実行中のAuxiliaryを無視し、親Agentを停止扱いに分類する"
-  // observable = "runningMonitorEntries と nonRunningMonitorEntries の親session ID"
-  // observation_boundary = "implementation"
-  // scope = "buildHomeSessionProjection Agent Auxiliary state"
-  // lifecycle = "permanent"
-  // impact = "実行中会話のMonitor分類を正しく維持する"
-  // distinction = "公開entry fieldではなく、Monitor分類のstate contractを検証する"
-  // @end-test-value
   /** MainがIdleでも開いている親のAuxiliaryが実行中なら、Runningにだけ分類する。 */
   it("active Auxiliary が running の open session は running monitor に分類する", () => {
     const projection = buildHomeSessionProjection(
@@ -378,18 +330,6 @@ describe("home-session-projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "buildHomeSessionProjectionは検索結果に一致するmonitorがない場合、Monitor各分類のempty messageを空文字へ投影する"
-  // oracle = { type = "contract", ref = "Issue #731 Home Monitor empty-state identification" }
-  // fault = "一致しない検索で冗長なempty messageを表示するか、Monitor分類ごとに異なるempty messageを混在させる"
-  // observable = "monitorBaseEmptyMessage、monitorRunningEmptyMessage、monitorCompletedEmptyMessage"
-  // observation_boundary = "public-boundary"
-  // scope = "buildHomeSessionProjection monitor empty messages"
-  // lifecycle = "permanent"
-  // impact = "検索結果がない状態で冗長な説明文を重ねず、loadingとerrorのfeedbackを独立して表示できる"
-  // distinction = "entry配列の長さだけでなく、検索条件下で生成される各分類のmessageが空であることを確認する"
-  // @end-test-value
   /** 検索に一致するMonitorがなければ、分類ごとの空表示文言はすべて空文字を返す。 */
   it("一致する monitor が無い時の empty message を返す", () => {
     const projection = buildHomeSessionProjection(
@@ -464,18 +404,6 @@ describe("home-session-projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Home Monitorは同じ親に属する複数Auxiliaryを集計し、いずれかが実行中なら親を実行中へ分類する"
-  // oracle = { type = "contract", ref = "issue-710 acceptance F: all auxiliary lifecycle aggregation" }
-  // fault = "親配下の複数Auxiliaryのうち一件だけを見て、実行中の兄弟を見落とす"
-  // observable = "monitorEntriesの親session state.kind"
-  // observation_boundary = "implementation"
-  // scope = "buildHomeSessionProjection Auxiliary state aggregation"
-  // lifecycle = "permanent"
-  // impact = "非表示の実行中Auxiliaryを停止扱いにせずMonitorへ反映する"
-  // distinction = "Auxiliary一覧の公開有無ではなく、親stateへの集約結果を検証する"
-  // @end-test-value
   /** 一人の親にIdleとRunningのAuxiliaryが混在しても、実行中の子を見落とさず親をRunningに分類する。 */
   it("同一親の複数Auxiliaryのうち実行中があればMonitorをrunningに分類する", () => {
     const projection = buildHomeSessionProjection(
@@ -501,18 +429,6 @@ describe("home-session-projection", () => {
     assert.deepEqual(projection.nonRunningMonitorEntries, []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Home Monitorは親MainのstateをAuxiliaryの集約stateから分離し、全Auxiliaryを実行中優先・updatedAtの降順で投影する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
-  // fault = "Auxiliaryの実行状態でMainを実行中扱いにする、表示対象を一件に絞る、または実行中を後ろへ置く"
-  // observable = "monitor entryのmainState、state、auxiliarySessionsのID一覧"
-  // observation_boundary = "implementation"
-  // scope = "buildHomeSessionProjection Main and Auxiliary projection"
-  // lifecycle = "permanent"
-  // impact = "2行の集約表示と展開一覧がMain/Auxiliaryの状態を混同せず再描画で順序を維持する"
-  // distinction = "親のsection分類とMain表示、Auxiliary個別表示の契約を分離し、実行中優先と最終使用時刻順を直接検証する"
-  // @end-test-value
   /** 親自身のFailedを保持したまま集約状態をRunningとし、子一覧は実行中を先頭にその後は更新時刻の新しい順に並べる。 */
   it("Main stateとAuxiliary一覧を分離し、Auxiliaryを実行中優先の最終使用順で投影する", () => {
     const projection = buildHomeSessionProjection(
@@ -555,18 +471,6 @@ describe("home-session-projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Home Monitorは親ごとにAuxiliaryを全件保持し、実行中を先頭にupdatedAt DESC、id DESCで並べ、runState変化を再投影する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
-  // fault = "Auxiliaryを5件へ切り捨てる、親をまたいで混ぜる、実行中を優先しない、または同じupdatedAtの順序を入力順へ委ねる"
-  // observable = "各monitor entryの親session IDとauxiliarySessionsのID一覧"
-  // observation_boundary = "implementation"
-  // scope = "buildHomeSessionProjection Auxiliary ordering, retention, and state transition"
-  // lifecycle = "permanent"
-  // impact = "展開一覧から会話を失わず、実行中のAuxiliaryを同じ親の先頭から開ける"
-  // distinction = "projectionが親ごとの全件保持、状態変化による再配置、時刻同率のstable ID tie-breakerを直接観測する"
-  // @end-test-value
   /** 親をまたいで子を混ぜず全件表示し、実行状態の変更で順序を更新する。更新時刻が同じときもID順で安定させる。 */
   it("Auxiliaryを親ごとに全件保持し、実行中優先とstable ID順で再投影する", () => {
     const parentAuxiliaries = [

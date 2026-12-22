@@ -381,18 +381,6 @@ function peerColumnFixture() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainの実行中・次実行の表示をSession全体の実行と予約順で一つに絞り、枠切替や次Turn開始で送信カードを別の応答に付け替えない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/976; docs/design/session-history.md#main列の初期枠子session枠" }
-// fault = "A実行中にB/Cの予約に応答を出す、アイドル時にCをBより先に表示する、Aの送信をBに表示する、Cで重複する、またはA/ALLでカードを本文と別にする"
-// observable = "A/B/CとALLの会話DOMでの予約編集・取消・待機表示・応答本文・カード配置と件数、B実開始後の応答"
-// observation_boundary = "component-behavior"
-// scope = "Mainの会話選択→Column投影→カードと予約の実DOM。履歴・キュー・liveの到着はfixture"
-// lifecycle = "permanent"
-// impact = "別の指示が実行されたように見え、他の相手への送信を自分の依頼の結果と取り違える"
-// distinction = "キュー単体と既存のカード配置testでは、同一Session内の別枠の実行・待機・宛先カードを横断する同時条件を通らない"
-// @end-test-value
 /** 全体の予約順で待機表示を決め、相手枠や保存への移行で送信カードの所属を変えない。 */
 test("peer reservations keep Session queue order and outgoing cards keep their response and recipient", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -553,18 +541,6 @@ test("peer reservations keep Session queue order and outgoing cards keep their r
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常Sendの同じpeer応答は、全体tail・peer index・scoped pageが別々に到着しても表示済み本文と応答行を維持し、確定seqが表示枠へ届いたら同じ行からすぐ返信できる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/975; docs/design/session-history.md#明示返信" }
-// fault = "全体tailだけでlive本文を廃棄する、scoped pageで応答を再作成または二重化する、仮seqにReplyを許す、または保存行のReplyを次のSendまで出さない"
-// observable = "peer→ALL→peer後の各到着段階におけるassistant行の件数・本文・DOM identity・Replyの可否と選択された正本seq"
-// observation_boundary = "component-behavior"
-// scope = "Mainの通常Send受付以降から保存行への引渡し。実会話選択とColumnを使い、親snapshotとIPC応答・通知をfixtureで制御する"
-// lifecycle = "permanent"
-// impact = "読めていた回答が消えたり、同じ回答へその場で返信できなくなったりする"
-// distinction = "ALLや単一列のhandoff testでは、保存tailとは別のpeer indexとscoped pageが遅れる境界を通らない"
-// @end-test-value
 /** 索引とページが遅れても応答行を保持し、保存本文が届いた同じ行から返信できるようにする。 */
 test("peer response survives delayed index and page and can be replied to on the same saved row", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -664,18 +640,6 @@ test("peer response survives delayed index and page and can be replied to on the
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainの相手枠で保存pageだけが受付の対応より先に届いても、同じ送信を二重表示しない。別Turnからこの相手への送信カードはその間も表示し、対応確定時に同じ入力行を返信可能な保存本文へ更新する"
-// oracle = { type = "contract", ref = "docs/design/session-history.md: Main列の初期枠・子Session枠／明示返信" }
-// fault = "相手枠のpageと受付を別々に表示して同じ発言を二重化する、別Turnの送信カードまで保留する、仮行に返信を許す、または保存行へ確定しても操作を有効にしない"
-// observable = "相手枠の入力本文の件数・DOM identity、独立した送信カードだけの表示、保存前後の返信ボタン、確定後の返信先seq"
-// observation_boundary = "component-behavior"
-// scope = "Mainの通常Send受付と相手枠の正本page・全体tail・queue通知の到着順。通知とreadは合成"
-// lifecycle = "permanent"
-// impact = "同じ発言が二度送信されたと誤認するか、まだ確定していない座標に返信する"
-// distinction = "終端の応答引継ぎやALLのtail先着テストと異なり、相手枠の独立pageだけが開始入力を先に観測する"
-// @end-test-value
 /** 相手枠の保存ページが受付との対応付けに先着しても、入力を二重表示しない。 */
 test("a peer page that arrives before the receipt joins does not duplicate the accepted prompt", async () => {
   const f = peerColumnFixture();
@@ -788,18 +752,7 @@ test("a peer page that arrives before the receipt joins does not duplicate the a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "他窓で受け付けた同じSessionの入力は、相手枠だけに保存発言が先着しても全体の保存tailが届くまでALLで読み続けられる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#main-conversation-switcher; docs/design/session-history.md: Main列の初期枠・子Session枠" }
-// fault = "相手枠の正本pageを見ただけでSession全体から端境期のreceiptを除き、ALLに移ると確定入力が消える"
-// observable = "相手枠とALLでの入力表示件数、ALLの正本tail到着後に同じ行が返信可能になること"
-// observation_boundary = "component-behavior"
-// scope = "Mainの相手枠scoped page・終端receipt・ALL canonical tailが独立して到着する、ローカル送信記録のない受付"
-// lifecycle = "permanent"
-// impact = "別窓で行われた送信が枠の往復だけで消失したように見える"
-// distinction = "ローカル送信記録のある引継ぎでは既知receiptを延命するため、外部受付の廃棄時点を確認できない"
-// @end-test-value
+// ローカルの送信記録があると受付が保持され、外部受付を破棄するタイミングを判別できない。
 /** 相手枠の保存ページだけでは、全体表示を支える外部受付を片付けない。 */
 test("a peer saved page does not retire an external receipt needed in All", async () => {
   const f = peerColumnFixture();
@@ -857,18 +810,6 @@ test("a peer saved page does not retire an external receipt needed in All", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信元Turn待ち・状態不明・実解放待ちの予約は応答待ちを始めず、配送可能な別予約や開始済みTurnの応答を妨げない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: Bound Session API; https://github.com/natumekazuki/WithMate/issues/963" }
-// fault = "送信元待ちを実行中の応答として描画する、後続の即時配送を隠す、または開始後も予約操作を残す"
-// observable = "実Columnの応答待ち状態、入力順序と予約取消操作"
-// observation_boundary = "component-behavior"
-// scope = "Main/Auxiliaryの遅延配送と通常queue投影"
-// lifecycle = "permanent"
-// impact = "実行できない予約が処理開始済みと誤認され、別の配送の進行を見失う"
-// distinction = "storageの配送条件testや単体projection testでは会話Columnの応答待機と予約操作を検証できない"
-// @end-test-value
 /** 配送元ターンの解放を待つ予約には応答待ちを出さず、配送可能な後続の実行を妨げない。 */
 test("conversation column keeps source-blocked deliveries queued until dispatch", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
@@ -1071,18 +1012,6 @@ test("conversation column keeps source-blocked deliveries queued until dispatch"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxiliaryのlive開始が先に届いても、同じ予約の待機操作を外し、別の予約と保存済み入力を保つ"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/963; docs/design/desktop-ui.md: pending 中の live activity / streaming response" }
-// fault = "古いqueued receiptで開始済み入力のQueue操作を残す、異なる予約の操作を消す、または保存済み入力を二重表示する"
-// observable = "Column DOMの予約操作、user本文の件数とlive応答、開始失敗の表示"
-// observation_boundary = "consumer"
-// scope = "Main/Auxiliaryのqueue snapshotとlive実行の表示結合。IPCと保存はfixture"
-// lifecycle = "permanent"
-// impact = "利用者が実行中の予約を操作可能と誤認したり、別の待機予約や入力の対応を見失う"
-// distinction = "renderer queue購読単体ではlive開始通知と古いreceipt・保存履歴が別順序で到着する画面を検証できない"
-// @end-test-value
 /** 予約一覧より先にライブ開始が届いても、同一の再開世代に属する受付だけを開始済みとみなす。 */
 test("conversation column binds live starts to the matching stale queued receipt", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
@@ -1309,18 +1238,6 @@ test("conversation column binds live starts to the matching stale queued receipt
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "新規・既存のMain/Auxiliaryは保存turn IDとnative IDが異なっても初回送信からlive本文を更新し、保存応答へ同じ応答面を引き継ぐ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: pending 中の live activity / streaming response" }
-// fault = "receiptの保存IDをnative IDと比較して本文を隠すか、保存履歴への切替で本文を欠落・重複させる"
-// observable = "実Column DOMの待機・逐次本文・保存本文の行identityと件数、live controlsのnative ID"
-// observation_boundary = "consumer"
-// scope = "共有live ingress・queue receipt・Column。providerとIPCはfixtureで代替"
-// lifecycle = "permanent"
-// impact = "利用者が実行中の応答を読めず、完了時に応答の対応や内容を見失う"
-// distinction = "provider単体や型検査はlocal submissionと別IDのlive ingressが実表示へ合流することを検証しない"
-// @end-test-value
 /** 保存 ID と操作用のライブ ID が異なっても、待機行のまま逐次本文から保存本文へ引き継ぐ。 */
 test("conversation column は異なる保存IDとnative IDで初回のlive応答を表示する", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
@@ -1570,18 +1487,6 @@ test("conversation column は異なる保存IDとnative IDで初回のlive応答
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxはqueueなし・receipt先着・回答先着のいずれでも保存済み質問回答を表示し、予約と同文でも回答を一度だけ表示する。履歴以前の遅いreceipt読込では合流待ちを解かず、最新照会後は回答・応答identityと予約順を保つ。後続予約がlive通知なしで完了しても、receipt/canonicalの到着順によらず待機DOMを保存済み応答へ継承する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Question Forms / Session Windowの受付済みreceiptと保存user seqの表示" }
-// fault = "未実行予約で質問回答を隠し続ける、古い照会で通常予約を二重表示する、同文の回答を予約に誤結合する、または応答identity・予約順を変える"
-// observable = "実Column DOMのuser本文・順序・件数、応答node identity、Column messageKeys、submissionの残存request ID、queue操作API呼出"
-// observation_boundary = "component-behavior"
-// scope = "保存済み質問回答とqueue receiptを受け取るMain/Aux共有hook・Column。Provider配送や保存APIの実行は含まない"
-// lifecycle = "permanent"
-// impact = "回答済み入力が表示されず再送を誘発し、予約や会話の対応を見失う"
-// distinction = "既存handoff testは未実行予約中の独立した質問回答を通らない。小さいDOM fixtureで到着順を制御し、型検査では分からない表示とidentityを検証する"
-// @end-test-value
 /** 質問への保存済み回答を同文の予約入力とは分け、受付順にかかわらず後続応答の行を引き継ぐ。 */
 test("conversation column shows question answers independently of queued submissions", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
@@ -1930,18 +1835,6 @@ test("conversation column shows question answers independently of queued submiss
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxは本文が未着の成功・失敗・取消をまたいで次予約が開始しても、旧応答と次応答のDOMを保持する。受付順と実行順が逆転してSteerを挟んでも保存応答・本文・質問・承認を正しい面へ接続し、未確定のliveはreceiptで所属が確定するまで待つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 通常応答のrequest/turn表示identity、確定応答の取得待ち" }
-// fault = "受付sequenceを実行境界とみなして旧待機DOMを捨てる、後着旧履歴を次応答へ結合する、または同じ保存応答を重複表示する"
-// observable = "実Columnのassistant DOM・avatar・card identity、取得待ちstatus、保存本文と行順、質問・承認の所属、key一意性、submission消費"
-// observation_boundary = "component-behavior"
-// scope = "Main/Aux共有Columnのqueue receipt・live・canonical履歴の合流。Providerや保存処理はmock境界"
-// lifecycle = "permanent"
-// impact = "連続送信で待機面が消失・再生成され、どのpromptへの応答かと閲覧位置が揺れる"
-// distinction = "既存連続queue testは旧live本文があるhook propsを検証する。本文なしの旧待機面を実DOMで検証し、型検査や既存handoffでは検出できない順序を小さいfixtureで固定する"
-// @end-test-value
 /** 次のターンが本文化より先に開始しても応答行を取り違えず、質問や承認も正しい行に結び付ける。 */
 test("conversation column retains empty responses when the next turn starts before history", async (t) => {
   const consoleErrors = t.mock.method(console, "error");
@@ -2447,18 +2340,6 @@ test("conversation column retains empty responses when the next turn starts befo
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryのHTMLプレビューFind通知は一度でactive会話の検索を開き、非active列では検索を開かない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Ctrl+Fはactiveなchatを検索する" }
-// fault = "HTML consumerがFind callbackを渡さずfocus復帰だけになる、または非active列で検索を開く"
-// observable = "実SessionMessageColumnのFind inputの有無とfocus、HTML previewのmount/通知IDとlink出自"
-// observation_boundary = "consumer"
-// scope = "SessionMessageColumn→MessageRichText→MarkdownHtmlPreview→HtmlPreviewのFind接続"
-// lifecycle = "permanent"
-// impact = "HTML操作中に会話検索が使えない、または別会話の検索を意図せず開く"
-// distinction = "HtmlPreview単体のcallback testはchat consumerへの接続を通らない。2ownerの小さなDOM遷移で接続漏れを検出する"
-// @end-test-value
 /** プレビューの検索通知はアクティブな会話だけを開き、入力欄へフォーカスを移す。 */
 test("HTML previewのFind通知はactiveなMain/Auxiliary会話の検索を開く", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -2605,18 +2486,6 @@ test("HTML previewのFind通知はactiveなMain/Auxiliary会話の検索を開�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "追尾停止直後と仮想range確定後のanchorを保存し、owner切替と非表示中の本文更新後の再表示で保存key・offsetを復元requestへ渡し、会話別の追従状態と末尾操作による再開を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: message list follow mode" }
-// fault = "render前の停止を見落とす、overscan行を保存する、range確定後に保存しない、会話別の追従状態を失う、または再表示時に保存key・offsetを新しい復元requestへ渡さない"
-// observable = "column propsのisMessageListFollowing、messageJumpRequestのsessionId・key・offset・requestId、list.scrollTop、cacheのanchor・scrollState"
-// observation_boundary = "component-behavior"
-// scope = "実follow hookと列cacheの接合。制御RAFと行矩形で停止直後・range commit通知・owner/visibility遷移のanchor保存と復元handoffまでを観測し、実virtualizerやCSSによる最終描画位置は保証しない"
-// lifecycle = "permanent"
-// impact = "MainとAuxiliaryの往復やPreview終了で読んでいた本文を見失わず、新着へ明示的に戻れる"
-// distinction = "hook単体ではownerごとのcacheと仮想行keyへの復元handoffを通らない。小さいhook fixtureで列の接合を確認する"
-// @end-test-value
 /** 列の所有者切替や非表示後も閲覧位置を復元し、末尾操作では追従に戻れることを検査する。 */
 test("conversation column はownerと非表示期間を跨いで閲覧anchorと追従状態を保持する", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -2822,18 +2691,6 @@ test("conversation column はownerと非表示期間を跨いで閲覧anchorと�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "有限FindはSteer受付済みuserのcanonical未着bridgeを正しい履歴seqで数え、保存到着後も1件を維持し、未開始予約と過去閲覧pageをtailへ混ぜない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 全履歴Findのglobal ordinalと未保存末尾の一意な合流" }
-// fault = "receipt bridgeを検索tailから落とす、列内indexで検索対象へ渡す、保存後に二重計上する、または予約本文やbrowse pageを未保存末尾へ加える"
-// observable = "実Find barの件数、column検索tailのhistoryIndexと本文、canonical前後の本文投影"
-// observation_boundary = "component-behavior"
-// scope = "Auxiliary queue receipt bridge through finite conversation Find"
-// lifecycle = "permanent"
-// impact = "画面に見える受付済み入力を検索できず、件数と選択位置が不一致になる"
-// distinction = "queue投影単体とFind単体はreceipt→column検索tail→有限Findの接合を通らない。小さいJS DOM遷移1件で保存到着順を検証する"
-// @end-test-value
 /** 受理済みの Steer を正本の到着前後に一度だけ数え、保留中の予約や閲覧ページを検索末尾へ混ぜない。 */
 test("finite Find counts accepted Steer bridge once before and after canonical arrival", async () => {
   const dom = new JSDOM(
@@ -3124,17 +2981,6 @@ test("finite Find counts accepted Steer bridge once before and after canonical a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "通知は編集せずSteerできる。保存済みSteerが受付応答やqueueの再取得より先に届いても、同じ行を保存位置へ移して古い操作を外し、focusを会話列へ戻す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付済みの入力を待機から開始・保存まで同じ会話行で更新" }
-// fault = "保存済みSteerを未解決の次Turn入力扱いで隠す、同じ本文を二重表示する、予約操作を残す、または行と操作中のfocusを無関係な場所へ飛ばす"
-// observable = "Main/Aux実会話列の入力・応答の順と件数、Steerされた行のDOM identity、取消buttonの撤去と退避focus、投影に渡す元receipt状態"
-// observation_boundary = "component-behavior"
-// scope = "Main/Auxの予約Steer、完了ACKを保留したまま同じreceiptの保存入力を親snapshotで更新"
-// lifecycle = "permanent"
-// distinction = "既存のSteer検索テストはACK→保存の順。このテストは保存→ACKの順で同一行と操作の意味を観測する"
-// @end-test-value
 /** 編集できない通知の Steer が応答より先に保存されても、入力行を維持してフォーカスを列へ戻す。 */
 test("a steered system notice keeps its queued row and retires stale controls before ACK", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
@@ -3385,18 +3231,6 @@ test("a steered system notice keeps its queued row and retires stale controls be
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "全縮小の意図は未読込の履歴pageにも適用され、個別展開の例外はpage復帰で維持し、別incarnationには持ち越さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 全履歴Messagesの縮小状態" }
-// fault = "全縮小を現在pageのkey集合だけへ保存する、page切替で例外を落とす、または別incarnationへ縮小意図を流用する"
-// observable = "columnのcollapsedMessageKeysとcontrolsのallMessagesCollapsed"
-// observation_boundary = "component-behavior"
-// scope = "conversation-global-fold-intent"
-// lifecycle = "permanent"
-// impact = "長い履歴で全縮小後のpage閲覧と個別展開を同じ会話に限定して維持できる"
-// distinction = "既存collapse helper testは有限本文pageを跨ぐowner単位の既定意図を通らない"
-// @end-test-value
 /** 未読込のページにも全縮小を適用し、個別の展開は同じ再開世代だけに保持する。 */
 test("paged column applies all-fold intent across unloaded pages", async () => {
   const dom = new JSDOM(
@@ -3516,18 +3350,6 @@ test("paged column applies all-fold intent across unloaded pages", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryの予約・送信失敗時の本文は対象会話の画像APIでlocal画像を読み込み、同じ文脈で画像copy menuへ到達し、previewと予約取消操作を保持する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling; docs/design/desktop-ui.md: 予約は通常のuser bubbleとして表示" }
-// fault = "予約・送信失敗行へ画像resolverまたは操作文脈を渡さない、別会話のcontextで読む・copyする、または取得した画像をpreview可能な状態にしない"
-// observable = "画像APIとnative menu requestのsessionId・target、表示画像のaltとblob内容、load後のpreview button、予約取消button"
-// observation_boundary = "component-behavior"
-// scope = "useConversationMessageColumnからSessionMessageColumnと予約・送信失敗時の本文の画像読込・copy menuまでの接合"
-// lifecycle = "permanent"
-// impact = "実行中に送信した画像付き本文を待機中に確認・copyできなくなる"
-// distinction = "画像loader単体とqueue購読単体は会話列から予約・送信失敗行へのresolverとmenu文脈の接続を通らず、型検査では任意propの渡し漏れを検知できない。小さい画像1枚を両ownerと両表示経路で確認する"
-// @end-test-value
 /** 予約中または送信失敗の画像を、Main・Auxiliary それぞれの会話文脈で読み込み操作できる。 */
 test("queued images load through their Main or Auxiliary conversation context", async () => {
   for (const { sessionId, source } of ["main", "aux"].flatMap((sessionId) =>
@@ -3989,18 +3811,6 @@ async function mountScrollingConversation(stableAnchor = false) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryはスクロールで古い本文を連続取得し、重複なしの有限範囲と応答到着時の閲覧anchorを保持して新しい本文側と最新追従へ戻れる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Main／Auxiliaryの会話の追加読み込み" }
-// fault = "scrollから取得しない、既存本文を失う、本文を重複・無限蓄積する、要求時の古いanchorへ戻す、または過去page末尾を最新と扱う"
-// observable = "scroll後のAPI要求、列propsのhistoryIndex列・件数・追従状態、復元requestのkeyとoffset、Messages jump後の追加取得範囲"
-// observation_boundary = "component-behavior"
-// scope = "実conversation/follow hookと制御されたページAPI・行矩形。実virtualizerの最終描画位置は対象外"
-// lifecycle = "permanent"
-// impact = "長い会話をスクロールだけで読み返し、現在へ戻る主要導線と保持量を維持する"
-// distinction = "既存page testは取得callbackを直接呼ぶためscroll起点の結合を検出できない。小さい2会話fixtureで有限窓と実follow hookを確認する"
-// @end-test-value
 /** 双方向の履歴取得で範囲とアンカーを保ち、実際の末尾に戻った場合だけ自動追従を再開する。 */
 test("conversation scroll loads bounded history in both directions for Main and Auxiliary", async () => {
   const view = await mountScrollingConversation();
@@ -4090,18 +3900,6 @@ test("conversation scroll loads bounded history in both directions for Main and 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryは送信受付に結び付いた保存行を読んでいても古い履歴を取得し、会話切替後に位置を復元する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Main／Auxiliaryの会話の追加読み込み" }
-// fault = "表示keyの形式を保存seqと混同し、取得した履歴を破棄するか復帰先を失う"
-// observable = "上端scroll後の履歴範囲、anchor keyとoffset、会話再選択時の取得位置"
-// observation_boundary = "component-behavior"
-// scope = "実conversation hookと受付済み行の表示key、制御されたpage APIと行矩形"
-// lifecycle = "permanent"
-// impact = "利用者が長い会話を先頭まで読めず、会話切替後に位置を見失う"
-// distinction = "通常履歴keyだけのscroll testでは受付済み行の表示keyと保存seqの違いを検出できない"
-// @end-test-value
 /** 送信受付由来のキーを閲覧アンカーとし、会話を往復しても同じ行の周囲を読み直す。 */
 test("conversation paging retains receipt-backed anchors across session switches", async () => {
   const view = await mountScrollingConversation(true);
@@ -4134,18 +3932,6 @@ test("conversation paging retains receipt-backed anchors across session switches
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "履歴の追加取得失敗は既存本文を保持し明示Retryだけで再開し、後続jump・会話切替・非表示後の応答は表示を上書きしない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Main／Auxiliaryの会話の追加読み込み" }
-// fault = "失敗を自動再試行する、Retryで範囲を置換する、または失効した追加取得を後続操作へ適用する"
-// observable = "API要求数、error・loading、historyIndex列、jump key、owner別表示、復帰時の要求範囲"
-// observation_boundary = "component-behavior"
-// scope = "実conversation hookのscroll取得と遅延応答・Retry・navigation。APIのみ制御しDOMの行矩形を固定する"
-// lifecycle = "permanent"
-// impact = "通信失敗や操作の競合で閲覧中の会話と位置を失わない"
-// distinction = "既存直接page取得testは追加結合のRetryとscroll要求の失効を通らない。制御promiseで待ち時間なく検証する"
-// @end-test-value
 /** 履歴取得失敗では本文を残して明示再試行を待ち、移動・切替・非表示で無効になった応答は採用しない。 */
 test("conversation scroll retries preserve history and reject superseded requests", async () => {
   const view = await mountScrollingConversation();
@@ -4199,18 +3985,6 @@ test("conversation scroll retries preserve history and reject superseded request
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxの連続queueはlocal submissionの有無によらず前turnのcanonical未到着中に次turn本文が届いても各応答を保持し、queue receiptが旧turnのrunningまたはturnId未確定のstartingのまま次liveが先着しても異なる表示identityを確保してreceipt追従・canonical合流後まで維持する。startingの旧receiptではterminal nullを挟んでも前turnのidentityを次turnへ流用しない。requestのuser keyと各応答keyはcanonical合流・submission消費後まで維持し、seq未確認のrequestはcanonical先着でも再照会で接続する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: 送信受付の共通反映; docs/design/desktop-ui.md: 確定応答の取得待ち" }
-// fault = "次runのlive本文が前応答を置換する、旧receiptと異なるlive turnへ同じ表示keyを割り当てる、user/assistantの順序を崩す、canonical到着で二重化する、またはreceipt解放後に同じ表示行のkeyを差し替える"
-// observable = "共有Column propsの本文順序・messageKeys・responsePresentationKey、canonical到着後のsubmission消費、非表示中のpropsからのlive本文除外"
-// observation_boundary = "component-behavior"
-// scope = "consecutive queued conversation handoff"
-// lifecycle = "permanent"
-// impact = "連続送信で既読応答を見失い、確定履歴との接続で本文や閲覧位置が揺れる"
-// distinction = "既存handoff testは前canonical到着後に次runへ進む。小さい共有hook fixtureでrunningとstarting/nullの旧receiptから次liveが直結またはterminal nullを挟んで先着する配送順と非表示時の投影を確認する。内部refの解放は観測しない"
-// @end-test-value
 /** 連続する各ターンの行を区別し、ライブ先着や正本の合流後も同じ入力・応答キーを維持する。 */
 test("conversation column は連続queueの各応答とcanonical行identityを保持する", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
@@ -4685,18 +4459,6 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxの取消要求と終了待ちは保存runStateがidleでも同じ応答identityと受信済み本文を維持し、停止通知で待機indicatorを終える"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Main／Auxiliaryの取消click直後からのbusyと停止確定までの応答保持" }
-// fault = "保存idleで停止待ちindicatorを消す、取消中に本文または応答keyを失う、または停止通知後もrunningを保持する"
-// observable = "共有Column propsのisRunning、pendingRunIndicatorAnnouncement、本文、responsePresentationKey"
-// observation_boundary = "consumer"
-// scope = "Main/Aux cancel response surface lifetime"
-// lifecycle = "permanent"
-// impact = "取消で読んでいた応答を見失い、処理が停止済みか終了待ちか分からなくなる"
-// distinction = "取消buttonのWindow testは本文bridgeの保持とAuxのannouncementを検査しない。小さいcolumn consumerで保存idleとlive終了待ちの配送順を固定する"
-// @end-test-value
 /** 取消要求から停止確認まで受信済み本文と応答の表示キーを保つ。 */
 test("conversation column はMain/Auxの取消終了待ちで応答面を保持する", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
@@ -4810,18 +4572,6 @@ test("conversation column はMain/Auxの取消終了待ちで応答面を保持�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxiliaryの予約が先頭と後続を行き来しても同じ操作面にfocusを保ち、再取得で開始が確定して操作が消えた場合だけ会話一覧へ退避する。別controlへ移したfocusは奪わない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 上下操作はTabで到達しEnter／Spaceで実行" }
-// fault = "先頭への移動時に同じ予約行の操作を作り直す、開始で操作が消える時にfocusを落とす、または遅い応答が別controlからfocusを奪う"
-// observable = "実columnでの移動前のbuttonと開始前の本文行のDOM接続状態、activeElementのreceipt所属・方向・退避先"
-// observation_boundary = "consumer"
-// scope = "Main/Auxの同じ会話列内の先頭と後続予約の移動"
-// lifecycle = "permanent"
-// impact = "待機中の会話でもkeyboardで対象を見失わず並べ替えを継続できる"
-// distinction = "操作の単体fixtureでは表示順で先頭が交代する時の操作面と、別の再取得で操作だけが消える時のfocus先を区別できない。実columnでACKと再取得を分けて確認する"
-// @end-test-value
 /** 並べ替え後も同じ予約にフォーカスを保ち、操作が消えた場合だけ列へ戻す。 */
 test("queue move retains focus across the active queued head and tail", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -5039,18 +4789,6 @@ test("queue move retains focus across the active queued head and tail", async ()
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "保存済み・実行中の送信全文はMain/Auxiliaryそれぞれの会話のhandlerと画像・HTML・PDF contextを使い、宛先へ切り替えない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/930" }
-// fault = "送信行へMarkdown contextを渡さない、別会話または宛先のSessionで資源を読む、または全文中の資源を欠落させる"
-// observable = "送信行のlink click、画像inspect/read・HTML読取/mount・PDF inspect/readのSession IDとtarget、画像DOMと全文"
-// observation_boundary = "consumer"
-// scope = "SessionMessageColumnから保存済み/live SentDeliveryRowと共有Markdown資源loaderへの接続"
-// lifecycle = "permanent"
-// impact = "Session間の依頼・報告に添えた資料と成果物を送信履歴から確認できなくなる"
-// distinction = "通常会話の画像・HTML/PDF単体testは送信行へのoptional propsの渡し漏れを検出しない。小さい資源を4つの表示経路で確認する"
-// @end-test-value
 /** 送信カードの本文を省略せず表示し、リンクや各プレビューを送信元の会話で解決する。 */
 test("sent deliveries render full content with the source conversation file context", async () => {
   for (const sessionId of ["sender-main", "sender-aux"])
@@ -5314,18 +5052,6 @@ test("sent deliveries render full content with the source conversation file cont
     }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxの新旧通知は問いで相談を識別でき、異なる当時本文を開閉なしで読み、通常JSONと保存した発言者を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details" }
-// fault = "受信本文に通知JSONを表示する、問いと本文を二重に並べる/異なる本文を隠す、通常JSONを相談として解釈する、または再読込で送信者を取り違える"
-// observable = "本番Columnとqueue行のMarkdown本文、Character名、送信元リンク、正確なmessageSeqとtargetへの読取"
-// observation_boundary = "consumer"
-// scope = "SessionMessageColumn、SessionTurnQueueRowと共通execution読取のrenderer接続。IPCはfixture"
-// lifecycle = "permanent"
-// impact = "相談と回答を会話として読めず、誰から届いた判断かを取り違える"
-// distinction = "SQLite testは実際のMarkdown consumerへの本文渡しと保存済み会話の非同期再表示を検証しない。小さいDOMで両ownerと新旧形式を比較する"
-// @end-test-value
 /** 相談本文と当時の発言者を旧・新形式で保持し、同じ文字列の通常 JSON と区別する。 */
 test("received Coordination text stays authored across queue and saved Main/Aux conversations", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
@@ -5818,18 +5544,6 @@ test("saved Coordination answers never use recipient files while provenance is p
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "複数宛先および同一宛先への複数送信は、実行中と保存後の対応するassistant本文内に、それぞれ一度ずつ順に表示する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/953" }
-// fault = "宛先ごとに複数receiptをまとめる、送信カードを別行や本文末尾へ移す、本文との順を変える、または重複表示する"
-// observable = "実行中と保存済みのassistant行の本文・各宛先の送信カードのDOM順と件数"
-// observation_boundary = "consumer"
-// scope = "SessionMessageColumnの送信位置投影"
-// lifecycle = "permanent"
-// impact = "利用者が同一Turnの発言と宛先付き送信の関係を見失う"
-// distinction = "Markdown単体とreceipt保存のテストは会話列への位置付きカードの接続を検証しない"
-// @end-test-value
 /** 同一・別宛先への複数送信を、ライブでも保存後でも応答本文中に同じ順序で一度ずつ表示する。 */
 test("multiple sent cards retain recipients and order within live and saved responses", async () => {
   for (const saved of [false, true]) {
@@ -5980,18 +5694,6 @@ test("multiple sent cards retain recipients and order within live and saved resp
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainを新しく開くと既定のALLで同じSessionの連続ページを読む。同じ窓で手動選択した初期・個別枠は履歴revisionが変わっても維持し、個別枠からALLへ戻ると閲覧中だった過去ページに復帰する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#main-conversation-switcher" }
-// fault = "新しい窓で初期枠を選ぶ、履歴revisionの変更で手動選択をリセットする、ALLで絞込や別Sessionを使う、または個別枠を往復すると閲覧中pageを失う"
-// observable = "初回・再マウント時のALL、履歴revision変更後の選択と表示seq、過去pageの未絞込request、復帰の取得待ちと取得後の表示seq"
-// observation_boundary = "component-behavior"
-// scope = "Mainの選択hookから会話列への接合。保存readのみfixture"
-// lifecycle = "permanent"
-// impact = "複数相手と未分類の流れを通して読めない、または個別を確認するたびに閲覧位置を失う"
-// distinction = "既存ページング単体のテストは、初期・全体・相手別を同じMainで切り替えるときの絞込と閲覧範囲の分離を検証しない"
-// @end-test-value
 /** 初回は全体の連続履歴を表示し、手動選択を保持して相手枠から過去の全体ページへ復帰する。 */
 test("Main All shows contiguous own history and resumes its older page after a peer switch", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -6171,18 +5873,6 @@ test("Main All shows contiguous own history and resumes its older page after a p
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainの相手選択は未読→既読・群内の更新順で候補だけが動き、同値や実行状態の変更で順位や選択を不必要に変えない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#main-conversation-switcher" }
-// fault = "子Sessionの既読結果の通知を無視する、実行中を優先する、同値を不安定に並べる、または順位が変わった行に選択を移す"
-// observable = "子Sessionの既存turn通知後の候補順と選択中ID"
-// observation_boundary = "component-behavior"
-// scope = "Mainの選択hook。IPC応答と既存turn通知はfixture"
-// lifecycle = "permanent"
-// impact = "Monitorと異なる優先順位のままになる、または閲覧中の相手を見失う"
-// distinction = "比較関数やストレージ単体では子Sessionの更新通知と相手IDの選択保持を検証できない"
-// @end-test-value
 /** 子の未読通知で候補を並べ替えても、現在選んだ相手の識別子を動かさない。 */
 test("Main peers reorder on child unread notifications without moving the selected identity", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>");
@@ -6334,18 +6024,6 @@ function createBaseProps(id: string): SessionMessageColumnProps {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "有限Messages一覧は未保存userとassistantを末尾ordinalへ合流し、Bookmark絞込・本文jump・保存確定後の一意性を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 会話列は確定履歴の投影とlive末尾を分離し、保存確定時のmessage key、Bookmark、検索、navigatorを保持する" }
-// fault = "未保存末尾を一覧件数から落とす、同identityまたは保存済み行を二重計上する、または過去閲覧中の未保存jumpをbackendへ送る"
-// observable = "hook controlsのnavigator page items・offset・totalCount、ColumnのmessageJumpRequestと本文、page API呼出回数"
-// observation_boundary = "component-behavior"
-// scope = "conversation-navigator-unsaved-tail"
-// lifecycle = "permanent"
-// impact = "保存を待たず本文に見える送信と応答へMessagesから移動できる"
-// distinction = "既存collapse testはbackend有限ordinalと未保存末尾の合流を通らず、型検査では行と総件数の重複を検知できない"
-// @end-test-value
 /** 未保存の末尾を有限の一覧番号へ合流させ、ブックマーク絞込と保存後の一意性を保つ。 */
 test("paged navigator merges unsaved tail with finite ordinals and bookmark filter", async () => {
   const dom = new JSDOM(
@@ -6537,18 +6215,6 @@ test("paged navigator merges unsaved tail with finite ordinals and bookmark filt
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "canonical user未到着の次Turnも現在user後の応答を所有し、本文先行とSteerのuser追記から終端保存まで応答を一度だけ表示する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Session Window / pending response所属" }
-// fault = "前Turnの完了応答へpendingを付ける、次Turn本文を前応答で隠す、終端で本文を二重化する、またはidle liveを実行中にする"
-// observable = "Column propsのuser/assistant順序、pendingResponseMessageKey、messageKeys、isRunning"
-// observation_boundary = "component-behavior"
-// scope = "conversation-response-owner"
-// lifecycle = "permanent"
-// impact = "利用者が次の要求の進行と応答を区別できず、完了した要求を実行中と誤認する"
-// distinction = "既存projection testは非同期queue受付と更新されない保存済みColumnの組合せを通らず、型検査では到着順を検出できない。小さいJS DOM状態遷移1件で契約を保持する"
-// @end-test-value
 /** ユーザー本文より次のライブ応答が先に届いても所有を区別し、Steer と正本の追加後も重複させない。 */
 test("conversation column は保存本文が遅れても次Turnの応答を所有する", async () => {
   const dom = new JSDOM(
@@ -6944,18 +6610,6 @@ test("conversation column は保存本文が遅れても次Turnの応答を所�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "過去pageの閲覧は60件とglobal位置を維持し、live更新を混入せず、会話切替後の遅いpage応答を破棄し、旧会話のlive本文をcacheへ保持しない"
-// oracle = { type = "contract", ref = "Issue #781: bounded conversation pages" }
-// fault = "過去pageへliveをappendする、global keyをlocal位置へ戻す、旧会話のpageを新会話へ適用する、または非表示会話cacheへlive本文を保持する"
-// observable = "列propsのmessage件数・key・本文、page APIのstartIndex、旧会話cacheのliveRunと本文なしbridge"
-// observation_boundary = "component-behavior"
-// scope = "conversation-page-ownership"
-// lifecycle = "permanent"
-// impact = "過去履歴を読みながら実行を続け、会話を切替えても別会話本文を表示しない"
-// distinction = "storage testはrendererのlive投影・選択切替との応答競合を通らない"
-// @end-test-value
 /** 過去閲覧では末尾のライブを混入させず、会話切替後の旧ページ応答も破棄する。 */
 test("conversation pages は過去閲覧と会話ownerを保持する", async () => {
   const dom = new JSDOM(
@@ -7112,18 +6766,6 @@ test("conversation pages は過去閲覧と会話ownerを保持する", async ()
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Messages navigatorの連続移動は最後に選んだ本文と移動先を保持し、先行page応答で巻き戻さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Session Window / 全履歴Messages navigator" }
-// fault = "未読込対象の取得待ちに読込済み対象へ移動すると旧pageを適用するか、逆順応答で旧jumpを設定する"
-// observable = "最後に選んだmessage keyの存在、本文先頭のglobal位置、messageJumpRequestのkey、読込完了状態"
-// observation_boundary = "component-behavior"
-// scope = "conversation-navigation-latest-intent"
-// lifecycle = "permanent"
-// impact = "MessagesとBookmark一覧から最後に選択した本文を読み続けられる"
-// distinction = "会話owner testは別会話への遅延応答を検証するが、同一会話内の連続移動と完了順の競合を通らない"
-// @end-test-value
 /** ナビゲーターで連続して選ぶと、先行取得の完了順にかかわらず最後の移動先を保つ。 */
 test("conversation navigator は連続選択の最後の移動先を保持する", async () => {
   const dom = new JSDOM(
@@ -7277,18 +6919,6 @@ test("conversation navigator は連続選択の最後の移動先を保持する
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Findで最後に選んだ読込済み本文は、先行する未読込hitのpage応答後も表示を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Session Window / 全履歴Find" }
-// fault = "未読込hitの取得待ちに読込済みhitを選ぶと、先行page応答が最後に選んだ本文を画面から外す"
-// observable = "最後に選んだmessage keyの存在、本文先頭のglobal位置、読込完了状態"
-// observation_boundary = "component-behavior"
-// scope = "conversation-find-latest-intent"
-// lifecycle = "permanent"
-// impact = "Findの連続移動で最後に選択した検索結果を読み続けられる"
-// distinction = "navigator testはonJumpToMessageを通るが、Find専用のonLoadMessagePageの連続選択を通らない"
-// @end-test-value
 /** 最後に選んだ読込済み検索結果を表示し、先行する未読込ページの応答で上書きしない。 */
 test("conversation Find は連続選択の最後の読込済み本文を保持する", async () => {
   const dom = new JSDOM(
@@ -7407,16 +7037,6 @@ test("conversation Find は連続選択の最後の読込済み本文を保持�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "同じWindowのMain/Auxiliary live eventは会話IDで分離され、非target会話へ混入しない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Context boundary" }
-// fault = "Mainのlive eventやapprovalがAuxiliary columnへ表示・送信される"
-// observable = "各columnのlive表示文字列とapproval APIへ渡るsessionId"
-// observation_boundary = "component-behavior"
-// scope = "conversation-message-column"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同一ウィンドウ内でもライブ本文と承認の宛先を会話の ID ごとに分ける。 */
 test("conversation columns はlive eventとapprovalをsession IDごとに分離する", async () => {
   const previousWindow = globalThis.window;
@@ -7591,18 +7211,6 @@ test("conversation columns はlive eventとapprovalをsession IDごとに分離�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "完了receiptの照会と更新通知が応答より先に届く配送順でも、受付済み送信はcanonical応答に合流し待機表示を終了する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Session Window / 保存済み応答への接続と待機表示の終了" }
-// fault = "照会自身の通知で取得結果が失効し続け、完了済み応答を表示できず待機表示が残る"
-// observable = "実Main facade/serviceからcolumnへの購読、responsePending、canonical本文、消費後のsubmission store"
-// observation_boundary = "consumer"
-// scope = "Main receipt reconciliation and conversation subscription"
-// lifecycle = "permanent"
-// impact = "保存済み応答への移行が止まりユーザーが会話を継続できないと認識する"
-// distinction = "既存column testのfake receipt APIはMainの変更通知を通らない。実facade/serviceと小さいhook fixtureで配送順の結合を検証する"
-// @end-test-value
 /** 実サービスの変更通知が単件照会の応答に先行しても、予約済み送信が正本の応答へ合流する。 */
 test("completed receipt reads converge even when queue notifications arrive before replies", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
@@ -7809,18 +7417,6 @@ test("completed receipt reads converge even when queue notifications arrive befo
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/AuxのSendは受付を確認してからcanonical到着まで同じ応答DOMを保持し、集約した本文を終端で最新rawへ接続する。先行Turnの保存を待つ予約も先頭への昇格で同じ入力行を保ち、待機中は個別に取消せる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復; src/chat/auxiliary/auxiliary-session-message-projection.ts" }
-// fault = "受付前に仮行が出る、ACK/保存到着でpromptや枠を消す・二重化する、旧失敗に解除を要求する、後続順と取消対象を誤る、または失敗をspinnerに隠す"
-// observable = "実Columnのprompt件数・応答と予約入力のDOM identity・制御clockごとの本文・Failed件数、後続の順とCancel対象、isRunning/responsePendingと所有request"
-// observation_boundary = "component-behavior"
-// scope = "optimistic conversation submission handoff"
-// lifecycle = "permanent"
-// impact = "データ到着順による会話の飛び、失敗した要求を待ち続ける状態、別会話への誤表示を防ぐ。再起動後も後続を手動で解除する必要がない"
-// distinction = "operation通知testはColumnの実購読、receipt/canonical結合、旧失敗後の次予約の表示と実Cancelを通らない"
-// @end-test-value
 /** 送信の受付から正本まで応答行を維持し、後続予約は独立した行と取消操作を持つ。 */
 test("conversation column shows accepted sends and preserves the canonical response handoff", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
@@ -8447,18 +8043,6 @@ test("conversation column shows accepted sends and preserves the canonical respo
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "質問応答は次Turn予約を変更しない。遅い再取得は次の要求を消さず、古い質問応答が終了しても次の質問の送信中表示を解除しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms; src/chat/conversation/session-message-column.tsx" }
-// fault = "質問回答を予約操作へ送る、古いlive snapshotで後着要求を上書きする、古い応答で次の質問のbusyを解除する、または正しく解決した要求を残す"
-// observable = "各会話列の承認・入力要求、質問APIの宛先と回答、質問の送信中ID、予約IDと予約操作の呼出、実行中状態"
-// observation_boundary = "component-behavior"
-// scope = "conversation-message-column"
-// lifecycle = "permanent"
-// impact = "次の承認・入力面が消えるとProviderが利用者応答を待ったまま停止する"
-// distinction = "既存testは応答APIの宛先と購読表示だけを確認し、応答後の非同期再取得との到着順を検証しない"
-// @end-test-value
 /** 応答後の遅い再取得で新しい承認・質問を消さず、次の予約も変更しない。 */
 test("conversation columns は応答後の遅い再取得から次の要求を守る", async () => {
   const previousActEnvironment = (
@@ -8758,16 +8342,6 @@ test("conversation columns は応答後の遅い再取得から次の要求を�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "会話IDを切り替えてもstate cacheに保存したscroll位置を再表示時に復元する"
-// oracle = { type = "contract", ref = "issue-710-conversation-scroll-cache" }
-// fault = "Auxiliary表示へ切り替えた後にMainのscroll状態が消える"
-// observable = "Main column remount後のmessageListRef.scrollTop"
-// observation_boundary = "component-behavior"
-// scope = "conversation-message-column"
-// lifecycle = "permanent"
-// @end-test-value
 /** Main と Auxiliary を往復したとき、会話別キャッシュのスクロール位置を復元する。 */
 test("conversation column cache は切替後のscroll位置を保持する", async () => {
   const previousWindow = globalThis.window;
@@ -8890,18 +8464,6 @@ test("conversation column cache は切替後のscroll位置を保持する", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信の受付確定まで閲覧位置を維持し、受付待ちの上方向入力は送信時の末尾復帰を取り消す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: message list follow mode" }
-// fault = "送信captureだけで末尾へ移動する、設定OFFで復帰する、または受付待ちの閲覧操作を上書きする"
-// observable = "column controlsのisMessageListFollowingとlistのscrollTop"
-// observation_boundary = "component-behavior"
-// scope = "conversation-message-column"
-// lifecycle = "permanent"
-// impact = "送信失敗や受付待ちに履歴を読む利用者の位置を奪わず、設定ONの受付済み送信だけを末尾へ戻す"
-// distinction = "型検査ではcaptureと受付の時間差や、その間の閲覧入力による失効を確認できない"
-// @end-test-value
 /** 送信の受付確定までは閲覧を維持し、その間に上へ移動すれば末尾への復帰を無効にする。 */
 test("conversation column controls はscroll状態と送信時追従操作を公開する", async () => {
   const previousWindow = globalThis.window;
@@ -9051,16 +8613,6 @@ test("conversation column controls はscroll状態と送信時追従操作を公
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "ユーザー送信と保存済みレスポンスの折りたたみがnavigatorへ反映され、一覧選択が同じ会話のjump requestへ届く"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
-// fault = "live bridgeの安定キーを持つ保存済みレスポンスがcollapse targetから除外され、collapseまたはmessage jumpが表示へ届かない"
-// observable = "Column propsのmessageCollapseTargetKeys・collapsedMessageKeys・messageNavigatorEntries・messageJumpRequest"
-// observation_boundary = "component-behavior"
-// scope = "conversation-message-column"
-// lifecycle = "permanent"
-// @end-test-value
 /** 本文の折りたたみをナビゲーターに反映し、応答の選択を同じ会話のジャンプへ渡す。 */
 test("conversation column はcollapseとnavigator jumpを公開する", async () => {
   const previousActEnvironment = (
@@ -9201,16 +8753,6 @@ test("conversation column はcollapseとnavigator jumpを公開する", async ()
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "親がlive snapshotを所有するColumnは二重購読せず、親が所有しないColumnは独自購読で更新する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
-// fault = "MainとAuxiliaryのlive表示が二重購読で競合する、または非対象Columnのlive更新が止まる"
-// observable = "親snapshot更新後のMain表示、Auxiliary event後の表示、get/subscribe呼び出し対象"
-// observation_boundary = "component-behavior"
-// scope = "conversation-message-column"
-// lifecycle = "permanent"
-// @end-test-value
 /** 親がライブ状態を供給する列では二重購読せず、供給されない列だけが独自更新する。 */
 test("conversation column は親snapshotを優先し、snapshot未提供Columnだけ購読する", async () => {
   const previousActEnvironment = (
@@ -9379,18 +8921,6 @@ test("conversation column は親snapshotを優先し、snapshot未提供Column�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "親から渡されたlive snapshotはcache同期effectより先のrenderでも投影され、送信開始時に旧runのerrorを表示しない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md:61" }
-// fault = "live snapshot更新時にcacheの旧errorを先にColumnへ投影し、送信直後に旧runの失敗表示が一瞬現れる"
-// observable = "passive effect前のrenderでColumn propsから取得したliveRunErrorMessage"
-// observation_boundary = "component-behavior"
-// scope = "conversation-message-column"
-// lifecycle = "permanent"
-// impact = "旧runのエラーが新しい送信の会話中央へ誤表示され、利用者が新しい送信の失敗と誤認する"
-// distinction = "既存の親snapshot testはpassive effect後の最終値だけを確認し、render間の旧cache投影を観測しない"
-// @end-test-value
 /** 親の新しいライブ状態を初回描画から使い、前の実行エラーが一瞬戻るのを防ぐ。 */
 test("conversation column はsnapshot更新直後に旧live errorを投影しない", async () => {
   const previousActEnvironment = (

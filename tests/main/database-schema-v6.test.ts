@@ -206,17 +206,6 @@ function createV6DatabaseWithEmptyRequiredTables(dbPath: string): void {
 
 /** 実SQLiteに対し、V6の初期定義と既存ファイルへの更新結果を確認する。 */
 describe("database-schema-v6", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "公開済みV6のPinを保持したままCrewFolder Pinを追加でき、いずれも親削除で除去される"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/928; src-electron/storage/database-schema-v6.ts" }
-  // fault = "root_kind CHECK更新で既存Pinを失うかCrewFolderを保存できない、または親削除後にPinが孤立する"
-  // observable = "旧Pinの保存行、CrewFolder PinのINSERT結果、再ensure後と親削除後のPin行"
-  // observation_boundary = "component-behavior"
-  // scope = "V6 Files Pin CrewFolder schema migration"
-  // lifecycle = "permanent"
-  // distinction = "fresh schema検査やFiles型検査では既存SQLite CHECK更新時のPin保持を保証できない"
-  // @end-test-value
   /** 既存のPin行を保ったままCrewフォルダーのPinを追加でき、親削除で両方が消えることを確認する。 */
   it("既存Pinを保持してCrewFolder Pinを許容し親削除をcascadeする", () => {
     const db = createV6Schema();
@@ -263,17 +252,6 @@ describe("database-schema-v6", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "既存V6会話とqueueを保持し、未知の受付時・採用入力と旧Auxiliaryの未指定Reviewerを明示値にしない"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md; https://github.com/natumekazuki/WithMate/issues/834; https://github.com/natumekazuki/WithMate/issues/735" }
-  // fault = "列追加で既存会話・queueを破壊する、root identityを失う、未知の入力や旧Reviewerの明示選択を捏造する"
-  // observable = "ensure前後のSession・Auxiliary・message・queue行、追加列、index、JSON入力拒否結果"
-  // observation_boundary = "component-behavior"
-  // scope = "V6 additive Crew and turn queue migration"
-  // lifecycle = "permanent"
-  // distinction = "fresh schemaの列検査では既存行の移行・入力の未知状態保持・再実行時のデータ保持を検証できない"
-  // @end-test-value
   /** スキーマ更新で既存の本文と受付を保持し、旧データで未知だった入力やReviewerを確定値に変えない。 */
   it("既存V6の会話とqueueを保持してCrew列と未知の入力snapshotを追加する", () => {
     const db = createV6Schema();
@@ -389,18 +367,6 @@ describe("database-schema-v6", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "新規DBと既存DBのschema ensure後は、履歴の失敗情報をownerとmessage seqで索引検索し、追加sortなしで最新failed turnを取得する"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/857: A 履歴取得の性能回帰と既存データ保持" }
-  // fault = "schema適用後も失敗情報をphaseやownerだけで走査する、sortを要する、または既存turnとmessageを変更する"
-  // observable = "productionの履歴列SQLのquery plan、取得した失敗理由、ensure前後のturnとmessage行"
-  // observation_boundary = "component-behavior"
-  // scope = "Main/Auxiliary failure lookup schema initialization"
-  // lifecycle = "permanent"
-  // impact = "履歴が長い場合に全turn群の反復検索で会話の読込・保存が長時間占有されることを防ぐ"
-  // distinction = "既存の本文・Bookmark・page testは同じ結果を返す低速なplanを検出できない。小さいSQLite fixtureで時間閾値や索引名を固定せず検索範囲を確認する"
-  // @end-test-value
   /** 新規作成時と既存DB更新時の両方で、会話の所有者とメッセージ番号から最新の失敗を索引で引けることを確認する。 */
   it("履歴の失敗情報は新規DBと既存DBのensure後にownerとseqで索引検索する", () => {
     const db = createV6Schema();
@@ -490,16 +456,6 @@ describe("database-schema-v6", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "旧SessionへのPin列追加は保存済みSessionを失わず既定falseで再実行できる"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md: Main Sessionの継続性" }
-  // fault = "既存Sessionを再作成して失うかPinを無断で有効にする"
-  // observable = "ensureを2回実行したDBの既存Session IDとis_pinned"
-  // observation_boundary = "component-behavior"
-  // scope = "既存V6 SessionのPin列schema更新"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 旧V6を更新しても保存済みセッションが残り、追加されたPin列が未固定になることを確かめる。 */
   it("ensureV6Schemaは既存sessionを保持してis_pinnedを既定falseで追加する", () => {
     const db = new DatabaseSync(":memory:");
@@ -801,16 +757,6 @@ describe("database-schema-v6", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "V6検証は正しい名前/version/必須schemaだけを認め欠落・旧世代混在を拒否する"
-  // oracle = { type = "contract", ref = "src-electron/storage/app-database-v6-bootstrap.ts" }
-  // fault = "不完全なDBをvalidと判定して保存先に選ぶ"
-  // observable = "synthetic各DBへのisValidV6DatabaseとreadV6DatabaseUserVersionの結果"
-  // observation_boundary = "public-boundary"
-  // scope = "runtime DBのdeep validation入口"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** V6として認めるには、ファイル名・版番号だけでなく必要な列を含むスキーマが揃うことを確かめる。 */
   it("isValidV6Database は filename、schema version、required tables を検証する", () => {
     const dirPath = mkdtempSync(join(tmpdir(), "withmate-v6-schema-"));
@@ -877,16 +823,6 @@ describe("database-schema-v6", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "V6 schemaはlegacy Memory tableを再利用しない"
-  // oracle = { type = "contract", ref = "src-electron/database-schema-v6.ts" }
-  // fault = "V6 schemaが廃止済みMemory tableを再作成し、旧保存形式を現行schemaへ戻す"
-  // observable = "created V6 table names"
-  // observation_boundary = "declaration"
-  // scope = "V6 legacy Memory schema boundary"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 新規V6のテーブル集合に旧Memory用テーブルが混入していないことを検証する。 */
   it("V6 schema は legacy Memory table を再利用しない", () => {
     const db = createV6Schema();
@@ -904,17 +840,6 @@ describe("database-schema-v6", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "V6のProject・会話・最小turnにはownerと排他的所有のSQLite制約が存在する"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md" }
-  // fault = "turn ownerのcascadeまたは排他的owner CHECKを失い、孤立turnや複数ownerを許す"
-  // observable = "実SQLite schemaのcolumns・foreign key・CHECK"
-  // observation_boundary = "declaration"
-  // scope = "V6 project/session/turn schema"
-  // lifecycle = "permanent"
-  // distinction = "TypeScript型はSQLite owner制約を保証しない"
-  // @end-test-value
   /** 所有者テーブルを維持し、履歴の所有関係を変えずに独立した指示の列を追加する。 */
   it("V6 project scope と session/message/turn の最小 schema を固定する", () => {
     const db = createV6Schema();
@@ -1244,18 +1169,7 @@ describe("database-schema-v6", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "V6 schemaのensureは既存DBに残ったAuxiliary作成順indexを削除し、最終使用順indexを保持する"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md:5" }
-  // fault = "schema ensure後も旧作成順indexが残って不要な維持コストを発生させるか、最終使用順indexを欠落させる"
-  // observable = "auxiliary_sessionsのindex names"
-  // observation_boundary = "public-boundary"
-  // scope = "v6-auxiliary-index-cleanup"
-  // impact = "既存DBの不要なindex領域と書き込み維持コストが残る"
-  // distinction = "isValidV6Databaseは余分なindexを許容するため、ensureV6Schemaの既存DB修復を直接確認する"
-  // lifecycle = "permanent"
-  // @end-test-value
+  // スキーマ検証は余分な索引を許すので、旧索引が消えたかは別に確かめる。
   /** 作成時刻順の旧Auxiliary索引を落とし、最終利用順の索引は残ることを検証する。 */
   it("ensureV6Schema は既存の旧Auxiliary indexを削除する", () => {
     const db = createV6Schema();

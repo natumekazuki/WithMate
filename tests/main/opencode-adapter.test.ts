@@ -599,18 +599,6 @@ async function migrationFixture(turn: RunSessionTurnInput) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeはevent接続後に合成promptを一度だけ送りrootの今回入力終端まで待ちsnapshotで暫定本文を置換する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/879" }
-// fault = "admissionや子終端を成功とするか確定本文へdeltaを重複加算する"
-// observable = "adapterの送信順序、prompt本文、結果threadと本文とusage"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode coding root execution boundary"
-// lifecycle = "permanent"
-// impact = "回答の欠落・二重表示と実行中の後続turn開始を防ぐ"
-// distinction = "型検査はlive-only購読の順序やnative終端の意味を検査しない"
-// @end-test-value
 /** ネイティブのルート要求は、通常のプロンプトとともに固定指示を受け取る。 */
 it("OpenCode completes only the current root request and replaces provisional text", async () => {
   const turn = { ...input(), sessionInstructions: "OpenCode 固定指示 🧭" };
@@ -692,18 +680,6 @@ it("OpenCode does not interrupt a completed native Turn when its diff is aborted
   assert.equal(run.calls.includes("interrupt"), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeは降順の初回pageからcursorを引き継ぎ、現在入力までの全pageを使ってturn結果を返す"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/916" }
-// fault = "cursorとorderを同時に送るか、複数pageの現在入力後のmessageを欠落・逆順にする"
-// observable = "message.listの要求とadapterが返す確定本文"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode current request message pagination"
-// lifecycle = "permanent"
-// impact = "100件を超えるturnが失敗する、または回答を正しい順序で表示できなくなる"
-// distinction = "単一pageのturn testと型検査では、cursor付き要求のAPI制約とpage間の順序を確認できない"
-// @end-test-value
 /** 降順の最初のページで入力が見つからない場合、次のページをカーソルだけで照会して履歴を復元する。 */
 it("OpenCode continues descending message pages with the cursor alone", async () => {
   const turn = input();
@@ -760,18 +736,6 @@ it("OpenCode continues descending message pages with the cursor alone", async ()
   assert.equal(result.assistantText, "earlier\n\nfinal");
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "OpenCodeはpageを跨いで現在入力を探す際、同じcursorが再出現したら失敗する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/916" }
-// fault = "進まないcursorを再要求し続ける"
-// observable = "adapterの失敗とmessage.listの呼出し回数"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode current request message cursor guard"
-// lifecycle = "permanent"
-// impact = "終了済みturnの結果取得が無限に続く"
-// distinction = "正常なcursorのpage testではcursor停滞時の終了を確認できない"
-// @end-test-value
 /** 後続ページでカーソルが進まない場合に、履歴取得を繰り返さず失敗することを確認する。 */
 it("OpenCode rejects a repeated message cursor", async () => {
   const turn = input();
@@ -788,18 +752,6 @@ it("OpenCode rejects a repeated message cursor", async () => {
   assert.equal(requests, 2);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "OpenCodeは後続pageで見つけた現在入力のIDとtypeとrequest metadataを照合する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/916" }
-// fault = "一致するIDだけで他のtypeや異なるrequest metadataを現在入力とみなす"
-// observable = "adapterの帰属不一致エラーとmessage.listの呼出し回数"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode paginated current request attribution"
-// lifecycle = "permanent"
-// impact = "別のmessageを境界として誤認し、今回のturnの結果を誤って確定する"
-// distinction = "正常な複数pageのtestではID以外の帰属照合を確認できない"
-// @end-test-value
 /** 後続ページの項目もIDだけでは現在入力と認めず、種別と要求メタデータを照合する。 */
 it("OpenCode rejects unattributable current input on a later page", async () => {
   for (const mismatch of ["type", "metadata"] as const) {
@@ -840,18 +792,6 @@ it("OpenCode rejects unattributable current input on a later page", async () => 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeの切断は取得済み本文とthreadをpartial errorへ保持しpromptを再送しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/879" }
-// fault = "EOFを成功にするか再送で同じ入力の副作用を重複実行する"
-// observable = "ProviderTurnError.partialResult、prompt回数、interruptとclose"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode disconnected turn failure"
-// lifecycle = "permanent"
-// impact = "切断時の回答消失と入力二重実行を防ぐ"
-// distinction = "正常終端testはEOF経路のpartial保存を通らない"
-// @end-test-value
 /** イベント切断で本文の途中結果とネイティブスレッドを保持し、入力をもう一度送らない。 */
 it("OpenCode preserves partial result and does not resend after stream EOF", async () => {
   const turn = input("native:root");
@@ -867,19 +807,6 @@ it("OpenCode preserves partial result and does not resend after stream EOF", asy
   assert.ok(!run.calls.includes("create"));
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "OpenCodeは同ownerの識別済み旧inboxだけを取消してから新入力を送り未知ownerは拒否する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/879" }
-// fault = "旧入力が次turnで配送されるか所有不明入力を推測取消する"
-// observable = "inbox取消とpromptの順序および未知入力時のrejectと未送信"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode inbox ownership preflight"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "取消済み入力の遅延実行と別所有入力の破壊を防ぐ"
-// distinction = "通常正常系と型は永続inboxの所有照合を検査しない"
-// @end-test-value
 /** 次の入力前に同一所有者に帰属する旧入力だけを取り消し、帰属不能なら送信前に止める。 */
 it("OpenCode cancels only attributable pending inputs before the next prompt", async () => {
   const turn = input("native:root");
@@ -903,18 +830,6 @@ it("OpenCode cancels only attributable pending inputs before the next prompt", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "cleanup timeout後のOpenCode adapter再実行は実終了確認まで拒否しcompletionをruntimeへ渡す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "bounded closeのrejectだけで同Sessionの再送guardを解除する"
-// observable = "onCleanupPending completionと再実行拒否および実終了後の再実行"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode cleanup pending guard"
-// lifecycle = "permanent"
-// impact = "旧processと次turnの二重実行を防ぐ"
-// distinction = "transport終了testはadapterとruntime間のguard接続を通らない"
-// @end-test-value
 /** 終了要求がタイムアウトしても実プロセスの終了前は同じ作業領域やスレッドで再開しない。 */
 it("OpenCode retains its guard until actual process cleanup", async () => {
   const turn = input();
@@ -942,19 +857,6 @@ it("OpenCode retains its guard until actual process cleanup", async () => {
   await run.adapter.runSessionTurn(turn);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "OpenCodeの子承認は対象を共通承認に渡し、Safety Focusedの実要求とSessionの強制denyは手動承認に渡さずrejectする"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: OpenCodeAdapter" }
-// fault = "実要求の対象を失う、永続許可へ変換する、Safety Focusedで実要求を許可する、または強制deny対象をAuto Runや手動承認へ流す"
-// observable = "承認callbackの要求、native replyのdecision、form answer"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode child interaction routing"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "別turnまで残るproject権限や質問回答の取り違えを防ぐ"
-// distinction = "共通UIのtestはOpenCode native reply変換と子帰属を通らない"
-// @end-test-value
 /** 子会話の承認とフォームを共通経路に流し、強制拒否の操作に恒久許可を与えない。 */
 it("OpenCode routes child permissions and typed forms without permanent grants", async () => {
   for (const [mode, decision, action, reply, expectedApprovals] of [
@@ -990,18 +892,6 @@ it("OpenCode routes child permissions and typed forms without permanent grants",
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCode questionの単一・複数質問は選択と自由入力を共通UIへ提示し、元のkeyと値で回答して受付を履歴へ通知する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/914" }
-// fault = "customを拒否する、自由入力や必須指定・選択肢説明を失う、または単一文字列と複数回答配列を取り違える"
-// observable = "質問callbackのfields、native form.replyのanswer、受付通知と完了したassistantText"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode question tool form round trip"
-// lifecycle = "permanent"
-// impact = "標準question toolによるturn失敗と回答の欠落を防ぐ"
-// distinction = "共通UI testはOpenCode form.createdからnative replyまでの変換とturn完了を通らず、型検査だけではcustomの拒否を検出しない"
-// @end-test-value
 /** 質問の単一・複数選択と自由入力を元のキーで回答し、受理済みの要求を履歴に通知する。 */
 it("OpenCode completes question forms with selected and custom answers", async () => {
   const options = [
@@ -1105,18 +995,6 @@ it("OpenCode completes question forms with selected and custom answers", async (
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCode form.repliedがreply応答より先に届いても、送信値と一致する同一formの回答だけを確定する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms; @opencode/client FormReplied" }
-// fault = "先着イベントによるabortで受理済みの回答を失うか、別の回答を利用者の送信として記録する"
-// observable = "matching・異なる回答イベントに対する元request IDの受付通知"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode form reply event race"
-// lifecycle = "permanent"
-// impact = "送信済み選択を見返せないか、選んでいない回答を表示する"
-// distinction = "通常往復fixtureはnative reply完了がイベントより先に返るため競合を検出しない"
-// @end-test-value
 /** フォームのRPC応答より先に通知が届いても、同じフォームで回答内容が一致した場合にだけ確定する。 */
 it("OpenCode confirms only the matching early form reply", async () => {
   for (const replyEvent of ["matching", "different"] as const) {
@@ -1147,17 +1025,6 @@ it("OpenCode confirms only the matching early form reply", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCode questionだけ未指定requiredを必須化し、明示required・generic formのoptional・選択制約と既定値を維持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: OpenCodeAdapter form contract" }
-// fault = "全formを必須化するかnativeのrequired、custom、既定値や複数選択数の制約を上書きする"
-// observable = "変換後fieldのrequired、allowFreeText、defaultValue、minItems、maxItems"
-// observation_boundary = "component-behavior"
-// scope = "OpenCode form field semantics"
-// lifecycle = "permanent"
-// distinction = "question往復fixtureにはgeneric formのoptionalとnativeの明示制約がなく、型検査は値の保持を検出しない"
-// @end-test-value
 /** 質問固有の必須既定値を一般フォームに広げず、明示的な必須指定や選択制約・既定値を保持する。 */
 it("OpenCode preserves explicit form constraints outside question defaults", () => {
   const form: FormInfo1 = {
@@ -1213,17 +1080,6 @@ it("OpenCode preserves explicit form constraints outside question defaults", () 
   assert.equal(many.maxItems, 2);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeの選択肢付き文字列は自由入力の有無にかかわらず長さとformatの制約を共通fieldへ保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: OpenCode string constraints; review F-1" }
-// fault = "enum変換でminLength、maxLength、formatを失いnativeが拒否する回答をUIへ許可する"
-// observable = "変換後select fieldのminLength、maxLength、format、optionsとallowFreeText"
-// observation_boundary = "component-behavior"
-// scope = "OpenCode constrained string selection projection"
-// lifecycle = "permanent"
-// distinction = "renderer testと型検査はnative formから制約値が引き継がれることを保証しない"
-// @end-test-value
 /** 選択肢付きの文字列でも自由入力の可否に関係なく、長さと形式を共通フィールドに残す。 */
 it("OpenCode retains native string constraints on selection fields", () => {
   for (const format of ["email", "uri", "date", "date-time"] as const) {
@@ -1256,19 +1112,6 @@ it("OpenCode retains native string constraints on selection fields", () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeはroot終端イベント受信後に解決した承認・form回答をnativeへ送らず最終snapshotの正常結果を維持する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/879" }
-// fault = "最終snapshot取得完了まで回答受付を開いたままにして終了済みturnの承認・回答を送る、または受付停止で結果取得まで止める"
-// observable = "root終端後に解決したcallbackに対するnative permission/form reply・cancelの有無と結果本文"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode interaction closure at root completion"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "終了済みturnの承認がnativeへ届く権限付与と、その拒否による成功結果の失敗化を防ぐ"
-// distinction = "子interaction往復testは終端前に回答が完了し、終端と回答の競合を通らない"
-// @end-test-value
 /** ルート終了後に承認やフォーム回答が届いてもネイティブへ送らず、正常な最終結果を保持する。 */
 it("OpenCode ignores interaction answers resolved after root completion", async () => {
   for (const lateInteraction of ["permission", "form"] as const) {
@@ -1306,19 +1149,6 @@ it("OpenCode ignores interaction answers resolved after root completion", async 
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "同workspaceの並行OpenCode turnは各tokenを明示locationのruntime MCPだけへ渡す"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/879" }
-// fault = "managed MCP登録locationを省略するか並行turnのtokenを取り違える"
-// observable = "並行adapterのMCP登録locationとheaderおよび送信promptのsecret不在"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode runtime MCP turn isolation"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// impact = "並行turnが別actorのMCP credentialを使うか異なるnative locationへ接続することを防ぐ"
-// distinction = "managed MCP host側testはnative location登録や並行provider変換を通らない"
-// @end-test-value
 /** 並行ターンは同じ作業場所でも自身のトークンだけを、場所を明示した管理MCP登録へ渡す。 */
 it("OpenCode keeps per-turn managed MCP tokens at an explicit native location", async () => {
   const turns = [input(), input()];
@@ -1364,19 +1194,6 @@ it("OpenCode keeps per-turn managed MCP tokens at an explicit native location", 
   });
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "OpenCode変換はmodel内slashとeffortを別保存しdirectoryのwildcard拡大と未表現form制約を拒否する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/879" }
-// fault = "model境界を最後slashで分割するかdirectoryやformの意味を黙って緩める"
-// observable = "native model Ref、permission rule、form変換rejectと選択肢label"
-// observation_boundary = "component-behavior"
-// scope = "OpenCode native input transformations"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "意図しないmodel実行、directory権限拡大、不正な質問回答を防ぐ"
-// distinction = "各native schemaはWithMateからの意味変換を検査しない"
-// @end-test-value
 /** モデルIDとバリアントを分離し、権限の拡大や変換できないフォーム制約を無視しない。 */
 it("OpenCode native conversions preserve model and permission boundaries", () => {
   assert.deepEqual(resolveOpenCodeModelRef("provider/model/nested", "high"), {
@@ -1417,19 +1234,6 @@ it("OpenCode native conversions preserve model and permission boundaries", () =>
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeのnative子起動・継続は新規Sessionと既存threadのどちらでもprompt前に拒否される設定を使う"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md の OpenCode 実行設定" }
-// fault = "native子の拒否を作成時か再開前の更新で渡さない、または設定の適用前にpromptを送る"
-// observable = "native Session createのpermissionsと、prompt受信時点でrootに最後に適用されたpermissions"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode adapter → OpenCode 2.2.5 Session API（fixture）、新規と保存済みnative thread"
-// lifecycle = "permanent"
-// impact = "WithMateが結果受領を保証しないnative子が実行されるのを防ぐ"
-// distinction = "既存の完了・再開testはprompt前のnative権限値を観測せず、権限生成関数だけでは経路漏れを検出できない"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 新規会話と再開のどちらでも、入力前にネイティブ子起動の拒否を設定する。 */
 it("OpenCode passes the native subagent deny when creating and before prompting a resumed session", async () => {
   const expected = { action: "subagent", resource: "*", effect: "deny" };
@@ -1467,18 +1271,6 @@ it("OpenCode passes the native subagent deny when creating and before prompting 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "旧raw threadはsource preflightとfamily移行後にnative環境で続行しnative参照を返す"
-// oracle = { type = "contract", ref = "docs/releases/README.md" }
-// fault = "旧DBの会話を移す前に送信するか移行後もraw IDを保存して次回接続先を誤る"
-// observable = "source取消・import・promptの順序、返却thread、transportのDB指定とclose"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode adapter migration orchestration"
-// lifecycle = "permanent"
-// impact = "公開済みSessionを更新後も同じ会話として続行できる"
-// distinction = "helper単体testではadapterのsource選択、preflightと送信の接続順、保存参照を検査できない"
-// @end-test-value
 /** 旧スレッドの親子と履歴を移行してから入力を渡し、継続用のネイティブ参照を返す。 */
 it("OpenCode migrates raw threads before prompting in the native environment", async (context) => {
   const turn = input("root");
@@ -1507,18 +1299,6 @@ it("OpenCode migrates raw threads before prompting in the native environment", a
   assert.equal(run.calls.filter((call) => call === "target:close").length, 1);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "途中移行失敗はraw threadを維持し送信せず両transportを閉じ、次runで残りを移せる"
-// oracle = { type = "contract", ref = "docs/releases/README.md" }
-// fault = "移行失敗を新会話の成功へ置換するかnative参照へ早期更新して再試行不能にする"
-// observable = "ProviderTurnErrorのpartial thread、prompt不在、両transport closeと再試行結果"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode adapter migration failure recovery"
-// lifecycle = "permanent"
-// impact = "失敗後に公開済み会話の続きを失わず再試行できる"
-// distinction = "helper単体testはadapterのerror thread保存、送信停止、process終了を通らない"
-// @end-test-value
 /** 移行失敗では旧参照を保って送信せず両環境を閉じ、再開時に残りだけを移せることを確認する。 */
 it("OpenCode retains raw thread identity and closes both transports after migration failure", async (context) => {
   const turn = input("root");
@@ -1546,17 +1326,6 @@ it("OpenCode retains raw thread identity and closes both transports after migrat
   assert.equal(run.calls.filter((call) => call === "target:close").length, 2);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "model一覧と通常turnは同じnative環境を使い保存Go keyで環境認証を上書きしない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/902" }
-// fault = "一覧だけ専用DBへ接続するか保存keyをturn環境へ投影して認証先を変える"
-// observable = "両transportへ渡すcwd・databasePath・環境keyと通常turnのnative参照"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode adapter model and turn environment consistency"
-// lifecycle = "permanent"
-// risk_tags = ["authentication"]
-// @end-test-value
 /** モデル探索と通常ターンが同じネイティブ認証環境を使い、保存設定で環境認証を置換しない。 */
 it("OpenCode model discovery and turns preserve the same native authentication environment", async () => {
   const previousKey = process.env.OPENCODE_API_KEY;

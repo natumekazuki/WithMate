@@ -92,16 +92,6 @@ describe("home-settings-draft", () => {
     providers: [providerCatalog, copilotProviderCatalog],
   };
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "provider draftの有効化とfile設定を変更しても既存keyを保持する"
-  // oracle = { type = "contract", ref = "src/settings/settings-draft.ts" }
-  // fault = "file設定更新時に他のprovider設定を初期化する"
-  // observable = "更新後のenabled、apiKey、rootとrelative path"
-  // observation_boundary = "component-behavior"
-  // scope = "coding-provider-settings-draft"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** Codex の有効状態とファイル設定を順に編集し、設定済みのキーと全編集値が共存することを確認する。 */
   it("coding provider draft を更新できる", () => {
     const draft = createDefaultAppSettings();
@@ -159,16 +149,6 @@ describe("home-settings-draft", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "providerのdraft更新はapp設定の変更を累積して保持する"
-  // oracle = { type = "contract", ref = "src/settings/settings-draft-handlers.ts" }
-  // fault = "更新wrapperが以前のdraftへ戻して他の変更を失う"
-  // observable = "更新後のappとprovider設定の値"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-draft-wrappers"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** provider 編集用 wrapper を連続適用しても、先に選んだ Action Dock 設定を含む AppSettings 全体を保つことを確認する。 */
   it("draft wrapper は AppSettings 全体を更新する", () => {
     const draft = createDefaultAppSettings();
@@ -242,18 +222,6 @@ describe("home-settings-draft", () => {
     assert.equal(next.sessionTurnNotificationResponsePreviewEnabled, true);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Home Settings の foreground prompt context 2項目の handler は、他の1つのPrompt Context値を保持したまま対象draftだけを更新する"
-  // oracle = { type = "contract", ref = "src/settings/settings-draft.ts" }
-  // fault = "2つの checkbox handler が同じ state を更新するか、対象以外のPrompt Context値をdraftで巻き戻す"
-  // observable = "buildSettingsDraftHandlers 経由で checkbox handler を適用した AppSettings"
-  // observation_boundary = "component-behavior"
-  // scope = "home-settings-prompt-context-draft"
-  // lifecycle = "permanent"
-  // impact = "Settings で個別に切り替えた値が保存 payload へ届かない"
-  // distinction = "混在した初期draftに実配線のhandlerを通し、checkboxから保存draftへ値が届く境界を確認する"
-  // @end-test-value
   /** Character 定義と現在日付の context チェックボックスを一つずつ操作し、他方の値を変えないことを確認する。 */
   it("foreground prompt context の handler を項目ごとに toggle できる", () => {
     const initialDraft = {
@@ -297,17 +265,6 @@ describe("home-settings-draft", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Settingsのaction dock、turn通知、response preview、承認通知の4handlerを順に操作しても先行変更と対象外draftを保持する"
-  // oracle = { type = "contract", ref = "src/settings/settings-draft-handlers.ts" }
-  // fault = "画面handlerが別設定のupdaterを呼ぶか、後続操作で先行変更や対象外fieldを巻き戻す"
-  // observable = "buildSettingsDraftHandlers経由の4操作後のAppSettings draft全体"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-current-draft-handler-composition"
-  // lifecycle = "permanent"
-  // distinction = "個別pure functionの値変換でなく、画面向け4handlerの結線と同一draftへの累積更新を確認する"
-  // @end-test-value
   /** Action Dock・Turn 通知・応答プレビュー・承認通知の編集を順に適用し、先行変更と対象外設定を全体比較で確認する。 */
   it("現行の表示設定をhandler経由で続けて編集して他のdraftを保持する", () => {
     const initialDraft = createDefaultAppSettings();
@@ -330,18 +287,6 @@ describe("home-settings-draft", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "OpenCodeのenableとfile設定編集handlerは同じdraftへ累積し他providerの設定を保持する"
-  // oracle = { type = "contract", ref = "src/settings/settings-draft.ts" }
-  // fault = "file設定を別providerへ保存するかenableや既存設定を巻き戻す"
-  // observable = "Settings画面向けhandler適用後のcodingProviderSettings"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-opencode-provider-draft"
-  // lifecycle = "permanent"
-  // impact = "OpenCodeの有効化やfile設定を保存できない"
-  // distinction = "pure updaterでは画面handlerから適切なproviderと最新draftへ接続されることを確認できない"
-  // @end-test-value
   /** OpenCode を有効にした後のルート変更が同じ draft に累積し、Codex 設定に波及しないことを確認する。 */
   it("OpenCodeを有効化しfile設定を他provider設定と独立して編集できる", () => {
     const initialDraft = createDefaultAppSettings();

@@ -31,16 +31,6 @@ test("persistChatLayoutPreference は専用 API へ単一 target の更新を保
   assert.deepEqual(saved, [update]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "chat layout preference保存失敗はrenderer logへ記録し呼び出し元へ再送出しない"
-// oracle = { type = "contract", ref = "chat layout preference persistence" }
-// fault = "保存失敗が未記録になるか呼び出し元へ例外が伝播する"
-// observable = "reported failure kind/data and resolved persistence call"
-// observation_boundary = "public-boundary"
-// scope = "chat-layout-preference-save-failure"
-// lifecycle = "permanent"
-// @end-test-value
 /** 保存失敗は更新内容とともにログへ残し、呼び出し元には失敗を伝播させない。 */
 test("persistChatLayoutPreference は保存失敗を記録し、呼び出し元へは送出しない", async () => {
   const logs: Array<{ kind: string; data?: unknown }> = [];
@@ -67,18 +57,6 @@ test("persistChatLayoutPreference は保存失敗を記録し、呼び出し元�
   assert.deepEqual(logs[0]?.data, { update });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "chat layout update は canonical target だけを受理する"
-// oracle = { type = "contract", ref = "Chat layout update validation" }
-// fault = "削除済み priority target が IPC 境界を通過する"
-// observable = "isChatLayoutPreferenceUpdate の判定結果"
-// observation_boundary = "public-boundary"
-// scope = "chat-layout-update-validation"
-// lifecycle = "permanent"
-// impact = "廃止済み設定が契約へ再流入する"
-// distinction = "target/value 形状と enum 値の検証を確認する"
-// @end-test-value
 /** 対象に対応する値だけを受理し、余分な項目や廃止済みのpriorityを拒む。 */
 test("isChatLayoutPreferenceUpdate は target/value だけを持つ canonical update を受理する", () => {
   assert.equal(

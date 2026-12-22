@@ -133,18 +133,6 @@ test("Instructions IPC accepts only the owning incarnation and main frame", asyn
   assert.deepEqual(calls.at(-1), ["get", auxiliary]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "enqueue IPCは専用preflight rejectだけをstructured未受付replyにしgeneric保存errorを伝播する"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-runtime.ts enqueue known reject handling" }
-// fault = "generic storage errorをrejectedへ変換し受付結果不明を未受付として返す"
-// observable = "専用型の返却state/reasonとgeneric errorのreject同一性"
-// observation_boundary = "public-boundary"
-// scope = "Main queue IPC known preflight rejection"
-// lifecycle = "permanent"
-// impact = "Rendererが受付済み要求を未受付と誤認し再送や下書き復元を行う"
-// distinction = "facade分類testはIPCを跨ぐstructured replyへの変換を確認しない"
-// @end-test-value
 /** 受付前の専用例外だけを未受付に変換し、結果不明の保存例外は同一のエラーとして伝播することを確かめる。 */
 test("enqueue IPCはtyped preflight rejectだけを未受付replyへ変換する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -178,18 +166,6 @@ test("enqueue IPCはtyped preflight rejectだけを未受付replyへ変換する
   await assert.rejects(invoke(), (error) => error === failure);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "受付・照会・一覧・取消・Send Inputのqueue IPCはMainとAuxの実IDを保持しowning parent Session Window以外を依存呼出し前に拒否する"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-runtime.ts queue handlers" }
-// fault = "Auxの親と異なるWindowへqueue本文/receiptアクセスを許可するかtargetを親IDに置換する"
-// observable = "Main/Aux ownerの返却payloadと実target引数、非owner要求の拒否と依存件数"
-// observation_boundary = "public-boundary"
-// scope = "Main durable queue IPC owner authorization"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// distinction = "facade/service testはElectron senderとMain Session Windowの対応を認可しない"
-// @end-test-value
 /** 親 Window のみが Main と Auxiliary の予約を操作でき、認可後も各操作の対象 ID と引数を保持することを確認する。 */
 test("queue IPCはowning Main Windowに限定し引数を保持する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -292,18 +268,6 @@ test("queue IPCはowning Main Windowに限定し引数を保持する", async ()
   assert.equal(calls.length, 2 * cases.length);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "3 queue readは非同期取得中にWindow ownerが失効した場合receiptと履歴を返さない"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-runtime.ts queue query after-await authorization" }
-// fault = "取得開始時の認可だけで失効Windowへ遅延receipt/queue履歴を返す"
-// observable = "依存取得済みの各readがowner交換後にrejectすること"
-// observation_boundary = "public-boundary"
-// scope = "Main durable queue IPC delayed read authorization"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// distinction = "即時非owner拒否testではawaitを跨ぐWindow owner変更を検知できない"
-// @end-test-value
 /** 予約の一覧・履歴・個別照会で、Window 交換後には取得済みの結果を返さないことを確認する。 */
 test("queue readは遅い結果の返却前にWindow ownerを再認可する", async () => {
   for (const [channel, method, args] of [
@@ -356,17 +320,6 @@ test("queue readは遅い結果の返却前にWindow ownerを再認可する", a
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "最新turnはMainまたはAuxiliaryの親owner Windowだけへ返し、対象外Windowからはstorageを読まない"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-query.ts getLatestSessionTurn authorization" }
-// fault = "Auxiliaryの親ownerを認可しないか、対象外Windowへturn実行情報を公開する"
-// observable = "Main/Auxiliary読取結果、storageへ渡るID、非owner要求の拒否とread回数"
-// observation_boundary = "public-boundary"
-// scope = "latest session turn IPC authorization"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// @end-test-value
 /** 最新 turn の対象 ID を変えずに読み取り、所有 Main Window 以外の要求は読み取り前に拒否することを確かめる。 */
 test("最新turn IPCはMainとAuxiliaryの親owner Windowだけへ返す", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -412,17 +365,6 @@ test("最新turn IPCはMainとAuxiliaryの親owner Windowだけへ返す", async
   assert.deepEqual(reads, ["parent", "aux"]);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "最新turnの遅い読取中にMain WindowまたはAuxiliaryの親ownerが変われば取得結果を公開しない"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-query.ts getLatestSessionTurn before/after authorization" }
-// fault = "read前だけ認可し、owner変更後も旧Windowへturnを返す"
-// observable = "実際に開始・完了したstorage readの後にIPCが拒否されること"
-// observation_boundary = "public-boundary"
-// scope = "latest session turn asynchronous owner authorization"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// @end-test-value
 /** Main の Window 交換または Auxiliary の親変更が読み取り中に起きると、完了済みの最新 turn を返さないことを確かめる。 */
 test("最新turn IPCは遅いreadの完了後にownerを再認可する", async () => {
   for (const target of ["parent", "aux"] as const) {
@@ -474,18 +416,6 @@ test("最新turn IPCは遅いreadの完了後にownerを再認可する", async 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "会話page・全履歴検索・navigatorはMainまたはAuxiliaryの親Session Windowだけが要求できる"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-query.ts: registerSessionQueryHandlers / authorizeConversation" }
-// fault = "Auxiliaryを親へ解決せず認可するか、対象外Windowの要求を会話readへ渡す"
-// observable = "owner Windowのpage/search/navigator結果とread呼出回数、対象外Windowのrejection"
-// observation_boundary = "public-boundary"
-// scope = "conversation-read-ipc-authorization"
-// lifecycle = "permanent"
-// impact = "対象外Windowへの会話履歴公開を防ぐ"
-// distinction = "既存のdetail read認可testは独立したpage/search/navigator commandを通らない。小さいIPC stubで3commandの権限を保持する"
-// @end-test-value
 /** 会話ページ・検索・ナビゲーターの独立した入口すべてで、親 Window だけが Auxiliary の結果を取得できることを確かめる。 */
 test("会話page/search/navigatorは親owner Windowだけが取得できる", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -602,19 +532,6 @@ test("会話page/search/navigatorは親owner Windowだけが取得できる", as
 
 import type { IpcMain } from "electron";
 
-// @test-value v2
-// kind = "security"
-// claim = "検索実行中にstorage ownerまたは送信元Session Windowが変わると旧結果を公開しない"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-query.ts query response current and authorization fence" }
-// fault = "検索開始時だけownerを確認して失効したownerの結果を返す"
-// observable = "read完了後のinvalidated応答またはowner Window認可拒否"
-// observation_boundary = "public-boundary"
-// scope = "conversation IPC asynchronous response fence"
-// lifecycle = "permanent"
-// impact = "reset/reopenやWindow置換後に旧会話結果を公開しない"
-// distinction = "storage stampと型検査だけではMain Window authorityの非同期変更を検出できない"
-// risk_tags = ["authorization", "privacy"]
-// @end-test-value
 /** 検索の完了を待つ間に保存側所有者が失効した場合と、Window が置き換わった場合を異なる応答で区別する。 */
 test("会話queryは検索完了時にもownerとWindowを照合する", async () => {
   for (const change of ["storage", "window"] as const) {
@@ -669,18 +586,6 @@ test("会話queryは検索完了時にもownerとWindowを照合する", async (
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Window破棄と明示取消はqueryのproducer枠を解放し、無制限producer admissionは拒否する"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-query.ts sender lifecycle and producer budget" }
-// fault = "Window破棄または明示取消でproducer枠が残るかproducer上限を適用せずMain状態が増える"
-// observable = "17番目producerの拒否、取消後のadmission、破棄時取消件数、再admission時のbackend producer identity"
-// observation_boundary = "public-boundary"
-// scope = "conversation IPC window lifecycle budget"
-// lifecycle = "permanent"
-// impact = "閉じたWindowのCPU仕事と無制限Main producer状態を保持しない"
-// distinction = "storage側のqueue制限ではMainの認可lookup中slotやwebContents lifecycleを制御できない"
-// @end-test-value
 /** producer の枠が上限を超えて増えず、取消と Window 破棄で枠を回収し、新しい識別子で再受付できることを確認する。 */
 test("会話queryはWindow破棄と明示取消でproducer予算を解放する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -753,18 +658,6 @@ test("会話queryはWindow破棄と明示取消でproducer予算を解放する"
   assert.notEqual(producers[17], producers[0]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "検索IPCはraw-source anchorのsafe integerと非空区間を検証し、正常anchorとanchor省略の継続pageを同じproducerへ渡す"
-// oracle = { type = "contract", ref = "src-shared/session/conversation-page.ts: ConversationSearchAnchor" }
-// fault = "不正anchorをownerへ渡すかanchorを欠落させるか継続pageでproducerを取消する"
-// observable = "IPC rejection、owner searchへ渡されたanchorとproducer、cancel呼出件数"
-// observation_boundary = "public-boundary"
-// scope = "conversation-search-ipc-anchor"
-// lifecycle = "permanent"
-// impact = "外部入力の数値境界を守り、mode切替後もページ取得を継続できる"
-// distinction = "storage testではIPCのvalidationとsignatureによるproducer継続を通らず、型検査は不正runtime入力を拒否できない"
-// @end-test-value
 /** 不正な anchor を処理前に拒否し、anchor を省略した継続ページでも同じ producer を維持することを確認する。 */
 test("会話検索IPCはanchorを検証して継続pageのproducerを保つ", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -832,18 +725,6 @@ test("会話検索IPCはanchorを検証して継続pageのproducerを保つ", as
   assert.equal(cancellations, 0);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "owner lookup中に新queryまたは取消が到着した場合、旧queryはstorageへdispatchしない"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-query.ts query admission latest/cancel" }
-// fault = "lookup後にlatestを検査せず古い検索をstorageへ流す"
-// observable = "旧queryのcancelled応答とstorage dispatch requestId"
-// observation_boundary = "public-boundary"
-// scope = "conversation IPC admission race"
-// lifecycle = "permanent"
-// impact = "入力更新や検索close後に不要な全履歴検索がDBとCPUを占有することを防ぐ"
-// distinction = "storage testではMainの非同期認可lookup前に到着する取消を観測できない"
-// @end-test-value
 /** 所有者を照会している間に新しい検索または取消が届けば、古い要求を保存層へ送らないことを確かめる。 */
 test("会話queryはlookup中のlatest更新と取消をdispatch前に反映する", async () => {
   for (const action of ["replace", "cancel"] as const) {
@@ -901,19 +782,6 @@ test("会話queryはlookup中のlatest更新と取消をdispatch前に反映す�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "query取消はsender所有producerだけに作用し、owner失効後のlookup結果はdispatchしない"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-query.ts sender isolation and owner snapshot fence" }
-// fault = "別Windowのproducerを取消するか旧storage ownerを検索に使う"
-// observable = "backend producerIdの分離、取消件数、失効応答とdispatch件数"
-// observation_boundary = "public-boundary"
-// scope = "conversation IPC sender and owner isolation"
-// lifecycle = "permanent"
-// impact = "別Windowの検索妨害とDB reset/reopen後の旧ownerへの読取を防ぐ"
-// distinction = "store generation testではWindow sender認可と非同期Main snapshotを扱わない"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 同じ producer 名を使う別 Window の取消を分離し、失効した保存側の所有者へは検索を配送しないことを確認する。 */
 test("会話queryはsenderごとにproducerを隔離しowner失効を拒否する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -1060,18 +928,6 @@ import {
 /** 登録済みチャネルから取り出して呼び出せるよう、イベントと IPC 引数をまとめて表す型。 */
 type Handler = (...args: unknown[]) => unknown;
 
-// @test-value v2
-// kind = "security"
-// claim = "画像専用IPCはowning Sessionまたはcurrent preview baseのみ許可し、読込中のbase変更を結果返却前に拒否する"
-// oracle = { type = "contract", ref = "src-electron/ipc/shared.ts: assertSessionFileLinkSender" }
-// fault = "別windowや別session・stale preview baseへ画像を公開する、またはdetached Previewが他の通常fileを読む"
-// observable = "画像IPCの返却値・拒否Error、service呼出数、generic read IPCの拒否Error"
-// observation_boundary = "public-boundary"
-// scope = "registered inspect/read image IPC and existing generic file IPC"
-// lifecycle = "permanent"
-// impact = "任意windowから画像や一般fileを読み取れてwindow/session権限を逸脱する"
-// distinction = "service testや型検査ではsenderとpreview lifecycleのIPC認可を実行確認できない;既存stubで低コストに確認する"
-// @end-test-value
 /** 画像の検査とチャンク読み取りを所有 Window または現在の Preview 基点に限定し、汎用読み取りへ権限が広がらないことを確認する。 */
 test("image IPC authorizes owner and current preview base while keeping detached file reads bound", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -1194,18 +1050,6 @@ test("image IPC authorizes owner and current preview base while keeping detached
   assert.equal(calls, 4);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "PDF IPCはownerとcurrent preview baseのみ許可し、読込中のowner・base変更を返却前に拒否する"
-// oracle = { type = "contract", ref = "src-electron/ipc/shared.ts: assertSessionFileLinkSender" }
-// fault = "別windowやstale previewへのPDF読込を許可する、または非同期読込後にownerを再確認しない"
-// observable = "PDF IPCの返却値・拒否Errorとservice呼出数"
-// observation_boundary = "public-boundary"
-// scope = "registered inspect/read PDF IPC sender lifecycle"
-// lifecycle = "permanent"
-// impact = "PDF自動読込がwindow/session権限を逸脱する"
-// distinction = "service testと型検査はIPC sender lifecycleを検証できず、既存stubで低コストに確認する"
-// @end-test-value
 /** PDF の検査・チャンク取得を所有 Window と現在の Preview 基点に限定し、読み取り途中の認可変更も検出することを確かめる。 */
 test("PDF IPC rechecks owner and preview base before returning bytes", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -1375,17 +1219,6 @@ function createDeps(overrides: Record<string, unknown> = {}) {
   return { deps: deps as never, calls };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Settingsはpreload経由でMainの実行中versionを読み、他Windowは同じIPCを呼べない"
-// oracle = { type = "contract", ref = "src-electron/ipc/settings.ts" }
-// fault = "異なる値やchannelを使うかSettings以外へversion取得を許す"
-// observable = "preload経由で返るversionと別Windowからの拒否"
-// observation_boundary = "public-boundary"
-// scope = "Settings app version IPC"
-// lifecycle = "permanent"
-// distinction = "型検査や表示testではpreloadからMain handlerまでの接続とsender境界を確認できない"
-// @end-test-value
 /** Settings の preload が Main の実行中バージョンを取得し、別 Window からは同じ入口を利用できないことを確認する。 */
 test("app version IPC returns the Main value to Settings", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -1412,18 +1245,6 @@ test("app version IPC returns the Main value to Settings", async () => {
   await assert.rejects(() => api.getAppVersion(), /Settings window/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryのsteer IPCは対象の親Session Windowだけから同turn入力を受け付ける"
-// oracle = { type = "contract", ref = "Issue #780 explicit steer ownership" }
-// fault = "別Windowから同turn入力を送信できるか、turn IDがIPCで失われる"
-// observable = "steer dependencyに渡るID/payloadと別Window要求のreject"
-// observation_boundary = "public-boundary"
-// scope = "steer IPC sender ownership"
-// lifecycle = "permanent"
-// impact = "他会話やpreviewから実行中の作業を変更できる"
-// distinction = "runtimeとadapter単体testはElectron senderを認可しない"
-// @end-test-value
 /** 実行中 turn への追加入力は親 Window からだけ受け付け、Main と Auxiliary の対象 ID と turn 指定を維持することを確かめる。 */
 test("steer IPCはMainとAuxiliaryのowner Windowを検証する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -1480,18 +1301,6 @@ test("steer IPCはMainとAuxiliaryのowner Windowを検証する", async () => {
   assert.equal(sent.length, 2);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問回答IPCはMainまたはAuxiliaryのowner Windowだけを許し、回答配送の成否をrendererへ返す"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md GUI Turn Queue" }
-// fault = "別Windowから回答できるか、非同期配送の受付前にIPCが成功して送信失敗を隠す"
-// observable = "許可されたresolver呼出、配送保留中のIPC未完了、失敗時のrejectと別Window拒否"
-// observation_boundary = "public-boundary"
-// scope = "question answer IPC ownership and acknowledgment"
-// lifecycle = "permanent"
-// impact = "別会話への入力混入または未送信回答の喪失"
-// distinction = "serviceの単体testはElectronのsender認可とinvoke応答伝播を通らない"
-// @end-test-value
 /** 質問回答を所有 Window に限定し、配送が失敗するまで応答が成功扱いにならないことを確かめる。 */
 test("質問回答IPCはownerを検証し配送の受付結果を待つ", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -1586,19 +1395,6 @@ function createAuxiliarySessionStub(overrides: Record<string, unknown> = {}) {
   };
 }
 
-// @test-value v2
-// kind = "security"
-// claim = "Files Pinの列挙・追加・解除はMain/Auxの親Session Windowだけを認可し他Windowや無効Sessionにはserviceを呼ばない"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: Files Pin" }
-// fault = "他SessionやHome・Preview WindowからPinを変更できるかAuxの親Session Windowが拒否される"
-// observable = "各IPCの戻り値・拒否Errorとserviceへ届いたrequest集合"
-// observation_boundary = "public-boundary"
-// scope = "File Pin IPC sender authority"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "別Sessionから保存目印を変更する権限逸脱とAuxの主要機能不成立を防ぐ"
-// distinction = "serviceのfilesystem認可testでは保証しないElectron sender Window境界を直接検証する"
-// @end-test-value
 /** Files Pin の一覧・追加・解除を所有 Window に限定し、対象外の Window と存在しない Session を依存呼び出し前に拒否することを確かめる。 */
 test("Files Pin IPC はMain/Auxの親Windowだけから利用できる", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -1699,18 +1495,6 @@ function createSessionRequest(workspace: Record<string, unknown>) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main IPC registrationは代表的な現行公開channel（History Compareを含む）を登録し、列挙した廃止channelを登録しない"
-// oracle = { type = "contract", ref = "withmate-ipc-channels public surface" }
-// fault = "列挙した現行channelにMain handlerがないか、廃止済みchannelが再び呼び出し可能になる"
-// observable = "registerMainIpcHandlers後のhandler mapにある代表channelとremoved channelの不在"
-// observation_boundary = "public-boundary"
-// scope = "Main IPC public channel registration"
-// lifecycle = "permanent"
-// impact = "rendererからHistory Compareを含む現行機能へ到達でき、廃止済み操作をIPC経由で再実行できない"
-// distinction = "file tree context menuとHistory Compareを含む代表的な公開channel、およびremoved channel不在を検証する"
-// @end-test-value
 /** History Compare などの現行公開チャネルの登録と、列挙した廃止チャネルの不在を登録結果から確かめる。 */
 test("registerMainIpcHandlers は保持する public IPC だけを登録する", () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -1841,18 +1625,6 @@ test("Session Window restore IPC はHomeだけからsnapshot取得と一括復�
   assert.deepEqual(calls, ["get", "restore"]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session MonitorのAuxiliary選択は存在確認と親ID一致を経て、対象IDをWindow navigationへ保持する"
-// oracle = { type = "contract", ref = "issue-722 exact Auxiliary navigation" }
-// fault = "存在しないAuxiliaryや別親のAuxiliaryを黙ってMainへfallbackし、誤った会話を開く"
-// observable = "openSessionWindowへ渡されたparentとAuxiliary ID、および不正選択時の拒否"
-// observation_boundary = "public-boundary"
-// scope = "Main IPC Session Monitor Auxiliary navigation"
-// lifecycle = "permanent"
-// impact = "展開一覧から選択した会話だけを再開し、対象消失や親不一致を利用者へ返す"
-// distinction = "renderer callbackの引数変換ではなく、Mainの永続化照会と親子認可を検証する"
-// @end-test-value
 /** Session Monitor の選択を実際の Auxiliary ID 付きで Window に渡し、存在しないか親が異なる対象を開かないことを確認する。 */
 test("Session MonitorのAuxiliary navigationは対象と親を検証してWindowへ渡す", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -1915,18 +1687,6 @@ test("Session MonitorのAuxiliary navigationは対象と親を検証してWindow
   assert.equal(calls.length, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitor page IPCは既定100親とcursor/limitを正規化し、範囲外の要求をqueryへ渡さない"
-// oracle = { type = "contract", ref = "GitHub Issue #876 Monitor専用queryの100親上限" }
-// fault = "上限超過や不正cursorを許可するか、正規化前のrequestをMain queryへ渡す"
-// observable = "query依存へ渡ったrequest、IPC結果、無効要求のrejectと依存呼出数"
-// observation_boundary = "public-boundary"
-// scope = "Session Monitor page IPC validation"
-// lifecycle = "permanent"
-// impact = "rendererからの無制限readとMonitor pagingの取り違えを防ぐ"
-// distinction = "型checkやMain query単体testでは登録済みIPCのparse結線を保証できない"
-// @end-test-value
 /** Monitor の一覧要求を既定 100 件に正規化し、範囲外のページ指定を検索依存先へ送らないことを確認する。 */
 test("Monitor page IPCは100親上限で検証し正規化requestを渡す", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -2010,18 +1770,6 @@ test("Session summary IPC は bounded requestをparseしてpage / Character usag
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxiliary共用のパス入力は所有Session Windowからpreloadと登録済みIPCを通じて実在directoryを選択し、fileとWindowsのdrive未指定rooted pathは拒否する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Add Directory By Path; docs/design/electron-window-runtime.md: MainIpcRegistration" }
-// fault = "Sessionのパス入力をHome専用IPCへ接続する、親Session IDを失う、filesystem検証を迂回する、またはdrive未指定入力を許可する"
-// observable = "選択Promiseのdirectory pathとfile・Windows rooted入力のreject message"
-// observation_boundary = "consumer"
-// scope = "共用path adapterから本番preload・登録handler・filesystem validatorまで"
-// lifecycle = "permanent"
-// impact = "パス入力追加の主要機能不成立、fileの登録、検証時とconsumer利用時で許可driveが変わる登録を防ぐ"
-// distinction = "単体API mockと型検査では検出できないsender認可とIPC配線を、既存fileのread-only検証で低コストに確認する"
-// @end-test-value
 /** 共用のパス入力が preload と登録済み Main IPC を通り、実在するディレクトリを採用してファイルやドライブ未指定の Windows 入力を拒否することを確かめる。 */
 test("Additional Directoryのパス入力はSessionから実preloadと登録IPCで検証できる", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -2087,19 +1835,6 @@ test("Additional Directoryのパス入力はSessionから実preloadと登録IPC�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "追加directoryの検証は対象Sessionの所有Windowだけを許可し、非所有Window・不正Session IDはfilesystem検証前に拒否する"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md: MainIpcRegistration" }
-// fault = "Home・Settings・別Session・不明senderを許可する、他Session IDで検証できる、またはHome専用APIの権限を広げる"
-// observable = "APIの返却値と拒否Error、validation serviceへ届いたpath集合"
-// observation_boundary = "public-boundary"
-// scope = "追加directory検証のpreloadから登録IPCのsender認可まで"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "他Windowから任意filesystem pathの存在・利用可能性を検証する権限逸脱を防ぐ"
-// distinction = "filesystem判定の単体testや型検査では表せない実行時sender境界を既存IPC fixtureで確認する"
-// @end-test-value
 /** Additional Directory 専用 IPC の認可が所有 Window に限定され、Home 専用の汎用検証に影響しないことを確認する。 */
 test("Additional Directory検証IPCは所有Sessionだけを認可しHome専用APIを緩和しない", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -2178,18 +1913,6 @@ test("Additional Directory検証IPCは所有Sessionだけを認可しHome専用A
   assert.deepEqual(validated, [directoryPath]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "WindowsのAdditional Directory入力はdrive未指定rooted pathをfilesystem検証前に拒否し、drive付き・UNC入力は既存validatorへ渡す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Add Directory By Path" }
-// fault = "rooted pathを許可directoryとして登録する、またはdrive付き・UNCの完全修飾pathまで拒否する"
-// observable = "登録IPCのvalidation結果とfilesystem validatorが受け取ったpath集合"
-// observation_boundary = "public-boundary"
-// scope = "WindowsのAdditional Directory検証IPCのpath形式境界。実在性判定は既存validatorに委譲する"
-// lifecycle = "permanent"
-// impact = "検証時とconsumer利用時で許可driveが変わる登録と、通常の完全修飾入力の利用不能を防ぐ"
-// distinction = "型やbuildでは検出できないWindows pathの形式とvalidator委譲を、network share接続なしの軽量fixtureで継続確認する"
-// @end-test-value
 /** Windows でドライブ未指定の rooted path を検証前に拒否し、ドライブ付き絶対パスと UNC を検証へ渡すことを確かめる。 */
 test(
   "WindowsのAdditional Directory入力はdrive付きとUNCだけをfilesystem検証へ渡す",
@@ -2319,16 +2042,6 @@ test("Session workspace validation IPC は対象 Session window の保存済み 
   assert.deepEqual(validatedPaths, ["C:\\session-workspace"]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionFolder作成IPCはfilesystem validationを要求せずHomeから作成できる"
-// oracle = { type = "contract", ref = "src-electron/ipc/register-main-ipc.ts#create-session" }
-// fault = "SessionFolder作成で不要なworkspace validationを行うか、Homeからの作成を拒否する"
-// observable = "validation dependency未到達とcreateSession成功"
-// observation_boundary = "public-boundary"
-// scope = "Main IPC SessionFolder creation"
-// lifecycle = "permanent"
-// @end-test-value
 /** SessionFolder を選んだ依頼は既存 workspace の検証をスキップし、Home から作成へ進むことを確認する。 */
 test("SessionFolder 作成 IPC は filesystem validation を行わず Home から作成できる", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -2361,16 +2074,6 @@ test("SessionFolder 作成 IPC は filesystem validation を行わず Home か�
   assert.equal(creationCount, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常Session作成IPCはHomeからworkspace検証後に作成し、不正workspaceまたはHome以外からの要求を拒否する"
-// oracle = { type = "contract", ref = "src-electron/ipc/register-main-ipc.ts#create-session" }
-// fault = "通常Session作成の成功経路・workspace拒否・Home以外の認可境界が検出されず、拒否前に作成dependencyへ到達する"
-// observable = "workspace validationの入力、createSession payload、validation失敗とHome以外の拒否、および拒否時のdependency未到達"
-// observation_boundary = "public-boundary"
-// scope = "Main IPC create session authorization and workspace validation"
-// lifecycle = "permanent"
-// @end-test-value
 /** 通常 Session は Home から有効な workspace を指定した場合だけ作成し、検証失敗時と対象外 Window からは作成しないことを確かめる。 */
 test("通常Session作成 IPC は workspace を検証し Home からだけ作成する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -2486,18 +2189,6 @@ test("prompt template IPC は CRUD payload を専用 dependency へ渡す", asyn
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "pick-image-file IPCはCharacter icon purposeをMain側へ伝播し、不正なpurposeを拒否する"
-// oracle = { type = "contract", ref = "src-electron/ipc/window.ts#pick-image-file" }
-// fault = "不正なimage picker purposeを受け入れるか、valid purposeをdialog serviceへ渡さない"
-// observable = "pickImageFile dependency input and invalid-purpose rejection"
-// observation_boundary = "public-boundary"
-// scope = "main-ipc-image-picker-purpose"
-// lifecycle = "permanent"
-// impact = "Character icon選択の対象を誤るか、不正なIPC入力がnative dialogへ到達する"
-// distinction = "valid purposeの伝播とinvalid purposeの拒否を同じIPC handlerで確認する"
-// @end-test-value
 /** Character アイコンの画像選択では用途が Main まで保持され、不明な用途が依存先へ届かないことを確認する。 */
 test("pick-image-file IPC は Character icon purpose を伝播し、不正な purpose を拒否する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -2539,18 +2230,6 @@ test("pick-image-file IPC は Character icon purpose を伝播し、不正な pu
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "chat layout IPC は現行targetの列挙値だけを専用のvoid更新処理へ渡す"
-// oracle = { type = "contract", ref = "Chat layout preference IPC boundary" }
-// fault = "不正な target/value または余分な payload が storage update へ到達する"
-// observable = "専用更新処理へ渡されたupdatesとIPCのvoid応答"
-// observation_boundary = "public-boundary"
-// scope = "chat-layout-ipc"
-// lifecycle = "permanent"
-// impact = "廃止設定や不正値が main persistence に混入する"
-// distinction = "IPC input validation と dependency forwarding を同時に確認する"
-// @end-test-value
 /** 表示設定の更新先を一件だけ受け付け、各対象で許される値だけを戻り値のない専用処理へ渡すことを確認する。 */
 test("chat layout preference IPC は単一 target の列挙値だけを専用更新処理へ渡す", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -2635,17 +2314,6 @@ test("chat layout preference IPC は単一 target の列挙値だけを専用更
   ]);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "File Explorer IPCはowning Session senderを確認し、検証済みfile-root/history requestとhistory comparison requestだけをserviceへ渡す"
-// oracle = { type = "contract", ref = "Session File Explorer IPC authority boundary" }
-// fault = "無効なhistory branch/ref、または別Session senderのfile explorer/history requestがchanges・history serviceへ到達する"
-// observable = "非owner・無効branch/ref requestのrejectionとserviceへ渡されたdirectory・history request"
-// observation_boundary = "public-boundary"
-// scope = "File Explorer IPC authority and request validation"
-// lifecycle = "permanent"
-// distinction = "Auxiliary IDをowning Sessionへ解決する成功経路と、別window・無効request・current preview resource外の拒否を同じIPC boundaryで確認する"
-// @end-test-value
 /** Files の一覧・ファイル操作・Git 履歴を親 Window の認可で処理し、外部 Preview は現在の対象だけに限定することを確認する。 */
 test("File Explorer IPC は owning Session window からだけ利用でき、Auxiliary ID を parent へ解決する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -3338,19 +3006,6 @@ test("File Explorer IPC は owning Session window からだけ利用でき、Aux
   );
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "リンク解決中にSession所有者・Preview resource・送信元windowが変わると、遅延したOS open前の再認可が失敗する"
-// oracle = { type = "contract", ref = "ADR 034 File preview window navigation: current Preview resource and owning Session authority" }
-// fault = "初回認可だけでリンク解決後の古いrequestからOS openへ進む"
-// observable = "非同期解決後の再認可拒否とOS open相当の呼び出し回数"
-// observation_boundary = "public-boundary"
-// scope = "File preview link IPC sender reauthorization"
-// lifecycle = "permanent"
-// impact = "閉じた・切り替わったPreviewや所有者変更後のSessionから外部directoryをOSで開けてしまう"
-// distinction = "既存testの初回sender/base拒否では検出できない、service待機後のauthority変化を検証する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** リンクの非同期解決中に所有 Session、基点、送信元が変わると、実際に開く前の再認可が失敗することを確かめる。 */
 test("File preview link IPC は非同期解決後も同じsender authorityを要求する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -3787,18 +3442,6 @@ test("commit file preview IPC はseparator表記が変わるinspect / chunk遷�
   );
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "画像path menu IPCは元sourceと同一Sessionのbaseを保持しowner/current previewを認可して選択時の再確認も失効させる"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling" }
-// fault = "不正sourceや別Sessionのbaseをmenuへ渡す、任意windowへ認可する、またはmenu表示後のowner/base変更を無視する"
-// observable = "menu依存へ渡るrequestと再確認callbackの拒否、拒否時のmenu呼出件数"
-// observation_boundary = "public-boundary"
-// scope = "画像native path menuのIPC入力とsender認可"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// distinction = "service testはElectron senderとSession/previewの所有関係を知らず、画像read IPC testはmenu選択時の再認可callbackを通らない"
-// @end-test-value
 /** 画像のパス操作メニューでは送信した元画像と基点を維持し、表示後に権限が失われた場合は選択時の再確認で拒否することを確かめる。 */
 test("画像path menu IPCはsource/baseを保持し表示後のowner/base変更を再認可で拒否する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4047,15 +3690,6 @@ test("file object copy IPCは認可対象resourceとowning senderだけを受け
   assert.deepEqual(copyRequests, [copyRequest]);
 });
 
-// @test-value v1
-// kind = "security"
-// claim = "file tree context menu IPCは限定fieldとnode kindを検証し、対象Sessionを所有するwindowだけへrequestを渡す"
-// oracle = { type = "contract", ref = "accepted behavior invariant 1: renderer request boundary" }
-// failure_mode = "absolute pathや余分なfieldを含むrequest、または非owner windowからのpath操作がMain serviceへ到達する"
-// scope = "main IPC file tree context menu boundary"
-// lifecycle = "permanent"
-// distinction = "file preview resourceではなくroot・directoryを含むtree node専用requestとowning Session windowを検証する"
-// @end-test-value
 /** Files のツリーメニューで許可フィールドとノード種別を検証し、対象の所有 Window からの要求だけを転送することを確かめる。 */
 test("file tree context menu IPCはstrict requestとowning Session windowだけを受け付ける", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4130,16 +3764,6 @@ test("file tree context menu IPCはstrict requestとowning Session windowだけ�
   assert.deepEqual(requests, [request]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Markdown link context menu IPCはtargetとfile contextを変換せずowner認可して渡す"
-// oracle = { type = "contract", ref = "src-electron/ipc/register-main-ipc.ts" }
-// fault = "link targetやfile owner contextを書き換えるか、不正requestやWindowなしの呼出しを通す"
-// observable = "委譲requestの完全一致、link-copied結果、不正requestとWindowなしでのrejection"
-// observation_boundary = "public-boundary"
-// scope = "main IPC markdown link context menu"
-// lifecycle = "permanent"
-// @end-test-value
 /** リンク文字列はコピーできるが、所有 Window 以外では実ファイルを解決しない。 */
 test("Markdown link context menu separates link copying from authorized file copying", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4241,16 +3865,6 @@ test("Markdown link context menu separates link copying from authorized file cop
   assert.deepEqual(requests, [request, linkOnly]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mate未作成でもowning Session WindowのTurn送信を許可し、別Windowからの送信を拒否する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md Main GUI turn ownership" }
-// fault = "Mate状態でMain送信をblockするか、別WindowのSessionへ送信できる"
-// observable = "ownerの送信呼出しと非ownerの拒否、依存呼出し数"
-// observation_boundary = "public-boundary"
-// scope = "Main turn IPC sender ownership"
-// lifecycle = "permanent"
-// @end-test-value
 /** Mate が未作成でも所有 Session Window は turn を送信でき、別 Window には同じ権限を付けないことを確認する。 */
 test("registerMainIpcHandlers は Mate 未作成でもowning Session Windowの送信を許可する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4286,18 +3900,6 @@ test("registerMainIpcHandlers は Mate 未作成でもowning Session Windowの�
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "narrow session mutation IPC は対象Session windowのsenderだけを許可し、Auxiliary identityをstatus queryで照合し、titleのcommit結果を保持する"
-// oracle = { type = "contract", ref = "Session mutation IPC sender ownership" }
-// fault = "別Session windowからnarrow mutationを実行できる、Auxiliary requestのcreatedAt不一致がserviceへ到達する、またはtitle結果を捨てる"
-// observable = "mutation service呼出し、Auxiliary Session full hydrationなしの拒否、title commit結果"
-// observation_boundary = "public-boundary"
-// scope = "session-mutation-ipc"
-// lifecycle = "permanent"
-// impact = "誤ったwindowからの変更がsession間で混線する"
-// distinction = "既存generic update IPCではなく専用mutation channelのowner identityとlightweight Auxiliary status guardを検証する"
-// @end-test-value
 /** 設定・タイトル・ブックマークの更新を対象 Window と mutation identity に限定し、Auxiliary の照合に会話全体を読み込まないことを確認する。 */
 test("narrow session mutation IPC はowner windowとmutation identityを確認する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4441,18 +4043,6 @@ test("narrow session mutation IPC はowner windowとmutation identityを確認�
   assert.equal(fullAuxiliaryReads, 0);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "owning Session WindowのTurn拒否ログは本文を除外し正規request IDだけを相関情報として残す"
-// oracle = { type = "contract", ref = "src-electron/ipc/register-main-ipc.ts IPC failure correlation" }
-// fault = "拒否ログへ本文または不正request identity文字列を記録する"
-// observable = "IPC rejectとlog payloadのchannel/request ID、本文不在"
-// observation_boundary = "public-boundary"
-// scope = "Main turn IPC diagnostic privacy"
-// lifecycle = "permanent"
-// impact = "利用者の入力本文が不要な診断ログへ流出する"
-// distinction = "型検査は実際のlogger payloadとruntime正規化を検証しない"
-// @end-test-value
 /** turn の拒否を記録するとき、正規の client request ID だけを相関情報に使い、本文や任意文字列をログに含めないことを確認する。 */
 test("run-session-turn IPC拒否ログは本文を含めずclient request IDを相関情報として渡す", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4510,19 +4100,6 @@ test("run-session-turn IPC拒否ログは本文を含めずclient request IDを�
   assert.doesNotMatch(JSON.stringify(errors.at(-1)), /secretprompt/);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "Settings 以外の Window と不正な操作種別から Storage Maintenance を実行できない"
-// oracle = { type = "contract", ref = "src-electron/ipc/settings.ts: registerSettingsHandlers / WITHMATE_MAINTAIN_SESSION_STORAGE_CHANNEL" }
-// fault = "Settings の送信元照合を外す、または不明な操作を実行する"
-// observable = "実 preload と登録済み IPC 経由の要求に対する拒否と、サービスへの配送結果"
-// observation_boundary = "public-boundary"
-// scope = "Storage Maintenance IPC の送信元と入力の検証"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "irreversible-data-loss"]
-// impact = "許可のない Window からはファイルや会話を削除できない"
-// distinction = "実ファイルのサービス試験では通らない Electron IPC の送信元境界を確認する"
-// @end-test-value
 /** Storage Maintenance を Settings だけに公開し、判別できない操作は Main で拒否する。 */
 test("Storage Maintenance IPC は Settings と有効な操作名に限る", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4612,19 +4189,6 @@ test("single session delete IPC は Home / Settings / 対象 Session window か�
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Home・Settings・削除対象SessionのいずれでもないWindowからのSession削除IPCを拒否し、削除処理へ委譲しない"
-// oracle = { type = "contract", ref = "src-electron/ipc/shared.ts: assertSessionDeleteSender" }
-// fault = "無関係なWindowからの削除要求を許可するか、拒否してもdeleteSessionを実行する"
-// observable = "登録済み削除IPC handlerの拒否errorとdeleteSession:session-1の呼出記録の不在"
-// observation_boundary = "public-boundary"
-// scope = "Session削除IPCのWindow認可と削除委譲"
-// lifecycle = "permanent"
-// impact = "無関係なWindowからSessionを削除されることを防ぐ"
-// distinction = "型検査では実行時の送信Windowと認可前の削除副作用を判定できない"
-// risk_tags = ["authorization", "irreversible-data-loss"]
-// @end-test-value
 /** Home・Settings・対象 Session のいずれでもない Window の単体削除を、依存先を呼ぶ前に拒否することを確認する。 */
 test("single session delete IPC は許可されていない window からの呼び出しを拒否する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4723,16 +4287,6 @@ test("DB reset IPC は Settings window 以外からの呼び出しを拒否す�
   assert.equal(calls.includes("resetAppDatabase"), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary owner windowの作成とruntime selectionを対象Sessionへ限定する"
-// oracle = { type = "contract", ref = "src-electron/files/additional-directories.ts" }
-// fault = "別windowがAuxiliaryを作成し、親Sessionのruntime selectionを越えて処理する"
-// observable = "owner windowからの作成委譲と不正selectionの拒否"
-// observation_boundary = "public-boundary"
-// scope = "main-ipc-auxiliary-owner-boundary"
-// lifecycle = "permanent"
-// @end-test-value
 /** Auxiliary の作成要求を所有 Window と許可された runtime 選択に限定し、認可された入力だけを作成処理へ渡すことを確認する。 */
 test("Auxiliary create IPC は送信元 window と runtime selection mode を結び付ける", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4889,18 +4443,6 @@ test("Auxiliary create IPC は送信元 window と runtime selection mode を結
   ]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary creationのcontext取得・cancel・query IPCはSession owner windowへ限定される"
-// oracle = { type = "contract", ref = "src-electron/files/additional-directories.ts" }
-// fault = "別windowが作成取消または結果照会を実行し、親scopeを越えてMain dependencyへ到達する"
-// observable = "ownerからの委譲と非ownerからの拒否"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-creation-ipc-ownership"
-// lifecycle = "permanent"
-// impact = "遅延した作成要求の取消・結果照会を親Sessionの権限内に限定する"
-// distinction = "既存Auxiliary mutation IPC testはcreation専用context/cancel/query channelを確認しない"
-// @end-test-value
 /** 作成前のコンテキスト取得、作成取消、作成結果照会を親 Session の Window に限定することを確かめる。 */
 test("Auxiliary creation IPC はSession ownerだけがcontext/cancel/queryを実行できる", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -4992,16 +4534,6 @@ test("Auxiliary creation IPC はSession ownerだけがcontext/cancel/queryを実
   assert.deepEqual(calls, ["context:session-1", "cancel", "query"]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary draft IPCはreadをownerへ、mutationをSession ownerへ限定する"
-// oracle = { type = "contract", ref = "src-electron/ipc/register-main-ipc.ts" }
-// fault = "Homeや別Session Windowへdraftを公開するか、parent不一致のdraft保存を許可する"
-// observable = "ownerのdraft/statusと保存結果、対象外Windowのrejection、parent不一致のnot-found、storage呼出し一覧"
-// observation_boundary = "public-boundary"
-// scope = "main IPC auxiliary draft ownership"
-// lifecycle = "permanent"
-// @end-test-value
 /** Auxiliary の草稿と状態の読み取り・草稿保存に親 Window の認可を求め、保存時に不一致の親 ID を受け付けないことを確かめる。 */
 test("Auxiliary draft IPC はreadをownerへ、mutationをSession ownerへ限定する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -5133,16 +4665,6 @@ test("Auxiliary draft IPC はreadをownerへ、mutationをSession ownerへ限定
   assert.deepEqual(calls, ["getAuxiliaryDraft", "saveAuxiliaryDraft"]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary mutation/run IPCは対象外windowからdepsへ到達させない"
-// oracle = { type = "contract", ref = "src-electron/ipc/auxiliary.ts: assertAuxiliaryOwnerWindowSender" }
-// fault = "Home、Settings、DiffからAuxiliaryの作成・更新・実行・取消を許可する"
-// observable = "各対象外Windowからの4操作のrejectionとmutationCallsが空であること"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-mutation-ipc-owner-authorization"
-// lifecycle = "permanent"
-// @end-test-value
 /** 所有者ではない Window から、Auxiliary の作成・更新・実行・取消が各依存先に到達しないことを確認する。 */
 test("Auxiliary mutation/run IPC は対象外 window から deps mutation/run に到達しない", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -5236,16 +4758,6 @@ test("Auxiliary mutation/run IPC は対象外 window から deps mutation/run �
   assert.deepEqual(mutationCalls, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary detail IPCは対象外windowからの要求を本文取得前に拒否しsummary listだけを許可する"
-// oracle = { type = "contract", ref = "src-electron/ipc/auxiliary.ts: registerAuxiliaryHandlers" }
-// fault = "Homeへのsummary取得を拒否するか、owner外の要求でAuxiliary本文を取得する"
-// observable = "summary件数1、active/detail取得のrejection、両方の本文取得呼出がないこと"
-// observation_boundary = "public-boundary"
-// scope = "tests/integration/main-ipc-registration.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** Home には Auxiliary の軽量一覧を返せる一方、個別・最新の本文を読む前には拒否することを確認する。 */
 test("Auxiliary detail IPC は対象外 window の要求を本文取得前に拒否し、summary list は許可する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -5318,16 +4830,6 @@ test("Auxiliary detail IPC は対象外 window の要求を本文取得前に拒
   assert.deepEqual(detailReadCalls, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Home用Auxiliary一覧IPCはMainが確定したopen parent範囲の軽量summaryをそのまま返す"
-// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
-// fault = "renderer指定scopeや別のdetail取得経路を用いて対象外会話やtranscriptをHomeへ渡す"
-// observable = "登録済IPC handlerの返却summary、Main側一覧の呼出記録、summaryのmessages/composerDraft不在"
-// observation_boundary = "public-boundary"
-// scope = "home-auxiliary-summary-ipc"
-// lifecycle = "permanent"
-// @end-test-value
 /** Home 向けの一覧は Main が確定した開いている親の範囲から取得し、本文や草稿を含まないサマリーを返すことを確認する。 */
 test("Home 用 Auxiliary summary IPC は main が確定した open parent scope の summary だけを返す", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -5358,16 +4860,6 @@ test("Home 用 Auxiliary summary IPC は main が確定した open parent scope 
   assert.equal("composerDraft" in summary, false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary update IPCはpayload parentと既存parentの不一致を拒否する"
-// oracle = { type = "contract", ref = "src-electron/main-ipc-registration.ts" }
-// fault = "保存済みAuxiliaryのparentを別Sessionへ付け替えるpayloadをstorageへ渡す"
-// observable = "parent mismatchのrejectionとupdateAuxiliarySessionが呼ばれないこと"
-// observation_boundary = "public-boundary"
-// scope = "scripts/tests/main-ipc-registration.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 開いている親 Window が呼び出しても、要求の親 ID が保存済み Auxiliary の親と一致しなければ更新しないことを確認する。 */
 test("Auxiliary update IPC は payload parent と既存 parent の不一致を拒否する", async () => {
   const { ipcMain, handlers } = createIpcMainStub();

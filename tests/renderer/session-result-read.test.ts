@@ -115,18 +115,6 @@ function harness() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "結果の自動既読はfocus中かつ最新の保存済みassistant本文または空本文の失敗表示がviewport内にある時だけ実行し、過去履歴・pending表示・折りたたみpreview・他会話では実行しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "最前面固定や過去履歴の表示、保存前のpending本文や折りたたみpreviewだけで最新結果を既読にする、または本文なしの失敗結果を閲覧しても未読を残す"
-// observable = "実DOMのscroll/focus/更新eventに対する既読API呼出の会話IDとturn ID"
-// observation_boundary = "component-behavior"
-// scope = "結果本文の表示と自動既読observer"
-// lifecycle = "permanent"
-// impact = "見ていない結果をMonitorから消す、または閲覧後も未読を残す"
-// distinction = "service/IPCは会話本文の可視領域を持たず、Browser描画だけでは条件違反の回帰を継続検出できない"
-// @end-test-value
 /** フォーカス中に保存済みの最新本文を見たときだけ既読にする。旧履歴、未保存本文、折りたたみ表示は対象外とし、本文なしの失敗表示は可視なら対象にする。 */
 test("保存済みの最新結果が表示されfocusした時だけ既読にする", async () => {
   const h = harness();
@@ -196,18 +184,6 @@ test("保存済みの最新結果が表示されfocusした時だけ既読にす
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "古い既読応答が遅れても新しい表示結果を再確認し、observer解除後のeventでは既読要求しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "前のturnの応答で新しい未読を捨てる、または非表示になった会話から要求を送る"
-// observable = "非同期応答前後の既読API呼出、解除後の購読数とAPI呼出"
-// observation_boundary = "component-behavior"
-// scope = "自動既読の非同期競合と購読寿命"
-// lifecycle = "permanent"
-// impact = "素早い連続完了や会話切替で結果の確認状態が壊れる"
-// distinction = "同期service testではrenderer側の応答待ちとDOM購読解除の競合は確認できない"
-// @end-test-value
 /** 古い既読要求の応答を待つ間に新しいターンへ進んでも、その結果を再確認する。購読解除後の操作からは既読要求を送らない。 */
 test("遅い既読応答は新結果の確認を止めず、解除後は要求しない", async () => {
   const h = harness();

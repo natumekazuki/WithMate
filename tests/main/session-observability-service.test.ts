@@ -34,18 +34,6 @@ function quotaResult(
   return { telemetry, observation: null };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "clear後の旧account応答は再通知されず、新しい取得の重複抑止を解除しない"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "古いPromiseがclear後にcacheを復活させるか新しい取得の管理を消す"
-// observable = "clear通知後のgetter、abort signal、新世代の取得回数と結果"
-// observation_boundary = "public-boundary"
-// scope = "provider quota account invalidation"
-// lifecycle = "permanent"
-// impact = "別accountの残量を誤表示し、重複するprovider processを起動する"
-// distinction = "型検査では非同期完了順序を検証できず、制御した2つのPromiseで低コストに検出する"
-// @end-test-value
 /** clearで進行中の取得を中断し、遅れて届く旧応答が通知や新世代の重複排除を乱さないことを確認する。 */
 test("quota clearは旧応答を破棄し新世代のdedupeを守る", async () => {
   const { service, events } = createService();
@@ -89,18 +77,6 @@ test("quota clearは旧応答を破棄し新世代のdedupeを守る", async () 
   service.dispose();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "未取得・loading・実測0・失敗・非対応を区別し、失敗時は最終成功値と時刻を保持して次周期まで再取得しない"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "取得失敗を使用率0に変換するか、前回値を消すか、短時間に再試行する"
-// observable = "getterのstatusとupdatedAtと実測値、失敗後のcallback回数"
-// observation_boundary = "public-boundary"
-// scope = "provider quota freshness and failure"
-// lifecycle = "permanent"
-// impact = "残量を誤認させ、認証失敗中にもリクエストが集中する"
-// distinction = "値の型では実測0と未観測を区別できず、mock clockで5分を実時間待機せず検査する"
-// @end-test-value
 /** 取得失敗でも前回の使用量を残し、抑制期間後だけ再試行し、応答がnullなら未対応と区別する。 */
 test("quotaは失敗時も最終成功値を保持し再取得を抑制する", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1000 });
@@ -148,18 +124,6 @@ test("quotaは失敗時も最終成功値を保持し再取得を抑制する", 
   service.dispose();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "起動直後と5分ごとにsession非依存で取得し、抑制中のturn後更新を60秒期限へ集約し、clearAll/disposeで予約と進行中取得を止める"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "初回/周期更新が欠ける、短時間終端を集約しない、clear後にもtimerが発火する"
-// observable = "mock clock経過ごとのprovider別取得回数、dispose後のabortとcache"
-// observation_boundary = "public-boundary"
-// scope = "provider quota polling lifecycle"
-// lifecycle = "permanent"
-// impact = "無操作中に残量が更新されないか、reset/終了後の取得processが残る"
-// distinction = "SDK mockだけではMainの定期更新を通らず、fake timerによる少数の発火で確認する"
-// @end-test-value
 /** 定期取得とturn後の予約を動かし、clearAllやdispose後には遅延した取得も通知も再開しないことを確認する。 */
 test("quota pollingとturn後の予約はclearAllとdisposeで停止する", async (t) => {
   t.mock.timers.enable({
@@ -223,18 +187,6 @@ test("quota pollingとturn後の予約はclearAllとdisposeで停止する", asy
   assert.equal(service.getProviderQuotaTelemetry("codex"), null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex・Claude・OpenCodeの成功後60秒は取得をprovider別に集約し、連続turnでも期限を延期せず、Copilotの0/3/10秒取得は維持する"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "短いturnごとに取得する、後続turnで期限を延期する、別providerやCopilotへ抑制を波及させる"
-// observable = "fake clock上のprovider別取得時刻と抑制中に返るcache"
-// observation_boundary = "public-boundary"
-// scope = "provider quota refresh frequency"
-// lifecycle = "permanent"
-// impact = "短命processの起動が集中するか、連続作業中の残量更新が停止する"
-// distinction = "時刻とprovider分離は型検査で保証できず、SDK起動なしのfake timerで低コストに検査する"
-// @end-test-value
 /** 成功直後の要求をproviderごとの固定期限まで集約し、未対応応答や個別の遅延設定も混同しないことを確かめる。 */
 test("quota成功後の取得はprovider別の固定期限に集約する", async (t) => {
   t.mock.timers.enable({
@@ -333,18 +285,6 @@ test("quota成功後の取得はprovider別の固定期限に集約する", asyn
   assert.equal(calls.length, 9);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "clearは成功後の取得抑制とtrailing予約を破棄し、新accountを即時取得できる"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "旧accountの抑制が新account初回取得を遅らせるか、破棄した予約が再取得する"
-// observable = "clear前後と旧予約期限経過後の取得回数、getterの残量"
-// observation_boundary = "public-boundary"
-// scope = "provider quota successful account invalidation"
-// lifecycle = "permanent"
-// impact = "認証変更後に古い残量が残るか不要な取得processが起動する"
-// distinction = "既存の進行中Promise破棄testと異なり成功済み状態と予約の破棄をfake timerで検査する"
-// @end-test-value
 /** 成功後のclearで即座に再取得でき、clear前に予約した追加取得は発火しないことを確認する。 */
 test("quota clearは成功後の抑制と予約を破棄する", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
@@ -394,16 +334,6 @@ function createService() {
   return { service, events };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "live run、context telemetryをsession単位で保持し、各キーの通知へ反映する"
-// oracle = { type = "contract", ref = "src-electron/session/session-observability-service.ts#public-state-accessors" }
-// fault = "状態を別sessionへ混線させるか、更新通知または取得結果へ反映しない"
-// observable = "2つのsessionごとのgetter状態と通知のtype・sessionId列"
-// observation_boundary = "public-boundary"
-// scope = "session-observability-state-notification"
-// lifecycle = "permanent"
-// @end-test-value
 /** 別々の Session の状態が上書きされず、通知も設定した順序と対象を保つことを確認する。 */
 test("SessionObservabilityService は live run / telemetry を保持して通知する", () => {
   const { service, events } = createService();

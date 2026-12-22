@@ -179,18 +179,6 @@ function fixture() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "公開済みOpenCode thread familyを親順に移しID・owner・permissions・本文とarchived子を維持する"
-// oracle = { type = "contract", ref = "docs/releases/README.md" }
-// fault = "rootだけ移す、paginationを途中で止める、sanitizeで会話を消す、または子を親より先にimportする"
-// observable = "移行先familyの保存内容、import順、一覧query、source保存内容"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode native thread transfer"
-// lifecycle = "permanent"
-// impact = "公開済み会話の継続contextや子会話を失う"
-// distinction = "型検査では検出できない複数Sessionとpaginationの移行をin-memory client境界で低コストに検査する"
-// @end-test-value
 /** 二ページ目のアーカイブ済みの子と子の子も親の後に移し、権限と履歴を含む元データ一式を変更しない。 */
 it("migrates the complete paginated family without changing source data", async () => {
   const scenario = fixture();
@@ -212,16 +200,6 @@ it("migrates the complete paginated family without changing source data", async 
   assert.ok(scenario.pages.every((page) => page.archived === undefined));
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "途中import失敗後の再試行は既存の同owner familyを再利用し残りだけを移す"
-// oracle = { type = "contract", ref = "docs/releases/README.md" }
-// fault = "部分移行の既存ID衝突で再試行不能になるか移行済み会話を上書きする"
-// observable = "失敗後と再試行後の移行先内容とimport呼出し"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode transfer recovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** Archive の取り込みで中断した後、再実行で残った子だけを保存し、さらに再実行しても既存 ID の二重 import は起こらない。 */
 it("resumes after a partial import without importing existing identities twice", async () => {
   const scenario = fixture();
@@ -240,17 +218,6 @@ it("resumes after a partial import without importing existing identities twice",
   assert.deepEqual(scenario.targetData, scenario.sourceData);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "sourceと既存targetのID・owner schema/incarnation・親・workspace不一致は移行継続として受け入れない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "同IDの別Sessionや異なる所有境界へ会話を接続する"
-// observable = "移行APIの拒否と衝突targetの不変性"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode transfer ownership"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// @end-test-value
 /** ID・所有者・親・workspace が異なる source と既存 target を移行に使わず、衝突した target を書き換えない。 */
 it("rejects foreign source and target identities", async () => {
   const mutations: Array<(info: SessionInfo) => void> = [
@@ -289,16 +256,6 @@ it("rejects foreign source and target identities", async () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "移行で保持できない子inboxや実行中family、循環pagination、取消を成功扱いせず転送前に拒否する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "未確定会話を落とした移行を完了するか不正な一覧を無限走査する"
-// observable = "API拒否とtarget import件数"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode transfer admission"
-// lifecycle = "permanent"
-// @end-test-value
 /** 未処理 inbox、稼働中の子孫、進まない一覧カーソル、事前取消のいずれでも、移行先への書き込みを始めない。 */
 it("rejects pending children, active threads, malformed traversal and cancellation before importing", async () => {
   const pending = fixture();

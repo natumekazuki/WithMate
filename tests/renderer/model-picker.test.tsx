@@ -67,18 +67,6 @@ async function createPickerView(html: string) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "runtime投影を通るpickerは開いた時点の無効Modelも再有効化で候補へ戻し、再無効化では隠し、現在値・DepthとSDK候補定義を保持する"
-// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
-// fault = "open前の除外で再有効化した候補が戻らない、現在値を無効候補へ戻す、またはbackground更新後の別定義で選択を確定する"
-// observable = "現在Modelのtrigger表示、option ID集合、検索focus、Depth候補、選択callbackのModel定義"
-// observation_boundary = "component-behavior"
-// scope = "Composerのruntime投影からModelPickerへの候補snapshotとavailability通知"
-// lifecycle = "permanent"
-// impact = "設定を戻しても候補を選べないか、無効Modelの選択受付や意図しないDepth変更に見える"
-// distinction = "shared判定や投影単体ではsnapshot固定と呼出側の事前除外の組合せを検出できない"
-// @end-test-value
 /** 開いた一覧に許可設定の変更を反映しながら、現在の選択、検索フォーカス、表示したSDK定義を保つことを確かめる。 */
 test("開いているModel候補に再有効化と無効化を適用しSDK候補定義と現在値を保持する", async () => {
   const { dom, root, close } = await createPickerView(
@@ -248,18 +236,6 @@ test("開いているModel候補に再有効化と無効化を適用しSDK候補
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "大量Modelを仮想表示し、空候補の読込・失敗・正常0件・検索0件を区別し、初回取得だけ検索とfocusを保って反映し、cache更新・IME確定・Escapeで選択を変えない"
-// oracle = { type = "contract", ref = "src/chat/composer/model-picker.tsx; docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "全候補をDOMへ展開するか読込・失敗・background更新で操作対象を変え、IME確定を選択操作として扱う"
-// observable = "空候補のaccessible loading statusと一覧busy、失敗・空結果のstatus文言、保持された現在値、option DOM数、選択option、scrollTop、callback値、検索結果、focus先"
-// observation_boundary = "component-behavior"
-// scope = "model-picker"
-// lifecycle = "permanent"
-// impact = "大量候補で入力が滞るか、検索・日本語入力中に意図しないmodelで次turnを送る"
-// distinction = "helper testや型検査が扱わないDOM・keyboard・snapshot境界を一つの利用flowで確認する"
-// @end-test-value
 /** 大量の候補を仮想化し、空状態を区別しつつ検索、IME、Escapeで選択や焦点を不意に変えないことを確かめる。 */
 test("Model picker virtualizes, freezes open options and preserves keyboard/IME selection", async () => {
   const { dom, root, close } = await createPickerView(
@@ -519,18 +495,6 @@ test("Model picker virtualizes, freezes open options and preserves keyboard/IME 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "開いたModel候補は背景更新で消失またはDepth定義が変わっても表示時の定義でMain/Auxiliaryへ確定し、現在DepthとAuxiliary draftを保持する"
-// oracle = { type = "contract", ref = "src/chat/composer/model-picker.tsx" }
-// fault = "表示候補を最新一覧で再検索して拒否・Depth置換するか、古い会話状態を確定する"
-// observable = "popoverの候補とfocus、確定payload、両実operationが保存するmodel/Depth/draft、元のexecution capture"
-// observation_boundary = "component-behavior"
-// scope = "ModelPicker snapshotからMain/Auxiliaryの選択保存まで"
-// lifecycle = "permanent"
-// impact = "見えている候補を選べないか意図と異なるModel/Depthで次turnを送る"
-// distinction = "既存picker単体testはID callbackまで、operation単体testは確定済み入力からだけを検証し、更新中のsnapshotと両保存経路の結線を検出できない"
-// @end-test-value
 /** 背景更新でモデルが消失したり深度定義が変わったりしても、表示時の候補でMainとAuxiliaryを確定する。 */
 test("Model pickerは背景更新前の候補定義でMainとAuxiliaryの選択を確定する", async () => {
   const { dom, root, close } = await createPickerView(

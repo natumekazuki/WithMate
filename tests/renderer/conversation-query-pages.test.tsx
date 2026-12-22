@@ -75,18 +75,6 @@ function page(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "全履歴queryは遠いordinalへ移動しても総件数とstampを維持し、保持結果を現在と隣接の最大192件へ限定する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 全履歴FindとMessages Navigatorの有限page" }
-// fault = "page移動時に総件数を表示page件数へ置換するか、結果を累積保持するか、継続stampを送らず別snapshotを読む"
-// observable = "hookのtotalCount、items件数、itemAtで得るordinal、read要求のstamp/requestId"
-// observation_boundary = "component-behavior"
-// scope = "conversation-query-pages"
-// lifecycle = "permanent"
-// impact = "大きな履歴でも全件へのFindとNavigator移動を有限メモリで利用できる"
-// distinction = "Storageの有限応答契約だけではrendererの累積保持とglobalordinalの消失を検出できない"
-// @end-test-value
 /** 遠方へ移動しても通し番号と総件数を保ち、同じスナップショットから現位置と隣接ページだけを保持する。 */
 test("query pages retain bounded neighbours and global ordinals", async () =>
   withDom(async (element) => {
@@ -132,18 +120,6 @@ test("query pages retain bounded neighbours and global ordinals", async () =>
     }
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "会話owner変更・非表示は旧queryをcancelし、遅い成功や失敗を新ownerへ反映せず、失効を0件と区別して新requestでRetryする"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 全履歴queryの取消・owner境界・Retry" }
-// fault = "旧応答を現在の件数/errorへ適用する、cancelを送らない、失効を正常emptyにする、Retryで失効requestを再利用する"
-// observable = "cancel要求、hookのerror/loading/totalCount、readの新requestIdとstable producerId"
-// observation_boundary = "component-behavior"
-// scope = "conversation-query-owner"
-// lifecycle = "permanent"
-// impact = "会話切替や非表示で古い検索を止め、別会話の結果を表示せず再試行できる"
-// distinction = "型検査とStorage testはReact effect cleanup、旧Promise応答とRetryの競合を通らない"
-// @end-test-value
 /** 会話の切替や非表示で旧要求を取り消し、失効の再試行を別要求として扱う。 */
 test("query cancellation fences stale responses and retries invalidation", async () =>
   withDom(async (element) => {
@@ -214,18 +190,6 @@ test("query cancellation fences stale responses and retries invalidation", async
     }
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "高速なordinal変更でも未完了のpage readは最大3件で、旧page完了後に最新位置を取得できる"
-// oracle = { type = "contract", ref = "src/chat/conversation/use-conversation-query-pages.ts: producerの最大3page job" }
-// fault = "旧pageが未完了のまま新位置のreadを増やしてbackend admissionでqueryを取消す、または最新位置を取得しない"
-// observable = "deferred readの同時件数、旧read解放後のitemAtとerror、保持items件数"
-// observation_boundary = "component-behavior"
-// scope = "conversation query rapid range admission"
-// lifecycle = "permanent"
-// impact = "長い会話の連続scrollやFind移動が正常query取消と誤認され停止することを防ぐ"
-// distinction = "同期応答fixtureの既存page testは未完了readの蓄積とbackend3job上限との整合を観測しない"
-// @end-test-value
 /** 未完了のページ読み込みを最大三件に抑え、解放後に最新位置へ追いつくことを確かめる。 */
 test("rapid ordinal changes respect the pending page budget", async () =>
   withDom(async (element) => {

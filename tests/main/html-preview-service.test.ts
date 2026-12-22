@@ -273,18 +273,6 @@ async function harness() {
   };
 }
 
-// @test-value v2
-// kind = "security"
-// claim = "mount専用partitionはHTMLと資源をowner認可の前後で確認して配信し、期限切れ・遅延取消とforeign guestを拒否する"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "遅延read後の失効を無視する、mount間でpartitionを共有する、または別Windowのguestへ配信する"
-// observable = "protocol responseの本文/status、request cancel値、partition identity、guest attach時のpreventDefault"
-// observation_boundary = "public-boundary"
-// scope = "HtmlPreviewService mount、protocol handler、host attachment"
-// lifecycle = "permanent"
-// impact = "別ownerや失効後のHTML・local資源漏えいを防ぐ"
-// distinction = "型検査とresolver testではElectron session lifetimeと非同期認可の競合を検出できない"
-// @end-test-value
 /** マウントごとに一時セッションを分け、別窓のゲストと認可失効・破棄後に届いた資源を拒否することを確認する。 */
 test("HTML preview uses isolated authorized sessions and rejects stale resource delivery", async () => {
   const h = await harness();
@@ -394,18 +382,6 @@ test("HTML preview uses isolated authorized sessions and rejects stale resource 
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "子文書の遷移・終了で外部protocol確認を取消し、失効済みの回答や承認直後の遷移から外部起動しない。後続の有効な確認は操作できる"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "外部起動をmountの生存だけで許可する、または失効した子文書の確認がqueueを塞ぐ"
-// observable = "host prompt event、古いrequestへの回答拒否、mock shell.openExternalの対象URL"
-// observation_boundary = "public-boundary"
-// scope = "HtmlPreviewServiceの子文書と外部protocol確認の寿命"
-// lifecycle = "permanent"
-// impact = "終了・遷移済み文書に対する古い承認の実行を防ぎ、現在の文書の確認を利用可能にする"
-// distinction = "型検査とpermission単体testはhost queueと非同期外部起動の競合を観測できない"
-// @end-test-value
 /** 外部プロトコルの確認を要求元の文書に結び付け、別文書への遷移・終了後は古い回答で起動せず、同一文書の遷移や有効な後続確認は操作できることを確かめる。 */
 test("external confirmations expire with the requesting child document", async () => {
   const h = await harness();
@@ -483,18 +459,6 @@ test("external confirmations expire with the requesting child document", async (
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "許可待ちの子Window終了と要求元文書の遷移で確認を取消し、子文書の権限確認も終了時にqueueから除く"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "閉じたpopupや取消済みpermissionの確認をqueueに残す、または遷移後に古いpopupを表示する"
-// observable = "host promptの取消event、子Windowのdestroy値、permission callbackの拒否値"
-// observation_boundary = "public-boundary"
-// scope = "HtmlPreviewServiceとpermission handlerの確認queue統合"
-// lifecycle = "permanent"
-// impact = "利用者が回答不能な古い確認で塞がれず、要求した文書だけの操作を確認する"
-// distinction = "permission単体testはserviceのhost queueから確認が除かれることを検出できない"
-// @end-test-value
 /** 許可待ちの子窓や要求元の文書が終わると、ポップアップと権限の確認を取り消し、古い回答を受け付けないことを確認する。 */
 test("popup and permission confirmations are removed when their documents end", async () => {
   const h = await harness();
@@ -569,18 +533,6 @@ test("popup and permission confirmations are removed when their documents end", 
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "guestとpopupへ隔離設定を強制し、通常Webとabout documentは外部アプリへ渡さずpopupの通信と表示をownerの明示回答まで保留する。guest停止はerror通知とmount破棄になる"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "preload/Nodeをguestへ残す、about documentを外部アプリに誤分類する、foreign ownerの回答を受理する、取消popupを通信させる、またはguest crashでmountを残す"
-// observable = "attach時のwebPreferences、about frame navigationの許可、popup show/destroy、request callbackのcancel、owner eventとdispose後の配信status"
-// observation_boundary = "public-boundary"
-// scope = "HtmlPreviewService guest attach、popup、prompt response、failure lifecycle"
-// lifecycle = "permanent"
-// impact = "HTMLからアプリ権限への到達と未承認の子Window操作を防ぎ、停止後にReloadできる"
-// distinction = "型検査ではWebContents eventとpopup confirmationの非同期境界を検出できない"
-// @end-test-value
 /** ゲストと子窓に隔離設定を適用し、所有窓が回答するまでは子窓の通信と表示を待たせ、ゲスト停止後は失敗を通知して配信を終えることを確かめる。 */
 test("guest preferences, popup confirmation and crash lifecycle remain isolated", async () => {
   const h = await harness();

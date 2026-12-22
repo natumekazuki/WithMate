@@ -111,17 +111,6 @@ function setup(api: GlossaryApi) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Glossary検索はquery変更時に前queryの結果を公開せず、旧revisionの遅延responseを破棄して新revisionのresponseだけを公開viewへ反映する"
-// oracle = { type = "contract", ref = "SessionGlossaryProjection.state.revision and searchSessionGlossary result revision" }
-// fault = "別queryの検索結果を表示する、旧responseを新revisionへ混入させる、または新responseを公開しない"
-// observable = "useSessionGlossary view.searchEntries, view.searchLoading, view.searchTotal"
-// observation_boundary = "component-behavior"
-// scope = "session-glossary-search-revision"
-// lifecycle = "permanent"
-// distinction = "source文字列ではなく、projection購読と遅延検索responseを通した公開viewのstale guardを検証する"
-// @end-test-value
 /** 検索語の変更と用語集更新が重なっても、現行の検索語と版に合う結果だけを表示する。 */
 test("Glossary検索は別queryの結果と旧revisionの遅延応答を混ぜない", async () => {
   let notify!: (next: SessionGlossaryProjection) => void;
@@ -217,17 +206,6 @@ test("Glossary検索は別queryの結果と旧revisionの遅延応答を混ぜ�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "内容不変通知はmatcherとactivation identityを維持し、revision変更・invalid化・scope/Session切替は現在値で再投影とactivationを判定する"
-// oracle = { type = "contract", ref = "src-electron/glossary/glossary-application-service.ts" }
-// fault = "sequenceや表示通知でmatcherを再compileする、または旧scopeのcallbackで現在の用語を開く"
-// observable = "hookのmatcher/callback identity、range definitionと選択用語"
-// observation_boundary = "component-behavior"
-// scope = "session glossary content ownership and stale activation"
-// lifecycle = "permanent"
-// distinction = "検索revision testとは異なる、会話注釈用の公開matcherとactivationを購読通知とSession切替から検証する"
-// @end-test-value
 /** 内容不変なら注釈の識別子を維持し、定義や会話の範囲が変わったら現在有効な注釈だけを開く。 */
 test("注釈matcherは内容とownerへ結び付きactivationは現在のscopeを確認する", async () => {
   let notify!: (next: SessionGlossaryProjection) => void;
@@ -324,17 +302,6 @@ test("注釈matcherは内容とownerへ結び付きactivationは現在のscope�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "初回取得失敗は理由へのnative popup入口を提供し、同じ会話でRetryでき、処理中は二重取得を防いで成功後に一覧へ復帰する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "失敗を待機か0件へ隠す、Retryで会話選び直しを要求する、または二重取得する"
-// observable = "詳細buttonのpopovertarget/aria-controlsとdialogのpopover属性・理由、Retryのaccessible name/disabled/aria-busy、取得session IDと回数、成功後の用語行"
-// observation_boundary = "component-behavior"
-// scope = "Glossary初回取得からRetry成功までのhookと実pane"
-// lifecycle = "permanent"
-// distinction = "型検査やstatic markupでは取得の順序と同一tickの重複操作を検出できない。制御promiseのみで検証する"
-// @end-test-value
 /** 初回取得が失敗しても詳細に理由を残し、同じ会話へ一度だけ再試行して一覧を復元する。 */
 test("Glossary初回取得は同じ会話で理由を保持して一度だけRetryする", async () => {
   const requests: {
@@ -404,18 +371,6 @@ test("Glossary初回取得は同じ会話で理由を保持して一度だけRet
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "subscriptionで取得した一覧・選択本文・注釈は遅い初回getの失敗でも保持し、会話切替後の旧get成功を採用しない"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "遅い初回失敗がprojectionを置換して閲覧中の本文を消す、または旧会話の応答を新会話へ適用する"
-// observable = "選択本文、一覧、annotation matcher、取得失敗の有無と切替先projection"
-// observation_boundary = "component-behavior"
-// scope = "subscription/get競合と会話owner切替"
-// lifecycle = "permanent"
-// impact = "取得済みの用語を参照しながら作業する利用者の閲覧を中断する"
-// distinction = "既存matcher testや型では非同期get失敗との競合を通らない。遅延promiseで待ち時間なく検証する"
-// @end-test-value
 /** 後から届く取得失敗で通知済みの表示や matcher を消さず、会話切り替え後の旧成功も無視する。 */
 test("Glossaryは通知済み内容を旧get失敗から保護し旧ownerの成功を破棄する", async () => {
   let notify!: (next: SessionGlossaryProjection) => void;
@@ -490,18 +445,6 @@ function searchResult(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じowner/queryの再検索は取得済み結果を保持し、失敗後も同queryでRetryして成功0件へ遷移する。query/checkout変更の旧応答は採用しない"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "再検索で取得済み内容を消す、Retryを重複実行する、成功0件で旧結果を残す、または別query/scopeの結果を混ぜる"
-// observable = "検索API引数・回数、公開結果、保持中の表示とstale通知、error・busyと正常0件"
-// observation_boundary = "component-behavior"
-// scope = "projection revision更新、検索失敗・Retry・query/checkout切替"
-// lifecycle = "permanent"
-// impact = "一時的な検索障害で参照内容を失う、または別checkoutの用語を現在の検索結果と誤認する"
-// distinction = "既存revision testは別queryの遅延結果だけを扱う。同queryの再取得保持とscope境界は型/static checkで代替できず制御promiseで検証する"
-// @end-test-value
 /** 同じ検索語なら以前の結果を再試行中も保持し、旧検索語や旧 checkout の結果は適用しない。 */
 test("Glossaryは同queryの再取得失敗中も結果を保持しRetryとowner境界を守る", async () => {
   let notify!: (next: SessionGlossaryProjection) => void;
@@ -606,17 +549,6 @@ test("Glossaryは同queryの再取得失敗中も結果を保持しRetryとowner
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "追加検索の失敗は既存結果を保持し同じoffsetでRetryする。owner切替後の旧追加検索応答を採用せず、破棄後の操作は追加要求を送らない"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "追加取得失敗で既存結果を消す、同一offsetを重複取得する、旧応答を新ownerへ適用する、または破棄後も検索要求を送る"
-// observable = "検索offsetと回数、保持結果とerror、切替先の結果、unmount後の操作で検索要求数が不変"
-// observation_boundary = "component-behavior"
-// scope = "Glossary追加検索とRetryのlifecycle"
-// lifecycle = "permanent"
-// distinction = "初回検索とは異なる追加取得経路の取消とoffset継続を制御promiseで確認し、実時間待機や外部I/Oを要しない"
-// @end-test-value
 /** 追加取得は前の表示と失敗した開始位置を保持し、会話切替や破棄後に旧操作を反映しない。 */
 test("Glossary追加検索はoffsetを保持してRetryし旧owner応答を破棄する", async () => {
   const requests: {

@@ -7,18 +7,6 @@ import { CopilotOutputProjection } from "../../src-electron/providers/copilot/co
 import { OpenCodeTurnProjection } from "../../src-electron/providers/opencode/opencode-events.js";
 import { normalizeMessage } from "../../src-shared/session/session-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Providerの親出力はnative identityで増分を置換し、phase・本文確定・最終回答と実行終端を独立に保持する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/836" }
-// fault = "commentaryや子本文をfinalへ混ぜる、同一本文の別messageを重複として落とす、確定通知を増分へ連結する、またはstep終了を実行成功として最終回答にする"
-// observable = "実adapterが使う3 Provider投影の本文・出力identity/順序/range・phase・completion/finalityとMessage正規化後の範囲"
-// observation_boundary = "component-behavior"
-// scope = "Codex/Copilot/OpenCode common provider output projection"
-// lifecycle = "permanent"
-// impact = "取得した出力の欠落・二重化と途中経過を確定回答として回収する誤認を防ぐ"
-// distinction = "stream表示・artifactの既存testは保存用共通出力単位と最終回答根拠を観測しない"
-// @end-test-value
 /** プロバイダーごとのメッセージ識別と最終回答の判定を確認し、未知の出力や失敗した Turn を既知の回答区分と混同しない。 */
 test("provider boundaries preserve identity, unknown phases and independent text finality", () => {
   const codex = new CodexProjectionOwner({

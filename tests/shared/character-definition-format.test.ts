@@ -245,18 +245,6 @@ name: Mia
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "default builderがBaseline Presenceを含むCharacter Kernelと、会話・作業のevidence分離を備えた推奨構造を返す"
-  // oracle = { type = "adr", ref = "docs/adr/011-character-authoring-kernel.md" }
-  // fault = "default builderがBaseline PresenceまたはVoice Rulesのない旧Examples中心の定義、作業中の声・検証欄のないnotes、必要な校正記録欄のないnotes、固定返答例の代表的な見出しを返し、full authoringの品質契約と食い違う"
-  // observable = "buildDefaultCharacterDefinition()とbuildDefaultCharacterNotes()の戻り値"
-  // observation_boundary = "component-behavior"
-  // scope = "character-definition-templates"
-  // lifecycle = "permanent"
-  // impact = "新規draftやCharacter作成の開始点から平常時のCharacter性、作業中の声、校正記録が欠落し、品質契約に沿った改善を始められない"
-  // distinction = "storage/editor経路やSkill templateの同一性ではなく、default builder自身の推奨構造を直接観測する"
-  // @end-test-value
   /** 実行用定義には Kernel と Voice の見出しだけを残し、出典・検証・試演記録の欄は補助メモに分離する。 */
   it("default Character files は Kernel と evidence 分離の推奨構造を持つ", async () => {
     const definition = buildDefaultCharacterDefinition("Muse");

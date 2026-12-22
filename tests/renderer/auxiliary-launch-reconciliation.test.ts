@@ -25,17 +25,6 @@ const session: AuxiliarySession = {
 
 /** 作成の非同期照会が現在の選択と永続化済みの状態に従って収束することを扱う。 */
 describe("auxiliary-launch-reconciliation", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "selectionが切り替わった旧Auxiliary作成結果を適用しない"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#ui-flow" }
-  // fault = "deferredな旧parentの照会結果を現在のrendererへ追加する"
-  // observable = "reconcile結果のstaleと適用callback呼出し回数"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-launch-reconciliation"
-  // lifecycle = "permanent"
-  // distinction = "単純なrequest ID判定ではなく、非同期照会中のcurrent identity再確認を検証する"
-  // @end-test-value
   /** セッションの取得中に親の選択が変わった結果は、確定済みでも適用しない。 */
   it("selection切替後の旧create応答をstaleとして破棄する", async () => {
     let release!: (result: AuxiliarySession) => void;
@@ -80,17 +69,6 @@ describe("auxiliary-launch-reconciliation", () => {
     assert.equal(applied, 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "unknown要求を再照会して後発committedのSessionを適用する"
-  // oracle = { type = "contract", ref = "src/chat/auxiliary-launch-reconciliation.ts" }
-  // fault = "unknownを確定した失敗として扱い、後発のcommit結果を適用できない"
-  // observable = "後発committedのsession適用callbackとstatus履歴"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-launch-reconciliation"
-  // lifecycle = "permanent"
-  // distinction = "create promiseの成功とは別に、照会結果のunknownからcommittedへの収束を確認する"
-  // @end-test-value
   /** 未確定として返った要求を再照会し、後から確定した一件を適用する。 */
   it("unknownからの後発commitを再照会して適用する", async () => {
     const statuses: AuxiliaryCreationResult["status"][] = [];

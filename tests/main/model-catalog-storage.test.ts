@@ -8,18 +8,6 @@ import {
   type CachedProviderModels,
 } from "../../src-electron/settings/model-catalog-storage.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "SDKモデルcacheはproviderと接続contextごとに保存され、再起動後も任意depthとSDK既定値を保持する"
-// oracle = { type = "contract", ref = "Issue #879: SDK discovered models are cached persistently per provider connection context" }
-// fault = "同providerの別contextを上書きするか、再open時にSDKモデルmetadataを失う"
-// observable = "reopen後のgetCachedProviders結果とprovider単位clear後の残存cache"
-// observation_boundary = "public-boundary"
-// scope = "provider-model-cache-persistence"
-// lifecycle = "permanent"
-// impact = "workspace切替または再起動後に別接続のモデル候補や不正なdepthを提示する"
-// distinction = "型検査とSQLite schema検査はJSON metadataの往復とcontext間の保存分離を検証しない"
-// @end-test-value
 /** 再オープン後もプロバイダーと接続先別に SDK 候補・既定深度などを保持し、指定プロバイダーの削除で他のキャッシュを残す。 */
 test("モデルcacheは接続contextを分離してSDK metadataを再open後も保持する", async () => {
   const directory = await mkdtemp(

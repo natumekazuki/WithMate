@@ -75,18 +75,6 @@ const flush = async () => {
   await Promise.resolve();
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じWindowの複数live consumerは1本の公開API callbackとownerごと1回の初回取得を共有し、各会話に同じ最新snapshotを配送する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: メッセージの投影とWindow内live受信" }
-// fault = "consumer追加でfull payloadの境界コピーが増える、初回IPCを重複する、または別ownerの本文を混入する"
-// observable = "公開APIの登録・解除回数、get対象ID列、consumerへ届いたsnapshot参照とowner"
-// observation_boundary = "public-boundary"
-// scope = "SessionWindow live ingress sharing"
-// lifecycle = "permanent"
-// impact = "長い応答のconsumer数比例コピーと会話取り違えを防ぐ"
-// distinction = "型検査や個別Column testでは複数consumer間の公開API呼出数を保証できない。少数のdeferredで計測し壁時計閾値を使わない"
-// @end-test-value
 /** 同じウィンドウの購読と同じ owner の初回取得は共有され、遅い旧取得や別 owner の本文が最新の表示を上書きしないことを確認する。 */
 test("Window liveはcallbackとinitial getを共有しownerを分離する", async () => {
   const f = fixture();
@@ -137,18 +125,6 @@ test("Window liveはcallbackとinitial getを共有しownerを分離する", asy
   assert.equal(f.disposals, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "controlsは本文deltaで更新せず取消を最新に保ち、最後の表示consumerを閉じた後の再openはdetailを再取得する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: メッセージの投影とWindow内live受信; docs/design/desktop-ui.md: Mainの取消受付後" }
-// fault = "controlsがfull本文を保持またはtokenごと更新する、取消を見失う、再openで古いdetailを表示する"
-// observable = "controlsの通知列、再open時のget回数と取得した本文、action updaterの本文・steps・background保持内容"
-// observation_boundary = "consumer"
-// scope = "SessionWindow controls and detail lifetime"
-// lifecycle = "permanent"
-// impact = "非表示時の保持負荷と取消中の誤送信を防ぎ、最新の応答を再表示する"
-// distinction = "型検査では通知の省略や保持寿命を確認できない。snapshotの取得・取消・再openを1つの短い操作列で検証する"
-// @end-test-value
 /** 本文だけでは操作の購読を更新せず、詳細を閉じて解放した後も取消状態を受け、再表示では詳細を再取得して古い結果で完了を巻き戻さないことを確認する。 */
 test("controlsは本文とdetail寿命から独立して取消解除を受け取る", async () => {
   const f = fixture();
@@ -254,18 +230,6 @@ test("controlsは本文とdetail寿命から独立して取消解除を受け取
   closeControls();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "無購読ownerの遅い取得は同じIDを再openした新しいownerへ適用しない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: メッセージの投影とWindow内live受信" }
-// fault = "解放済みownerの初回結果が新しい表示を上書きする"
-// observable = "再open consumerの本文と初回get回数"
-// observation_boundary = "consumer"
-// scope = "SessionWindow owner lifetime race"
-// lifecycle = "permanent"
-// impact = "Auxiliaryの反復切替で古い会話や取消状態が復活することを防ぐ"
-// distinction = "既存の単一購読race testと異なり同じ公開API・同じIDのowner破棄と再作成を検証する。短いdeferredで維持できる"
-// @end-test-value
 /** 一度すべての購読を解除した同じ ID を開き直しても、旧 owner の初回取得が新しい本文を上書きしないことを確認する。 */
 test("解放したownerのgetは再openしたownerを巻き戻さない", async () => {
   const f = fixture();

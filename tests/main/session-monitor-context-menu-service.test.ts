@@ -24,16 +24,6 @@ type PopupOptions = {
 /** Pin 以外の操作の確認では保存処理を実行しない。 */
 async function ignorePin(): Promise<void> {}
 
-// @test-value v2
-// kind = "contract"
-// claim = "MonitorはWindowがない対象でもCloseを選べる"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close" }
-// fault = "Windowがない対象ではCloseやコピーを選べない"
-// observable = "menu enabled状態とcopy結果"
-// observation_boundary = "public-boundary"
-// scope = "monitor-closed-window-menu"
-// lifecycle = "permanent"
-// @end-test-value
 /** Windowがない監視対象でも Close と ID のコピーが使えることを確認する。 */
 test("Windowがない監視対象でCloseとSession IDコピーを選べる", async () => {
   const harness = createMenuHarness();
@@ -150,18 +140,6 @@ test("Session Monitor の Pin を切り替える", async () => {
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session Monitor context menu はAgentへ閉じる項目を通常のWindow管理へ送り、未選択時はdismissedで終了する"
-// oracle = { type = "contract", ref = "SessionMonitorContextMenuService close menu contract" }
-// fault = "閉じる項目が別種別のWindowを閉じる、popup座標を失う、またはmenu取消時にrequestが未解決のまま残る"
-// observable = "閉じる項目のlabel、popup座標、close delegateの呼出し、menu result"
-// observation_boundary = "public-boundary"
-// scope = "Session Monitor native context menu"
-// lifecycle = "permanent"
-// impact = "Monitorから対象外のSessionやMonitor自身を閉じず、通常のWindow close delegateへ到達させる"
-// distinction = "rendererのrow event mappingやIPC request validationとは分離してnative menuのselection境界を検証する"
-// @end-test-value
 /** セッションの種類に合った閉じる処理を選び、選択なしでメニューを閉じた場合は取り消しを返す。 */
 test("Session Monitor context menu は対象kindへ閉じる操作を送り、取消をdismissする", async () => {
   const cases: Array<{
@@ -245,18 +223,6 @@ test("Session Monitor context menu は対象kindへ閉じる操作を送り、�
   } satisfies SessionMonitorContextMenuResult);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session MonitorのAgent close resultは実際のWindow close完了後だけclosedになり、確認取消はdismissedになる"
-// oracle = { type = "contract", ref = "SessionMonitorContextMenuService close completion result" }
-// fault = "close delegateのpreventDefaultや確認取消をclosedとして返し、Monitorに誤った成功表示を出す"
-// observable = "close delegateのresultとmenu result"
-// observation_boundary = "public-boundary"
-// scope = "Session Monitor native context menu close completion"
-// lifecycle = "permanent"
-// impact = "確認取消を利用者に閉じたと誤認させず、Windowの実状態を反映する"
-// distinction = "delegate dispatchの対象kind検証とは分離してclose完了結果を検証する"
-// @end-test-value
 /** 閉じる処理が取り消しを返したとき、メニューの結果も閉鎖成功としない。 */
 test("Session Monitor context menu はclose delegateの取消をclosedとして返さない", async () => {
   const harness = createMenuHarness();
@@ -287,18 +253,6 @@ test("Session Monitor context menu はclose delegateの取消をclosedとして�
   } satisfies SessionMonitorContextMenuResult);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session Monitor context menuのSession IDをコピーはAgentのrequest.sessionIdだけをclipboard writerへ渡し、失敗を成功扱いしない"
-// oracle = { type = "contract", ref = "SessionMonitorContextMenuService Session ID copy contract" }
-// fault = "コピー項目が別の値をclipboardへ渡す、対象Windowを閉じる、またはclipboard writerの例外をcopiedとして返す"
-// observable = "clipboard writerへ渡された値、close delegateの呼出し、copy result"
-// observation_boundary = "public-boundary"
-// scope = "Session Monitor Session ID copy menu action"
-// lifecycle = "permanent"
-// impact = "Monitorから共有しやすいSession IDを安全に取得でき、コピー失敗を利用者に成功と誤認させない"
-// distinction = "閉じる項目のWindow dispatchやrendererのrow event mappingとは分離してclipboard actionのeffectを検証する"
-// @end-test-value
 /** 対象の種類によらず指定済みの識別子だけをクリップボードに渡すことを確認する。 */
 test("Session Monitor context menuのSession IDをコピーは対象IDだけをclipboardへ渡す", async () => {
   const requests: SessionMonitorContextMenuRequest[] = [
@@ -389,18 +343,6 @@ test("Session Monitor context menuのSession IDをコピーは対象IDだけをc
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "タイトルコピーはメニュー選択時に対象Sessionの現在の全文を取得し、Windowを閉じずに一度だけコピーする"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "表示用に省略された値や古いタイトル・別Sessionをコピーする、取得中のmenu終了を取消にする、または二重実行する"
-// observable = "タイトル取得先、clipboard writerへ渡す全文、close呼出し回数、menu result"
-// observation_boundary = "public-boundary"
-// scope = "Session Monitor title copy selection"
-// lifecycle = "permanent"
-// impact = "長いタイトルや更新したタイトルを正確に共有できる"
-// distinction = "IDコピーやrenderer event testでは観測しない、選択時の非同期タイトル取得とclipboard effectを検証する"
-// @end-test-value
 /** メニュー表示後の最新タイトルを選択時に読み、全文を一度だけコピーすることを確認する。 */
 test("Session Monitorは選択時の更新済みタイトル全文を一度だけコピーする", async () => {
   const harness = createMenuHarness();
@@ -450,16 +392,6 @@ test("Session Monitorは選択時の更新済みタイトル全文を一度だ�
   assert.equal(closeCalls, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitor のリンクコピーは表示行の保存世代で照会し、差し替わった行ではクリップボードを変更しない"
-// oracle = { type = "contract", ref = "src-electron/session/session-monitor-context-menu-service.ts" }
-// fault = "ID だけでコピーし、別世代に差し替わった Session も共有する"
-// observable = "メニュー選択時の照会先、クリップボード、操作結果"
-// observation_boundary = "public-boundary"
-// scope = "Monitor のネイティブメニューの選択からコピーまで"
-// lifecycle = "permanent"
-// @end-test-value
 /** メニューを開いた行の世代で読み、なくなった個体を別のリンクに置き換えないことを確かめる。 */
 test("Session Monitor copies a Markdown link for the saved row only", async () => {
   const harness = createMenuHarness();
@@ -541,16 +473,6 @@ test("Session Monitor copies a Markdown link for the saved row only", async () =
   assert.deepEqual(copied, [link]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "タイトルの取得不能・対象消失・clipboard書込失敗はcopiedではなくタイトルコピーの失敗になる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "取得失敗時にIDや空文字を代用してclipboardを上書きする、または失敗をcopiedとして返す"
-// observable = "menu resultとclipboard writerへ渡された値"
-// observation_boundary = "public-boundary"
-// scope = "Session Monitor title copy failure"
-// lifecycle = "permanent"
-// @end-test-value
 /** タイトルが存在しない場合、保存先の読み取りエラー、クリップボードの書き込みエラーを成功にしない。 */
 test("Session Monitorはタイトル取得とコピーの失敗を成功扱いしない", async () => {
   for (const failure of ["missing", "read", "write"] as const) {

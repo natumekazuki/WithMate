@@ -24,18 +24,6 @@ import {
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Coordination GUIの削除済み保存結果だけを終端DTOへ変換し、通信失敗は終端扱いにしない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details: 相談状態の取得失敗と消去" }
-// fault = "Electron IPCでtyped削除codeを失う、または一時通信失敗まで削除結果へ変換する"
-// observable = "登録済みIPC execute/status handlerの戻り値error.codeと一時失敗時のreject"
-// observation_boundary = "public-boundary"
-// scope = "registerCoordinationHandlers execute/statusのbackend例外とGUI DTO間の変換"
-// lifecycle = "permanent"
-// impact = "削除済み詳細の復活と一時障害での画面内容消失を防ぐ"
-// distinction = "Worker testはElectronの例外変換境界を通らず、renderer fixtureだけでは本番IPCの終端変換を検出しない"
-// @end-test-value
 /** 登録済みの Coordination 実行・状態ハンドラーが、確定した削除だけをエラー DTO に変え、保存通信の切断は拒否として伝えることを確かめる。 */
 test("Coordination IPC returns deleted DTO only for authoritative missing lookups", async () => {
   const handlers = new Map<string, (...args: any[]) => any>();
@@ -95,18 +83,6 @@ test("Coordination IPC returns deleted DTO only for authoritative missing lookup
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "GUIの状態読取は認可された情報を3項目に限定し、詳細の全文と回答未取得を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details: 相談状態; GitHub Issue #981 受入条件" }
-// fault = "状態IPCへ本文や選択肢を載せる、未信頼frameへ情報を返す、またはGUI読取で回答を取得済みにする"
-// observable = "preload→IPC→実Worker応答の3項目と確定消去DTO、無効な入力・frameのreject、詳細の本文・選択肢・回答とacquiredAt"
-// observation_boundary = "public-boundary"
-// scope = "信頼済みWindowのIPC handler、preload、実WorkerとSQLite。Electronの転送路はinvoke fixture"
-// lifecycle = "permanent"
-// impact = "長文相談を表示するだけで不要な回答複製や意図しない回答取得確定が発生する"
-// distinction = "型または画面fixtureだけでは実WorkerとIPCから余分なfieldが返ることや、保存済み回答への副作用を検出できない"
-// @end-test-value
 /** 実 Worker と SQLite に保存した相談の状態が IPC で三項目に絞られ、詳細本文や未取得の回答は維持されることを確かめる。信頼できない送信元や認可外の読み取りも拒否する。 */
 test("Coordination status IPC projects the saved state without transferring or acquiring the answer", async (t) => {
   const temporary = await mkdtemp(
@@ -343,18 +319,6 @@ test("Coordination status IPC projects the saved state without transferring or a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Coordinationの現在表示identityはMain/Auxの厳密identityをpreloadから信頼済みIPCへ渡し、欠落と通信失敗を区別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Coordination; src-shared/coordination/coordination-window-contract.ts" }
-// fault = "incarnationを落とす、余分なidentity fieldを通す、不正Windowへ情報を公開する、または取得失敗を削除済みに変える"
-// observable = "preloadから登録handlerへ渡るidentity、表示DTO/null、schema/trust/transportのreject"
-// observation_boundary = "public-boundary"
-// scope = "Coordination identityのpreloadとIPC境界"
-// lifecycle = "permanent"
-// impact = "相談相手の誤認と信頼されていないframeからの情報取得を防ぐ"
-// distinction = "型検査では外部IPC入力と実preload channelの接続を保証できない"
-// @end-test-value
 /** Main と Auxiliary の完全な identity が preload から IPC に届き、存在しない世代は null、信頼や入力条件の違反と通信失敗は拒否になることを確かめる。 */
 test("Coordination display identity crosses the preload IPC boundary without losing stable identity", async () => {
   const handlers = new Map<string, (...args: any[]) => any>();

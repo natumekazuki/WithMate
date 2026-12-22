@@ -126,17 +126,6 @@ function setup(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary workspaceへ指定された初期IDは一覧取得後の初期選択へ反映され、Auxiliary選択はMain/Auxiliaryの送信対象を変更しない"
-// oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-// fault = "一覧取得後の初期選択IDを無視する、または対象会話の選択時に送信対象までAuxiliaryへ切り替える"
-// observable = "hookのselectedId、selectedSession、target"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-notification-navigation"
-// lifecycle = "permanent"
-// distinction = "通常の一覧選択testでは検証できない初期選択と送信対象の独立性をhookのcomponent behaviorとして検証する"
-// @end-test-value
 /** 通知で指定された会話を初期表示し、以後の会話選択でも現在の送信対象を Main と Auxiliary のどちらからも勝手に変えない。 */
 test("通知由来のAuxiliary選択は送信対象を変更しない", async () => {
   const a = session("a", "2026-01-01");
@@ -194,18 +183,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryの切替候補は共有終了結果の最新の既読状態を反映し、選択・並び・送信対象から独立する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#main-conversation-switcher" }
-// fault = "未選択Auxiliaryの結果通知を無視する、遅い旧取得で既読を巻き戻す、または未読の変化で切替順や送信対象を変更する"
-// observable = "実workspaceが切替へ渡す候補順・未読属性と選択ID・送信対象"
-// observation_boundary = "consumer"
-// scope = "Auxiliary workspaceから共通切替への、既存結果readとturn通知の接続。結果と通知はfixture"
-// lifecycle = "permanent"
-// impact = "開いていないAuxiliaryの確認要否がMonitorと食い違う、または閲覧位置や入力先を失う"
-// distinction = "既読サービス単体や共通切替のDOMテストは未選択Auxiliaryの通知、非同期逆順と一覧の独立性を検証しない"
-// @end-test-value
 /** 切替候補に未選択会話の未読更新も反映し、古い応答で既読状態を戻さず、候補順・選択・送信対象を維持する。 */
 test("Auxiliary switcher follows shared unread updates without changing order or target", async () => {
   const a = session("a", "2026-01-01", { preview: "First" });
@@ -288,18 +265,6 @@ test("Auxiliary switcher follows shared unread updates without changing order or
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実行状態が変わらないAuxiliary追加入力も親の保存通知で表示され、本文deltaや対象外・metadata通知では詳細再読込みを増やさない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Composer の更新・保存境界" }
-// fault = "保存通知を購読せず同じrunの受理済入力を表示しない、またはlive本文deltaだけで詳細を再取得する"
-// observable = "hookのselectedSession.messages/runState、getAuxiliarySession呼出件数、実行設定とBookmark"
-// observation_boundary = "component-behavior"
-// scope = "Auxiliary workspaceの保存済入力反映とlive statusの分離"
-// lifecycle = "permanent"
-// impact = "Providerに届いた追加入力が会話から欠落し、利用者が入力到達を判断できなくなることを防ぐ"
-// distinction = "storage/runtime testはRenderer購読を通らず、terminal testは同じrunの途中での反映を検出できない。小さい実hook fixtureで通知境界を検証する"
-// @end-test-value
 /** 追加入力の保存通知で同じ実行の本文を更新するが、ライブ本文差分や対象外通知では再取得せず、ローカル設定とブックマークを保持する。 */
 test("同じAuxiliary runの追加入力は保存通知で表示し、live deltaでは本文を再取得しない", async () => {
   const initial = session("a", "created", { runState: "running" });
@@ -399,18 +364,6 @@ test("同じAuxiliary runの追加入力は保存通知で表示し、live delta
   assert.equal(savedListener, undefined);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryの保存通知とterminalの詳細取得が逆順に完了しても最新本文とBookmarkを保持し、再取得失敗では本文を失わず次の通知で回復する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: 読取と通知" }
-// fault = "古い保存通知の応答でterminal本文を巻き戻すか、読込中Bookmark変更を落とすか、取得失敗で表示済み本文を消す"
-// observable = "selectedSession.messages/runState/Bookmark、detailErrorと再取得後の本文"
-// observation_boundary = "component-behavior"
-// scope = "Auxiliary workspaceの保存通知・terminal詳細readと局所失敗回復"
-// lifecycle = "permanent"
-// impact = "割込みと完了応答の喪失・誤表示、利用者のBookmark消失を防ぐ"
-// distinction = "同期したreadやterminal同士のtestでは保存通知との交差を検証できず、型では応答順とBookmark revisionの保持を検出できない"
-// @end-test-value
 /** 保存通知由来の古い取得が完了時の詳細より遅れても本文とブックマークを保持する。再取得エラー後も本文を消さず次の通知で回復する。 */
 test("保存通知とterminalの逆順readでも最新本文を保持し、読込失敗から回復する", async () => {
   const initial = session("a", "created", { runState: "running" });
@@ -508,18 +461,6 @@ test("保存通知とterminalの逆順readでも最新本文を保持し、読�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "多数のAuxiliaryを順に閲覧しても再取得可能な非表示本文は有限で、退避した会話を同じIDと最新の保存本文で再表示できる"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Persistence" }
-// fault = "bindingが退避本文を保持し続ける、または再選択時に古い本文を再利用する"
-// observable = "閲覧したbindingの保持件数、再取得回数、selectedSessionのID・thread・messages"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-bounded-details"
-// lifecycle = "permanent"
-// impact = "会話数に比例するrenderer本文の保持を抑えながら保存済み会話の継続利用を保つ"
-// distinction = "実hookで多数会話の切替と二重参照の解放・再取得を確認し、型検査では見えない保持と再表示を小さいfixtureで検証する"
-// @end-test-value
 /** 多数の会話を開いても非表示の本文を有限に保持し、退避した会話を選び直すと同じ binding で最新の保存本文を読み込む。 */
 test("非表示detailの保持は有限で、退避した会話は最新の保存本文を再取得する", async () => {
   const sessions = Array.from({ length: 24 }, (_, index) =>
@@ -576,18 +517,6 @@ test("非表示detailの保持は有限で、退避した会話は最新の保�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非表示の実行中・未保存・処理中detailを保持し、hidden terminal完了が多数発生しても再取得可能な本文だけを有限に退避する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Runtime Model / Persistence" }
-// fault = "キャッシュ圧力で未保存変更や処理中のbindingを失う、またはhidden terminalの全本文を保持し続ける"
-// observable = "保護したbindingの本文とrunState、terminal後のsummaryと保持件数、再選択した最終本文"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-protected-details"
-// lifecycle = "permanent"
-// impact = "非表示会話の送信・保存・実行を中断せず、完了した応答の再表示を保つ"
-// distinction = "単独terminalと保存testでは確認できない多数会話によるキャッシュ圧力と処理保護を実hookで組み合わせる"
-// @end-test-value
 /** 未保存・処理中・実行中の詳細を保護し、多数の非表示会話が完了しても再取得可能な詳細だけを退避できることを確認する。 */
 test("保護中detailは退避せず、hidden terminalの確定本文は有限に保持する", async () => {
   const sessions = Array.from({ length: 24 }, (_, index) =>
@@ -679,18 +608,6 @@ test("保護中detailは退避せず、hidden terminalの確定本文は有限�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "部分履歴のBookmark操作は会話全体のmessage indexで対象を特定し、同じpageの別messageを変更しない"
-// oracle = { type = "contract", ref = "src-shared/session/session-state.ts: Message.historyIndex" }
-// fault = "会話全体indexをpage内配列indexとして扱い、Bookmarkを無視するか別messageへ付ける"
-// observable = "bindingとselectedSessionの各message.isBookmarked"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-paged-bookmarks"
-// lifecycle = "permanent"
-// impact = "長いAuxiliary会話でも利用者が選んだmessageのBookmarkを正しく保持する"
-// distinction = "workspace setterのpage部分配列への適用を検証し、型検査と全件配列のBookmark testでは検知できないindex混同を少数messageで検知する"
-// @end-test-value
 /** 部分履歴ではページ内の配列位置でなく会話全体の番号を使い、指定した発言だけのブックマークを切り替える。 */
 test("部分履歴のBookmarkは会話全体indexで正しいmessageへ適用する", async () => {
   const paged = session("paged", "2026-01-01", {
@@ -727,18 +644,6 @@ test("部分履歴のBookmarkは会話全体indexで正しいmessageへ適用す
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信対象と実行状態に関係なくMain/Auxiliaryの両列へ同じBookmark操作を渡す"
-// oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-session-message-projection.ts" }
-// fault = "選択中の送信先またはrunning列だけにBookmark操作を渡す"
-// observable = "buildConcurrentChatsの両列のonToggleMessageBookmark"
-// observation_boundary = "component-behavior"
-// scope = "concurrent-chat-bookmark-routing"
-// lifecycle = "permanent"
-// impact = "backgroundの確定messageを実行中にBookmark操作できなくなる"
-// distinction = "handler単体では両列への共通操作配線を観測できない"
-// @end-test-value
 /** どちらを送信対象にしても、実行中の Main と Auxiliary の両列に同じブックマーク操作を接続する。 */
 test("実行中の両会話へ同じBookmark操作を渡す", async () => {
   const a = session("a", "2026-01-02", { runState: "running" });
@@ -779,18 +684,6 @@ test("実行中の両会話へ同じBookmark操作を渡す", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "terminal詳細取得中のBookmark付与・解除は確定本文を落とさず両状態を保持する"
-// oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-session-message-projection.ts" }
-// fault = "Bookmark局所更新がterminal取得を無効化する、または古い取得結果がBookmarkを巻き戻す"
-// observable = "選択Auxiliaryの最終assistant本文と先行messageのBookmark"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-terminal-bookmark-race"
-// lifecycle = "permanent"
-// impact = "実行完了本文または利用者が指定したBookmarkが失われる"
-// distinction = "通常のterminal testとBookmark局所反映testは同時更新を検証しない"
-// @end-test-value
 /** 完了詳細の応答を待つ間に行ったブックマーク付与・解除と、応答に含まれる確定本文を併存させる。 */
 test("terminal詳細取得中のBookmark変更は本文を落とさず保持する", async () => {
   const initial = session("a", "2026-01-01", { runState: "running" });
@@ -855,18 +748,6 @@ test("terminal詳細取得中のBookmark変更は本文を落とさず保持す�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryの状態ownerで反映したBookmarkの付与・解除は、再取得なしで選択会話と会話surfaceへ通知され、会話切替後も保持される"
-// oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-session-message-projection.ts: rendererのBookmark保持" }
-// fault = "Bookmark更新がrefだけに適用され、選択会話と詳細cacheへの反映が省略される"
-// observable = "selectedSessionとbuildConcurrentChatsのAuxiliary messageのBookmark、切替後のBookmark、詳細取得回数"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-local-message-update-publication"
-// lifecycle = "permanent"
-// impact = "保存済みBookmarkの表示が変わらず、連続操作や再選択でも誤った状態を使うことを防ぐ"
-// distinction = "Bookmark operation単体のmock setterでは検出できない実workspaceの状態通知・cacheとの接続を付与と解除で検証する"
-// @end-test-value
 /** ブックマークをローカルに変更すると選択詳細と共通チャットに反映し、別会話から戻っても再取得せず表示を保つ。 */
 test("Auxiliary状態ownerのBookmark付与・解除を再取得なしで会話surfaceへ反映する", async () => {
   const a = session("a", "2026-01-02");
@@ -930,18 +811,6 @@ test("Auxiliary状態ownerのBookmark付与・解除を再取得なしで会話s
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "一覧取得後のAuxiliary詳細待機・失敗・成功がownerから共通ChatWindowへ渡り、待機status・具体的なalert・会話本文として表示される"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/730#issuecomment-5774916681" }
-// fault = "buildConcurrentChatsが一覧のloading/errorだけを返し、詳細待機や失敗を未選択表示にする、または成功後も古い状態を残す"
-// observable = "実hookのbuildConcurrentChatsのloading/errorとChatWindow描画のstatus、alert、選択会話本文"
-// observation_boundary = "consumer"
-// scope = "auxiliary-detail-state-projection"
-// lifecycle = "permanent"
-// impact = "選択会話の取得状況や失敗理由を確認できず、会話が未選択に見える"
-// distinction = "詳細取得のrace testはowner stateだけを読み、表示surfaceへの状態の渡し忘れを検出しない"
-// @end-test-value
 /** 一覧を読み終えた後も詳細の未解決は待機、欠損は警告、読込成功は本文として共通 ChatWindow に反映する。 */
 test("Auxiliary詳細の待機・失敗・成功を共通chatへ投影する", async () => {
   const a = session("a", "2026-01-02");
@@ -1048,16 +917,6 @@ test("Auxiliary詳細の待機・失敗・成功を共通chatへ投影する", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary一覧は最終使用時刻の降順で表示し、同時刻ではIDの降順で安定する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md:75" }
-// fault = "作成時刻の順序を表示し続けるか、同時刻の会話順が不定になり、最近使ったAuxiliaryへすぐ切り替えられない"
-// observable = "hookが公開するsummariesのID順"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-summary-order"
-// lifecycle = "permanent"
-// @end-test-value
 /** 作成時刻と異なる最終使用時刻で降順に並べ、時刻が同じ場合は ID の降順で確定する。 */
 test("Auxiliary一覧は最終使用順で並び、同時刻ではIDで安定する", async () => {
   const createdLater = session("created-later", "2026-01-03", {
@@ -1092,16 +951,6 @@ test("Auxiliary一覧は最終使用順で並び、同時刻ではIDで安定す
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "会話切替の逆順詳細取得は最新選択の詳細だけを表示する"
-// oracle = { type = "contract", ref = "issue-710-selection-load-generation" }
-// fault = "遅れて到着した旧会話の詳細を現在選択中の会話として表示する"
-// observable = "hookのselectedSessionとselectedId"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-selection"
-// lifecycle = "permanent"
-// @end-test-value
 /** A、B、C の順で選択し詳細を逆順に受け取っても、C の選択と本文を維持する。 */
 test("逆順detail loadは現在選択のIDを巻き戻さない", async () => {
   const a = session("a", "2026-01-01", { updatedAt: "2026-01-03" });
@@ -1156,16 +1005,6 @@ test("逆順detail loadは現在選択のIDを巻き戻さない", async () => {
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "親workspaceの切替後に旧parentのlive terminal結果を新parentへ適用しない"
-// oracle = { type = "contract", ref = "issue-710-parent-workspace-generation" }
-// fault = "null parentから再接続した後、旧parentの遅延terminalやerrorが新parentの状態を汚染する"
-// observable = "hookのsummariesとerror"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-parent-generation"
-// lifecycle = "permanent"
-// @end-test-value
 /** 別の親へ切り替えた後は、旧購読から完了が届いても、新しい一覧とエラー状態を変更しない。 */
 test("parent切替後は旧parentの遅延terminalを捨てる", async () => {
   const a = session("a", "2026-01-01", { parentSessionId: "parent-1" });
@@ -1227,16 +1066,6 @@ test("parent切替後は旧parentの遅延terminalを捨てる", async () => {
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "追加後に到着した古い一覧応答は新しい会話を消さない"
-// oracle = { type = "contract", ref = "issue-710-summary-generation" }
-// fault = "古いlist応答でaddSession後の一覧を巻き戻す"
-// observable = "hookのsummariesとselectedId"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-summary"
-// lifecycle = "permanent"
-// @end-test-value
 /** 会話追加後に取得開始時点の空一覧が戻っても、新しい会話とその選択を維持する。 */
 test("stale summary responseはaddSessionを巻き戻さない", async () => {
   const list =
@@ -1271,18 +1100,6 @@ test("stale summary responseはaddSessionを巻き戻さない", async () => {
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary追加は新しい会話を送信対象にし、対象切替と追加は幅を変更せず、確定した幅0を同一親へ戻った際に復元する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI Flow" }
-// fault = "追加後もMainを送信対象にする、対象切替や追加で幅が暗黙に変わる、または確定した幅0を親セッション切替後に失う"
-// observable = "hookのtarget、selectedId、widthRatioと親セッション切替後のwidthRatio"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-layout"
-// lifecycle = "permanent"
-// impact = "追加したAuxiliaryへ送るつもりの入力をMainへ誤送信することを防ぎ、会話領域の表示設定を保持する"
-// distinction = "型検査や作成serviceのtestでは作成後の送信対象と表示幅のrenderer状態を確認できない"
-// @end-test-value
 /** 新しい Auxiliary を追加すると送信先はその会話へ切り替わるが、幅を勝手に広げず、親を切り替えても確定した幅ゼロを復元する。 */
 test("Auxiliary追加は送信対象を切り替え、対象切替と追加は幅0を保持する", async () => {
   const a = session("a", "2026-01-01");
@@ -1331,17 +1148,6 @@ test("Auxiliary追加は送信対象を切り替え、対象切替と追加は�
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary workspace preferences are read only for initial mount or parent changes, while splitter width is persisted once when an interaction commits"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Auxiliary Session" }
-// fault = "localStorage preferences are reread on unrelated renders or every drag update is synchronously written, causing avoidable storage work; alternatively a committed width is not restored for its parent"
-// observable = "localStorage getItem/setItem call counts and persisted per-parent widthRatio"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-layout-preferences"
-// lifecycle = "permanent"
-// distinction = "Type checking cannot verify when browser preference reads and writes occur or whether a completed resize survives a parent switch"
-// @end-test-value
 /** 保存した表示幅を初回と親変更時だけ読み、ドラッグ中は書かず、確定した変更を一度だけ保存する。 */
 test("Auxiliary workspace preferences load on parent changes and persist width only on commit", async () => {
   const view = setup({
@@ -1441,16 +1247,6 @@ test("Auxiliary workspace preferences load on parent changes and persist width o
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "非表示会話のterminal詳細は保存済draftと確定応答を対象会話へ反映し、選択中の別会話を上書きしない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Goal / Context boundary / Preview contract" }
-// fault = "非表示化した会話のterminal応答を捨てる、または取得したdraftと応答を別会話へ適用する"
-// observable = "対象と選択中会話のbinding.sessionRef、summary.preview"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-hidden-run"
-// lifecycle = "permanent"
-// @end-test-value
 /** 非表示会話の完了時に本文・プレビューをその会話だけへ反映し、自他の保存済み下書きと選択中の本文を保つ。 */
 test("hidden sessionのterminal詳細を保存済draftとともに正しい会話へ反映する", async () => {
   const a = session("a", "2026-01-01", { composerDraft: "hidden draft" });
@@ -1526,17 +1322,6 @@ test("hidden sessionのterminal詳細を保存済draftとともに正しい会�
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "詳細取得前に完了したAuxiliaryもterminal確定Sessionをdetailへ反映し、遅い初期取得で巻き戻さない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
-// fault = "詳細未取得時のterminal通知を一覧更新だけで終え、確定したassistant messageを表示せず、遅い初期取得で古いSessionへ戻す"
-// observable = "hookのselectedSession、detailLoading、detailError"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-terminal-detail-refresh"
-// lifecycle = "permanent"
-// distinction = "通常の詳細取得済みterminal testでは検出できない、初期detail loadとterminal refreshの競合を検証する"
-// @end-test-value
 /** 初回詳細が保留中に完了した場合は確定本文を先に表示し、その後の古い成功応答で戻さない。 */
 test("詳細取得前のterminalは確定Sessionを反映し、遅い初期detailで巻き戻さない", async () => {
   const initial = session("a", "2026-01-01");
@@ -1603,17 +1388,6 @@ test("詳細取得前のterminalは確定Sessionを反映し、遅い初期detai
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "terminal確定Sessionを表示中に遅い初期detailのrejectが到着してもdetailErrorを設定せずMessagesを隠さない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
-// fault = "terminal確定Sessionを表示した後、先行していた初期detailのrejectがdetailErrorを上書きし、Messagesを共通エラー状態にする"
-// observable = "hookのselectedSession、selectedSession.messages、detailLoading、detailError"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-terminal-detail-rejection-epoch"
-// lifecycle = "permanent"
-// distinction = "初期detailの遅いresolve競合では検出できない、terminal確定後に到着する初期detailのreject経路を検証する"
-// @end-test-value
 /** 完了時の確定本文を先に表示した後は、遅れて失敗した初回取得でエラー表示へ切り替えない。 */
 test("terminal確定後の遅い初期detailエラーはMessagesを隠さない", async () => {
   const initial = session("a", "2026-01-01");
@@ -1686,17 +1460,6 @@ test("terminal確定後の遅い初期detailエラーはMessagesを隠さない"
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "terminal詳細取得が失敗しても初期detail解決後に選択中のSessionを空のままにしない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
-// fault = "terminal再取得のreject後に初期detailの解決を反映せず、完了Sessionを表示できないまま選択中のdetailErrorだけを残す"
-// observable = "hookのselectedSession、detailLoading、detailError"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-terminal-detail-fallback"
-// lifecycle = "permanent"
-// distinction = "terminal再取得成功だけを確認するtestでは検出できない、terminal失敗と初期detail解決の競合を検証する"
-// @end-test-value
 /** 完了時の再取得が先に失敗しても、後から成功した初回詳細を表示してエラーを消す。 */
 test("terminal詳細取得失敗時は初期detailへフォールバックする", async () => {
   const initial = session("a", "2026-01-01");
@@ -1748,17 +1511,6 @@ test("terminal詳細取得失敗時は初期detailへフォールバックする
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "非選択Auxiliaryの遅延terminal詳細取得失敗は選択中Auxiliaryの共通エラーへ波及しない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
-// fault = "AからBへ切り替えた後にAの遅延terminal取得失敗をB選択中の共通errorへ設定し、選択中Sessionの表示を共通エラー状態にする"
-// observable = "hookのselectedId、selectedSession、detailError、error"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-session-scoped-error"
-// lifecycle = "permanent"
-// distinction = "選択中Auxiliary自身の詳細失敗ではなく、選択切替後に到着する非選択Auxiliaryのterminal失敗が共通errorへ流入しないことを検証する"
-// @end-test-value
 /** A の完了詳細を待つ間に B へ移動し、A の取得が失敗しても B の本文と共通エラー状態を変えない。 */
 test("非選択Auxiliaryの遅延terminalエラーは選択中Auxiliaryへ波及しない", async () => {
   const a = session("a", "2026-01-01");
@@ -1816,17 +1568,6 @@ test("非選択Auxiliaryの遅延terminalエラーは選択中Auxiliaryへ波及
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "削除済みAuxiliaryのterminal詳細がnullなら一覧と選択状態を再同期し、古いdetailを表示し続けない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
-// fault = "terminal再取得のnullを無視して一覧の古いsummaryと選択中のSessionを残す"
-// observable = "hookのsummaries、selectedId、selectedSession、detailError"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-terminal-detail-missing"
-// lifecycle = "permanent"
-// distinction = "terminal詳細がnullかつ一覧からも削除された会話について、一覧・選択状態の再同期を検証する"
-// @end-test-value
 /** 完了時に詳細が見つからず一覧からも消えた会話は、再同期で一覧と選択から取り除き、読込エラーとして残さない。 */
 test("terminal詳細がnullなら一覧と選択状態を再同期する", async () => {
   const initial = session("a", "2026-01-01");
@@ -1874,17 +1615,6 @@ test("terminal詳細がnullなら一覧と選択状態を再同期する", async
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "terminal完了反映後に到着した古い一覧応答は完了済みsummaryを巻き戻さない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Persistence" }
-// fault = "terminal完了反映と一覧refreshが競合したとき古いsummaryが完了済みpreviewを上書きする"
-// observable = "hookのsummaries.previewとsummaries.updatedAt"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-terminal-summary-generation"
-// lifecycle = "permanent"
-// distinction = "addSession後の一覧競合ではなく、terminal確定Sessionのsummary反映後に古い一覧応答が到着する競合を検証する"
-// @end-test-value
 /** 完了時に更新したプレビューと時刻を守り、先に始まった古い一覧更新で巻き戻さない。 */
 test("terminal完了後の古い一覧応答はsummaryを巻き戻さない", async () => {
   const initial = session("a", "2026-01-01", { preview: "old answer" });
@@ -1977,16 +1707,6 @@ test("terminal完了後の古い一覧応答はsummaryを巻き戻さない", as
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "非表示の複数会話は同時terminalでも互いのdetail更新を失わない"
-// oracle = { type = "contract", ref = "issue-710-independent-terminal-runs" }
-// fault = "一方の会話のterminal取得が他方の会話の更新を共有revisionで破棄する"
-// observable = "各summary.previewとbinding.sessionRef"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-concurrent-terminal"
-// lifecycle = "permanent"
-// @end-test-value
 /** A と B の完了通知を同時に受けても、片方の応答を失効させず、各会話の詳細とプレビューを独立に更新する。 */
 test("hidden A/Bの同時terminalは会話ごとに独立して反映される", async () => {
   const a = session("a", "2026-01-01");
@@ -2062,16 +1782,6 @@ test("hidden A/Bの同時terminalは会話ごとに独立して反映される",
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "完了後も保持されるlive stateは永続化runStateをrunningへ誤変換しない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Composer の更新・保存境界" }
-// fault = "background taskまたはreasoning保持用のlive stateだけでsummaryをrunningにし続けるか、status反映でbindingの未保存draftを上書きする"
-// observable = "hookのsummaries.runStateとbinding.sessionRef.composerDraft"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-run-state"
-// lifecycle = "permanent"
-// @end-test-value
 /** 完了後のライブ情報にバックグラウンド処理が残っても、保存された実行状態を正とし、未保存下書きを上書きしない。 */
 test("保持されたlive stateは永続化runStateを正本として扱う", async () => {
   const idle = session("idle", "2026-01-01");
@@ -2156,18 +1866,6 @@ test("保持されたlive stateは永続化runStateを正本として扱う", as
   await view.unmount();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非選択Auxiliaryの連続live通知は有限に集約した軽量statusだけで反映し、terminalでは本文を取得して再選択時に表示する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Composer の更新・保存境界" }
-// fault = "live通知ごとに履歴を取得するか、status集約によってterminalの最新本文も取得しなくなる"
-// observable = "APIの詳細取得回数・status取得回数、summaries参照とrunState、selectedId、再選択したselectedSession.messages"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-live-boundary"
-// lifecycle = "permanent"
-// impact = "多数会話の非表示実行が入力を重くすることと、完了した応答を閲覧できなくなることを防ぐ"
-// distinction = "型検査やcontroller単体では観測できない実hookの購読・取得・表示の接続を少数のdeferred操作で検証する"
-// @end-test-value
 /** 未選択会話の大量の本文差分を軽量照会へ集約し、完了時だけ本文を取得して再選択時に表示する。 */
 test("非選択live statusは有限に集約し、terminal本文は再選択時に表示する", async () => {
   const sessions = Array.from({ length: 100 }, (_, index) =>
@@ -2263,18 +1961,6 @@ test("非選択live statusは有限に集約し、terminal本文は再選択時�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "軽量status取得の一時失敗後は同じrunの次live通知で再取得し、成功後の本文deltaは追加取得しない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Composer の更新・保存境界" }
-// fault = "失敗したstatus取得のsemantic keyを保持し、継続中runの後続通知で一覧状態が回復しない"
-// observable = "status API呼出数とhookのsummaries.runState"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-status-retry"
-// lifecycle = "permanent"
-// impact = "一時IPC障害後も非選択会話のprocessing表示を実行状態へ回復させる"
-// distinction = "通常の成功時集約testや型検査では確認できないreject後の回復を実hookで検証する"
-// @end-test-value
 /** 軽量ステータスの一時障害後は同じ実行の次の通知で再取得し、回復後の本文差分からは再取得しない。 */
 test("status取得失敗後は次liveで回復し、成功後の本文deltaは取得を増やさない", async (t) => {
   t.mock.method(console, "error", () => {});
@@ -2350,18 +2036,6 @@ test("status取得失敗後は次liveで回復し、成功後の本文deltaは�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "古いstatus取得が失敗しても、その間に更新された同じsemantic stateの取得と本文delta抑制を壊さない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Composer の更新・保存境界" }
-// fault = "AからBを経てAへ戻った後、最初のAの失敗が最新Aを解除して本文deltaの余分なstatus取得を誘発する"
-// observable = "status API呼出数とhookのsummaries.runState"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-status-failure-race"
-// lifecycle = "permanent"
-// impact = "取消・入力受付状態の変化とIPC応答順逆転が重なっても軽量status取得を有限に集約する"
-// distinction = "単純な失敗再試行testでは検出できない同じkeyへ戻るABA競合をdeferred応答で検証する"
-// @end-test-value
 /** 入力可能状態が A、B、A と変わる間に最初の A の照会が失敗しても、最新の A に対する差分の抑制は維持する。 */
 test("古いstatus失敗はA/B/A後の最新状態のdelta抑制を解除しない", async (t) => {
   t.mock.method(console, "error", () => {});
@@ -2424,18 +2098,6 @@ test("古いstatus失敗はA/B/A後の最新状態のdelta抑制を解除しな�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "workspace hookに渡された使用時刻は実際の順位変更だけを一覧へ通知し、同順位の更新・no-opは参照を保ち、本文preview変更は反映する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Composer の更新・保存境界" }
-// fault = "同順位の入力や省略保存で一覧を作り直す、または必要な順位・preview更新まで止める"
-// observable = "hookのsummaries参照、ID順、previewとselectedSession.messages"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-workspace-recency-boundary"
-// lifecycle = "permanent"
-// impact = "最終使用順の継続利用と入力時の一覧負荷分離を同時に保つ"
-// distinction = "既存の初期並び順テストでは確認できない入力recencyの通知省略と真の本文更新を一つのhook操作で検証する"
-// @end-test-value
 /** 最終使用時刻で実際に順位が変わった場合と本文プレビュー変更だけを一覧へ反映し、順位不変・無変更操作では参照を維持する。 */
 test("同順位のrecencyとno-opは一覧を通知せず、本当の順位とpreview更新は反映する", async () => {
   const a = session("a", "2026-01-01", { preview: "A" });
@@ -2486,18 +2148,6 @@ test("同順位のrecencyとno-opは一覧を通知せず、本当の順位とpr
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "terminal詳細取得中に保持liveや次runが通知されても完了履歴を取り込み、確認済みの次run状態を古い詳細でidleへ戻さない"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-turn-acceptance.ts" }
-// fault = "次runの開始で詳細読取りを破棄して直前の完了応答を失う、または新runを古いterminalでidleへ戻す"
-// observable = "実hookのselectedSession.messagesとrunState、詳細API呼出数"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-terminal-retained-live-race"
-// lifecycle = "permanent"
-// impact = "background taskを保持する会話の完了本文と、再実行中の送信制限を保つ"
-// distinction = "同期したterminal/statusテストでは生じない応答順逆転をdeferredで検証する"
-// @end-test-value
 /** 完了詳細を待つ間にライブ情報が残ったり次の実行が始まっても、確定本文と最新の実行状態をどちらも保持する。 */
 test("terminal取得中の保持liveと次runは完了履歴と最新の実行状態を両立する", async () => {
   const initial = session("a", "2026-01-01", { runState: "running" });

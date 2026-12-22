@@ -12,18 +12,6 @@ import {
   WITHMATE_MARK_SESSION_RESULT_READ_CHANNEL,
 } from "../../src-shared/ipc/withmate-ipc-channels.js";
 
-// @test-value v2
-// kind = "security"
-// claim = "結果既読IPCはMain/Auxのowner windowだけに公開し、非focus・他window・subframe・不正turnからの既読を受理しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "Monitorや他sessionから結果を既読にする、非focus要求を通す、またはAux ownerを誤認する"
-// observable = "登録済みIPCの返却値/拒否とserviceの未読結果"
-// observation_boundary = "public-boundary"
-// scope = "結果既読IPCのsenderとfocus境界"
-// lifecycle = "permanent"
-// impact = "実際に表示していない結果を既読にして見落とす"
-// distinction = "serviceとDOM単体はElectron sender権限を持たないため登録handlerで確認する"
-// @end-test-value
 /** 実際に対象会話を表示するウィンドウだけが、正しいターンを既読にできることを確認する。 */
 test("結果既読IPCはfocusした会話ownerのmain frameだけから受理する", async () => {
   let focused = false;

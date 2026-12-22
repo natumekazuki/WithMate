@@ -23,18 +23,6 @@ const entriesFor = (
     ...input,
   });
 
-// @test-value v2
-// kind = "contract"
-// claim = "会話非表示中の支援技術通知は新しい要求だけを一度読み上げ、同じ要求の再描画では再通知せず、解決で解除し（通知済みの要求の一部だけが解消しても古い文言を残さず）、同じ文言の別requestと別会話の要求は再通知し、会話表示中に出た要求は戻った後に読み上げない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/896: 支援技術への通知を一元化する" }
-// fault = "rerenderごとに同じ要求を読み上げる、解決後や一部解消後も古い文言を残す、文言だけで重複判定して別requestを通知しない、会話表示中に見た要求をPreviewへ戻った時に再通知する、nonblocking質問を回答必須と読み上げる、または対象会話の取り違えで通知を落とす"
-// observable = "各状態遷移後のannouncement messageとserial（serialの増加が新しい読み上げ）"
-// observation_boundary = "public-boundary"
-// scope = "conversation attention announcement state transitions"
-// lifecycle = "permanent"
-// impact = "Preview内で作業する支援技術利用者が応答待ちを知れない、または同じ要求を何度も読み上げられて作業を妨げられる"
-// distinction = "可視ボタンの描画testでは読み上げの発生・抑止・解除の遷移を観測できない"
-// @end-test-value
 /** 会話非表示中の新しい要求だけを読み上げ、解決・再描画・会話切替で読み上げを正しく制御する。 */
 test("conversation attention announces each hidden request once and clears resolved ones", () => {
   let state: AttentionAnnouncementState = initialAttentionAnnouncementState;

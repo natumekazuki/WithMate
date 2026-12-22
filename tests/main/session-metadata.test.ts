@@ -7,16 +7,6 @@ import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "実行中MainとAuxのmetadata patchは古い全文保存で巻き戻らず、独立した現在値を取得できる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/735" }
-// fault = "runtimeの古いsnapshotが説明を戻すかAuxの説明をMainへ保存する"
-// observable = "再取得したMain/Auxのtitle・description・thread・本文"
-// observation_boundary = "component-behavior"
-// scope = "Session metadata storage"
-// lifecycle = "permanent"
-// @end-test-value
 /** Main と Auxiliary の名前・説明は古い実行スナップショットの保存で戻さず、本文やスレッドを維持して別 incarnation の更新を拒否する。 */
 it("keeps current metadata across stale Main and Auxiliary runtime saves", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "withmate-metadata-"));

@@ -66,18 +66,6 @@ async function createTempPaths(): Promise<{
 
 /** Character の永続化・画像の管理と、実行時に保存済み定義を扱う境界を確認する。 */
 describe("CharacterStorage", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "active定義の本文変更だけをsnapshotへ反映し、本文一致時は保存済みsnapshotを維持する"
-  // oracle = { type = "contract", ref = "src-electron/character/character-storage.ts" }
-  // fault = "catalog metadata変更がsession identityへ混入するか本文一致時にhashとtimestampを再生成する"
-  // observable = "refreshRuntimeSnapshotの全fieldと変更本文のSHA256およびbyte数"
-  // observation_boundary = "public-boundary"
-  // scope = "character-runtime-definition-refresh"
-  // lifecycle = "permanent"
-  // impact = "送信で最新定義を使いながら会話の表示identityを維持する"
-  // distinction = "作成snapshotの既存testでは送信時の本文比較とmetadata固定を観測できない"
-  // @end-test-value
   /** メタデータだけ変えても保存済み snapshot 全体を保ち、本文変更時は本文と内容を示すハッシュ・サイズだけが更新対象になることを確かめる。 */
   it("定義変更だけをrefreshし、同一本文ではsnapshot全体を保持する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -132,18 +120,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "archive済みCharacterは再起動後もcanonical欠落に依存せず保存済みsnapshotを使い、未保存なら失敗する"
-  // oracle = { type = "contract", ref = "src-electron/character/character-storage.ts" }
-  // fault = "archive済みの送信時にcanonicalを再読込するかsnapshot未保存でも代替定義を生成する"
-  // observable = "再open後refreshRuntimeSnapshotの戻り値と未保存snapshotのreject"
-  // observation_boundary = "public-boundary"
-  // scope = "character-runtime-archived-snapshot"
-  // lifecycle = "permanent"
-  // impact = "archiveと再起動後も既存会話の送信定義を保持する"
-  // distinction = "activeの本文refreshとは異なるarchive状態とfilesystem欠落を同時に検証する"
-  // @end-test-value
   /** アーカイブ後に定義ファイルが消えても、再起動後は保存済み snapshot をそのまま返し、保存がなければ失敗することを確認する。 */
   it("archive後の再起動ではcanonicalが欠落しても保存済みsnapshotを返す", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -171,18 +147,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "active定義の無効化・読込失敗とowner不一致・metadata欠落ではrefreshを拒否し保存済みsnapshotを変更しない"
-  // oracle = { type = "contract", ref = "src-electron/character/character-storage.ts" }
-  // fault = "不正定義や未知ownerを保存済みsnapshotで救済するか失敗時に渡されたsnapshotを書き換える"
-  // observable = "refreshRuntimeSnapshotのrejectと入力snapshotの全field一致"
-  // observation_boundary = "public-boundary"
-  // scope = "character-runtime-refresh-failure"
-  // lifecycle = "permanent"
-  // impact = "別Characterの定義適用と壊れたcanonicalによる古い定義の黙示利用を防ぐ"
-  // distinction = "createRuntimeSnapshotのnull判定では送信refreshの失敗と入力保護を確認できない"
-  // @end-test-value
   /** 不正な定義や読込み失敗、所有者の不一致や欠落で refresh を拒否し、渡された snapshot は変更しないことを確認する。 */
   it("無効定義・読込失敗・owner不一致をrejectしsnapshotを保護する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -228,18 +192,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Character の作成結果と定義ファイルを永続化し、一覧順と再読込結果を一致させる"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#listCharacters" }
-  // fault = "非同期ファイル準備後のCharacter登録または再読込が欠落し、一覧・定義・メタデータが不一致になる"
-  // observable = "createCharacter と getCharacter/listCharacters の結果および保存済みcharacter.md"
-  // observation_boundary = "public-boundary"
-  // scope = "character-storage-persistence"
-  // lifecycle = "permanent"
-  // impact = "Character作成後の起動・一覧表示で定義や更新順が失われる"
-  // distinction = "SQL行だけでなく非同期body保存と再読込の契約を確認する"
-  // @end-test-value
   /** 複数の Character を保存すると更新順に並び、保存した定義ファイルと再取得したメタデータが一致することを確かめる。 */
   it("複数 Character を作成し definition file / updated順のlistを保持する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -287,18 +239,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "外部iconをCharacter管理領域へコピーし、公開pathとDB相対pathを一致させる"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#copyIconFromSourcePath" }
-  // fault = "iconの非同期コピーが登録前後で欠落し、表示pathまたはDB参照が実体とずれる"
-  // observable = "createCharacter のiconFilePath、コピー先bytes、characters.icon_file_path"
-  // observation_boundary = "public-boundary"
-  // scope = "character-icon-storage"
-  // lifecycle = "permanent"
-  // impact = "作成済みCharacterのiconが表示できない"
-  // distinction = "外部sourceから管理領域へのコピーと公開pathの変換を確認する"
-  // @end-test-value
   /** 作成時に外部の画像を管理領域へバイト単位でコピーし、公開絶対パスと DB 相対パスがコピー先を指すことを確認する。 */
   it("createCharacter は外部 icon 画像を Character directory へコピーして表示可能 path を返す", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -354,18 +294,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "metadata更新時のiconコピーと未変更保存でmanaged icon参照を維持する"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#updateCharacterMetadata" }
-  // fault = "metadata更新がicon参照を空値やsource pathへ変え、既存iconを失う"
-  // observable = "更新後CharacterのiconFilePath、管理領域のbytes、DB相対path"
-  // observation_boundary = "public-boundary"
-  // scope = "character-metadata-icon"
-  // lifecycle = "permanent"
-  // impact = "設定更新だけでCharacter iconが壊れる"
-  // distinction = "icon変更あり・なしの両方を同一公開メソッドで確認する"
-  // @end-test-value
   /** メタデータ更新時に外部画像を管理領域へ取り込み、名前だけの再保存でも画像の実体と DB の相対参照が残ることを確かめる。 */
   it("updateCharacterMetadata は外部 icon 画像をコピーし、icon 未変更の保存で managed relative path を維持する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -431,18 +359,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "managed iconの置換後は新iconを保持し、旧managed fileを削除する"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#cleanupReplacedManagedIcon" }
-  // fault = "置換後に旧iconが残る、または新iconまで削除される"
-  // observable = "新旧icon fileの存在と更新後のiconFilePath"
-  // observation_boundary = "public-boundary"
-  // scope = "character-icon-replacement"
-  // lifecycle = "permanent"
-  // impact = "不要なicon蓄積または表示不能が発生する"
-  // distinction = "managed pathの置換cleanupだけを対象にする"
-  // @end-test-value
   /** 管理領域の PNG を JPEG に差し替えると古い PNG だけを削除し、公開パスと画像内容が JPEG に切り替わることを確認する。 */
   it("updateCharacterMetadata は managed icon 置換時に旧 icon ファイルを削除する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -502,18 +418,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "同一managed iconを表すpath aliasではicon実体を削除しない"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#areCharacterIconPathReferencesEquivalent" }
-  // fault = "path表記差だけの更新で現在iconを削除する"
-  // observable = "alias更新後のicon file存在とbytes"
-  // observation_boundary = "public-boundary"
-  // scope = "character-icon-alias"
-  // lifecycle = "permanent"
-  // impact = "同一iconの再保存で表示が壊れる"
-  // distinction = "異なるiconへの置換ではなく同一参照判定を確認する"
-  // @end-test-value
   /** 同じ管理ファイルをパスの別表記で指定し直しても、差し替えとして画像を削除しないことを確かめる。 */
   it("updateCharacterMetadata は managed icon の相対 path alias で同じファイルを削除しない", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -562,18 +466,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "icon未指定・解除・不正型をmetadata更新契約どおりに区別する"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#normalizeCharacterIconPathInput" }
-  // fault = "未指定を解除として扱う、または不正型を保存して状態を壊す"
-  // observable = "更新後iconFilePath、既存file、拒否されるError"
-  // observation_boundary = "public-boundary"
-  // scope = "character-icon-input"
-  // lifecycle = "permanent"
-  // impact = "icon設定の意図しない消失や不正データ保存が起きる"
-  // distinction = "入力三状態の公開契約を個別に確認する"
-  // @end-test-value
   /** 画像が未指定なら既存値を保ち、不正な型なら他のメタデータも変えずに拒否し、空文字による解除だけが画像を消すことを確認する。 */
   it("updateCharacterMetadata は iconFilePath の未指定・解除・不正な runtime 型を区別する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -635,18 +527,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Character icon入力の形式・実体・容量制約を検証し、拒否後に保存行やmanaged directoryを残さない"
-  // oracle = { type = "contract", ref = "src-electron/character/character-storage.ts" }
-  // fault = "不正なiconを非同期準備またはSQL登録まで通して中途データを残す"
-  // observable = "拒否Error、includeArchived一覧、characters directoryのentry一覧"
-  // observation_boundary = "public-boundary"
-  // scope = "character-icon-validation"
-  // lifecycle = "permanent"
-  // impact = "非対応pathや容量超過のiconと作成途中のCharacter dataが残る"
-  // distinction = "拡張子・非regular file・容量・path schemeの拒否と保存副作用不在をまとめて確認する"
-  // @end-test-value
   /** 非対応形式、URL、通常ファイルでない入力、サイズ超過を拒否し、保存行や管理ディレクトリを残さないことを確かめる。 */
   it("createCharacter は PNG / JPEG 以外、画像ではない path、大きすぎる icon を拒否する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -736,18 +616,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "既存legacy iconは未変更更新で保持し、新規非対応iconへの差替えは拒否する"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#updateCharacterMetadata" }
-  // fault = "legacy参照を不必要に検証して壊す、または新規非対応iconを保存する"
-  // observable = "legacy fileのbytes、更新後path、差替え拒否Error"
-  // observation_boundary = "public-boundary"
-  // scope = "character-legacy-icon"
-  // lifecycle = "permanent"
-  // impact = "既存Characterのicon互換性が失われるか不正iconが増える"
-  // distinction = "既存値保持と新規入力検証を分離して確認する"
-  // @end-test-value
   /** 既存の非対応画像は同一参照として保持しつつ、新規の非対応拡張子への差し替えは拒否することを確かめる。 */
   it("updateCharacterMetadata は既存の非対応 icon を未変更で保持できるが、新しい非対応 icon への差し替えは拒否する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -816,18 +684,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "icon schemeとPOSIX pathをWindows pathとして誤正規化せず検証する"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#normalizeCharacterIconPathInput" }
-  // fault = "異なるschemeや非対応pathを同一managed fileとして扱う"
-  // observable = "同一data URI更新の保持と不正path更新の拒否"
-  // observation_boundary = "public-boundary"
-  // scope = "character-icon-path-normalization"
-  // lifecycle = "permanent"
-  // impact = "icon参照の誤削除または不正path保存が起きる"
-  // distinction = "scheme保持とPOSIX path拡張子検証の境界を確認する"
-  // @end-test-value
   /** 同一の旧 data URI は保持するが、scheme の変更や POSIX パス中の区切りの差を同一パスと見なさないことを確認する。 */
   it("既存 icon の同一参照判定は scheme と POSIX path を Windows path として正規化しない", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -882,18 +738,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "廃止した既定フラグを持つDBを更新した後も、既存の定義を読み、明示したactive Characterを起動できる"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#resolveLaunchCharacter" }
-  // fault = "legacy default行やarchived Characterを起動対象として返す"
-  // observable = "resolveLaunchCharacter結果、archive後のstate、一覧"
-  // observation_boundary = "public-boundary"
-  // scope = "character-launch-resolution"
-  // lifecycle = "permanent"
-  // impact = "起動時に意図しないCharacterが選択される"
-  // distinction = "更新後にCharacterStorageを開き直して定義本文と起動選択を確認する"
-  // @end-test-value
   /** 旧既定フラグがあるDBを更新して開き直し、定義と明示指定による起動を維持する。 */
   it("旧既定フラグを撤去したV6でCharacterStorageを開き直せる", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -1000,18 +844,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "character.mdのschema・サイズ検証を作成、更新、runtime snapshotで一貫して適用する"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#writeDefinitionFiles" }
-  // fault = "不正または過大なdefinitionを保存し、snapshotが壊れた定義を返す"
-  // observable = "作成・更新の拒否Error、body cleanup、snapshotのnull"
-  // observation_boundary = "public-boundary"
-  // scope = "character-definition-validation"
-  // lifecycle = "permanent"
-  // impact = "不正なcharacter定義が永続化されruntimeへ流れる"
-  // distinction = "保存時検証と既存body破損時のsnapshot拒否を確認する"
-  // @end-test-value
   /** スキーマ違反や上限超過の定義を新規保存・更新・snapshot の該当経路で拒否し、失敗時の後片付けや既存定義の保持を確認する。 */
   it("invalid または 8,000 文字超過の character.md を保存・runtime snapshot で拒否する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -1098,18 +930,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "予約owner IDを生成Character IDとして再利用せずruntime snapshotも解決しない"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#createRuntimeSnapshot" }
-  // fault = "予約ownerと通常CharacterのIDが衝突し、runtime stateを誤って返す"
-  // observable = "生成idと予約idの差異、両者のsnapshot結果"
-  // observation_boundary = "public-boundary"
-  // scope = "character-owner-boundary"
-  // lifecycle = "permanent"
-  // impact = "unknown ownerのruntimeが別Characterへ誤接続する"
-  // distinction = "生成idの予約値回避とsnapshot拒否を確認する"
-  // @end-test-value
   /** 紛らわしい名前でも生成 ID が予約所有者 ID と衝突せず、予約 ID には snapshot を返さないことを確かめる。 */
   it("予約 owner ID は生成 Character ID と衝突せず runtime snapshot を解決しない", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -1139,18 +959,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "definition bodyが欠落したCharacterをruntime snapshot対象外として扱う"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#createRuntimeSnapshot" }
-  // fault = "欠落bodyを例外なく不正snapshotとして返す、またはDB catalogまで失う"
-  // observable = "snapshot nullとcatalog entryのstate/name"
-  // observation_boundary = "public-boundary"
-  // scope = "character-runtime-snapshot"
-  // lifecycle = "permanent"
-  // impact = "runtime起動時に定義なしCharacterが実行される"
-  // distinction = "file bodyの欠落とSQL catalog保持を別々に確認する"
-  // @end-test-value
   /** 本文の character.md がなくなると snapshot を返さない一方、カタログに保存済みの名前と有効状態は保持することを確認する。 */
   it("character.md が欠落した Character は runtime snapshot なしとして扱う", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();
@@ -1178,18 +986,6 @@ describe("CharacterStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Character root削除後にfile bodyを除去しroot directoryを再作成する"
-  // oracle = { type = "contract", ref = "src-electron/character-storage.ts#deleteCharacterRootDirectory" }
-  // fault = "削除後rootがなくなり次回保存が失敗する、またはbodyが残る"
-  // observable = "definition fileの不在とcharacters rootの存在"
-  // observation_boundary = "public-boundary"
-  // scope = "character-root-lifecycle"
-  // lifecycle = "permanent"
-  // impact = "character storage reset後の作成・保存が動かない"
-  // distinction = "root lifecycleの公開reset契約だけを確認する"
-  // @end-test-value
   /** リセットで従来の定義ファイルは消えても、次回の保存先となるルートディレクトリは再作成されることを確認する。 */
   it("deleteCharacterRootDirectory は file body を削除して root を再作成する", async () => {
     const { dbPath, userDataPath, cleanup } = await createTempPaths();

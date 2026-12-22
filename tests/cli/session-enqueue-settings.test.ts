@@ -1224,17 +1224,6 @@ test("child creation uses explicit permissions, subject to Force at dispatch", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "親が方針と宛先catalogを読んで選ぶ単発Depthは通常Turn受付だけへ反映され、共有方針は保存時のまま残る"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/926" }
-// fault = "一度のenqueueで恒久方針が学習更新される、方針読取がcatalogを置き換える、単発指定が受付へ届かない"
-// observable = "公開方針read、宛先catalog、receipt実効設定、送信後の同じ方針本文"
-// observation_boundary = "public-boundary"
-// scope = "両入口→runtime→policy service/queue facade→実Storage Worker。catalogとHTTP交換はfixture"
-// lifecycle = "permanent"
-// distinction = "方針CRUD単体では通常送信の単発指定と恒久方針が分離されていることを検出できない"
-// @end-test-value
 /** 親が方針と宛先カタログを読み分け、一回限りの Model・Depth 指定を受付に反映しても、共有方針は保存時のままとする。 */
 test("parent reads policy and recipient catalog without persisting one-off enqueue choices", async () => {
   const f = await fixture();
@@ -1328,18 +1317,6 @@ test("parent reads policy and recipient catalog without persisting one-off enque
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MCPとCLIの親子送信は宛先の保存権限を使い、送信方向に応じたModel/DepthとReviewer整合を検証して不正受付を作らない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: Bound Session API" }
-// fault = "宛先の保存権限を使わない、親送信のModel/Depth省略や無効組合せを受け付ける、子報告の省略を拒否する、保存Reviewerを自動降格する"
-// observable = "両公開入口の成功receiptと実効設定、理由付きeffect noneと保存receipt不存在、宛先Provider/Workspaceとcatalog options"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCP/bound CLI→runtime binding→application→queue facade→実Storage Worker、Provider catalogとHTTP交換はfixture"
-// lifecycle = "permanent"
-// impact = "親子依頼が誤ったモデルや権限で実行される"
-// distinction = "schema/typecheckでは実送信方向や省略解決後の整合と両入口の保存まで確認できない"
-// @end-test-value
 /** 両方向の送信で宛先の保存権限を保ち、必要な Model・Depth の組や審査先の妥当性を検証し、拒否した場合は受付を作らない。 */
 test("enqueue settings validate both directions and all Provider options through MCP and CLI", async () => {
   for (const provider of ["codex", "copilot", "claude", "opencode"]) {
@@ -1539,18 +1516,6 @@ test("enqueue settings validate both directions and all Provider options through
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "即時・遅延の受付設定は再起動・保存設定変更後も固定され、同UUID再送は元受付を返し明示設定変更を拒否する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: Bound Session API; https://github.com/natumekazuki/WithMate/issues/936" }
-// fault = "再送やdispatchで省略値を再解決する、明示/省略の変更を許可する、遅延保存で設定を失う、過去受付を読めなくする"
-// observable = "両入口のreceipt ID・accepted設定、再起動後claimの設定、競合effect none、保存Session設定、旧権限指定の有無それぞれの既存受付read/claim"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCP/bound CLI→通常キュー受付lock→Storage Worker再起動→dispatch claim"
-// lifecycle = "permanent"
-// impact = "依頼の重複実行や待機中にModel・実行権限が変質する"
-// distinction = "単純な入力validationやqueue storage単体は受付時省略解決と公開再試行を検証しない"
-// @end-test-value
 /** 即時・遅延の受付設定は保存変更と再起動後も固定し、同一再送と変更再送を区別する。旧形式の受付も読取・dispatch できる。 */
 test("enqueue freezes per-Turn settings across retries, delayed dispatch and restart", async () => {
   const f = await fixture();
@@ -1787,18 +1752,6 @@ function deliveryTimingOther(timing: string) {
   return timing === "immediate" ? "after_source_turn" : "immediate";
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Depth候補のある親のDefaultを子の報告がそのまま継承し、MCP/CLIの保存受付と次Turnへのdispatchで空文字を保つ"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/941; src-shared/session/session-execution-options.ts" }
-// fault = "Defaultを不正Depthとして拒否するか具体的Depthへ置換する、または不正Depthを許可する"
-// observable = "公開両入口のreceipt設定、再起動後dispatch requestの空Depth、理由付き拒否と未作成receipt"
-// observation_boundary = "public-boundary"
-// scope = "Codex/OpenCode/Claudeのbound MCP/CLI→application→queue facade→実Storage Worker、catalog fixture"
-// lifecycle = "permanent"
-// impact = "Default利用中の親へ子が完了報告できず作業が停止する"
-// distinction = "schemaや具象Depthの既存testでは空文字の継承・具体候補validation・保存dispatchの接続を検証しない"
-// @end-test-value
 /** 子の報告で省略した Depth は親の空文字の Default を引き継いで再起動後の実行に届き、候補外の具体値は受付を残さず拒否する。 */
 test("child reports inherit provider Default depth through acceptance and dispatch", async () => {
   for (const provider of ["codex", "opencode", "claude"]) {

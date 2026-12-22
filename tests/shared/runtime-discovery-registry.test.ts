@@ -87,14 +87,6 @@ function options(
   };
 }
 
-// @test-value v1
-// kind = "invariant"
-// claim = "後発runtimeのunpublish後も先発runtimeのentryとcredentialを解決できる"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "BのcleanupがAの選択状態またはcredentialを削除する"
-// scope = "runtime-discovery-registry"
-// lifecycle = "permanent"
-// @end-test-value
 /** 二つ目のランタイムの公開終了と世代削除で、先発の登録・資格情報を失わないことを確認する。 */
 test("先発runtimeは後発runtimeのcleanupで失われない", async () =>
   withRoot(async (root) => {
@@ -121,14 +113,6 @@ test("先発runtimeは後発runtimeのcleanupで失われない", async () =>
     await first.cleanupGeneration();
   }));
 
-// @test-value v1
-// kind = "invariant"
-// claim = "ownerでないpublication handleのcleanupは現ownerのentryを変更しない"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "古いhandleがslot再利用後の別owner artifactを削除する"
-// scope = "runtime-discovery-registry"
-// lifecycle = "permanent"
-// @end-test-value
 /** 古いハンドルで公開終了や世代削除を試みても、スロットの新所有者には効果がないことを確認する。 */
 test("非owner handleはslot再利用後のownerを削除できない", async () =>
   withRoot(async (root) => {
@@ -149,14 +133,6 @@ test("非owner handleはslot再利用後のownerを削除できない", async ()
     await replacement.cleanupGeneration();
   }));
 
-// @test-value v1
-// kind = "invariant"
-// claim = "heartbeat更新とstale retireのowner再検証は同じcross-process lockで直列化される"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "maintenanceが確認後にfresh化したentryをpathnameだけでretireして稼働中runtimeを失わせる"
-// scope = "runtime-discovery-registry-mutation-lock"
-// lifecycle = "permanent"
-// @end-test-value
 /** 古い lease を回収しようとしても、待機中に先行 heartbeat が更新した所有者の登録を取り除かない。 */
 test("heartbeat中のstale retireは更新後のowner stateを再検証する", async () =>
   withRoot(async (root) => {
@@ -227,14 +203,6 @@ test("heartbeat中のstale retireは更新後のowner stateを再検証する", 
     await publication.cleanupGeneration();
   }));
 
-// @test-value v1
-// kind = "invariant"
-// claim = "slot owner確認からmutation完了までのcross-process lockは別publisherのslot再利用を待機させる"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "旧ownerのunpublishが確認後に再利用されたslotをrenameして新ownerのentryとcredentialを失わせる"
-// scope = "runtime-discovery-registry-mutation-lock"
-// lifecycle = "permanent"
-// @end-test-value
 /** 公開終了処理がスロットを変更している間は新しい公開を待たせ、完了後も旧ハンドルから新所有者を保護する。 */
 test("owner mutation中のslot再利用をregistry lockで直列化する", async () =>
   withRoot(async (root) => {
@@ -282,14 +250,6 @@ test("owner mutation中のslot再利用をregistry lockで直列化する", asyn
     await replacement.cleanupGeneration();
   }));
 
-// @test-value v1
-// kind = "invariant"
-// claim = "lease期限切れでchallengeが失敗したentryだけがstale回収される"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "crashしたownerのentryがactive集合に残り続ける"
-// scope = "runtime-discovery-registry"
-// lifecycle = "permanent"
-// @end-test-value
 /** heartbeat を止めた期限切れの公開は、生存確認も失敗したときに一覧から取り除かれる。 */
 test("期限切れchallenge失敗entryはstale回収される", async () =>
   withRoot(async (root) => {
@@ -317,14 +277,6 @@ test("期限切れchallenge失敗entryはstale回収される", async () =>
     );
   }));
 
-// @test-value v1
-// kind = "invariant"
-// claim = "期限切れでもidentity challenge成功のruntimeはcapacity cleanupで保持される"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "一時的なlease遅延で稼働中runtimeをstale扱いする"
-// scope = "runtime-discovery-registry"
-// lifecycle = "permanent"
-// @end-test-value
 /** 期限が切れていても生存確認に応答する公開は、容量に余裕がない場合にも残す。 */
 test("期限切れchallenge成功entryは保持される", async () =>
   withRoot(async (root) => {
@@ -350,14 +302,6 @@ test("期限切れchallenge成功entryは保持される", async () =>
     );
   }));
 
-// @test-value v1
-// kind = "invariant"
-// claim = "同時publishは完全なentryとcredentialだけを公開し、slot上限を守る"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "partial entryまたはcredential pairがresolverへ公開される"
-// scope = "runtime-discovery-registry"
-// lifecycle = "permanent"
-// @end-test-value
 /** 二件を同時に公開した状態で容量二件の一覧を読み、各登録と同じ世代の資格情報を取得できることを確認する。 */
 test("同時publishはpartial artifactを公開せずcapacityを守る", async () =>
   withRoot(async (root) => {
@@ -379,14 +323,6 @@ test("同時publishはpartial artifactを公開せずcapacityを守る", async (
     await b.cleanupGeneration();
   }));
 
-// @test-value v1
-// kind = "security"
-// claim = "registry capacity到達時はcredential公開前にregistry_capacityで失敗する"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "capacity超過時に新credentialを先に作成してsecret artifactを残す"
-// scope = "runtime-discovery-registry"
-// lifecycle = "permanent"
-// @end-test-value
 /** 容量に達したときは専用エラーを返し、追加の資格情報ファイルにセキュリティ処理を実行しない。 */
 test("capacity fullではsecurity callback前に失敗する", async () =>
   withRoot(async (root) => {
@@ -408,14 +344,6 @@ test("capacity fullではsecurity callback前に失敗する", async () =>
     assert.equal(credentialSecurityCalls, 0);
   }));
 
-// @test-value v1
-// kind = "security"
-// claim = "ACL/security検証失敗時にactive、staging、credential artifactが残らない"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "ACL検証失敗後に未参照のgenerationが残留する"
-// scope = "runtime-discovery-registry"
-// lifecycle = "permanent"
-// @end-test-value
 /** 資格情報ファイルのセキュリティ処理に失敗した場合、公開一覧にも staging にも途中の成果を残さない。 */
 test("security callback失敗時はpublication artifactをrollbackする", async () =>
   withRoot(async (root) => {
@@ -437,15 +365,6 @@ test("security callback失敗時はpublication artifactをrollbackする", async
     assert.deepEqual(names, []);
   }));
 
-// @test-value v1
-// kind = "regression"
-// claim = "entry commit後にmutation lockの解放が失敗しても、publisherは同じpublicationをread-backしてowner entryをrollbackする"
-// oracle = { type = "adr", ref = "ADR-023 publication commit-unknown recovery" }
-// failure_mode = "lock解放失敗をpublish失敗として返す一方、handleを持たないfreshなowner entryとcredentialをregistryへ残す"
-// scope = "runtime-discovery-registry-publication-recovery"
-// lifecycle = "permanent"
-// distinction = "entry commit前のACL失敗ではなく、完全なentryのread-back後にlock directoryの削除だけが失敗する時点を注入する"
-// @end-test-value
 /** 公開を反映した後にロックの解放が失敗したとき、途中の公開を取り消し、後続のロールバック通知も一度だけ行う。 */
 test("publication commit後のlock解放失敗はowner entryをrollbackする", async () =>
   withRoot(async (root) => {
@@ -480,17 +399,6 @@ test("publication commit後のlock解放失敗はowner entryをrollbackする", 
     }
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "heartbeatは保護済みslot内でACL処理を再実行せずleaseをatomic更新する"
-// oracle = { type = "adr", ref = "ADR-023" }
-// fault = "5秒周期のheartbeatがACL helperを起動して共通lockを長時間占有し、fresh runtimeをstale化する"
-// observable = "security call count、lease expiry、fake clock heartbeat callback"
-// observation_boundary = "public-boundary"
-// scope = "runtime-discovery-registry"
-// lifecycle = "permanent"
-// distinction = "初回publish成功では検出できないheartbeat更新とACL再実行抑止を確認する"
-// @end-test-value
 /** テスト時計を進めて heartbeat を更新すると、lease の時刻は進むが初回公開時の ACL 処理は繰り返さない。 */
 test("heartbeatはACL処理を再実行せずfake clockのleaseを更新する", async () =>
   withRoot(async (root) => {
@@ -528,14 +436,6 @@ test("heartbeatはACL処理を再実行せずfake clockのleaseを更新する",
     await publication.cleanupGeneration();
   }));
 
-// @test-value v1
-// kind = "invariant"
-// claim = "retired/staging artifactの回収はboundedでretentionを超えて増加しない"
-// oracle = { type = "adr", ref = "ADR-023" }
-// failure_mode = "stale artifactが無制限に蓄積してregistryを圧迫する"
-// scope = "runtime-discovery-registry"
-// lifecycle = "permanent"
-// @end-test-value
 /** 公開終了で退避された成果の時刻を保持期間より前に設定し、保守処理で退避ディレクトリから除去されることを確認する。 */
 test("retired artifact回収はretention境界でboundedになる", async () =>
   withRoot(async (root) => {
@@ -559,17 +459,6 @@ test("retired artifact回収はretention境界でboundedになる", async () =>
     assert.equal((await readdir(retired)).length, 0);
   }));
 
-// @test-value v2
-// kind = "regression"
-// claim = "別processがmutation lock保持中にcrashしてもstale lock回収後のpublisherは完全なentryを公開できる"
-// oracle = { type = "adr", ref = "ADR-023 cross-process mutation lock recovery" }
-// fault = "crashしたprocessのlockが残留し、同じOSユーザーの全runtime publishとheartbeatを永久に停止させる"
-// observable = "lock取得通知後の子process終了と、期限切れlock回収後にpublishしたentryの参照結果"
-// observation_boundary = "public-boundary"
-// scope = "runtime-discovery-registry-mutation-lock"
-// lifecycle = "permanent"
-// distinction = "同一Node process内のbarrierではなく、独立child processの強制終了とlock mtime expiryを通る"
-// @end-test-value
 /** 専用の子プロセスを公開ロックの保持中に終了させ、古くなったロックがある状態でも別の世代を公開できることを確認する。 */
 test("別process crash後にstale mutation lockを回収してpublishできる", async () =>
   withRoot(async (root) => {

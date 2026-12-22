@@ -9,16 +9,6 @@ import {
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
 import { fixtureSessionManagementScope } from "./fixtures/session-management-scope.js";
-// @test-value v2
-// kind = "security"
-// claim = "Session APIは実binding・現在Turnを要求し、失効bindingや交代済みstoreからselfを返さない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api; https://app.notion.com/4239d4b6f2628041b656c1473047eafe#受け入れ条件" }
-// fault = "終了・別Turnや保存identityの読取中のbinding失効、store交代を無視する"
-// observable = "selfの実Session、401と旧store失敗、および失効後にcurrentTurnを取得しないこと"
-// observation_boundary = "public-boundary"
-// scope = "session-management-runtime"
-// lifecycle = "permanent"
-// @end-test-value
 /** 保存主体を読んでいる間にストアやバインディングが失効すると、自己情報を返さないことを確認する。 */
 test("normal runtime requires captured saved identity and active provider Turn", async () => {
   const bindings = new AgentRuntimeBindingRegistry();

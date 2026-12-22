@@ -30,18 +30,6 @@ import {
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Crew の管理子状態は実呼出元と所属を区別し、他 Crew・旧世代・要求本文を出さず、既存の操作権限を拡大しない"
-// oracle = { type = "contract", ref = "src-shared/session/session-management-contract.ts list_crew_subagents" }
-// fault = "保存 scope や live 世代の混同、詳細または操作権限の漏出、配布 CLI と MCP の公開契約の不一致"
-// observable = "両入口の JSON・禁止コード・CLI 終了コードと公開入力スキーマ"
-// observation_boundary = "public-boundary"
-// scope = "隔離 DB の Worker → Session runtime → loopback HTTP の実配布 CLI・管理 MCP"
-// lifecycle = "permanent"
-// impact = "Crew の待機状況を見誤るか、他 Crew の情報や既存の操作境界を越える"
-// distinction = "個別の保存・スキーマテストだけでは認証から配布入口までの情報境界を確認できない"
-// @end-test-value
 /** 管理子の Crew 状態を別の呼出元から読めても、詳細・回答・停止・送信は引き続き拒否する。 */
 test("bundled CLI and managed MCP read only current Crew Subagent status", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-crew-subagents-"));

@@ -118,17 +118,6 @@ function button(container: Element, name: string): HTMLButtonElement {
   return result;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mermaidの倍率操作はFitの実効倍率から拡縮し、100%とFitへ復帰し、別の図の倍率と位置を変更しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/763 完了条件: 倍率・復帰・各図の独立性" }
-// fault = "操作が表示倍率だけを書き換える、Fitへの復帰時にスクロールが残る、または他の図を変更する"
-// observable = "倍率buttonのtext、canvas寸法、viewportのscrollLeftとscrollTop"
-// observation_boundary = "component-behavior"
-// scope = "MermaidViewportの操作から描画寸法と図ごとのstateへの反映"
-// lifecycle = "permanent"
-// distinction = "既存の画像Fit計算testでは確認しないSVGへの倍率適用と図ごとの状態分離を、小さいDOM fixtureで確認する"
-// @end-test-value
 /** Fit の実効倍率から拡縮して等倍や Fit に戻せ、別の図の倍率とスクロール位置には影響しないことを確認する。 */
 test("Mermaidの拡縮・100%・Fitは図ごとに独立する", async () => {
   await withViewport(async ({ container }) => {
@@ -175,18 +164,6 @@ test("Mermaidの拡縮・100%・Fitは図ごとに独立する", async () => {
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MermaidのSVGとHTML linkはraw targetを既存open処理へ渡し、auxiliary clickやpanはnavigationしない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/768 受入条件: 安全なリンク経路とzoom/pan維持" }
-// fault = "SVGのxlink:hrefを見落とす、browser解決後URLを渡す、またはmiddle-clickやpanでdocument遷移する"
-// observable = "clickのdefaultPrevented、open callbackのtargetと回数、panによるscroll位置"
-// observation_boundary = "component-behavior"
-// scope = "MermaidViewportのSVGとforeignObject内linkに対するevent委譲"
-// lifecycle = "permanent"
-// impact = "図からのリンク操作でElectronの表示面やファイル相対解決を失う"
-// distinction = "通常Markdownのanchor testでは通らないSVG DOMの委譲とpanの入力競合を小さいfixtureで確認する"
-// @end-test-value
 /** SVG と HTML のリンクで元の宛先だけを委譲し、中クリックやパニングでナビゲーションしないことを確認する。 */
 test("Mermaid linkはraw targetを委譲しauxiliary clickとpanで遷移しない", async () => {
   const opened: string[] = [];
@@ -266,18 +243,6 @@ test("Mermaid linkはraw targetを委譲しauxiliary clickとpanで遷移しな�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mermaidの除去済み・不許可destinationは画面遷移せずerrorを示し、同一page fragmentもdocument遷移しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/768 受入条件: 無効・許可されないリンクの画面保持と失敗通知" }
-// fault = "href除去後anchorや不許可schemeを開く、無言で捨てる、またはfragmentで履歴を変更する"
-// observable = "defaultPrevented、role=alertのerror、open callbackの回数、図のDOM保持"
-// observation_boundary = "component-behavior"
-// scope = "MermaidViewportの無効link feedbackとdocument遷移抑止"
-// lifecycle = "permanent"
-// impact = "開けないリンクから復帰不能になるか失敗理由を確認できなくなる"
-// distinction = "Mermaidのsanitizer自体のtestではなくsanitization後のanchorを操作したときの利用者向け境界を確認する"
-// @end-test-value
 /** 無効な宛先では図を残してエラーを表示し、同一ページのフラグメントでは遷移させずエラーとも扱わないことを確認する。 */
 test("Mermaidの無効linkは図を保持してerrorを示す", async () => {
   for (const invalidLink of [
@@ -318,17 +283,6 @@ test("Mermaidの無効linkは図を保持してerrorを示す", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Fitは表示領域のresizeへ追従し、手動倍率はresizeで変わらず、別sourceの図ではFitへ戻る"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/763 完了条件: 狭い表示領域と図単位の独立性" }
-// fault = "幅変更後にFitが見切れる、手動倍率が勝手に変わる、または別図へ拡大stateが漏れる"
-// observable = "resizeとsource切替後の倍率buttonのtextとcanvas寸法"
-// observation_boundary = "component-behavior"
-// scope = "MermaidViewportのresize通知とsource単位のmount境界"
-// lifecycle = "permanent"
-// distinction = "型検査や画像用testはSVG寸法とresize通知から実効倍率への接続を確認しない"
-// @end-test-value
 /** 領域のサイズ変更には Fit だけが追従し、同じ図の手動倍率は維持しつつ別の図に切り替えると Fit に戻ることを確認する。 */
 test("MermaidのFitはresizeへ追従し手動倍率は維持する", async () => {
   await withViewport(async ({ container, resize, render }) => {
@@ -369,17 +323,6 @@ test("MermaidのFitはresizeへ追従し手動倍率は維持する", async () =
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MermaidのCtrl＋wheelは対象のFit実効倍率から既定5または設定された刻みで拡縮し、設定変更時の倍率、通常wheelと別図の倍率を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 共通previewのCtrl＋wheel操作" }
-// fault = "wheelが倍率へ接続されない、逆方向へ拡縮する、通常wheelを奪う、または別図へ倍率が漏れる"
-// observable = "倍率button、SVG canvas寸法、wheelのdefaultPreventedと親への伝播"
-// observation_boundary = "component-behavior"
-// scope = "MermaidViewportの実DOM wheel入力と表示倍率"
-// lifecycle = "permanent"
-// distinction = "button操作testが通らないnative wheelの接続と通常scrollのイベント境界を確認する"
-// @end-test-value
 /** Ctrl 付きホイールは対象の図だけを設定刻みで拡縮し、設定変更そのものや通常ホイールでは倍率を変えないことを確認する。 */
 test("MermaidのCtrl＋wheelは対象だけを拡縮し通常wheelを保持する", async () => {
   await withViewport(async ({ container, render }) => {
@@ -461,17 +404,6 @@ test("MermaidのCtrl＋wheelは対象だけを拡縮し通常wheelを保持す�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MermaidのCtrl＋左dragは対象だけを移動して終了・中断後に停止し、通常の左drag文字選択と右clickを維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 共通previewのCtrl＋左drag移動" }
-// fault = "修飾keyやbuttonを区別せず移動する、Ctrl＋左dragで移動しない、または終了後も移動する"
-// observable = "scrollLeft／scrollTop、pointer capture、移動中class、pointerとcontextmenuのdefaultPrevented"
-// observation_boundary = "component-behavior"
-// scope = "MermaidViewportのpointer入力からscroll移動・終了への反映"
-// lifecycle = "permanent"
-// distinction = "倍率testでは観測できない共通panの修飾key条件、別図の独立性とpointer中断を実componentで検証する"
-// @end-test-value
 /** Ctrl を押した左ドラッグだけが対象図を移動し、終了・中断で止まり、文字選択と右クリックを妨げないことを確認する。 */
 test("MermaidはCtrl＋左dragで移動し文字選択と右clickを保持する", async () => {
   await withViewport(async ({ container }) => {

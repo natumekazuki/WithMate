@@ -138,18 +138,6 @@ test("Markdown linkはmainの既存解決境界でfile resourceへ収束した�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Markdown linkの実在fileはSession root外でも対象確認後にCopy Fileできる"
-// oracle = { type = "contract", ref = "docs/features/windows-file-object-copy.md" }
-// fault = "通常fileをroot外という理由でcopy候補から除外する、またはcopy時の対象確認を飛ばす"
-// observable = "解決されたabsolute resource、確認要求とnative writerの対象path"
-// observation_boundary = "public-boundary"
-// scope = "Markdown link resolution and explicit file copy service"
-// lifecycle = "permanent"
-// impact = "表示されたローカルfileをユーザーがコピーできなくなる"
-// distinction = "既存root内copyとabsolute Previewの直copyではリンク候補判定との接続を確認できない"
-// @end-test-value
 /** ルート外の実在ファイルも候補にできるが、候補解決と実コピーの両方で認可を通す。 */
 test("Markdown linkはroot外absolute-fileも対象確認後にcopyできる", async () => {
   const writes: string[] = [];
@@ -230,17 +218,6 @@ test("現在のabsolute-file preview resourceは明示Copy File操作でcopyで�
   assert.deepEqual(writes, [absoluteResource.absolutePath]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "file object copy serviceはcopy operationを直列化してnative writerの対象順序を保つ"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-object-copy-service.ts: copy queue" }
-// fault = "並行copyがwriterの対象順序を競合させ、先行操作の完了前に後続操作を開始する"
-// observable = "operation orderとnative writerへ渡した対象path"
-// observation_boundary = "public-boundary"
-// scope = "session-file-object-copy-serialization"
-// lifecycle = "permanent"
-// distinction = "単一copy成功では検出できないqueue競合を確認する"
-// @end-test-value
 /** 先行コピーが終わるまで、二件目の書き込みを始めない。 */
 test("file object copy serviceはcopy operationを直列化してread-back競合を避ける", async () => {
   const order: string[] = [];
@@ -297,17 +274,6 @@ test("file object copy serviceはcopy operationを直列化してread-back競合
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Files context menuはpopup close後もcopy resultを優先して通知する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-object-copy-service.ts: context menu copy" }
-// fault = "popup closeを成功扱いしてcopy失敗または結果を利用者へ伝えない"
-// observable = "popup callback、copy result、close state"
-// observation_boundary = "public-boundary"
-// scope = "session-file-context-menu-copy"
-// lifecycle = "permanent"
-// distinction = "copy service直呼出では検出できないpopup lifecycle競合を確認する"
-// @end-test-value
 /** コピーの選択直後にメニューが閉じても、閉じただけの結果でコピー結果を上書きしない。 */
 test("Files context menuは選択後のpopup closeよりcopy resultを優先する", async () => {
   let menuTemplate: Array<{ click?: () => void }> = [];

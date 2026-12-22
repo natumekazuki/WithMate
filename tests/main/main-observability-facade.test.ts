@@ -21,18 +21,6 @@ function createService() {
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "有効化したOpenCodeの正常取得でGo枠がなければ、実adapterのnull結果を枠なしのunsupportedとして公開する"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "OpenCodeをpoll対象から除外するか、Go枠なしの取得結果をreadyや残量の数値へ変換する"
-// observable = "実OpenCode adapterの取得回数と、Main cacheが公開するstatus、updatedAt、snapshots、rateLimits"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode quota facade lifecycle"
-// lifecycle = "permanent"
-// impact = "取得不能を有効な残量と誤表示してprovider選択や利用判断を誤らせる"
-// distinction = "実adapterとMainのpolling/cache経路を通し、nullがrenderer向けのunsupported状態となる境界を検証する"
-// @end-test-value
 /** Go 枠が存在しない実アダプター応答を未対応として保持し、無効化後は再取得しない。 */
 test("OpenCode Go枠なしを実adapterからMain cacheへ投影する", async (t) => {
   t.mock.timers.enable({
@@ -105,18 +93,6 @@ test("OpenCode Go枠なしを実adapterからMain cacheへ投影する", async (
   assert.equal(facade.getProviderQuotaTelemetry("opencode"), null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "有効providerだけを起動/設定変更時に取得し、無効化で停止し、Window取得はcache参照だけになる"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "無効providerを起動するか、認証変更で旧値を残すか、Window読取ごとに取得する"
-// observable = "providerと認証設定ごとのadapter呼出し、設定変更直後とWindow取得結果"
-// observation_boundary = "public-boundary"
-// scope = "Main quota settings and window boundary"
-// lifecycle = "permanent"
-// impact = "意図しない認証先へのアクセスや別accountの残量表示を招く"
-// distinction = "service単体では設定とadapterへの接続を通らず、mock clockで呼出し回数を直接確認する"
-// @end-test-value
 /** 有効設定や認証の変更にだけ追従し、ウィンドウ側のキャッシュ読取では再取得しない。 */
 test("Main quotaは有効化と認証変更を反映しWindowから再取得しない", async (t) => {
   t.mock.timers.enable({
@@ -215,16 +191,6 @@ test("Main quotaは有効化と認証変更を反映しWindowから再取得し�
   assert.equal(calls.length, 4);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainObservabilityFacadeがquota更新とsession observability stateをserviceへ委譲する"
-// oracle = { type = "contract", ref = "src-electron/app/main-observability-facade.ts" }
-// fault = "provider quota更新入力またはquota/context telemetryの取得結果がfacade境界で欠落・誤変換される"
-// observable = "adapterへのquota入力とserviceから取得したtelemetry state"
-// observation_boundary = "public-boundary"
-// scope = "main-observability-facade"
-// lifecycle = "permanent"
-// @end-test-value
 /** 更新時にアダプターへ設定を渡し、利用枠と文脈の観測値をサービスから公開する。 */
 test("MainObservabilityFacade は observability service を透過し quota refresh を helper 経由で行う", async () => {
   const service = createService();

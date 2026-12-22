@@ -9,18 +9,6 @@ import {
   getSandboxOptionsForProviderSelection,
 } from "../../src-shared/settings/provider-runtime-options.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Claudeの内部承認値の互換集合とProvider別の既定値を維持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
-// fault = "保存済みClaudeの固有権限を失うか、Claudeの新規Sessionをuntrustedで開始する"
-// observable = "承認optionのvalue一覧とprovider別既定mode"
-// observation_boundary = "public-boundary"
-// scope = "claude-approval-options"
-// lifecycle = "permanent"
-// impact = "Claude SDKでサポートされない実行modeの選択・既定利用を防ぐ"
-// distinction = "型は全provider共通のapproval unionを許すため、provider別option/defaultの実値を確認する"
-// @end-test-value
 /** Claude の固有モードが選択肢から漏れず、Claude と Codex がそれぞれの既定の承認方式を維持することを確かめる。 */
 test("Claude preserves accepted internal approval values and the on-request default", () => {
   assert.deepEqual(
@@ -38,18 +26,6 @@ test("Claude preserves accepted internal approval values and the on-request defa
   assert.equal(getDefaultApprovalModeForProvider("codex"), "untrusted");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信時検証はClaudeの承認方針・Reviewerの有効な組合せとSpeedを保持し、不正な組合せと他provider向け固有modeを拒否する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes; docs/design/electron-session-store.md" }
-// fault = "対応するClaude設定が拒否されるか、Auto Reviewと固有方針の不正な組合せや別providerへの固有mode送信を許す"
-// observable = "validateSessionExecutionOptionsの返却値とprovider別拒否error、内部候補"
-// observation_boundary = "public-boundary"
-// scope = "provider execution options validation"
-// lifecycle = "permanent"
-// impact = "選択できても送信できない状態や別providerへの未対応mode送信を防ぐ"
-// distinction = "selector一覧とSDK callback testは送信要求の信頼境界を通らない"
-// @end-test-value
 /** Claude の有効な承認・Reviewer・Speed の指定は送信時に保持し、非対応の組合せや他 Provider 向け固有モードは拒否することを確認する。 */
 test("Claude permission options pass execution validation only for their supported provider", () => {
   const catalog = {
@@ -126,18 +102,6 @@ test("Claude permission options pass execution validation only for their support
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeの内部Approvalはon-request、never、safety-focusedだけを受け付け、既定はon-requestを保つ"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
-// fault = "native API非対応のmodeを選べるか、未承認で自動実行を既定にする"
-// observable = "approval option value一覧とprovider既定mode"
-// observation_boundary = "public-boundary"
-// scope = "opencode-approval-options"
-// lifecycle = "permanent"
-// impact = "承認の意味がnative runtimeと一致せず、意図しない自動実行または実行失敗になる"
-// distinction = "共通approval型は全providerのmodeを許すためprovider固有の許可集合を検出できない"
-// @end-test-value
 /** OpenCode の承認候補に Safety Focused を含めても、既定値は on-request のままであることを確認する。 */
 test("OpenCode accepts Safety Focused without changing the existing approval default", () => {
   assert.deepEqual(

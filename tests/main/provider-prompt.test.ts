@@ -86,18 +86,6 @@ it("composes verbatim Session Instructions or omits the section", () => {
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "失敗Turnの再実行はGUI要求と元のSession送信者を分け、固定入力が変わった場合はGUI編集としてProviderへ渡す"
-// oracle = { type = "contract", ref = "docs/design/prompt-composition.md: 来歴と原依頼" }
-// fault = "元Session指示を新規GUI指示に偽装する、GUI編集後の入力を元Session指示として渡す、再実行した主体や元来歴を落とす"
-// observable = "変更の有無に対応する入力のGUI actor、元Session、編集者、本文見出しと本文"
-// observation_boundary = "consumer"
-// scope = "Providerへの失敗Turn再実行の来歴"
-// lifecycle = "permanent"
-// impact = "Agentが過去の別Session指示をユーザーの新規指示と誤認する"
-// distinction = "storage testはProvider向けpromptにおける実行主体と本文の表現を検証しない"
-// @end-test-value
 /** 失敗したSession入力をGUIから再実行しても元送信者を残し、本文を変更した場合だけGUI編集として区別する。 */
 it("Session指示の再実行はGUI操作と元送信者を分ける", () => {
   const target = {
@@ -149,16 +137,6 @@ it("Session指示の再実行はGUI操作と元送信者を分ける", () => {
   assert.match(alreadyEdited, /# User Input\n\n編集して再送$/);
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "予約発火の失敗TurnをGUIから手動再送するとき、未編集本文はRetried Scheduled Inputとして扱い、再送操作のGUIユーザーと元の予約登録主体を区別する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "未編集の予約本文をRetried User Inputと誤記する、元の登録主体や編集済み再送のGUI編集表記を落とす"
-// observable = "composeProviderInputの来歴行と末尾見出し"
-// observation_boundary = "public-boundary"
-// scope = "予約由来失敗Turnの手動再送来歴"
-// lifecycle = "permanent"
-// @end-test-value
 /** 予約由来の失敗 Turn を GUI から再送したとき、未編集は予約本文のまま区別し編集時は既存の GUI 編集来歴を保つ。 */
 it("予約発火の手動再送はGUI操作と予約本文・元登録主体を区別する", () => {
   const target = {
@@ -473,16 +451,6 @@ it("Local PR通知は照会先と観測イベントを保ち、編集時は本�
   assert.doesNotMatch(older, /Head commit:|Target commit:|approval recorded/u);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "snapshotとownerから人格/Roleを選び、定義内backtickを保つfenceとauthoring・設定OFF・neutralの作業先/原依頼を保つ"
-// oracle = { type = "contract", ref = "src-electron/providers/provider-prompt.ts: composeProviderPrompt" }
-// fault = "AuxへMainのRoleを渡すか設定切替で別のcontextや原依頼を失う"
-// observable = "composerのRole・人格・日時・folder"
-// observation_boundary = "public-boundary"
-// scope = "通常/authoring/neutral/Auxiliaryと個別toggle"
-// lifecycle = "permanent"
-// @end-test-value
 /** 実行先と各フォルダーの出力を保ち、Session種別やトグルに応じてRole・人格・日時の必要な箇所だけを切り替える。 */
 it("Session種別・owner・toggleを適用し作業境界を保つ", () => {
   const base = input();
@@ -554,16 +522,6 @@ it("Session種別・owner・toggleを適用し作業境界を保つ", () => {
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "GUI/Session/Auxiliary/unknownの出所・参照・send/steer・null/真偽を元依頼と分離する"
-// oracle = { type = "contract", ref = "docs/design/prompt-composition.md" }
-// fault = "不明をGUIやfalseへ補完するか送り元ID/世代/Turn/操作を混同する"
-// observable = "composeProviderInputの来歴fieldと末尾の原依頼"
-// observation_boundary = "public-boundary"
-// scope = "来歴の表示投影"
-// lifecycle = "permanent"
-// @end-test-value
 /** GUI、Main、Auxiliary、不明の来歴を区別し、送信元の世代・操作や変更判定を本文とは別に保持する。 */
 it("実話者・操作・参照・比較状態をデータとして保持する", () => {
   const target = { targetSessionId: "self", targetIncarnationId: "v1" };
@@ -621,16 +579,6 @@ it("実話者・操作・参照・比較状態をデータとして保持する"
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Coordination通知は送信元、照会キー、通知時の回答版と本文一通を渡す"
-// oracle = { type = "contract", ref = "src-shared/coordination/coordination-delivery.ts" }
-// fault = "GUIとSessionの出所、回答の版を取り違えるか、保存済み状態や本文を重複して注入する"
-// observable = "composerのCoordination参照・出所と原依頼"
-// observation_boundary = "public-boundary"
-// scope = "Coordination入力投影"
-// lifecycle = "permanent"
-// @end-test-value
 /** 相談本文と回答本文を重ねず、通知固有の参照と既存の送信元を保持する。 */
 it("Coordinationは通知時点の参照と本文一通だけを渡す", () => {
   const target = {
@@ -677,18 +625,6 @@ it("Coordinationは通知時点の参照と本文一通だけを渡す", () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "今回の保存入力と最終回答目印とは別に、明示返信の必要IDだけが来歴後・本文前へ入る"
-// oracle = { type = "contract", ref = "docs/design/prompt-composition.md#metadataと必要時取得" }
-// fault = "識別情報や返信参照に応じてsystemへ定型指示を足す、未指定入力や見出し風の本文から参照を生成する、識別情報を元本文と混ぜる、受付と保存seqを取り違える"
-// observable = "実共通builderのsystemとinput、および同じ入力の明示なし・保存発言・受付参照の差"
-// observation_boundary = "public-boundary"
-// scope = "通常TurnとSteerが使う共通provider入力"
-// lifecycle = "permanent"
-// impact = "Agentが別メッセージを返信先と扱うか不要本文がコンテキストへ入る"
-// distinction = "レンダラーの引用表示とSQLiteの参照保管だけではProviderへ渡る位置・最小情報を確認できない"
-// @end-test-value
 /** 明示された返信参照は来歴の後に別枠で置き、本文中の見出しや自分の発言IDを返信先と解釈しない。 */
 it("返信の必要IDのみを来歴と原文の間に置く", () => {
   const base = input();

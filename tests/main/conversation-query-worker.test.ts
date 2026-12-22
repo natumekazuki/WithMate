@@ -78,18 +78,6 @@ async function fixture() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "枠のFindとMessages navigatorは表示外の元message seqも対象にし、継続pageとBookmark絞込みでも別の枠を混ぜない"
-// oracle = { type = "contract", ref = "docs/design/session-history.md#main列の初期枠子session枠" }
-// fault = "全件検索や表示中のsliceへ誤って戻る、継続pageの表示先が旧スレッドのままになる"
-// observable = "実Workerの検索件数、2 page目の正本message seq、投影が違うstampのinvalidated、Bookmark一覧"
-// observation_boundary = "public-boundary"
-// scope = "保存済み会話のFind/navigatorで同じ所属範囲と正本seqを維持する"
-// lifecycle = "permanent"
-// impact = "無関係な本文が見つかる、古い発言やブックマークへ到達できない"
-// distinction = "既存の全履歴検索のpagingやrenderer fixtureでは、同じWorkerに異なる所属範囲の継続を渡した際の境界を確認しない"
-// @end-test-value
 /** 指定した枠の検索やブックマーク一覧で、表示末尾より前の正本メッセージ番号と範囲を維持することを確認する。 */
 test("scoped Find and Messages pages retain canonical indexes outside the tail", async () => {
   const f = await fixture();
@@ -182,18 +170,6 @@ test("scoped Find and Messages pages retain canonical indexes outside the tail",
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "検索modeを切り替えたraw-source anchorは同じmessageとoffsetのglobal ordinalへ解決し、anchor省略の継続pageでも維持される"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: FindのPreview／Source切替" }
-// fault = "原文と描画の順序差を無視するかmessageを取り違えるかpage取得でanchorを失う"
-// observable = "Main／Auxiliary実WorkerのanchorOrdinalとそのordinalから取得したmessageIndex／occurrenceIndex"
-// observation_boundary = "public-boundary"
-// scope = "conversation-search-source-anchor"
-// lifecycle = "permanent"
-// impact = "mode切替で別の出現へ移動してしまうことを防ぐ"
-// distinction = "parserのoffset testでは全履歴の累積ordinalとproducerに保持したanchorの継続page伝播を確認できない。既存の小SQLite fixtureを使う"
-// @end-test-value
 /** 同じ原文位置を、Main と Auxiliary のそれぞれの検索表示モードで一致位置へ解決する。 */
 test("全履歴検索はraw-source anchorをmode別ordinalへ解決する", async () => {
   const f = await fixture();
@@ -267,18 +243,6 @@ test("全履歴検索はraw-source anchorをmode別ordinalへ解決する", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "storage検索は負数・小数・safe integer超過・空区間のanchorをWorker scan前に拒否する"
-// oracle = { type = "contract", ref = "src-shared/session/conversation-page.ts: ConversationSearchAnchor" }
-// fault = "不正なmessage indexまたはraw offsetをanchorとして受け入れる"
-// observable = "実storage Worker経由のsearchConversationによるanchor invalid rejection"
-// observation_boundary = "public-boundary"
-// scope = "conversation-search-anchor-validation"
-// lifecycle = "permanent"
-// impact = "壊れたrenderer要求から不正な選択解決を返すことを防ぐ"
-// distinction = "型検査ではruntime入力の数値境界を検証できず、IPC単体testではstorage公開入口のvalidationを通らない"
-// @end-test-value
 /** 原文アンカーの位置が非整数・範囲外・逆順などの場合に検索入力を拒否する。 */
 test("storage検索は不正なraw-source anchorを拒否する", async () => {
   const f = await fixture();
@@ -316,18 +280,6 @@ test("storage検索は不正なraw-source anchorを拒否する", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main／Auxiliaryの検索はPreviewでも原文属性を見つけ、navigatorは各ownerのproviderで固有参照を投影する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#assistant-file-references" }
-// fault = "Preview検索から原文属性が落ちるか親のproviderをAuxiliaryへ流用してnavigatorの表示labelを誤る"
-// observable = "実storage Workerから取得するpreview／Sourceの検索件数とnavigatorのpreview"
-// observation_boundary = "public-boundary"
-// scope = "Main／Auxiliary query ownerのprovider伝播"
-// lifecycle = "permanent"
-// impact = "表示と全履歴検索の一致が崩れ、誤った検索結果や要約を返す"
-// distinction = "共有parser testと型検査ではDB ownerからCPU Workerまでの伝播を通らない。小さい2ownerのSQLite fixtureでCodex／非Codexの配置を入れ替えて確認する"
-// @end-test-value
 /** Main と Auxiliary で異なるプロバイダーを使うとき、それぞれ自身のルールで同じ本文を投影する。 */
 test("全履歴投影は会話ownerごとのproviderを使う", async () => {
   const text = 'visualize{"path":"/work/chart.html","title":"Hidden Title"}';
@@ -386,17 +338,6 @@ test("全履歴投影は会話ownerごとのproviderを使う", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "保存した子の結果をPreviewでは各応答本文の表示順で検索し、Sourceでは保存原文を検索する"
-// oracle = { type = "contract", ref = "#716 第5版レビュー指摘6" }
-// fault = "PreviewでWindowsパスのJSONエスケープを検索したり、画面にない子IDを一致として返したりする"
-// observable = "実Storage Workerの一致件数と保存seq・本文内の一致順"
-// observation_boundary = "public-boundary"
-// scope = "キュー受付の出所がある保存入力に対するPreviewとSourceの全履歴検索"
-// lifecycle = "permanent"
-// distinction = "投影単体のテストでは保存本文に含まれない受付の出所をWorkerが読み取れるか検出できない"
-// @end-test-value
 /** 受付の出所で管理下の結果を識別し、PreviewだけJSONではなく表示される本文を検索する。 */
 test("保存された子の結果のFindはPreviewとSourceを区別する", async () => {
   const f = await fixture();
@@ -494,18 +435,6 @@ test("保存された子の結果のFindはPreviewとSourceを区別する", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Worker検索はMain/Auxiliary全履歴のsourceとpreview意味・seq・occurrenceを維持し、任意offsetを同じstampで64件以内に返す"
-// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
-// fault = "末尾会話だけを検索するか全matchを一度に返すかMarkdown原文固有の一致をpreview検索から落とす"
-// observable = "実Workerから取得したtotalCount、64件page、stamp再取得page、source/preview件数、navigator Bookmarkとpreview"
-// observation_boundary = "public-boundary"
-// scope = "v6-storage-worker-conversation-query"
-// lifecycle = "permanent"
-// impact = "過去検索とBookmark移動の欠落、Rendererへの巨大結果転送を防ぐ"
-// distinction = "同期page storage testや型検査ではCPU Worker・専用command・全履歴paged query結果を観測できない。小SQLite fixtureの実Workerを利用する"
-// @end-test-value
 /** 実 Worker の検索が末尾だけでなく全履歴を対象にし、結果を有限のページで返すことを確認する。 */
 test("実Worker検索は全履歴の意味と有限pageを維持する", async () => {
   const f = await fixture();
@@ -615,18 +544,6 @@ test("実Worker検索は全履歴の意味と有限pageを維持する", async (
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "全履歴queryのPromiseはDB tailを所有せず、検索開始後の無関係なmetadata更新がquery完了前に返る"
-// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
-// fault = "conversation query全体を通常DB commandの直列tailへ入れてmetadata更新を待たせる"
-// observable = "実Workerへの検索とtitle更新の完了event順序と保存されたtitle"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-query-and-db-command-isolation"
-// lifecycle = "permanent"
-// impact = "検索による保存・一覧・別操作のhead-of-line待ちを防ぐ"
-// distinction = "型検査と同期store testはWorker tailの占有を検出しない。実Workerで完了順序を確認するため機器速度の閾値を必要としない"
-// @end-test-value
 /** 全履歴検索の処理中でも、無関係なタイトル更新が検索完了を待たずに進むことを確認する。 */
 test("query全体は通常DB commandのtailを占有しない", async () => {
   const f = await fixture();
@@ -665,18 +582,6 @@ test("query全体は通常DB commandのtailを占有しない", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "単独の256KiB超本文と大量occurrenceも無断で切らず全件数を数え、64件pageと160codepoint navigator previewを返す"
-// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
-// fault = "batch byte上限で巨大本文を切り捨てるかoccurrence上限で件数を減らすかpreviewをUTF-16単位で切る"
-// observable = "巨大本文検索のtotalCountと末尾offset page、絵文字previewのcodepoint件数と末尾記号"
-// observation_boundary = "public-boundary"
-// scope = "v6-query-large-message-and-unicode-preview"
-// lifecycle = "permanent"
-// impact = "長い会話の検索漏れとpreviewの文字破損、巨大結果転送を防ぐ"
-// distinction = "135件の小本文fixtureはbyte上限超過も一本文内の大量matchも検証しない。実Workerで1MiBのsourceを利用し巨大match配列をoracleに作らない"
-// @end-test-value
 /** 大きな一つの本文を途中で切らずに検索しながら、応答に含む一致件数は上限内に収める。 */
 test("巨大な単独本文を切らず大量matchを有限pageで返す", async () => {
   const f = await fixture();
@@ -729,18 +634,6 @@ test("巨大な単独本文を切らず大量matchを有限pageで返す", async
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "別会話やmetadataの変更はquery stampを維持し、対象本文・Bookmark・削除再作成とgeneration交換では古いstampを失効させる"
-// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
-// fault = "全mutationでqueryを失効させるか対象の変更後も古い結果pageを再公開する"
-// observable = "metadata変更後のcompleteと本文・Bookmark・再作成・reopen後のinvalidated outcome"
-// observation_boundary = "public-boundary"
-// scope = "v6-query-owner-revision-and-generation"
-// lifecycle = "permanent"
-// impact = "実行中の別会話による検索取消と古い会話結果への移動を防ぐ"
-// distinction = "SQL保存testや型検査はquery cacheのtarget revisionとgeneration寿命を観測しない。実Workerの操作結果を確認する"
-// @end-test-value
 /** 対象会話と保存世代の更新だけが検索スタンプを失効させ、メタデータや別会話の更新では維持する。 */
 test("query stampは対象revisionとgenerationだけに従う", async () => {
   const f = await fixture();
@@ -862,18 +755,6 @@ test("query stampは対象revisionとgenerationだけに従う", async () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Main/Auxiliaryの開始・steer・terminal appendは同ownerのqueryを失効させ新しい本文を検索へ反映し、runtime metadata checkpointはstampを維持する"
-// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
-// fault = "append commandがquery revision通知を欠いて古いpageとCPU投影を再利用するかmetadata checkpointが本文queryを取り消す"
-// observable = "実Workerのappend後invalidated outcomeと再検索の件数・末尾seq、checkpoint後の同stamp complete"
-// observation_boundary = "public-boundary"
-// scope = "v6-storage-worker-runtime-append-query-revision"
-// lifecycle = "permanent"
-// impact = "実行中の追加入力と確定応答が検索から欠落すること、本文不変の更新による不要な検索取消を防ぐ"
-// distinction = "full upsertやBookmarkのquery testはmetadata-only runtimeのappend経路を通らず、append保存testはquery cacheの寿命を観測しない。小SQLite fixtureで実Workerの結果を検査する"
-// @end-test-value
 /** Main と Auxiliary の本文追記では検索が失効し、本文を変えないチェックポイントでは検索を継続できる。 */
 test("runtime appendはqueryを失効させcheckpointは維持する", async () => {
   const f = await fixture();
@@ -1052,18 +933,6 @@ test("runtime appendはqueryを失効させcheckpointは維持する", async () 
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "同producer最新queryと取消はobsolete CPU処理を停止して後継を進め、異なるrequestIdの取消は後継を止めない"
-// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
-// fault = "古いCPU処理を後継が待ち続けるか古いIDのcancelが最新queryを取り消す"
-// observable = "obsolete queryのcancelled、新queryのcomplete、CPUが停止しない場合の試験deadline超過"
-// observation_boundary = "component-behavior"
-// scope = "generation-local-conversation-query-coordinator"
-// lifecycle = "permanent"
-// impact = "入力変更・Window閉鎖後のobsolete検索による長時間待ちを防ぐ"
-// distinction = "通常の高速Markdown fixtureではhard-stop期限とlatest集約の欠陥を検出できない。専用CPU-only fixtureを実Workerとして使用する"
-// @end-test-value
 /** 同じ発行元の古い検索を取り消して計算 Worker を停止し、後続の検索が完了できることを確認する。 */
 test(
   "latestとcancelはobsolete CPU Workerを停止して後継を進める",

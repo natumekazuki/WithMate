@@ -72,18 +72,6 @@ function createLatestSessionSummary(
 
 /** 新規Sessionで使う実行設定について、現在値・履歴・発見済みカタログとProvider既定値の優先順位を検証する。 */
 describe("SessionLaunchSelectionService", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "新規会話は無効な継承Modelを別Modelへ自動変更せず作成前に拒否する"
-  // oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
-  // fault = "現在選択や保存済み直近値の無効化を無視するかSDK既定値へ置換する"
-  // observable = "launch選択のrejectと有効化後の同一Model解決"
-  // observation_boundary = "public-boundary"
-  // scope = "新規SessionのModel有効化境界"
-  // lifecycle = "permanent"
-  // impact = "無効なModelのSessionが作成されるか利用者が選ばないModelへ切り替わる"
-  // distinction = "runtimeの送信拒否では作成前の継承値検証を確認できない"
-  // @end-test-value
   /** 無効になった履歴モデルを置き換えず拒否し、有効化すれば同じモデルを再び選択する。 */
   it("無効な直近Modelを自動切替せず拒否する", async () => {
     const settings = normalizeAppSettings({
@@ -103,18 +91,6 @@ describe("SessionLaunchSelectionService", () => {
     settings.modelAvailability = {};
     assert.equal((await service.resolve("codex")).model, "saved-model");
   });
-  // @test-value v2
-  // kind = "contract"
-  // claim = "保存modelと作成開始時のSDK既定値を保持し、未選択の作成だけ対象workspaceとproviderのdiscoveryを待つ"
-  // oracle = { type = "contract", ref = "accepted behavior: saved selections survive discovery changes; new selections use SDK defaults" }
-  // fault = "保存選択を既定値へ置換するか、未選択の作成で別workspaceの候補を使う"
-  // observable = "resolve結果のmodel/depthと対象discovery要求"
-  // observation_boundary = "public-boundary"
-  // scope = "session-launch-discovery-selection"
-  // lifecycle = "permanent"
-  // impact = "既存会話の利用modelを変えず、workspace固有のnative設定で新規会話を作る"
-  // distinction = "helper単独testでは履歴選択と初回discovery待機の分岐を確認できない"
-  // @end-test-value
   /** 保存モデルと深度を発見前も保持し、未選択の開始だけ対象ワークスペースでSDK既定値を待つ。 */
   it("保存選択は未取得catalogから保持し未選択だけ対象discoveryを待つ", async () => {
     let latest: SessionSummary | null = createLatestSessionSummary({
@@ -165,18 +141,6 @@ describe("SessionLaunchSelectionService", () => {
     assert.deepEqual(requests, [["C:/selected-workspace", undefined]]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "明示した未対応ProviderやcatalogにないProviderのlaunchを別Providerへ置き換えない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-launch-selection-service.ts#SessionLaunchSelectionService" }
-  // fault = "catalog fallbackまたはenabled判定だけで未知Providerのlaunchを許可する"
-  // observable = "resolveのrejectと履歴取得回数"
-  // observation_boundary = "public-boundary"
-  // scope = "session-launch-provider-identity"
-  // lifecycle = "permanent"
-  // impact = "Codexでも有効なmodelを持つcustom Providerを誤って起動し、別契約を消費することを防ぐ"
-  // distinction = "resolver単独testではlaunch時の既定選択や履歴継承への進入を検出できない"
-  // @end-test-value
   /** 未対応IDやカタログで未取得のProviderを黙って置換せず、履歴の読込にも進まない。 */
   it("未対応Providerの明示指定をcatalog登録の有無にかかわらず拒否する", async () => {
     const catalog = createModelCatalogSnapshot();
@@ -214,18 +178,6 @@ describe("SessionLaunchSelectionService", () => {
     assert.equal(historyReads, 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Provider未指定時はCodexを選び、無効なら別Providerに切り替えず失敗する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-launch-selection-service.ts#SessionLaunchSelectionService" }
-  // fault = "無効なCodexを実行するか別Providerへ切り替える"
-  // observable = "resolveのProvider IDと対応Provider不在時のreject"
-  // observation_boundary = "public-boundary"
-  // scope = "session-launch-default-provider"
-  // lifecycle = "permanent"
-  // impact = "未対応Providerだけが有効なcatalogで別Providerを実行しない"
-  // distinction = "明示指定の拒否とは別の未指定時探索分岐を、外部runtimeなしで短時間に検証する"
-  // @end-test-value
   /** Provider省略時はCodexを選び、無効な場合は別の有効なProviderへフォールバックしない。 */
   it("未指定時はCodexを選び無効なら拒否する", async () => {
     const catalog = createModelCatalogSnapshot();
@@ -257,16 +209,6 @@ describe("SessionLaunchSelectionService", () => {
     await assert.rejects(service.resolve(), /Provider codex is disabled/);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "新規Sessionの初期設定は保存完了前でも同providerの現在選択を優先する"
-  // oracle = { type = "contract", ref = "src-electron/session/current-execution-selections.ts#CurrentExecutionSelections" }
-  // fault = "現在選択があるのにDBの古い値を初期値に使う"
-  // observable = "resolveが返すmodel、reasoningEffort、speed、reviewer"
-  // observation_boundary = "public-boundary"
-  // scope = "session-launch-selection"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** checkpoint前でも同Providerの現在選択を優先し、モデル・深度・速度・審査役を引き継ぐ。 */
   it("checkpoint未完了でも現在選択から新規会話を開始する", async () => {
     const service = new SessionLaunchSelectionService({
@@ -303,16 +245,6 @@ describe("SessionLaunchSelectionService", () => {
     assert.equal(selection.codexReviewer, "auto-review");
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "新規Copilot Sessionは直近SessionのFastを継承するが、自動審査は引き継がない"
-  // oracle = { type = "contract", ref = "accepted behavior: new Session runtime selection inheritance" }
-  // fault = "直近SessionのFastを破棄するか、非対応のProviderへ自動審査を引き継ぐ"
-  // observable = "resolve()が返すSessionLaunchSelectionのcodexSpeedとcodexReviewer"
-  // observation_boundary = "public-boundary"
-  // scope = "session-launch-selection"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 指定したCopilotに対してだけ履歴を問い合わせ、対応する実行設定を継承する。 */
   it("選択した provider の直近 Session から実行設定をまとめて解決する", async () => {
     const queriedProviderIds: string[] = [];
@@ -348,16 +280,6 @@ describe("SessionLaunchSelectionService", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "履歴のない新規SessionはCodex speedをStandard、ReviewerをUserで初期化する"
-  // oracle = { type = "contract", ref = "accepted behavior: new Session default" }
-  // fault = "履歴のない新規SessionがFastまたはAuto-reviewで作成される"
-  // observable = "resolveが返すspeedとreviewer"
-  // observation_boundary = "public-boundary"
-  // scope = "session-launch-selection"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 履歴未作成のCodexではカタログ既定モデルと既定の実行設定を使い、速度と審査役をStandard・Userにする。 */
   it("対象 provider の履歴がなければ catalog と安全側の既定値を使う", async () => {
     const service = new SessionLaunchSelectionService({
@@ -387,18 +309,6 @@ describe("SessionLaunchSelectionService", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "履歴のないClaude Agent Sessionはcatalogのmodelを使いon-requestで開始する"
-  // oracle = { type = "contract", ref = "accepted behavior: Claude Agent SDK approval mode" }
-  // fault = "Claudeの新規Sessionに共通approval既定値のuntrustedを適用する"
-  // observable = "resolve()が返すProvider、model、approvalMode"
-  // observation_boundary = "public-boundary"
-  // scope = "claude-session-launch-defaults"
-  // lifecycle = "permanent"
-  // impact = "Claude Agent SDKが要求する承認modeと異なる設定でsessionを開始しない"
-  // distinction = "runtime option helperのtestではlaunchが実際に選ぶ既定値とcatalog selectionを検出できない"
-  // @end-test-value
   /** Claude Agentの初回起動ではカタログの既定モデルとon-requestを使う。 */
   it("履歴のないClaude Agent Sessionはon-requestとcatalog既定modelを使う", async () => {
     const service = new SessionLaunchSelectionService({

@@ -273,18 +273,6 @@ describe("home-launch-actions", () => {
     assert.deepEqual(harness.openedSessions, []);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "閉じた開始要求が結果を返さない時は未作成と断定せず、現在のdialogを変更せずに確認不能の結果を通知する"
-  // oracle = { type = "contract", ref = "GitHub Issue #753 / docs/design/desktop-ui.md New Session dialog" }
-  // fault = "null結果を現在のfeedbackへ混入させる、busyを解除する、または自動再作成する"
-  // observable = "所属済み結果通知、createSession回数、dialog feedbackとbusyの通知履歴、closeとopenの呼出数"
-  // observation_boundary = "public-boundary"
-  // scope = "startHomeLaunchの遅延したnull結果"
-  // lifecycle = "permanent"
-  // impact = "結果不明の作成を再送して重複Sessionを作ることと、新しい試行の状態破壊を防ぐ"
-  // distinction = "Electron APIの成功型にはないnullを返し得るrenderer adapter境界を、型検査や正常系と分けて小さなPromiseで検証する"
-  // @end-test-value
   /** 閉じた試行が null で完了したら、現在のダイアログを更新せず確認不能として通知し、自動再作成しないことを確認する。 */
   it("閉じた要求のnull結果は新しいdialogへ反映せず確認不能として通知する", async () => {
     let current = true;
@@ -325,18 +313,6 @@ describe("home-launch-actions", () => {
     assert.deepEqual(harness.openedSessions, []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Randomは履歴とopen Window一覧の両取得成功時だけ開始でき、固定Characterはこの2取得に依存しない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / docs/adr/004-launch-character-random-selection.md Decision" }
-  // fault = "Startの有効判定と実行guardが食い違うか、取得失敗を0件としてRandomを開始するか、固定選択を不要に妨げる"
-  // observable = "全取得状態の組合せでのcanStartSession、createSession呼出回数、作成Character ID、起動中状態"
-  // observation_boundary = "public-boundary"
-  // scope = "Home launch readiness projection and action"
-  // lifecycle = "permanent"
-  // impact = "押せるのに開始できない操作と、履歴取得失敗による不正な抽選を防ぐ"
-  // distinction = "既存の個別guard testでは検出しない表示判定との一致、固定選択、取得済み0件とneutralを小さな状態表で検証する"
-  // @end-test-value
   /** 利用履歴と Window 一覧の取得状態を全組合せで試し、Random と固定選択のボタン有効判定が実際の作成可否と一致することを確認する。 */
   it("Randomと固定選択の取得前提がprojectionと開始処理で一致する", async () => {
     const states = [
@@ -431,16 +407,6 @@ describe("home-launch-actions", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "元Providerと有効なWorkspaceで、抽選済みの未確認要求だけを元の内容・IDで再送できる"
-  // oracle = { type = "contract", ref = "ISSUE-658 A v7 技術判定" }
-  // fault = "結果未確認でない要求やProvider・Workspaceが無効な要求を送るか、元の抽選済み要求のRetryを妨げる"
-  // observable = "履歴・使用中Windowの両取得失敗時の作成呼び出し、送信内容・ID、再抽選の有無"
-  // observation_boundary = "public-boundary"
-  // scope = "Homeの抽選済み作成要求を再送する実行ガード"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 実際に保持した未確認の要求だけを、抽選データを読み直せない状態でも再送する。 */
   it("未確認の同一要求だけが抽選準備を省略できる", async () => {
     const creationAttempt: HomeLaunchCreationAttempt = {};
@@ -494,18 +460,6 @@ describe("home-launch-actions", () => {
     assert.equal(harness.closeCount, 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "startHomeLaunchはtitle空のvalidation error時にSession作成を行わず、利用者向けfeedbackを返す"
-  // oracle = { type = "contract", ref = "Issue #731 Home/New session validation feedback" }
-  // fault = "不正なSession titleでもcreateSessionを実行するか、validation理由をfeedbackへ渡さない"
-  // observable = "feedback callbackのvalidation message、launchStarting callbackとcreateSession APIの呼び出し有無"
-  // observation_boundary = "public-boundary"
-  // scope = "startHomeLaunch empty-title validation guard"
-  // lifecycle = "permanent"
-  // impact = "利用者が修正すべき入力を識別でき、未検証Sessionの作成を防ぐ"
-  // distinction = "validation helperの戻り値だけでなく、launch actionが作成経路へ進まないことをcallbackで確認する"
-  // @end-test-value
   /** 空タイトルを利用者向けに指摘し、作成 API と開始中の通知へ進まないことを確認する。 */
   it("validation error を feedback に返す", async () => {
     const harness = createStartHomeLaunchHarness({
@@ -519,18 +473,6 @@ describe("home-launch-actions", () => {
     assert.equal(harness.createSessionCount, 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "startHomeLaunchの成功経路は選択CharacterでSessionを作成し、summaryを保存してwindowを開き、dialogを閉じる"
-  // oracle = { type = "contract", ref = "Issue #731 Home/New session launch flow" }
-  // fault = "Session作成後にsummary登録・window open・dialog closeのいずれかを省略するか、選択Characterを取り違える"
-  // observable = "createSession入力のcharacterId、空のfeedback、starting states、close count、summary/opened session IDs"
-  // observation_boundary = "public-boundary"
-  // scope = "startHomeLaunch successful launch flow"
-  // lifecycle = "permanent"
-  // impact = "新規Sessionを作成した直後にHomeとSession windowの状態を同期する"
-  // distinction = "createSession単体の呼び出しではなく、成功後のUI状態通知とwindow導線まで一連で確認する"
-  // @end-test-value
   /** 選択した Mia で作成し、その結果の概要登録とウィンドウ表示、ダイアログの終了まで進むことを確認する。 */
   it("session を作成して window を開く", async () => {
     const harness = createStartHomeLaunchHarness();
@@ -631,18 +573,6 @@ describe("home-launch-actions", () => {
     assert.deepEqual(harness.openedSessions, ["session-1"]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Character usage履歴がloading中のrandom launchはSession作成を保留し、再試行可能なpending feedbackを返す"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: New Session dialogのRandom開始条件" }
-  // fault = "履歴が未取得のままrandom候補を確定してSessionを作成するか、履歴待ちの理由を返さない"
-  // observable = "createSession call count、Session historyの取得中を示すfeedback、launchStarting callback state"
-  // observation_boundary = "public-boundary"
-  // scope = "startHomeLaunch random launch usage loading"
-  // lifecycle = "permanent"
-  // impact = "不完全な履歴による意図しないCharacter選択とSession作成を防ぐ"
-  // distinction = "projectionのloading表示ではなく、開始action自体の副作用抑制とfeedbackを確認する"
-  // @end-test-value
   /** 使用履歴の取得中は Random の作成や開始中通知を行わず、履歴待ちを案内することを確認する。 */
   it("履歴の読み込み中はrandom選択のsessionを開始しない", async () => {
     let createCount = 0;
@@ -668,18 +598,6 @@ describe("home-launch-actions", () => {
     assert.deepEqual(harness.startingStates, []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Character usage履歴がerrorのrandom launchはSession作成を行わず、利用不能理由をfeedbackへ返す"
-  // oracle = { type = "contract", ref = "Issue #731 New session random selection data-state distinction" }
-  // fault = "履歴取得失敗を空履歴として扱ってrandom Sessionを作成するか、利用不能状態を隠す"
-  // observable = "createSession call count、unavailable feedback、launchStarting callback state"
-  // observation_boundary = "public-boundary"
-  // scope = "startHomeLaunch random launch usage error"
-  // lifecycle = "permanent"
-  // impact = "取得失敗による予測不能なrandom選択を防ぎ、利用者が再試行判断できる"
-  // distinction = "loading時の保留とは別に、error状態を明示feedbackへ投影する契約を確認する"
-  // @end-test-value
   /** 使用履歴の取得失敗を空履歴や取得待ちと扱わず、Random を始めず利用不能を伝えることを確認する。 */
   it("履歴の読み込み失敗後はrandom選択のsessionを開始しない", async () => {
     let createCount = 0;
@@ -705,18 +623,6 @@ describe("home-launch-actions", () => {
     assert.deepEqual(harness.startingStates, []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "open Session Window一覧がloading中のrandom launchはSession作成を保留し、確認中feedbackを返す"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: New Session dialogのRandom開始条件" }
-  // fault = "open window情報が未取得のまま候補を確定してSessionを作成するか、Window取得待ちの理由を返さない"
-  // observable = "createSession call count、Open session windowsの取得中を示すfeedback、launchStarting callback state"
-  // observation_boundary = "public-boundary"
-  // scope = "startHomeLaunch random launch open-window loading"
-  // lifecycle = "permanent"
-  // impact = "既存open windowとの重複を避け、不完全な候補情報でのSession作成を防ぐ"
-  // distinction = "session usage履歴ではなくopen window一覧のloading guardを独立して確認する"
-  // @end-test-value
   /** 開いているウィンドウ一覧の取得中は Random を始めず、何を確認中か明示することを確認する。 */
   it("open Session Window 一覧の読み込み中はrandom選択のsessionを開始しない", async () => {
     let createCount = 0;
@@ -778,18 +684,6 @@ describe("home-launch-actions", () => {
     assert.deepEqual(harness.openedSessions, ["session-1"]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Character未作成かつMate未作成でもrandom launchはneutral CharacterでSession作成を完了する"
-  // oracle = { type = "contract", ref = "Issue #731 New session neutral Character fallback" }
-  // fault = "候補catalogが空の初回状態でSession作成を停止するか、neutral Characterを選択せず不正なIDを渡す"
-  // observable = "createSession入力のneutral characterId、空のfeedback、opened session ID"
-  // observation_boundary = "public-boundary"
-  // scope = "startHomeLaunch neutral Character fallback"
-  // lifecycle = "permanent"
-  // impact = "初回利用者がCharacterを作成する前でも新規Session導線を利用できる"
-  // distinction = "通常のspecific/random候補選択ではなく、空catalogとMate未作成のfallback境界を確認する"
-  // @end-test-value
   /** Mate も Character 候補も存在しない初回状態で、Random が neutral ID を渡して正常に作成・表示できることを確認する。 */
   it("Mate 未作成でも neutral character で session を作成する", async () => {
     let capturedCharacterId = "";

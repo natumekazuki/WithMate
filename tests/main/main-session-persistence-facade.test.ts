@@ -5,18 +5,6 @@ import type { Session } from "../../src-shared/session/session-state.js";
 import type { SessionTurnTerminalCommit } from "../../src-electron/session/session-turn-terminal-commit.js";
 import { MainSessionPersistenceFacade } from "../../src-electron/app/main-session-persistence-facade.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "title専用facadeは保存済み通知失敗の結果と保存前rejectを呼出側へそのまま伝える"
-// oracle = { type = "contract", ref = "src-electron/app/main-session-persistence-facade.ts" }
-// fault = "facadeがcommit結果をvoidへ捨てるか保存前失敗を成功応答へ変換する"
-// observable = "title facade応答、serviceに渡るowner/title、保存前例外"
-// observation_boundary = "public-boundary"
-// scope = "main-title-facade-result"
-// lifecycle = "permanent"
-// impact = "呼出側がcommit済み通知失敗を識別できず表示復旧できない"
-// distinction = "service testでは通らないfacadeの結果転送を確認し、小さいstubだけで実行する"
-// @end-test-value
 /** タイトルの変更では、保存済みだが通知に失敗した結果も、保存前の拒否も、所有者とタイトルの引数を変えずに呼び出し側へ伝える。 */
 test("title facadeはcommit結果と保存前失敗を保持する", async () => {
   const calls: unknown[] = [];
@@ -49,16 +37,6 @@ test("title facadeはcommit結果と保存前失敗を保持する", async () =>
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainSessionPersistenceFacadeがsession persistence操作を対応するserviceへ委譲する"
-// oracle = { type = "contract", ref = "src-electron/app/main-session-persistence-facade.ts" }
-// fault = "upsert、terminal commit、replaceAllの入力または順序がfacade境界で失われる"
-// observable = "persistence serviceへ渡されたsessionとterminal commit"
-// observation_boundary = "public-boundary"
-// scope = "main-session-persistence-facade"
-// lifecycle = "permanent"
-// @end-test-value
 /** 通常保存・終了ターンの保存・ピン保持・一括置換を対応する操作へ順番どおり渡し、各保存結果をそのまま返す。 */
 test("MainSessionPersistenceFacade は upsert/replaceAll を SessionPersistenceService へ委譲する", async () => {
   const session = {

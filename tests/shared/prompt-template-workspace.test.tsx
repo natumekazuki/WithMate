@@ -68,18 +68,6 @@ function createSubscribedApi(templates: PromptTemplate[]) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Template購読更新後に遅延した初期一覧が返っても選択肢は購読の新しい内容を保持する"
-// oracle = { type = "contract", ref = "Issue #737 SessionWindow asynchronous operation lifecycle" }
-// fault = "遅延した初期一覧を購読更新より後に適用して古いtemplateへ戻す"
-// observable = "pickerに表示されるtemplate名"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace initial load and subscription ordering"
-// lifecycle = "permanent"
-// impact = "別Windowで更新されたtemplateの古い文面を選択・挿入してしまう"
-// distinction = "型検査と通常の初期読込testでは通知が先行する順序を検出できない"
-// @end-test-value
 /** 初回一覧より先に購読通知が届いたら、遅い初回応答で新しい表示を上書きしない。 */
 test("Template購読更新は遅い初期一覧に巻き戻されない", async () => {
   const harness = createDomHarness();
@@ -221,18 +209,6 @@ async function renderAndFlush(
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "一覧取得失敗は短い通知と開閉できる詳細を持ち、Retryのbusyを経て一覧とkeyboard focusへ復帰する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window" }
-// fault = "詳細を常時表示する、詳細やRetryに到達できない、取得失敗を空一覧扱いする、または再取得後も操作できない"
-// observable = "失敗通知、詳細buttonの開閉状態と関連dialogの原文、取得API呼出数、Retry、編集buttonのdisabled、busy、optionとfocus、editorへの遷移"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace list failure and retry"
-// lifecycle = "permanent"
-// impact = "一時的な取得失敗から画面内で回復できず、未取得の一覧を空と誤認する"
-// distinction = "正常0件testや型検査では失敗から再取得への非同期遷移とfocusを検出できない"
-// @end-test-value
 /** 一覧取得失敗時のフォーカスと編集禁止を確認し、Retry の成功後は一覧・選択フォーカスと編集操作が戻ることを確かめる。 */
 test("Template一覧の取得失敗はRetryから一覧と編集導線へ復帰する", async () => {
   const harness = createDomHarness();
@@ -346,18 +322,6 @@ test("Template一覧の取得失敗はRetryから一覧と編集導線へ復帰�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "取得失敗後の購読通知は一覧を回復させ、Retry中の通知は後着の取得失敗より優先される"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "取得errorが新しい購読一覧を隠す、または遅延した取得失敗が回復済み一覧を隠す"
-// observable = "購読通知後のoption、alertの有無、編集buttonの操作可否"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace list recovery through subscription"
-// lifecycle = "permanent"
-// impact = "別Windowから受信済みのテンプレートを利用できなくなる"
-// distinction = "初期一覧成功の順序testとは異なり取得失敗状態からの回復と遅延rejectを確認する"
-// @end-test-value
 /** 購読の成功だけで一覧取得失敗から回復し、進行中だった Retry が後から失敗してもエラー表示へ戻らない。 */
 test("Template購読通知は取得失敗と遅いRetry失敗から一覧を回復する", async () => {
   for (const retryBeforeNotification of [false, true]) {
@@ -411,18 +375,6 @@ test("Template購読通知は取得失敗と遅いRetry失敗から一覧を回�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Save/Delete待ち中は対象と退出を固定し、失敗時は入力を保持して詳細を開閉でき、完了後は操作を戻す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window" }
-// fault = "保存・削除待ち中にBやpickerへ切り替わる、失敗時の入力が消える、エラー詳細へ到達できない、または操作が復帰しない"
-// observable = "API対象IDと本文、一覧選択・Back・New・入力のdisabled、close guard、editor値、busy、エラー通知と詳細の開閉、完了後の対象切替と再入場"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace delayed save/delete success and failure"
-// lifecycle = "permanent"
-// impact = "利用者が意図した編集対象を取り違え、未保存入力を失う"
-// distinction = "既存spinner testや型検査では検出しない、対象切替・退出・応答順・失敗後の入力保護を4つの決定論的caseで確認する"
-// @end-test-value
 /** 保存・削除を待つ間は編集対象と入力、遷移禁止を維持し、結果が成功でも失敗でも操作を再開できることを確認する。 */
 test("Template保存・削除は処理中の対象を固定し成功・失敗後に操作を戻す", async () => {
   for (const action of ["save", "delete"] as const) {
@@ -614,18 +566,6 @@ test("Template保存・削除は処理中の対象を固定し成功・失敗後
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Template診断popoverはClose・Escape・入口の再操作・外側clickで閉じ、Close/Escapeだけ入口へfocusを戻す"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "popoverを閉じられない、Escapeがworkspaceまで閉じる、または外側へ移ったfocusを奪う"
-// observable = "dialogの有無、入口のaria-expanded/controls、activeElement、workspaceのonBack呼出数"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace diagnostic popover dismissal and focus"
-// lifecycle = "permanent"
-// impact = "診断確認から編集・回復操作に戻れない、または意図せず画面を閉じる"
-// distinction = "型検査や取得回復testはdocument上のEscape/外clickとfocusの戻し先を検出しない"
-// @end-test-value
 /** 詳細を閉じる操作、Escape、開閉ボタン、外側クリックで、開閉状態とフォーカス先がそれぞれ期待どおりになることを確認する。 */
 test("Template診断popoverの閉じ方とfocus復帰は操作に対応する", async () => {
   const harness = createDomHarness();
@@ -710,18 +650,6 @@ test("Template診断popoverの閉じ方とfocus復帰は操作に対応する", 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Templateの入力不足と名前重複は修正案内をその場に表示し、入力値を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window" }
-// fault = "入力の修正案内が診断popoverに隠れる、入力欄との説明の関連がない、または失敗入力を失う"
-// observable = "alert本文とhidden、入力のaria-describedbyと値、保存API呼出数"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace actionable input errors"
-// lifecycle = "permanent"
-// impact = "利用者が何を直せば保存できるか分からず、作業を継続できない"
-// distinction = "shared入力検証testはrendererの案内表示と入力保持、IPC経由の重複名エラーの扱いを検証しない"
-// @end-test-value
 /** 空欄および重複名の修正案内を入力欄の説明に結び付け、入力を残し、エラー詳細を開かなくても読めることを確認する。 */
 test("Templateの入力修正案内はpopoverへ隠さず入力と関連づける", async () => {
   const cases = [
@@ -856,16 +784,6 @@ test("PromptTemplateWorkspace は初期表示を選択専用modeにする", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Prompt template workspaceは外部close guardを登録し、未変更状態ではcloseを許可する"
-// oracle = { type = "contract", ref = "PromptTemplateWorkspace close guard contract" }
-// fault = "close guardが登録されない、またはclean stateを不要に拒否する"
-// observable = "登録guardの存在とclean stateでの戻り値"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace external close guard"
-// lifecycle = "permanent"
-// @end-test-value
 /** 変更のない表示では外部から閉じられ、画面を取り外すと外部の閉じる判定も登録解除される。 */
 test("Templateは外部close guardを登録し、clean stateでは閉じられる", async () => {
   const harness = createDomHarness();
@@ -988,18 +906,6 @@ test("Template選択は保存済みpromptを即時挿入し、呼び出し側の
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Template編集modeはprompt本文を挿入せず、sentence-caseの戻る操作で選択modeへ戻りfocusを復帰する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window" }
-// fault = "編集modeの選択や戻る操作がchatへpromptを挿入する、または戻り先とaccessible labelが不一致になる"
-// observable = "inserted prompt list、Prompt textareaの有無、Back to template selection button、選択optionへのfocus"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace edit navigation"
-// lifecycle = "permanent"
-// impact = "テンプレート本文を意図せずchatへ送らず、既存の選択・編集・戻る導線を維持する"
-// distinction = "表示labelだけでなく、編集mode中の選択、戻り後のoption、focusと挿入callbackを同時に確認する"
-// @end-test-value
 /** 編集モードでは項目を選んでも挿入せず、選択モードに戻ると編集欄を閉じて一覧項目へフォーカスする。 */
 test("編集modeのTemplate選択はeditorだけを切り替え、挿入導線を持たない", async () => {
   const harness = createDomHarness();
@@ -1068,18 +974,6 @@ test("編集modeのTemplate選択はeditorだけを切り替え、挿入導線�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Prompt templateの主保存操作は短いlabelを維持し、保存中だけ局所busyを示す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window" }
-// fault = "保存操作が無反応に見える、または保存中に別操作を許可してテンプレート本文を取り違える"
-// observable = "Save buttonのlabel・aria-busy・spinner・disabled state"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace save action"
-// lifecycle = "permanent"
-// impact = "保存対象と処理中状態を識別でき、テンプレート本文・名前の既存編集境界を維持する"
-// distinction = "API結果だけを確認するテストでは検出できない、保存中の操作フィードバックと入力制御を確認する"
-// @end-test-value
 /** 保存中はボタンの短い表示文言を維持し、局所スピナーと busy を表示して入力を止め、完了時に元へ戻す。 */
 test("Template保存は短いCTAと局所spinnerを表示する", async () => {
   const harness = createDomHarness();
@@ -1212,18 +1106,6 @@ test("canInsert=false の選択項目は挿入せず、編集modeへの導線を
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Templateが0件でもempty stateの新規作成iconから名前・本文の編集modeへ進める"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window" }
-// fault = "empty stateから新規作成へ進めない、accessible nameが見つからない、または編集fieldを描画しない"
-// observable = "New template accessible name、Template name input、Prompt textarea"
-// observation_boundary = "component-behavior"
-// scope = "PromptTemplateWorkspace empty template creation"
-// lifecycle = "permanent"
-// impact = "保存済みtemplateがない初回利用でも、選択workspaceから編集・作成の入口を失わない"
-// distinction = "empty表示の文言だけでなく、実際に新規editorへ遷移して編集対象fieldが利用可能になることを確認する"
-// @end-test-value
 /** テンプレートが空の初期表示でも、新規作成から名前と本文を入力する画面に進める。 */
 test("Templateが0件でも選択modeから新規作成へ進める", async () => {
   const harness = createDomHarness();

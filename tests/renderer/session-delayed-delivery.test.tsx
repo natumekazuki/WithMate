@@ -47,18 +47,6 @@ const receipt: SessionTurnQueueReceipt = {
   },
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "遅延入力は送信元Turnの状態不明を示し、終端・実解放までSteerを無効にして取消と即時入力を妨げない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Turn Input Details; docs/design/session-run-lifecycle.md: Bound Session API" }
-// fault = "不明状態を隠す、未解放中にSteerを許可する、実解放後も無効にする、または即時入力や取消を巻き込む"
-// observable = "queueの不明状態表示と各送信元状態のSteer・Cancel buttonのdisabled状態"
-// observation_boundary = "component-behavior"
-// scope = "SessionTurnQueueStatusの配送待機表示・操作"
-// lifecycle = "permanent"
-// impact = "送信元の完了前に受信Turnへ入力されるか、利用可能な操作が妨げられる"
-// distinction = "backendの配送検査はrendererの表示とbutton状態を検出しない"
-// @end-test-value
 /** 遅延配送は送信元 Turn の不明・実行中・解放待ちに Steer だけを止め、完了後と即時配送では操作できることを確認する。 */
 test("delayed delivery reports source state and gates only steer until terminal", () => {
   /** 受付状態から静的な操作行を描き、表示文言とボタンの無効化を検査できる DOM を返す。 */

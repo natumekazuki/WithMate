@@ -22,18 +22,6 @@ function createLegacyTable(db: DatabaseSync): void {
     event_type TEXT NOT NULL, provider_id TEXT NOT NULL, metadata_json TEXT NOT NULL, created_at TEXT NOT NULL)`);
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "旧V6の最小turn owner・結果・本文位置・時刻は再起動後も通常会話を変更せず利用できる"
-// oracle = { type = "contract", ref = "src-electron/session/session-turn-storage-v6.ts" }
-// fault = "移行でturn linkageや結果を破棄する、または通常artifactを旧Audit詳細で置換する"
-// observable = "移行直後のMain応答本文・artifactの保存値、turnのowner・phaseと外部キー整合性、再open後のturnの本文位置・thread・終端時刻・エラー"
-// observation_boundary = "public-boundary"
-// scope = "V6 legacy turn migration"
-// lifecycle = "permanent"
-// impact = "turn結果、通常会話、Timingとownerの継続性を保護する"
-// distinction = "schema/type checkだけでは旧Auditの本文から通常会話の応答位置を復元できるか検証できない"
-// @end-test-value
 /** 旧監査イベントから両ownerの結果を復元し、通常履歴を変えず、再オープン後も本文位置と終端情報を読めることを確認する。 */
 test("既存V6を最小turnへ移行し通常履歴とturn ownerを保持する", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-turn-migration-"));
@@ -153,18 +141,6 @@ test("既存V6を最小turnへ移行し通常履歴とturn ownerを保持する"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "最小turn移行でmetadata破損を検出した場合は既存DBを変更せず失敗を伝える"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#起動時の移行とデータ保護" }
-// fault = "破損を成功扱いして過去turnや通常会話を失う"
-// observable = "ensureV6Schemaの例外と失敗後のturn数・元metadata・本文"
-// observation_boundary = "public-boundary"
-// scope = "V6 migration rollback"
-// lifecycle = "permanent"
-// impact = "turn結果、通常会話、Timingとownerの継続性を保護する"
-// distinction = "schema/type checkだけでは既存行を持つDBの移行結果とtransaction rollbackを検証できない"
-// @end-test-value
 /** 正常な旧イベントの後に壊れたJSONがあれば、先に移せる行も含めてロールバックし、旧行とSessionを保つことを確認する。 */
 test("破損したturn metadataは移行全体をrollbackする", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-turn-rollback-"));

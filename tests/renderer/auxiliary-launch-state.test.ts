@@ -54,17 +54,6 @@ function makeProvider(
 
 /** Auxiliary 起動の選択、作成要求の照合、ダイアログ状態と各操作の接続を検査する。 */
 describe("auxiliary-launch-state", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "作成中のAuxiliaryだけを取消可能として表示する"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#ui-flow" }
-  // fault = "commit済みまたは結果不明の作成へ取消操作を表示し、別状態の会話へ誤操作する"
-  // observable = "canCancelAuxiliaryLaunchCreationの各状態判定"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-launch-dialog"
-  // lifecycle = "permanent"
-  // distinction = "UIの取消可能状態を公開state helperの契約として確認する"
-  // @end-test-value
   /** 準備中とキュー待ちだけを取り消せる。コミット開始後や結果不明、状態未設定には取消を許さない。 */
   it("作成中の状態だけを取消可能と判定する", () => {
     assert.equal(canCancelAuxiliaryLaunchCreation("preparing"), true);
@@ -79,17 +68,6 @@ describe("auxiliary-launch-state", () => {
     assert.equal(canCancelAuxiliaryLaunchCreation(undefined), false);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "作成結果を同一parent内でもrequestIdとcreation contextで照合する"
-  // oracle = { type = "contract", ref = "src/chat/auxiliary-launch-state.ts" }
-  // fault = "遅延した旧requestの作成結果を新しいAuxiliary作成へ混入する"
-  // observable = "matchesAuxiliaryLaunchCreationRequestの照合結果"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-launch-result-application"
-  // lifecycle = "permanent"
-  // distinction = "provider作成処理ではなくrendererのstale result drop境界を確認する"
-  // @end-test-value
   /** 親 Session、要求 ID、作成世代、親のインカネーションがそろった結果だけを採用し、結果不明と失敗の再試行可否を区別する。 */
   it("作成結果はrequestIdとcreation contextが一致した場合だけ照合成功とする", () => {
     const request = {
@@ -171,17 +149,6 @@ describe("auxiliary-launch-state", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliary作成入力はparent/providerと選択済みlaunch defaultsを保持して構築される"
-  // oracle = { type = "contract", ref = "src/chat/auxiliary-launch-state.ts: buildCreateAuxiliarySessionInput" }
-  // fault = "providerまたはruntime optionを落とし、選択したモデル設定と異なるAuxiliaryを作成する"
-  // observable = "buildCreateAuxiliarySessionInputの返却input"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-launch-input"
-  // lifecycle = "permanent"
-  // distinction = "作成入力のfield mappingをUI表示ではなく作成API境界で確認する"
-  // @end-test-value
   /** 作成要求に親と Provider を指定し、選択済みのモデル、推論、承認、サンドボックス、速度とエージェントを渡す。 */
   it("create input は parent/provider と launch defaults を引き継ぐ", () => {
     assert.deepEqual(
@@ -230,17 +197,6 @@ describe("auxiliary-launch-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Auxiliaryのlaunch defaultsは同一providerの場合だけ再利用される"
-  // oracle = { type = "contract", ref = "src/chat/auxiliary-launch-state.ts: resolveAuxiliaryLaunchSessionDefaults" }
-  // fault = "異なるproviderのruntime optionを引き継ぎ、対象providerに不正なモデル設定を渡す"
-  // observable = "provider一致・不一致・defaults nullの返却値"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-launch-defaults"
-  // lifecycle = "permanent"
-  // distinction = "provider境界の再利用条件をprovider selectionのUI testと分離して確認する"
-  // @end-test-value
   /** 同じ Provider の既存設定だけを再利用し、不一致または設定なしなら引き継がない。 */
   it("launch defaults は同じ provider の場合だけ引き継ぐ", () => {
     const defaults = {
@@ -278,17 +234,6 @@ describe("auxiliary-launch-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "latest-session作成ではrenderer由来のruntime optionを作成入力へ混入させない"
-  // oracle = { type = "contract", ref = "src/chat/auxiliary-launch-state.ts: buildCreateAuxiliarySessionInput" }
-  // fault = "rendererの偽装runtime optionを保存し、Main側のlatest-session選択契約を迂回する"
-  // observable = "runtimeSelection latest-session時の返却input"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-latest-session-launch"
-  // lifecycle = "permanent"
-  // distinction = "通常のdefaults mappingでは検出できないlatest-sessionのoption遮断を確認する"
-  // @end-test-value
   /** 最新 Session を参照するときは、renderer に別の設定値があっても Main への要求を参照指定だけに制限する。 */
   it("latest-session 選択では runtime option を renderer から送らない", () => {
     assert.deepEqual(

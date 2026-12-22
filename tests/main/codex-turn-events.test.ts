@@ -13,18 +13,6 @@ import {
   toProviderTextPreview,
 } from "../../src-electron/session/provider-payload-limits.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "assistantとreasoningの置換・delta・terminal一括適用は最初のitem順序で原文とpreviewを保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Codex projection owner / Streaming Policy" }
-// fault = "cacheの更新順で並べ替える、separatorや省略長を誤る、全文をpreview長で失う"
-// observable = "assistant全文、reasoning全文、両preview、terminal状態"
-// observation_boundary = "component-behavior"
-// scope = "codex-turn-events"
-// lifecycle = "permanent"
-// impact = "利用者の進捗本文と最終応答に欠落や順序逆転が生じる"
-// distinction = "型検査では複数itemの置換とpreview境界の文字列結果を検証できず、既存adapter testは両preview APIを検証しない"
-// @end-test-value
 /** 本文と推論の項目に置換・追記・順不同の確定値を適用しても、初出順の原文を保持し、プレビューだけを上限内に収めることを確認する。 */
 test("ordered text cache preserves replacements, deltas and bounded previews", () => {
   const state = createCodexTurnStreamState("thread");
@@ -97,18 +85,6 @@ test("ordered text cache preserves replacements, deltas and bounded previews", (
   assert.equal(getLiveCodexReasoningPreview(next), "");
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "表示の意味が変わるeventだけがrevisionを進め、重複・scope外・未知eventは進めずterminal一括更新は一回進める"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Codex projection owner" }
-// fault = "不変eventでrevisionを進める、errorクリアを見逃す、terminalの各itemでrevisionを進める"
-// observable = "event適用前後のrevision、error、usage、terminal状態"
-// observation_boundary = "component-behavior"
-// scope = "codex-turn-events"
-// lifecycle = "permanent"
-// impact = "表示更新の抑制が失われるかerror・terminal表示が更新されない"
-// distinction = "revisionはWorker表示受付の契約であり、型検査や既存adapter応答testでは変更検出の値を確認しない"
-// @end-test-value
 /** 重複・未知・対象外の通知では revision を進めず、エラーの解除や確定時の一括更新では一度だけ進めることを確かめる。 */
 test("revision follows visible changes and preserves scoped error clearing", () => {
   const state = createCodexTurnStreamState("thread");
@@ -180,18 +156,6 @@ test("revision follows visible changes and preserves scoped error clearing", () 
   assert.equal(state.revision, usageRevision + 1);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "command deltaはpreview budgetと省略長を保持し、重複step通知で既存stepを置換せず過去stepを変更しない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Codex projection owner; docs/design/provider-adapter.md" }
-// fault = "同じstepを再setする、過去stepをmutateする、commandの元文字数を失う"
-// observable = "liveStepsのstep参照、details、revisionとcommandのretained prefix長"
-// observation_boundary = "component-behavior"
-// scope = "codex-turn-events"
-// lifecycle = "permanent"
-// impact = "不要なstep転送・redactionが発生し、長いcommand出力の省略表示が不正になる"
-// distinction = "既存budget testはdelta後のstep参照の不変性と重複通知の変更検出を確認しない"
-// @end-test-value
 /** 長い出力のコマンドで、重複通知は step の参照を変えず、追記は元の step を変更せずに省略情報のあるプレビューを更新することを確かめる。 */
 test("command updates retain bounded output and stable unchanged steps", () => {
   const state = createCodexTurnStreamState("thread");
@@ -228,18 +192,6 @@ test("command updates retain bounded output and stable unchanged steps", () => {
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codexの操作はnative個別statusとexitCode/errorを保持しturn失敗で未確定操作を失敗へ補完しない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "turn結果から個別結果を生成するか取得済みexitCode/error/truncationを落とす"
-// observable = "native通知後のlive stepと通常履歴operationTimelineの順序・個別結果"
-// observation_boundary = "component-behavior"
-// scope = "Codex live and message operation projection"
-// lifecycle = "permanent"
-// impact = "失敗や取消turn内の成功・未確定コマンドを誤表示する"
-// distinction = "型検査と既存本文testはnative個別結果からartifactへの投影を比較しない"
-// @end-test-value
 /** ターン全体が失敗しても、個別操作の順序・状態・終了コード・エラーを履歴に保ち、未完了の操作を失敗に上書きしないことを確認する。 */
 test("Codexは個別操作結果と未確定結果を通常履歴へ投影する", () => {
   const state = createCodexTurnStreamState("thread");

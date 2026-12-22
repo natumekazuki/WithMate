@@ -21,18 +21,6 @@ function deferred() {
   return { promise, resolve };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "単体・期間削除の同期的な削除後処理が失敗しても別Session削除が完了し、親子bindingを失効する。後処理は同じIDで再作成されたDB・cache・runtimeを壊さず、失敗を呼出元へ返す"
-// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
-// fault = "provider待機またはcloseSessionWindow／broadcastSessionsの同期例外が別削除を止める、binding失効や子の後処理を省く、後処理が新ownerのruntimeを無効化する、または失敗を隠す"
-// observable = "barrier解放前の別削除結果と未settled状態、SQLite行・cache・binding失効・window close・broadcast、runtime detach先、再作成行の不変、削除結果または全失敗を含むAggregateError"
-// observation_boundary = "public-boundary"
-// scope = "SessionPersistenceServiceと実V6 DBによる削除commitとprovider後処理の境界"
-// lifecycle = "permanent"
-// impact = "遅いprovider処理が無関係な操作を停止させ、削除済みSessionの権限や表示を残す"
-// distinction = "storage単体や型検査では観測できない待機中の別操作の進行と、失敗後の確定済みデータを実DBで確認する"
-// @end-test-value
 /** 削除確定後の通知やProvider後処理が失敗しても独立した削除を進め、再作成した同じIDの主体は保持する。 */
 it(
   "deletion commits before provider cleanup and allows unrelated deletion",
@@ -242,18 +230,6 @@ it(
   },
 );
 
-// @test-value v2
-// kind = "invariant"
-// claim = "単体・期間削除はAuxiliary作成commitと順序づけられ、親読取後に保留したchildも親とともに削除される"
-// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
-// fault = "Auxiliary commitの親読取後await中に親削除が完了し、削除済み親のchildが後から保存される"
-// observable = "commit保留中の削除判定未開始、解放後の削除結果のchild ID、SQLiteの親子行不在"
-// observation_boundary = "public-boundary"
-// scope = "実AuxiliarySessionServiceとSessionPersistenceServiceの共有provider排他・V6 DB"
-// lifecycle = "permanent"
-// impact = "削除済み会話のactive Auxiliaryが残り、削除時のbinding失効対象から外れる"
-// distinction = "単独storage testや型検査では検出できない親readとchild INSERT間の非同期競合を実serviceとbarrierで検証する"
-// @end-test-value
 /** 子の確定が親確認後に止まっている間は削除判定を始めず、再開後は新しい子も親と一緒に削除する。 */
 it(
   "parent deletion serializes with an Auxiliary commit paused after its parent read",

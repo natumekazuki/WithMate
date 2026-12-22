@@ -40,18 +40,6 @@ import { createSessionFilesActions } from "../../src/chat/session-files-actions.
 /** 表示値だけを検査するケースに、副作用のない操作コールバックを渡す。 */
 const noop = () => {};
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session FolderのExplorerと外部Terminalを対象込みのaccessible nameとtooltipで識別できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window" }
-// fault = "icon操作からSession Folderという対象や外部Terminalという操作種別を失う"
-// observable = "各buttonのaria-labelとtitle"
-// observation_boundary = "component-behavior"
-// scope = "Session Folder header actions"
-// lifecycle = "permanent"
-// impact = "Workspaceや内蔵Terminalと取り違えずに操作を選べる"
-// distinction = "型検査では検出できない対象込みの操作名を、builder組込みtestとは独立して確認する"
-// @end-test-value
 /** Session Folderを開く二つの操作で、対象と操作種別が読み上げ名とツールチップに残ることを確認する。 */
 test("createSessionFilesActions は共通の session files action group を描画する", () => {
   const html = renderToStaticMarkup(
@@ -163,17 +151,6 @@ test("resolveAuxiliaryAwareSendOrCancelAction は auxiliary も running selected
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "表示中のowner世代と一致する保存Turnまたは正確な開始receiptだけをGUI Cancelの対象にする"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/975 — 項目4" }
-// fault = "別世代のlive／receiptを採用するか、Turn IDがない場合にSessionだけでStopを組み立てる"
-// observable = "表示済みownerと実行から作成したStop対象値または対象なし"
-// observation_boundary = "implementation"
-// scope = "Main/Aux共通の表示済み実行からStop対象を選ぶprojection"
-// lifecycle = "permanent"
-// distinction = "IPC側の拒否に加え、rendererが読取中・切替中に対象を推定しない契約を検証する"
-// @end-test-value
 /** 同じ世代の保存ターンを優先し、ターンがない開始段階だけ一致する受付証で停止する。 */
 test("GUI Cancel uses the saved Turn or claim only from the selected incarnation", () => {
   const owner = { sessionId: "session", incarnationId: "generation" };
@@ -450,16 +427,6 @@ function createCharacter(): ChatWindowProps["messageColumnProps"]["character"] {
   return createStaticChatCharacterProfile({ id: "mate", name: "Mate" });
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "静的会話headerはtitleを保持し実行Session用rename/terminal/delete操作を公開しない"
-// oracle = { type = "contract", ref = "src/chat/chat-window-adapter.ts" }
-// fault = "静的会話に実行Session向け管理操作を混入する"
-// observable = "titleDraftとshowRenameButton/showTerminalButton/showDeleteButton"
-// observation_boundary = "consumer"
-// scope = "static-header-capabilities"
-// lifecycle = "permanent"
-// @end-test-value
 /** 静的会話はタイトルを初期表示しても、セッション固有の改名・端末・削除を公開しない。 */
 test("createStaticChatHeaderProps は操作を隠す header 既定値を補う", () => {
   const headerProps = createStaticChatHeaderProps({
@@ -475,17 +442,6 @@ test("createStaticChatHeaderProps は操作を隠す header 既定値を補う",
   assert.equal(headerProps.showDeleteButton, false);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "live session message column projection が bookmark toggle callback を共通propsへ保持する"
-// oracle = { type = "contract", ref = "src/chat/chat-window-adapter.ts: UI仕様" }
-// fault = "buildLiveSessionMessageColumnProps が入力された onToggleMessageBookmark を返却propsから落とす"
-// observable = "返却された message column props の onToggleMessageBookmark"
-// observation_boundary = "component-behavior"
-// scope = "chat-window-adapter-message-bookmark"
-// lifecycle = "permanent"
-// distinction = "TypeScript の optional property 検査では検出できない adapter のcallback転送漏れを直接確認する"
-// @end-test-value
 /** ライブ会話の表示と空応答の扱いを投影し、コピー・引用・ブックマークのコールバックを保つ。 */
 test("buildLiveSessionMessageColumnProps は live message props を共通形式で組み立てる", () => {
   const messageListRef = React.createRef<HTMLDivElement>();
@@ -556,17 +512,6 @@ test("buildLiveSessionMessageColumnProps は live message props を共通形式�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "live session composer adapterはownerが指定した操作capabilityを保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#ui-implementation-boundary: provider差分はcapabilityとして注入する" }
-// fault = "明示された操作capabilityを共通既定値で上書きし、非対応操作を表示または対応操作を隠す"
-// observable = "enabled/disabledそれぞれの入力に対する返却composer propsの5表示flag"
-// observation_boundary = "component-behavior"
-// scope = "chat-window-adapter.live-composer"
-// lifecycle = "permanent"
-// distinction = "adapterの表示capability projectionをDOMではなく共通props値で確認する"
-// @end-test-value
 /** 入力の所有者が許可・禁止した五つの操作群を、そのままComposerの表示可否へ渡す。 */
 test("buildLiveSessionComposerProps は owner の操作capabilityを保持する", () => {
   const composerTextareaRef = React.createRef<HTMLTextAreaElement>();
@@ -710,16 +655,6 @@ test("staticTextChatRuntimeComposerCapabilityDefaults は runtime controls だ�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "buildLiveSessionComposerDockPropsはcomposerとcompact ActionDockへ共通のjump・send・cancel情報を投影する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock" }
-// fault = "composerとcompact ActionDockで末尾移動、送信・cancelのpropsが不一致になる"
-// observable = "composer.showJumpToBottomとcompactActionDockのshowJumpToBottom・cancelButtonTitle・callback identity"
-// observation_boundary = "public-boundary"
-// scope = "live-session-composer-dock-adapter"
-// lifecycle = "permanent"
-// @end-test-value
 /** 展開中の入力欄と縮小したドックで末尾移動を共有し、停止ラベルとコールバックを縮小側へ渡す。 */
 test("buildLiveSessionComposerDockProps は composer と compact dock の共通 props を対応付ける", () => {
   const composerTextareaRef = React.createRef<HTMLTextAreaElement>();
@@ -844,16 +779,6 @@ test("buildLiveSessionSplitterProps は context rail resize state を反映す�
   assert.equal(splitterProps.onTogglePanel, onToggle);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AgentとAuxiliaryのmodeを共通shellへ反映し、右ペインの内容と操作をChatWindowへ渡す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Agent / Auxiliary shared chat screen" }
-// fault = "mode classや右ペイン入力が失われ、対応する共通画面を表示できない"
-// observable = "shellのclassName、mainContent、rightPanePropsとChatWindow内のLatest Command表示"
-// observation_boundary = "component-behavior"
-// scope = "live-session-window-shell"
-// lifecycle = "permanent"
-// @end-test-value
 /** AgentとAuxiliaryの表示モード、中央のプレビュー、右ペインの内容を共通シェルへ反映する。 */
 test("buildLiveSessionWindowShellProps は mode と auxiliary class を含む shell を組み立てる", () => {
   const headerProps = createStaticChatHeaderProps({
@@ -982,16 +907,6 @@ test("buildLiveSessionWindowShellProps は mode と auxiliary class を含む sh
   assert.equal(auxiliaryProps.rightPaneProps, rightPaneProps);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "live sessionのright pane propsは共通形式でcallbackと表示文言を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window" }
-// fault = "right paneの表示情報またはtab操作callbackがprojectionから欠落する"
-// observable = "生成されたright pane propsの表示文言とtab callback"
-// observation_boundary = "public-boundary"
-// scope = "live-session-context-pane-props"
-// lifecycle = "permanent"
-// @end-test-value
 /** 最新コマンドの進行状態・失敗文言とタブ切替を、右ペイン共通のプロパティに保つ。 */
 test("buildLiveSessionContextPaneProps は right pane props を共通形式で保持する", () => {
   /** 右ペインを巡回する操作が差し替わっていないか確認するための参照。 */
@@ -1056,18 +971,6 @@ test("toConversationMessages は user 以外を assistant として共通 messag
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "hidden-controls text chatはidle時の入力と送信を許可しownerのfeedbackと送信labelを保持する"
-// oracle = { type = "contract", ref = "src/chat/chat-window-adapter.ts#createHiddenControlsTextChatComposerProps" }
-// fault = "idleの入力や送信を拒否するかownerのfeedbackと送信labelを失う"
-// observable = "composerのblocked/running/disabled/placeholder/sendButtonTitle/feedback"
-// observation_boundary = "public-boundary"
-// scope = "hidden controls text chat idle projection"
-// lifecycle = "permanent"
-// impact = "text chatで入力・送信できないか誤った操作説明になる"
-// distinction = "型検査ではadapterが返す値とowner入力の対応を検出できない"
-// @end-test-value
 /** 操作群を隠した静的チャットでも、待機中の入力と送信、所有者の文言と通知を保持する。 */
 test("createHiddenControlsTextChatComposerProps は text chat 用の送信可否と feedback を補う", () => {
   const composerTextareaRef = React.createRef<HTMLTextAreaElement>();
@@ -1110,18 +1013,6 @@ test("createHiddenControlsTextChatComposerProps は text chat 用の送信可否
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "cancelを提供しないhidden-controls text chatは実行中の入力と送信を止めCancel表示には切り替えない"
-// oracle = { type = "contract", ref = "src/chat/chat-window-adapter.ts#createHiddenControlsTextChatComposerProps" }
-// fault = "実行中に再送できるか未提供のCancel操作を表示する"
-// observable = "composerのisRunning/composerBlocked/isComposerDisabled/isSendDisabled"
-// observation_boundary = "public-boundary"
-// scope = "hidden controls text chat running projection"
-// lifecycle = "permanent"
-// impact = "重複実行または機能しないCancel操作を招く"
-// distinction = "型検査ではrunning状態の表示と操作制約の組合せを検出できない"
-// @end-test-value
 /** 停止機能を持たない静的チャットでは、実行中に入力と送信を止めても停止表示にしない。 */
 test("createHiddenControlsTextChatComposerProps は running 中も cancel 表示へ切り替えない", () => {
   const composerTextareaRef = React.createRef<HTMLTextAreaElement>();
@@ -1155,18 +1046,6 @@ test("createHiddenControlsTextChatComposerProps は running 中も cancel 表示
   assert.equal(composerProps.isSendDisabled, true);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "hidden-controls text chatは明示した共通操作を再表示しcustom agentとskill操作は隠す"
-// oracle = { type = "contract", ref = "src/chat/chat-window-adapter.ts#createHiddenControlsTextChatComposerProps" }
-// fault = "ownerが指定した共通操作を隠すか未提供のcustom agentとskill操作を公開する"
-// observable = "attachment/additionalDirectory/executionMode/customAgent/skillの表示flagとapproval/sandbox候補"
-// observation_boundary = "public-boundary"
-// scope = "hidden controls text chat capability projection"
-// lifecycle = "permanent"
-// impact = "必要な共通操作が使えないか未提供操作を利用可能に見せる"
-// distinction = "型検査では実際のcapability flagの値を検出できない"
-// @end-test-value
 /** 明示的に許可した添付、追加ディレクトリ、実行設定だけを再表示し、候補値を保つ。 */
 test("createHiddenControlsTextChatComposerProps は必要な共通操作だけを再表示できる", () => {
   const composerTextareaRef = React.createRef<HTMLTextAreaElement>();

@@ -13,18 +13,6 @@ import {
   type SessionTerminalHandle,
 } from "../../src/terminal/session-terminal.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Windowsの貼り付けと端末のコピーを制御入力から分離し、選択コピー後は次のCtrl+Cを割り込みとして送る"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/772; docs/design/desktop-ui.md: 組み込みTerminalの入力とコピー" }
-// fault = "WindowsのCtrl+VでClipboardではなく制御文字を送る、貼り付けを重複する、bracketed pasteを失う、コピー時もPTYへ送る、または非Windowsの制御入力を横取りする"
-// observable = "Clipboardの読取回数とコピー内容、writeTerminalInputの引数と回数、keydown.defaultPrevented、貼り付け失敗のalert"
-// observation_boundary = "component-behavior"
-// scope = "SessionTerminalの実xtermキーボード入力からclipboardとTerminal APIまで"
-// lifecycle = "permanent"
-// impact = "WSL内でClipboardを貼り付けられず、コピーでコマンドを意図せず中断する、または制御入力が使えなくなる"
-// distinction = "既存shortcut dispatcher testと型検査では実xtermのselection・bracketed paste・ClipboardとPTY配送の分岐を検証できない"
-// @end-test-value
 /** Windows の貼り付けと選択時コピーをクリップボードへ送る一方、選択なしの割り込みや非 Windows の Ctrl+V は PTY に残すことを確認する。 */
 it("端末のClipboard操作とシェルへの制御入力を分離する", async (context) => {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
@@ -320,18 +308,6 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "端末出力のHTTP(S)リンクとOSC 8のWebリンクはCtrl＋左クリックでだけopenPathへ届き、開けない場合は端末内に失敗を示す"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/815; docs/design/desktop-ui.md: TerminalのWebリンク" }
-// fault = "WebLinksAddonを組み込まない、修飾キーやbuttonを無視する、OSC 8を別経路で開く、非Web URIを開く、またはopenPath失敗を隠す"
-// observable = "実addonが出力から検出したリンク、openPathの対象と回数、PTYへの入力、端末alert"
-// observation_boundary = "component-behavior"
-// scope = "SessionTerminalの出力受信から実xtermの公開link provider／OSC 8 handlerとopenPathまで（OSブラウザー起動は対象外）"
-// lifecycle = "permanent"
-// impact = "PowerShell／WSLのWebリンクを開けない、通常の文字選択で意図せず外部へ移動する、または失敗を認識できない"
-// distinction = "型検査やClipboard testでは実addonの出力検出とリンク操作の配送を確認できない。既存のJSDOMで小さな単一componentを検証する"
-// @end-test-value
 /** 実 xterm の Web リンクと OSC 8 を Ctrl＋左クリックでのみ開き、許可されない URI や通常クリックは開かず、失敗を alert に出すことを確認する。 */
 it("端末出力のWebリンクをCtrl＋左クリックで開き、失敗を表示する", async (context) => {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {
@@ -566,18 +542,6 @@ it("端末出力のWebリンクをCtrl＋左クリックで開き、失敗を表
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Terminalは初回表示で作成され非表示でも維持される。矢印/Home/End選択はタブfocusを保ち、明示的な本文選択はxtermへfocusする。終了待機は対象だけにbusyを示し重複要求を防ぐ。終了失敗は対象を通知し原文の詳細入口を持ち、再試行は選択中でなく失敗した端末を閉じる。最後の終了成功だけonEmptyで通知する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: TerminalとAction Dock; docs/design/ui-design-guidelines.md: ボタンと操作、読込・空・失敗、アクセシビリティ" }
-// fault = "非表示/再表示で端末を増減する、タブ移動キーをPTYへ送る、本文選択でfocusしない、終了待機の対象/busyを誤る、失敗詳細を失う、別端末を再試行で閉じる、重複終了する、または取消/失敗/残りタブと0件通知を誤対応する"
-// observable = "createTerminal/releaseTerminal/closeTerminal/writeTerminalInputの対象と件数、activeElement、選択タブ、終了ボタンのbusy/spinner/disabled/操作名、終了失敗alertと関連付いたpopoverの原文、再試行対象、onEmptyの呼出回数"
-// observation_boundary = "component-behavior"
-// scope = "SessionTerminalの表示・複数タブのfocus・非同期終了のbusy・失敗詳細/再試行と0件通知"
-// lifecycle = "permanent"
-// impact = "意図しないシェル入力、終了待機の誤認、Prompt復帰の欠落、端末の喪失や不要な起動につながる"
-// distinction = "既存の実component/xterm mountを再利用した有限操作列で継続コストを抑える。clipboard test、型検査、Main側の終了判定testはrendererのfocus意図・busy・再試行対象・タブ保持を検出しない。native popover開閉/focus復帰・実寸法/Tab順/描画はブラウザー確認が担う"
-// @end-test-value
 /** 初回表示と再展開、タブの選択と入力フォーカス、終了中・取消・失敗・再試行を通し、最後の終了成功時だけ空を通知することを確認する。 */
 it("端末の表示と終了結果に応じてタブを保持し、最後の終了成功を通知する", async () => {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', {

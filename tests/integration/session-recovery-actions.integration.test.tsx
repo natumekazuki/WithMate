@@ -7,18 +7,6 @@ import {
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "実Session画面のMain中断とAuxiliary取消の回復は選択会話の前回本文を再送して各draftを保持し、Editの明示置換を対象draftだけに適用し、会話切替で確認を無効化する。Main中断は最新turn取得中と取得失敗時にも操作を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: terminal state 後の再送導線" }
-// fault = "再送に現在draftや別会話を使う、draftを消す、Editで無確認上書きする、または切替後も旧確認を適用する"
-// observable = "実SessionWindowAppの最新turn loading/errorとRetry、enqueueSessionTurn引数、各ownerのtextarea値、確認dialog.open、focusとAuxiliary durable draft"
-// observation_boundary = "component-behavior"
-// scope = "session-main-auxiliary-recovery-routing"
-// lifecycle = "permanent"
-// impact = "違う依頼を送信したり別会話の未送信本文を失う"
-// distinction = "callback単体や静的描画では実Appのowner routingとdraft persistenceを横断する欠陥を検出できない"
-// @end-test-value
 /** Main 中断と Auxiliary 取消の回復操作で、Resend が選択中の会話の前回本文を送り、Edit の明示的な置換だけがその下書きを変えることを確かめる。Main の最新 Turn 読み込み失敗や会話切替も検証する。 */
 test(
   "Main/AuxiliaryのResendとEditは前回依頼とdraftのownerを維持する",

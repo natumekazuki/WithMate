@@ -158,16 +158,6 @@ function rawCall(
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "小さいSession読取の5並列exchangeは同時受理され共通の小要求上限枠を共有する"
-// oracle = { type = "contract", ref = "docs/adr/022-repository-glossary-boundary.md#V7共有extensionの容量分類" }
-// fault = "小要求をglobal1件で拒否するか共通枠を迂回して上限を超える"
-// observable = "実HTTPの5同時dispatchと全成功、6件目のAgentRuntimeExchangeError(dispatched=false)、解放後の成功"
-// observation_boundary = "public-boundary"
-// scope = "HTTP runtime clientとextension admission（application routeは待機を制御するfixture）"
-// lifecycle = "permanent"
-// @end-test-value
 /** 小さい Session 要求は既存の通常プールで五件並行し、満杯時は追加要求を送出せず、枠が戻れば成功する。 */
 test("five small Session calls share the existing normal request pool", async () => {
   const gate = deferred(),
@@ -216,16 +206,6 @@ test("five small Session calls share the existing normal request pool", async ()
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "大/長さ不明要求と小Glossary dispatchは同じ1枠を保持し小Session読取を不必要に拒否しない"
-// oracle = { type = "contract", ref = "docs/adr/022-repository-glossary-boundary.md#V7共有extensionの容量分類" }
-// fault = "小Glossaryを多重dispatchする、大要求の1枠を倍増する、または小Sessionへ大枠を要求する"
-// observable = "Glossary保持中と不明長要求保持中の大要求exchange例外、Glossary要求の429拒否、small Session成功と解放後のGlossary成功"
-// observation_boundary = "public-boundary"
-// scope = "authenticated extensionのsmall/large容量とGlossary dispatch admission"
-// lifecycle = "permanent"
-// @end-test-value
 /** Glossary・大きい本文・長さ不明の本文が同じ一枠を共有し、占有中でも通常の小さい Session 要求は通る。 */
 test("Glossary and large or unknown bodies retain their single shared slot", async () => {
   let gate = deferred(),
@@ -272,16 +252,6 @@ test("Glossary and large or unknown bodies retain their single shared slot", asy
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "容量宣言は認可を与えず不正bodyをdispatch前に拒否しsmall/large受信途中切断の枠も解放する"
-// oracle = { type = "contract", ref = "docs/adr/022-repository-glossary-boundary.md#V7共有extensionの容量分類" }
-// fault = "小length宣言から大payloadへ昇格、容量分類を認証として扱う、または受信切断で枠を漏らす"
-// observable = "偽length400/容量超過413/誤認証401とdispatch0、small/large途中切断後同listenerのstatus確認を経たsmall/Glossary正常受理"
-// observation_boundary = "public-boundary"
-// scope = "HTTP実受信cap・認証境界・small/large受信枠のlifetime"
-// lifecycle = "permanent"
-// @end-test-value
 /** 不正な長さ、上限超過、不正資格情報は処理へ渡さず、途中切断した受信枠を後続要求で再利用できることを確認する。 */
 test("declared lengths never bypass body caps or runtime credentials", async () => {
   let dispatches = 0;
@@ -404,16 +374,6 @@ test("declared lengths never bypass body caps or runtime credentials", async () 
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "extension clientはUTF-8 body長だけを先送りしowner challenge確認前にcredential/本文を送らない"
-// oracle = { type = "contract", ref = "docs/adr/023-multi-instance-runtime-discovery.md; docs/adr/022-repository-glossary-boundary.md#V7共有extensionの容量分類" }
-// fault = "Content-Length追加に伴いflushHeaders時にsecret bodyを送信するか偽peerを信用する"
-// observable = "実HTTPの宣言byte長、正generation/誤HMACの103に対するcredential-unavailable拒否、受信body0とcredential header不在"
-// observation_boundary = "public-boundary"
-// scope = "共通runtime clientの103 mutual-owner exchange"
-// lifecycle = "permanent"
-// @end-test-value
 /** クライアントは UTF-8 の本文長だけを先に宣言し、所有者確認が失敗した相手には本文も認証情報も渡さないことを確認する。 */
 test("extension length metadata precedes only the verified owner body", async () => {
   let declared = 0,

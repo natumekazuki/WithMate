@@ -197,17 +197,6 @@ describe("GLOSSARY-SOURCE-OF-TRUTH parser and projection", () => {
 
 /** 用語集の明示作成、更新、削除の競合と、書き込み境界の判定を実ファイルで検査する。 */
 describe("GLOSSARY-ATOMIC-MUTATION file service", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "projection用の非Git state追加後もGlossary operationのtarget invalid codeを維持する"
-  // oracle = { type = "contract", ref = "src-electron/glossary/glossary-application-service.ts: safeOperation" }
-  // fault = "非Git checkoutの再検証をGLOSSARY_IO_ERRORへ変換し、既存MCP operation error契約を変える"
-  // observable = "list operation error codeとmessage"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-non-git-operation-error-compatibility"
-  // lifecycle = "permanent"
-  // distinction = "projection stateのnot-applicableとoperation-level target invalid errorを同じ非Git条件で分離する"
-  // @end-test-value
   /** 非 Git になったチェックアウトへの操作では、表示用状態でなく従来の対象エラーを返す。 */
   it("非Git再検証はoperation-levelで従来のtarget invalid errorを返す", async () => {
     const { root, target } = await createRepository();
@@ -317,17 +306,6 @@ describe("GLOSSARY-ATOMIC-MUTATION file service", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "同じcheckoutで先行mutationのrenameが失敗しても待機中のcreateが完了し、成功したentryだけが保存される"
-  // oracle = { type = "contract", ref = "docs/adr/022-repository-glossary-boundary.md#glossary-atomic-mutation" }
-  // fault = "先行mutationの失敗時にqueueを解放せず後続createが完了しない、または失敗したentryを保存する"
-  // observable = "並行createの失敗effect・成功outcomeとreadで取得したentry集合"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-checkout-mutation-failure-release"
-  // lifecycle = "permanent"
-  // distinction = "成功する並行mutationの直列化testと異なり、実file renameの失敗後も待機中の操作が進むことを確認する"
-  // @end-test-value
   /** 先頭のリネーム失敗でチェックアウトの待ち行列を止めず、後続だけを保存する。 */
   it(
     "mutation failure後にcheckout queueを解放して後続操作を進める",
@@ -759,17 +737,6 @@ describe("Glossary lookup and search projection", () => {
 
 /** 外部変更、監視エラー、再購読を現行の公開状態の遷移として検査する。 */
 describe("Glossary external update projection", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Glossary watcherは各eventでcurrent fileのcontentとrevisionを再読込しvalid・invalid・missing・recoveryを投影する"
-  // oracle = { type = "contract", ref = "src-electron/glossary/glossary-application-service.ts: watch projection" }
-  // fault = "stale snapshotを保持して変更を隠す、またはrecovery後もmissing/error表示を残す"
-  // observable = "projected glossary status、latest content、revisionとwatcher lifecycle"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-watch-projection"
-  // lifecycle = "permanent"
-  // distinction = "単一read成功では検出できないwatch eventの状態遷移を検証する"
-  // @end-test-value
   /** 監視通知ごとに正本を再読込し、不正・欠損・復旧を最新の内容で公開する。 */
   it("watch eventごとにcurrent fileを再読込し、valid・invalid・missing・recoveryを投影する", async () => {
     const { root, target } = await createRepository();
@@ -882,17 +849,6 @@ describe("Glossary external update projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Glossary watcher failureはstale snapshotではなくwatch-errorとして投影する"
-  // oracle = { type = "contract", ref = "src-electron/glossary/glossary-application-service.ts: watch error" }
-  // fault = "失敗後に古いGlossaryを現行値として表示し、利用者へ不整合を隠す"
-  // observable = "error stateとcurrent snapshot"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-watch-failure"
-  // lifecycle = "permanent"
-  // distinction = "正常watch更新では検出できないread failureの公開状態を検証する"
-  // @end-test-value
   /** 監視に失敗したら、以前の項目を現行値として残さず監視エラーを公開する。 */
   it("watcher failureはstale snapshotではなくwatch-errorを返す", async () => {
     const { root, target } = await createRepository();
@@ -997,17 +953,6 @@ describe("Glossary external update projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "root watcher failure後も購読を張り直しwatch-errorからvalidへ復旧する"
-  // oracle = { type = "contract", ref = "src-electron/glossary/glossary-application-service.ts: root watcher" }
-  // fault = "watcherを再購読せず、root復旧後もwatch-error状態をvalidへ更新できない"
-  // observable = "watcher count、watch-errorからvalidへの状態遷移、recovery content"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-root-watcher-recovery"
-  // lifecycle = "permanent"
-  // distinction = "単発watch failureでは検出できない再購読とvalid復旧の連続動作を検証する"
-  // @end-test-value
   /** ルート監視の失敗後も再購読し、次の変更通知で復旧した正本を公開する。 */
   it("root watcher failure後も購読を張り直してwatch-errorからvalidへ復旧する", async () => {
     const { root, target } = await createRepository();

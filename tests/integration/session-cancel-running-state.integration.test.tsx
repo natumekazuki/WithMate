@@ -18,18 +18,6 @@ import {
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainの取消は保存Turn、Turn未作成のAuxiliaryの取消は表示中の開始receiptを指定する。Mainの取消click直後はlive受付前からCancelをbusyにし、受付と終了待ちは保存Sessionがidleでも、AuxiliaryからMainへ戻っても維持する。通常Sendは次Turnを予約し、現在Turnへの追加入力は拒否する。後続runの通知後に旧取消ACKが届いても巻き戻さない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-run-cancel; https://github.com/natumekazuki/WithMate/issues/975 — 項目4と受入条件" }
-// fault = "Provider Turn IDや別会話を対象にする、Turn IDの確定を待って開始中のAuxiliaryを取消せない、live取消状態を切替で消去する、取消中の次Turn受付を拒否する、現在Turnへsteerや直接runを送る、または旧取消ACKで後続run表示を巻き戻す"
-// observable = "実SessionWindowAppのexpanded/compact CancelのCanceling tooltipとdisabled/busy、Send受付とdraft consume、preload enqueue/steer/run呼出数、後続run通知後のCancel表示、Main/Auxの取消request payload"
-// observation_boundary = "component-behavior"
-// scope = "Main cancellation live projection and Auxiliary starting cancellation in the real Session Window"
-// lifecycle = "permanent"
-// impact = "取消後のSend拒否や次Turnの状態破損で同じSessionの会話を継続できなくなる"
-// distinction = "Mainのguardやhook単体では実Sessionの保存snapshot・live・開始receiptと二つのdockの配線を検査できない。合成IPCとdeferredで待機順序を固定する"
-// @end-test-value
 /** 実 Session 画面で Main の保存 Turn の取消待ち中に次の Turn を予約でき、遅い取消応答で後続実行を巻き戻さないことと、Turn 作成前の Auxiliary は受付票を指定して取り消せることを確かめる。 */
 test(
   "Mainの取消待ちでも次Turnを予約し、遅い取消ACKは後続run表示へ反映しない",

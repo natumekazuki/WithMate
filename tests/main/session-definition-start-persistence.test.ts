@@ -9,18 +9,6 @@ import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary開始保存は定義とuser messageを同時保存し、legacy親snapshotも自身へ固定してdraft/thread/bookmarkを保持し、当該turnのmessagesと保存済み全体件数を返す"
-// oracle = { type = "contract", ref = "docs/design/character-storage.md: Runtime Snapshot; docs/design/database-schema.md: 現行DBと正本" }
-// fault = "Auxiliary開始で定義が保存されない、親へ書き戻す、固定metadataを変える、draftやbookmarkを失う"
-// observable = "実DB再読込のAuxiliary snapshot/messages/draft/threadと親snapshot、turn-local返却messagesと全体messageCount、拒否後のmessage件数"
-// observation_boundary = "component-behavior"
-// scope = "AuxiliarySessionService.persistRunningTurnStart"
-// lifecycle = "permanent"
-// impact = "更新した定義が再開時に失われるか入力中draftと会話metadataが破壊される"
-// distinction = "Mainのincremental storageと異なるAuxiliary CASとlegacy親projectionの実永続化を確認する"
-// @end-test-value
 /** 旧形式の親由来の定義を子に固定し、turn の開始保存で既存会話を壊さないことを確かめる。 */
 test("Auxiliary定義開始保存はlegacy snapshotを固定しdraftと会話identityを守る", async () => {
   const directory = await mkdtemp(

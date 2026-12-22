@@ -119,18 +119,6 @@ function models(snapshot: ModelCatalogSnapshot, id = "codex") {
     ?.models.map((model) => model.id);
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "有効providerだけを初期探索し、cacheはservice再生成後もSDK待ちなしで返し、10分超の同一context探索を共有する"
-// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
-// fault = "無効providerを探索する、cacheを再利用しない、またはstale読取ごとにSDKを重複起動する"
-// observable = "getのsnapshot、onChanged、adapter呼出し件数と保存された候補"
-// observation_boundary = "public-boundary"
-// scope = "provider discovery cache lifecycle"
-// lifecycle = "permanent"
-// impact = "Session候補の表示が外部SDK待ちになり不要なprocessを起動する"
-// distinction = "SQLite単体testでは非同期SDKとcacheの連携を検出できず、固定時計と制御promiseで安価に確認する"
-// @end-test-value
 /** 有効な Provider だけを探索し、再作成後の保存候補をすぐ返しながら期限切れ時の同時読取りを一回の再探索にまとめることを確認する。 */
 it(
   "returns persisted candidates immediately and coalesces stale discovery for enabled providers",
@@ -176,18 +164,6 @@ it(
   },
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "再探索失敗は既存候補を保持したerrorであり、成功した0件はreadyとして区別する"
-// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
-// fault = "取得失敗でcacheを空にするか成功として扱う、または成功0件をerrorにする"
-// observable = "失敗と成功後のonChanged候補、status、error、保存候補"
-// observation_boundary = "public-boundary"
-// scope = "provider discovery error and empty result"
-// lifecycle = "permanent"
-// impact = "認証障害を候補なしと誤表示し利用可能な選択肢を失う"
-// distinction = "adapter単体testではcache保持と公開状態の区別を検出できない"
-// @end-test-value
 /** 再探索に失敗しても既存候補を維持してエラーを通知し、成功した候補ゼロは ready で保存することを確かめる。 */
 it("retains cached candidates on failure and distinguishes a successful empty response", async (t) => {
   const h = harness();
@@ -219,18 +195,6 @@ it("retains cached candidates on failure and distinguishes a successful empty re
   assert.deepEqual(h.entries[0]?.provider.models, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "初期選択は背景取得失敗後も同contextの既定model cacheを利用でき、cacheなし失敗と正常0件を区別する"
-// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
-// fault = "保持cacheをerror状態だけで拒否する、別workspaceのcacheへfallbackする、または正常0件を失敗へ変換する"
-// observable = "ensureの既定modelとdiscovery状態、SDK呼出し数、cacheなし時の拒否と正常0件snapshot"
-// observation_boundary = "public-boundary"
-// scope = "initial model selection after discovery failure"
-// lifecycle = "permanent"
-// impact = "providerの一時障害だけで保存済み候補を使う新規会話が作れなくなるか別contextのmodelを誤使用する"
-// distinction = "既存のcache表示testでは初期選択用ensureの拒否条件とfallback禁止を観測しない。固定時計とfake adapterだけで検証する"
-// @end-test-value
 /** 再探索が失敗しても同じコンテキストの既定モデルを利用し、別 Workspace の未キャッシュ失敗と正常な候補ゼロを区別することを確認する。 */
 it("uses the same-context cached default after refresh failure without masking uncached failure or empty success", async (t) => {
   const h = harness();
@@ -269,18 +233,6 @@ it("uses the same-context cached default after refresh failure without masking u
   assert.deepEqual(models(empty), []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "候補cacheはprovider、workspace、provider設定と認証環境が一致した場合だけ再利用する"
-// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
-// fault = "別workspace、providerまたは認証contextの候補を流用する"
-// observable = "context変更直後のget候補と元contextへ戻した際の保存候補"
-// observation_boundary = "public-boundary"
-// scope = "provider discovery context isolation"
-// lifecycle = "permanent"
-// impact = "別接続先のmodelを選べると誤認する"
-// distinction = "保存keyの単体testではserviceが現在contextだけを公開する保証にならない"
-// @end-test-value
 /** Provider、Workspace、認証設定や環境が異なる間は元の保存候補を表示せず、元へ戻した場合だけ再利用することを確かめる。 */
 it("isolates provider, workspace, settings and credential environment caches", async (t) => {
   const h = harness();
@@ -329,18 +281,6 @@ it("isolates provider, workspace, settings and credential environment caches", a
   await setImmediate();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "認証context変更前に開始した探索の遅延結果は新しいcontextの候補へ適用しない"
-// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
-// fault = "古い認証で取得した候補を現contextへ保存または公開する"
-// observable = "旧探索完了後の保存候補と新contextのget候補"
-// observation_boundary = "public-boundary"
-// scope = "late provider discovery result"
-// lifecycle = "permanent"
-// impact = "接続を変更しても旧accountのmodel候補が表示される"
-// distinction = "context keyの静的検査では実行中SDKと設定変更の競合を検出できない"
-// @end-test-value
 /** 認証変更後に届いた旧探索の結果を保存・公開せず、新しい認証の探索結果だけを候補として出すことを確認する。 */
 it("discards a late result after authentication changes", async (t) => {
   const h = harness();
@@ -371,18 +311,6 @@ it("discards a late result after authentication changes", async (t) => {
   assert.equal(h.entries.length, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "storage世代のcloseは探索を取消しadapter cleanup完了を待ち、その後の保存と通知を行わない"
-// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
-// fault = "SDK cleanup前にcloseを解決するかclose後に候補を書き込む"
-// observable = "AbortSignal、close完了順、cache書込とonChanged件数"
-// observation_boundary = "public-boundary"
-// scope = "provider discovery storage generation shutdown"
-// lifecycle = "permanent"
-// impact = "storage終了後の書込や旧世代processの残存が起きる"
-// distinction = "adapter停止単体testではservice closeの待機境界を確認できない"
-// @end-test-value
 /** 終了要求で探索を取り消し、アダプターの後片付けが終わるまで待ってから、保存や通知をせず終了することを確認する。 */
 it("aborts discovery and awaits adapter cleanup before closing its storage generation", async (t) => {
   const h = harness();

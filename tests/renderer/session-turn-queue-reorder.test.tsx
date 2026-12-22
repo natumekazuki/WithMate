@@ -182,18 +182,6 @@ async function mount() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "待機列の投影は受付順ではなく保存済み実行順を使い、Main/Auxiliaryの確定履歴と現在応答の位置は維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 予約は通常のuser bubbleとして現在Turnの応答より後へ保存済み実行順に置く" }
-// fault = "Rendererがreceiptをsequenceで再sortして保存した並べ替えを無効に見せる"
-// observable = "同じ投影内の履歴・live本文・待機本文の順序と開始候補のID"
-// observation_boundary = "consumer"
-// scope = "queue reorder projection"
-// lifecycle = "permanent"
-// impact = "実行順と見える順番が食い違い、利用者が誤った順序を前提に操作する"
-// distinction = "storageのclaim testはrenderer側の再sortを検出しない。小さい純粋投影で両会話を確認する"
-// @end-test-value
 /** 保存済みの履歴とライブ応答を動かさず、待機列の表示と開始候補だけを保存順にする。 */
 test("queue projection follows persisted execution order without moving history", () => {
   for (const kind of ["session", "auxiliary"] as const) {
@@ -238,18 +226,6 @@ test("queue projection follows persisted execution order without moving history"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "上下操作は表示時の待機ID列を送信し、保存前に順序や成功を先行表示せず、保存後は対象のfocusを維持して境界方向だけを無効にする"
-// oracle = { type = "contract", ref = "Issue #912: 上下操作・focus維持・保存確定の採用方針" }
-// fault = "IDでなく位置だけを送る、未ACKで並べ替える、連打で二重送信する、または移動でfocusを失う"
-// observable = "IPC payloadと呼出数、button disabled/busy、表示receipt順、activeElement、成功status"
-// observation_boundary = "component-behavior"
-// scope = "queue move controls and acknowledgement"
-// lifecycle = "permanent"
-// impact = "誤った項目の変更やkeyboard操作の中断、未保存の成功表示を防ぐ"
-// distinction = "型検査とstorage testはReactのbusy/focus/ACK表示を確認しない。deferred ACKで実hookとcomponentを通る"
-// @end-test-value
 /** 保存前の表示を変えず二重送信を止め、保存後は移動先と端の操作可否にフォーカスを合わせる。 */
 test("queue move keeps receipt focus and waits for the saved order", async () => {
   const view = await mount();
@@ -302,18 +278,6 @@ test("queue move keeps receipt focus and waits for the saved order", async () =>
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "競合と応答不明は正本を再取得するだけで、会話切替後の結果は新しい会話に反映しない。同じ受付の再操作は方向が変わっても診断を置換し、成功で解消する"
-// oracle = { type = "contract", ref = "Issue #912: 競合時再取得と保存失敗・応答不明の扱い" }
-// fault = "競合を成功扱いする、返信喪失で再送して二重移動する、または旧ownerのerror/順序を新ownerへ適用する"
-// observable = "IPC回数、再取得後のID順、再操作中のボタンと診断、成功status、切替先のreceiptとerror"
-// observation_boundary = "component-behavior"
-// scope = "queue reorder conflict and uncertain acknowledgement"
-// lifecycle = "permanent"
-// impact = "保存と表示の不一致、意図しない再操作、会話間の状態混入を防ぐ"
-// distinction = "storageのrollback/競合testではrendererの再送と非同期owner境界を検出できない"
-// @end-test-value
 /** 競合や応答喪失では再送せず、別会話に移った後は元の並べ替え結果を混ぜない。 */
 test("queue move refreshes conflict and uncertain outcomes without replaying", async () => {
   for (const outcome of [
@@ -396,18 +360,6 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "競合後の再取得失敗は保持した列が古い可能性と取得失敗を表示し、Retry Queueで最新列へ回復するが並べ替えは再送しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 並べ替え競合時の再取得と失敗時の本文保持・回復導線" }
-// fault = "競合のaction errorでread errorを隠し、古い列を更新済みとして案内する"
-// observable = "取得・操作エラーと取得済み状態、表示ID順、readとmutationの回数、Retryでの取得エラー解消"
-// observation_boundary = "consumer"
-// scope = "queue conflict refresh failure and retry"
-// lifecycle = "permanent"
-// impact = "取得失敗時に消失済み項目を最新と誤認せず、再取得から操作へ戻れる"
-// distinction = "既存競合testは再取得成功のみ。API失敗と操作ACKを実hookで組み合わせる小さいtestであり型検査では代替できない"
-// @end-test-value
 /** 競合後に読取が失敗したら旧一覧との違いを知らせ、再試行では読取だけをやり直す。 */
 test("queue conflict exposes refresh failure and retries the read without replaying the move", async () => {
   const view = await mount();

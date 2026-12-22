@@ -10,18 +10,6 @@ import { DiffViewer } from "../../src/ui/DiffViewer.js";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-// @test-value v2
-// kind = "contract"
-// claim = "Diff Viewerの表示方式buttonは初期状態と切替後の現在選択をaria-pressedで一つだけ通知し、対応する差分paneを表示する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
-// fault = "表示方式の選択状態を通知しない、または選択通知と表示paneが不一致になる"
-// observable = "Side By Side/Inline buttonのaria-pressedとBefore diff/Inline diff paneの存在"
-// observation_boundary = "component-behavior"
-// scope = "DiffViewer mode selection"
-// lifecycle = "permanent"
-// impact = "支援技術を使う利用者が現在の差分表示方式を判断できない問題を防ぐ"
-// distinction = "CSS/static checkでは検証できない実componentのmode切替と選択通知の同期を小さなDOM testで守る"
-// @end-test-value
 /** 差分の表示方式を往復して、押下状態の通知と表示ペインが常に一致することを確かめる。 */
 test("DiffViewer は現在の表示方式を同期して通知する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');

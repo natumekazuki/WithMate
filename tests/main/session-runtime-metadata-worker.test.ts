@@ -59,18 +59,6 @@ function session(id: string) {
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Aux runtimeのtyped commandは実Workerを往復し小さい同owner ACKを返しterminalとturnを原子的に保存しclosed generationの操作を拒否する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md 書込みとowner" }
-// fault = "allowlist欠落やstructured clone不整合でruntime commandが実行できない、terminal失敗でmessageだけ保存する、旧generationが新DBを更新する"
-// observable = "metadata ACK、identity、turn phase、失敗後count、close後のGenerationErrorとreopen後のcount"
-// observation_boundary = "public-boundary"
-// scope = "実V6 storage WorkerのMain/Aux runtime command"
-// lifecycle = "permanent"
-// impact = "非同期永続化境界で確定入力や結果を失い別ownerへ書くことを防ぐ"
-// distinction = "direct storage testはWorker allowlist、clone、async generationを通らず、この一連の実Worker testでのみ接続を確認する"
-// @end-test-value
 /** 実 Worker 上で Main と Auxiliary の開始・steer・checkpoint・終了を通し、不一致の終了は本文と phase を部分更新せず、閉じた世代のハンドルでは再開した DB を操作できないことを確認する。 */
 test("runtime metadata commandは実Workerのownerとatomic境界を保つ", async () => {
   const f = await fixture();
@@ -305,18 +293,6 @@ test("runtime metadata commandは実Workerのownerとatomic境界を保つ", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "固定件数の履歴本文bytesだけが増えても実Workerのmetadataとsteer commandのJSON request/ACK bytesは増えない"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md 読取と通知・書込みとowner" }
-// fault = "metadataやappend commandのrequestまたはACKに保存済み本文が混入し転送量が増える"
-// observable = "1KiBと4MiB本文fixtureの公開typed request/ACK JSON byte数と保存済み本文長"
-// observation_boundary = "public-boundary"
-// scope = "実Worker Main metadata/steer transportの本文bytes独立性"
-// lifecycle = "permanent"
-// impact = "長い本文を持つ会話でMain Worker転送量とclone負担が増加する"
-// distinction = "direct testとtypecheckでは実Worker ACK転送量を測れず、固定2fixtureのbyte比較は低コストの性能契約確認になる"
-// @end-test-value
 /** 履歴一件の本文だけを 1 KiB から 4 MiB に増やしても、実 Worker の metadata 読取と steer の入力・応答を JSON 化したバイト数が増えない。 */
 test("runtime commandのrequestとACKは保存本文bytesに依存しない", async () => {
   const f = await fixture();

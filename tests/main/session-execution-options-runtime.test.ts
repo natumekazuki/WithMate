@@ -238,18 +238,6 @@ function makePersistence(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "ClaudeのAuto Run中のReviewerは通常更新では保持し、確認済みのApproval変更だけ両方を一括保存する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
-// fault = "未確認でReviewerを変更する、古い確認を受理する、または確認済み変更を保存できない"
-// observable = "persistence assemblyの更新拒否・ACK、checkpointと現在選択のApproval／Reviewer"
-// observation_boundary = "component-behavior"
-// scope = "Claude legacy update and explicit shared Approval choice through current selection and persistence"
-// lifecycle = "permanent"
-// impact = "選択を受理したように見せた後で次turnが実行不能になる"
-// distinction = "送信時validationとSQLite単体testは保存済みneverのReviewer保持との合成を通らない"
-// @end-test-value
 /** Claude の自動走行から移る際は保持される Reviewer を含めて組合せを審査し、古い確認では保存せず、現在の承認モードに対する確認後だけ保存と選択を揃える。 */
 it("ClaudeのReviewer保持後も組合せを検証して選択とcheckpointを一致させる", async () => {
   const observe = {
@@ -406,18 +394,6 @@ it("ClaudeのReviewer保持後も組合せを検証して選択とcheckpointを�
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "待機Mainは複数Auxiliary実行中でも権限等の選択を受理し次turnへ渡すが、親削除を拒否し別会話の現在選択を保持する"
-// oracle = { type = "contract", ref = "Issue #800; src-electron/session/current-execution-selections.ts#CurrentExecutionSelections" }
-// fault = "子を含むguardでMain選択を拒否する、子を含む削除guardを弱める、または次turnへ古い選択を渡す"
-// observable = "assemblyの選択受理結果、checkpoint、削除拒否、会話別CurrentExecutionSelectionsとProvider/turnの実行設定"
-// observation_boundary = "component-behavior"
-// scope = "Main execution options through persistence assembly and SessionRuntimeService; simulated Auxiliary in-flight registry"
-// lifecycle = "permanent"
-// impact = "待機中Mainの権限変更と次送信が阻害される、または実行中の子を親削除で失う"
-// distinction = "既存runtime testの送信値固定と異なり、子実行中の選択受理から次turnのProvider入力までを結合する。小さいin-memory fixtureでDB/外部Providerを要しない"
-// @end-test-value
 /** 稼働中の子が一つでも二つでも Main の次送信設定は保存され、その子の選択を変えずに親削除を拒否する。 */
 it("Auxiliary実行中のMain選択を次turnへ渡し親削除を保護する", async () => {
   const observe = {
@@ -486,18 +462,6 @@ it("Auxiliary実行中のMain選択を次turnへ渡し親削除を保護する",
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Mainのstarting/running/取消終了待ちでも次送信用の設定選択を受理し、開始時に捕捉したProviderと最小turnの実行設定は変更しない"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: 実行設定と Send; docs/design/desktop-ui.md: 次送信用の現在選択" }
-// fault = "実行中の次送信用選択を拒否する、または現在選択から進行中turnの実行設定を再取得する"
-// observable = "各phaseのsetSessionExecutionOptions ACKとcheckpoint、現在選択、Provider入力と最小turnの捕捉設定"
-// observation_boundary = "component-behavior"
-// scope = "Main current selection and captured execution options across real SessionRuntimeService lifecycle with controlled provider/preview"
-// lifecycle = "permanent"
-// impact = "次送信用の選択を妨げず、進行中turnを別の権限や設定へ変えてしまうことを防ぐ"
-// distinction = "renderer選択testや単一phaseのruntime testでは、開始準備・Provider待ち・取消終了待ちの実lifecycleを通した設定捕捉を確認できない。短いcancel graceと手動gateで外部Providerを不要にする"
-// @end-test-value
 /** 開始準備・Provider 実行・取消後の終了待ちで次送信用選択を受理しても、進行中 turn に保存・実行する捕捉値は変わらない。 */
 it("Mainの各実行phaseで次送信用設定を選べるが、進行中turnの捕捉値は変わらない", async () => {
   const observe = {
@@ -624,18 +588,6 @@ it("Mainの各実行phaseで次送信用設定を選べるが、進行中turnの
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "送信時に選んだ model/depth/approval は、開始・終了保存が古いSession設定を返しても同一turnのProviderと最小turnへ伝わる"
-// oracle = { type = "contract", ref = "Issue #738 turn execution options boundary" }
-// fault = "保存済みSession設定または保存戻り値からturn実行設定を再取得する"
-// observable = "provider inputのexecutionOptionsとrunning/terminal turn fields"
-// observation_boundary = "component-behavior"
-// scope = "SessionRuntimeService turn execution"
-// lifecycle = "permanent"
-// impact = "表示選択と異なるmodelやapprovalでProviderを実行し、turnに誤設定が残る"
-// distinction = "既存のSession永続化・Provider単体testでは保存戻り値と送信値の不一致を観測しない"
-// @end-test-value
 /** 保存結果が元の Model を返しても、送信時の凍結済み設定が Provider と開始・完了 turn に渡る。 */
 it("turn送信値を保存済み設定と独立にProviderと最小turnへ固定する", async () => {
   const observe = {
@@ -678,18 +630,6 @@ it("turn送信値を保存済み設定と独立にProviderと最小turnへ固定
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "空modelはProvider起動とturn開始保存の前に拒否される"
-// oracle = { type = "contract", ref = "accepted behavior: Send requires a selected model" }
-// fault = "空modelをDB値やdefaultに置換して実行する"
-// observable = "runSessionTurn rejection、provider call数、保存数"
-// observation_boundary = "component-behavior"
-// scope = "SessionRuntimeService turn selection validation"
-// lifecycle = "permanent"
-// impact = "利用者が選ばなかったmodel/depthで実行される"
-// distinction = "型検査ではIPC実行時の空文字を検証できない"
-// @end-test-value
 /** 空白だけの Model ではプロンプト合成・実行・Session 保存・turn 保存をどれも始めない。 */
 it("空modelを保存とProvider起動前に拒否する", async () => {
   const observe = {
@@ -715,18 +655,6 @@ it("空modelを保存とProvider起動前に拒否する", async () => {
   assert.equal(observe.turn.length, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "保存済み現在選択でも無効Modelの新規turnを拒否し、再有効化後は同Modelを実行できる"
-// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
-// fault = "保存済み選択を理由に無効化を迂回するか、別Modelに置換して実行する"
-// observable = "runSessionTurnの拒否、開始保存とProvider呼出し件数、再有効化後のModel"
-// observation_boundary = "public-boundary"
-// scope = "共通Runtimeの実行前Model検証"
-// lifecycle = "permanent"
-// impact = "ユーザーが無効化したModelへ送信される"
-// distinction = "共有helperや受付testは実行開始の設定再取得を通らない"
-// @end-test-value
 /** 現在選択の Model が無効なら開始前に止め、設定から無効化を解除すると同じ要求で別 Model にせず実行する。 */
 it("現在選択の無効Modelを実行前に拒否し再有効化後に同Modelを実行する", async () => {
   const observe = {
@@ -759,18 +687,6 @@ it("現在選択の無効Modelを実行前に拒否し再有効化後に同Model
   assert.equal(observe.executed[0]?.executionOptions.model, "model-a");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "discoveryにない保存modelと任意depthを送信時の値のままproviderへ渡す"
-// oracle = { type = "contract", ref = "accepted behavior: discovery updates never replace captured selections" }
-// fault = "最新候補にないmodelやdepthを拒否または既定値へ置換する"
-// observable = "providerとturn保存へ渡されたmodelとdepth"
-// observation_boundary = "public-boundary"
-// scope = "SessionRuntimeService captured selection execution"
-// lifecycle = "permanent"
-// impact = "選択が候補から消えた会話を勝手に別modelで実行することを防ぐ"
-// distinction = "共有helperの値保持だけでなくSendからproviderまでの値を小さいfixtureで確認する"
-// @end-test-value
 /** 候補一覧から失われた Model と SDK 固有の深さを既定値に置き換えず、Provider 入力と turn 保存に使う。 */
 it("discoveryから消えたmodelとdepthもcaptured値を実行する", async () => {
   const observe = {

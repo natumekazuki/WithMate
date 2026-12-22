@@ -8,17 +8,6 @@ import {
 } from "../../src-shared/settings/provider-settings-state.js";
 /** 保存設定の欠落と旧キーを含む入力に対するプロバイダー設定の正規化を検証する。 */
 describe("app settings provider helpers", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "空のapp settingsを正規化するとCodexは有効、Copilotは無効として取得できる"
-  // oracle = { type = "contract", ref = "src-shared/settings/provider-settings-state.ts: createDefaultAppSettingsとgetProviderAppSettingsのprovider有効既定値" }
-  // fault = "未設定のCodexを無効にするか、未設定のCopilotを有効にする"
-  // observable = "normalizeAppSettings({})からgetProviderAppSettingsで取得したcodexとcopilotのenabled値"
-  // observation_boundary = "public-boundary"
-  // scope = "未設定app settingsのprovider有効既定値"
-  // lifecycle = "permanent"
-  // distinction = "boolean型ではJSON入力が未設定の場合に選ばれるprovider別既定値を検出できない"
-  // @end-test-value
   /** 未設定なら Codex が有効、Copilot が無効になることを確かめる。 */
   it("settings 未設定でも codex は既定で enabled になる", () => {
     const settings = normalizeAppSettings({});
@@ -27,18 +16,6 @@ describe("app settings provider helpers", () => {
     assert.equal(getProviderAppSettings(settings, "copilot").enabled, false);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "provider設定の正規化はOpenCode keyを利用せず、他providerのkeyと各providerのfile設定を保持する"
-  // oracle = { type = "contract", ref = "src/settings/provider-model-settings.tsx" }
-  // fault = "OpenCode keyを返すか、他providerのkeyまたはOpenCodeの設定を消す"
-  // observable = "normalizeAppSettingsとgetProviderAppSettingsのprovider設定"
-  // observation_boundary = "public-boundary"
-  // scope = "provider-settings-normalization"
-  // lifecycle = "permanent"
-  // impact = "廃止したcredentialの再利用や他providerの認証設定消失を防ぐ"
-  // distinction = "型ではJSON入力に残るcredentialの対象限定除去を保証できない"
-  // @end-test-value
   /** 廃止した OpenCode の認証キーだけを除き、他のキーと OpenCode の設定パスを保持する。 */
   it("provider ごとの設定を保持しOpenCode keyだけを正規化する", () => {
     const settings = normalizeAppSettings({

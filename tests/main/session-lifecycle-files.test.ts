@@ -18,19 +18,6 @@ import {
   prepareSessionLifecycleFiles,
 } from "../../src-electron/session/session-lifecycle-files.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "記録済み作成resourceのfinal/stagingが消失・差替・symlinkなら別directoryを割り当てずpendingとして拒否する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "receiptが示す所有実体を失った後に別directoryで成功を装うか、foreign entryを移動・置換する"
-// observable = "再確保callbackの未実行、拒否、既存directory identity・file本文・link targetの保持"
-// observation_boundary = "component-behavior"
-// scope = "recorded SessionFolder publication recovery ownership"
-// lifecycle = "permanent"
-// impact = "中断後の誤った所有推定による別folderの破壊とSessionの誤復元を防ぐ"
-// distinction = "native no-replace単体では記録済みinodeとstaging/finalの再照合を保証できない"
-// risk_tags = ["irreversible-data-loss"]
-// @end-test-value
 /** 準備元の欠落・置換・リンクや公開先の別所有物があれば保留のまま拒否し、所有権を再記録せず既存項目の識別情報と内容を保つ。 */
 it("keeps missing, replaced and linked creation resources pending without reallocating ownership", async () => {
   for (const state of [

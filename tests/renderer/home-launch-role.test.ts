@@ -11,18 +11,6 @@ import {
   type HomeLaunchDraft,
 } from "../../src/home/home-launch-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "起点Roleを作成要求へ渡し、結果不明の同一入力retryはrequest IDとCharacter snapshotを維持し、送信値の変更や閉じ直しは別試行になる"
-// oracle = { type = "contract", ref = "GitHub Issue #834 Roleと作成経路 / GitHub Issue #833 作成再試行" }
-// fault = "retryで新IDや新Character snapshotを生成する、起点Roleを落とす、または編集した新要求に旧IDを再利用する"
-// observable = "実Home handlerからcreateSessionへ渡された各要求のRole・ID・Character名・title"
-// observation_boundary = "consumer"
-// scope = "Home launchのRole選択、作成不明結果からのretry、入力編集"
-// lifecycle = "permanent"
-// impact = "結果不明後の重複作成、再送payload不一致、新しい入力が旧作成と混同されることを防ぐ"
-// distinction = "型検査と既存正常系は時間を跨ぐretryの同一性を検出できず、小さなhandler試行で確認する"
-// @end-test-value
 /** 未確定の作成は要求をそのまま再送し、入力を編集した作成では最新の Role と Character で別の試行を始める。 */
 test("起点Roleと同一retryを保持し、入力編集で新しい作成試行にする", async () => {
   let draft: HomeLaunchDraft = {

@@ -249,18 +249,6 @@ async function createNavigation() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "明示PreviewはAdditional Directory解除後も同じ実fileを読めるが、detached Windowは他fileを読めずExplorer rootは失効する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Preview; docs/design/electron-window-runtime.md: Local Path Operation Boundary" }
-// fault = "通常PreviewをSession root解除で失効させる、detached Previewに別fileを許す、またはExplorer rootを延命する"
-// observable = "実fileのinspectとchunk本文、別fileのIPC拒否、解除rootのExplorer拒否"
-// observation_boundary = "public-boundary"
-// scope = "preview Window binding -> IPC -> real filesystem after directory removal"
-// lifecycle = "permanent"
-// impact = "開いたPreviewを継続利用でき、Agent作業範囲とWindow対象の境界を保つ"
-// distinction = "単体stubではcanonical payloadからIPCと実fileへの接続、root解除後の継続を確認できない"
-// @end-test-value
 /** 追加ルートのリンク先を変更してから解除しても、開いていた Preview は確定済みの実ファイルだけを読め、別ファイルと失効した Explorer ルートは拒否されることを確かめる。 */
 test("通常Previewのfile読込は作業root解除から独立しWindow対象に束縛される", async () => {
   const h = await createNavigation();
@@ -320,19 +308,6 @@ test("通常Previewのfile読込は作業root解除から独立しWindow対象�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "Files preview IPCから認可済みrootのresourceを親owner付きで開き、同一resourceを再利用し、不正sender・absolute直指定・traversal・失効rootは開かない"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md: Local Path Operation Boundary; docs/adr/034-file-preview-window-navigation.md" }
-// fault = "IPC認可またはFiles root検証を迂回する、owner/view/titleを落とす、同一resourceを別Windowにする、Window失敗をopenedへ変換する"
-// observable = "公開open結果、Window payloadと生成数、拒否Error"
-// observation_boundary = "public-boundary"
-// scope = "preview IPC -> SessionFileExplorerRuntime -> Explorer / Preview / AuxWindowService"
-// lifecycle = "permanent"
-// impact = "未認可ファイル公開とowner誤帰属を防ぎ、preview/diffの再利用と失敗通知を維持する"
-// distinction = "既存IPC testはpreview操作をstub化し、ExplorerとWindow単独testは実際のpayload接続を観測しない;小さな一時filesystemのみで連結契約を確認する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** Files の Preview IPC が正しい親 Session の下で既存ウィンドウを再利用し、不適切な送信元・ルートや読み込み失敗を成功にしないことを確かめる。 */
 test("Files preview操作はIPCからroot認可・owner・Window再利用・失敗結果を維持する", async () => {
   const h = await createNavigation();
@@ -458,19 +433,6 @@ test("Files preview操作はIPCからroot認可・owner・Window再利用・失�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "Files link操作はroot内外fileをpreviewしdirectoryとexternalだけをOS portへ渡し、missing・base不一致・遅延中sender/owner変更・Preview終了とOS失敗を公開結果に反映する"
-// oracle = { type = "contract", ref = "docs/adr/034-file-preview-window-navigation.md; docs/design/electron-window-runtime.md: Local Path Operation Boundary" }
-// fault = "file linkをOSへ渡す、absolute previewで権限を追加する、directory再認可を省く、解決/OS失敗をopenedへ変換する"
-// observable = "open結果、resource payload、許可root集合、OS portの呼出先と回数"
-// observation_boundary = "public-boundary"
-// scope = "preview link IPC -> Files resolver / preview owner -> directory authorization / OS port"
-// lifecycle = "permanent"
-// impact = "ファイル公開範囲と現在のPreview authorityを保ち、リンクのmissing/失敗を利用者へ返す"
-// distinction = "既存のsender再認可testはFiles操作をstub化しており、実際のlink解決から再認可helperへ届くことは確認しない;OS起動せず一時filesystemで低コストに確認する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** Files リンクの対象種別で Preview と OS 操作を分け、ファイルを開いても Explorer 権限は増えず、ディレクトリ実行前の送信元や所有者の変化は失敗になることを確かめる。 */
 test("Files link操作は解決結果・権限追加なし・directory再認可を維持する", async () => {
   const h = await createNavigation();
@@ -586,18 +548,6 @@ test("Files link操作は解決結果・権限追加なし・directory再認可�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Files preview操作はGit commit fileと履歴差分の実取得、commit title、比較のbefore/after payloadとWindow再利用、無効Git resourceの失敗を維持する"
-// oracle = { type = "contract", ref = "src-shared/file-explorer/file-explorer-contract.ts: SessionFilePreviewWindowOpenRequest/Result/Payload" }
-// fault = "historyを現在のfileとして扱う、patch/commit title/before/afterを失う、無効repository/commitを開く、同じ履歴対象を重複生成する"
-// observable = "公開open結果、履歴Window payloadのpatch/resource/title、Window生成数"
-// observation_boundary = "public-boundary"
-// scope = "preview IPC -> Files preview owner -> real Git history service -> AuxWindowService"
-// lifecycle = "permanent"
-// impact = "Historyから開く内容と比較対象の対応を保証し、取得失敗の誤表示を防ぐ"
-// distinction = "GitとWindowの既存単独testは操作ownerによる結果/payloadの接続を確認しない;二commitの一時repositoryで実Gitを最小限実行する"
-// @end-test-value
 /** 実 Git の履歴からコミット時点のファイルと差分を開き、比較前後の参照・Window 再利用・無効な履歴の失敗を確かめる。 */
 test("Files preview操作は実Gitのcommit previewと履歴diff payloadを維持する", async () => {
   const h = await createNavigation();

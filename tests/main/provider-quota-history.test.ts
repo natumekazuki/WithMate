@@ -249,18 +249,6 @@ test("既存 V6 DB へ非破壊で履歴テーブルを追加し、閉じた世�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "計測対象4 Provider の成功観測だけを隔離 SQLite へ記録し、公開契約と SQL の推移比較を保つ"
-// oracle = { type = "contract", ref = "src-electron/session/session-observability-service.ts; src-electron/provider-usage/provider-quota-history-store.ts" }
-// fault = "失敗前回値を保存する、公開 API へ内部欄を漏らす"
-// observable = "隔離 V6 DB の provider_quota_history 行、strict 公開 schema 検証、推移 SQL の実行結果"
-// observation_boundary = "public-boundary"
-// scope = "4 Provider アダプタ・SessionObservabilityService・MainObservabilityFacade・Storage Worker・SQLite 履歴"
-// lifecycle = "permanent"
-// impact = "契約最適化の履歴歪み、偽の実測混入、または既存公開 API 破壊を招く"
-// distinction = "単体関数テストではObservability 状態境界・Storage Worker 永続化・SQL 制約の接続を検証できない"
-// @end-test-value
 /** 4 Provider の本番入口を通して隔離 SQLite へ記録し、境界値・非実測除外・公開契約・SQL 推移を検証する。 */
 test("全 4 Provider の本番入口から成功実測だけを隔離 SQLite へ記録し SQL で推移を比較できる", async (t) => {
   const { userDataPath, dbPath } = createIsolatedDb(t);

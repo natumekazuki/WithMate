@@ -22,18 +22,6 @@ function createWindow(destroyed = false) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信元の無効化は指定されたMainまたはAux所属MainのWindowだけへ送信元IDで配信し、宛先queue通知の範囲を変えない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; https://github.com/natumekazuki/WithMate/issues/966" }
-// fault = "送信元Windowへの通知がなく一覧が更新されない、Auxの所属Mainを誤る、Home・他Windowへ送信情報を配る"
-// observable = "実broadcast serviceから各Windowが受け取ったchannelとpayload"
-// observation_boundary = "public-boundary"
-// scope = "送信元invalidationと宛先queue eventのWindow routing"
-// lifecycle = "permanent"
-// impact = "新しい指示が送信元で欠落するか、無関係なWindowへ送信先情報が漏れる"
-// distinction = "hookのfixture通知ではMainの実routingを検証できず、型検査は誤ったbroadcast先を検出しない。固定3Windowで低コストに境界を確認する"
-// @end-test-value
 /** 宛先キューの通知先は変えず、送信元の変更を Main または所属 Main にだけ元の送信元 ID で配信することを確認する。 */
 test("outgoing invalidation targets only the source owner without changing queue routing", () => {
   const sender = createWindow(),
@@ -76,18 +64,6 @@ test("outgoing invalidation targets only the source owner without changing queue
   assert.deepEqual(other.sent, []);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "到達不能Rendererをskipし、軽量通知の送信例外と診断例外を隔離して他Windowとownerへlive通知を配信する"
-// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
-// fault = "到達不能Rendererへ送信するか、一つの送信失敗がMainのpublicationをthrowで中断する"
-// observable = "live run通知の配信payload、到達不能Windowの送信数、送信失敗通知数、publicationの例外"
-// observation_boundary = "public-boundary"
-// scope = "window-broadcast-renderer-failure-isolation"
-// lifecycle = "permanent"
-// impact = "表示障害が他Windowの状態更新とMain所有のprovider進行を妨げる"
-// distinction = "用途別routing testと型検査では観測できない実send例外の伝播を三つの小さいWindowで検証する"
-// @end-test-value
 /** 到達不能な窓を除外し、送信と診断が例外を出しても正常な窓への状態通知と所有窓への詳細通知が継続することを確かめる。 */
 test("WindowBroadcastServiceはRenderer送信失敗を隔離して他Windowへ配信する", () => {
   const unreachable = createWindow();
@@ -137,16 +113,6 @@ test("WindowBroadcastServiceはRenderer送信失敗を隔離して他Windowへ�
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "用途別配送を維持し、turn更新は生存windowへ、queue変更は生存Session windowだけへ対象Session IDを渡す"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-ipc-channels.ts notification contracts" }
-// fault = "必要なWindowへ通知しない、destroyed Windowへ配信する、またはturn/queue通知へ本文や履歴詳細を混入する"
-// observable = "home/session/closed Windowのchannelとpayload"
-// observation_boundary = "public-boundary"
-// scope = "window broadcast routing"
-// lifecycle = "permanent"
-// @end-test-value
 /** ターン更新は生存中の Home とセッション窓に届き、キュー変更は対象 ID だけで生存中のセッション窓へ届くことを確かめる。 */
 test("WindowBroadcastService は用途別 window に event を振り分ける", () => {
   const home = createWindow(false);
@@ -205,19 +171,6 @@ test("WindowBroadcastService は用途別 window に event を振り分ける", 
   assert.equal(session.sent[4]?.payload, "session-1");
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "Aux queue変更は親owner Windowだけへ実Aux target IDを配信する"
-// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts broadcastSessionTurnQueueChanged" }
-// fault = "queue変更を全Session Windowへ公開するかpayloadを親IDへ置換する"
-// observable = "owner/nonowner Windowの送信eventとpayload"
-// observation_boundary = "public-boundary"
-// scope = "Auxiliary queue owner notification routing"
-// lifecycle = "permanent"
-// impact = "別会話WindowへAux target識別子が漏れるかAux queue一覧が更新されない"
-// distinction = "IPC認可testはMainからRendererへのevent配送先を検証しない"
-// risk_tags = ["privacy"]
-// @end-test-value
 /** Auxiliary のキュー変更を所属する親窓だけに通知し、通知の値は親 ID ではなく Auxiliary 自身の ID とすることを確認する。 */
 test("Aux queue変更は親WindowだけへAux IDで配信する", () => {
   const owner = createWindow();
@@ -245,16 +198,6 @@ test("Aux queue変更は親WindowだけへAux IDで配信する", () => {
   assert.deepEqual(other.sent, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Window復元集合はprimary Homeだけへ配信する"
-// oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts" }
-// fault = "復元集合をSettingsやSessionにも送信する"
-// observable = "各Windowの受信payloadと送信件数"
-// observation_boundary = "public-boundary"
-// scope = "window-restore-set-routing"
-// lifecycle = "permanent"
-// @end-test-value
 /** 復元セットの ID 列は主要 Home にだけ届き、Settings・セッション・破棄済みの窓には送らないことを確かめる。 */
 test("WindowBroadcastService は Session Window復元集合をHomeだけへ通知する", () => {
   const home = createWindow(false);
@@ -294,16 +237,6 @@ test("WindowBroadcastService は Session Window復元集合をHomeだけへ通�
   assert.equal(closedPrimaryHome.sent.length, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "primary Homeがない時は他の管理Windowへ復元集合を流さない"
-// oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts" }
-// fault = "primary不在時にSettingsを代替宛先にする"
-// observable = "Settingsの受信件数"
-// observation_boundary = "public-boundary"
-// scope = "window-restore-set-without-home"
-// lifecycle = "permanent"
-// @end-test-value
 /** 主要 Home が不在のときは、同じ Home グループに Settings があっても復元セットを代替配信しないことを確かめる。 */
 test("WindowBroadcastService はprimary Home不在時に復元集合を通知しない", () => {
   const settings = createWindow(false);
@@ -327,16 +260,6 @@ test("WindowBroadcastService はprimary Home不在時に復元集合を通知し
   assert.equal(settings.sent.length, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "open Session ID通知は上限超過時にall無効化へ縮退する"
-// oracle = { type = "contract", ref = "src-shared/window/withmate-window-types.ts#OPEN_SESSION_WINDOW_IDS_BROADCAST_MAX" }
-// fault = "上限を超えるID列をeventへ保持する"
-// observable = "Homeが受信したscope"
-// observation_boundary = "public-boundary"
-// scope = "window-open-id-broadcast-bound"
-// lifecycle = "permanent"
-// @end-test-value
 /** 開いているセッション ID が通知上限を超えたときは、個別一覧でなく全体無効化を送ることを確かめる。 */
 test("WindowBroadcastService は open Session ID の上限超過を all にする", () => {
   const home = createWindow(false);
@@ -389,18 +312,6 @@ function createLiveState(): LiveSessionRunState {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "live詳細はMainが解決したowner Windowだけへ元sessionIdで届き、HomeとMonitorには本文サイズと独立した状態だけが届く"
-// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
-// fault = "全Windowへ詳細を送るか、Auxiliary IDを親IDへ書き換えるか、軽量通知に本文やoperationを含める"
-// observable = "各Windowの受信channel・payloadと軽量payloadの直列化サイズ"
-// observation_boundary = "public-boundary"
-// scope = "live-run-owner-and-status-delivery"
-// lifecycle = "permanent"
-// impact = "無関係Windowへの会話詳細転送と本文増加に比例する複数WindowのIPC負荷を防ぐ"
-// distinction = "型はruntime objectの余剰fieldと実配送先を制約しないため、小さいWindow stubで現行の公開配送境界を継続確認する"
-// @end-test-value
 /** 実行詳細は元のセッション ID のまま所有窓だけに届き、Home と Monitor の状態通知は本文量にかかわらず同じ大きさになることを確認する。 */
 test("live配信はowner詳細とHome／Monitorの固定サイズstatusに分離する", () => {
   const home = createWindow();
@@ -472,18 +383,6 @@ test("live配信はowner詳細とHome／Monitorの固定サイズstatusに分離
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非表示ownerと再open後の新ownerへ終端nullを配信し、owner不明・lookup例外でも他Sessionへ詳細を代替配信しない"
-// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
-// fault = "visibilityでowner通知を落とすか、古いWindowへnullを送るか、lookup失敗を全Window配信で救済する"
-// observable = "旧／新ownerと無関係Sessionの受信payload、lookup例外時のpublication結果とHome status"
-// observation_boundary = "public-boundary"
-// scope = "live-run-owner-lifecycle"
-// lifecycle = "permanent"
-// impact = "再open後の取消待ち解除と宛先限定を維持し、無関係会話への詳細漏出を防ぐ"
-// distinction = "Window生存とowner解決はruntime依存のため、型検査ではnull配送やlookup障害を検出できない。追加基盤なしの短いfixtureで確認する"
-// @end-test-value
 /** 所有窓の再起動後は新しい窓だけに終端の null を配信し、所有者の不在・解決失敗でも無関係な窓へ詳細を渡さないことを確かめる。 */
 test("live配送は再openとowner lookup失敗でも宛先境界を維持する", () => {
   const home = createWindow();
@@ -539,18 +438,6 @@ test("live配送は再openとowner lookup失敗でも宛先境界を維持する
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "監視一覧の復元・除外通知は Home にだけ配信し、開いている会話 Window や Settings へ送らない"
-// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
-// fault = "Restore 通知が会話 Window にも届き、管理サブエージェント購読などが不要な本文再取得を起こす"
-// observable = "Home・会話 Window・Settings の各受信 event と homeCrewRevision"
-// observation_boundary = "public-boundary"
-// scope = "monitor-session-invalidation-routing"
-// lifecycle = "permanent"
-// impact = "復元操作で開いている会話の本文再読込が走り、Restore の負荷軽減契約に反する"
-// distinction = "型検査では配信先配列の取り違えを検出できず、broadcastSessionInvalidation の既存テストでは会話 Window 除外を保証しない"
-// @end-test-value
 /** 監視一覧専用の無効化通知が Home にだけ届き、会話窓や設定窓へ漏れないことを確かめる。 */
 test("broadcastMonitorSessionInvalidation は Home にだけ配信する", () => {
   const home = createWindow();

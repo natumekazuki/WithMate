@@ -120,18 +120,6 @@ async function fixture() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "共有HTTP入口はcanonical Glossary tool一覧とread・create・再接続を同じturnに保ち、checkoutへ保存する"
-// oracle = { type = "adr", ref = "docs/adr/027-shared-localhost-http-mcp-turn-identity.md" }
-// fault = "HTTPのtool一覧が変わる、readやmutationが届かない、または再接続でturn credentialが変わる"
-// observable = "Glossary SDK tools list・read/create結果、保存済みYAML、再接続後のread結果と同turn token"
-// observation_boundary = "public-boundary"
-// scope = "実HTTP MCP SDKからruntime challenge・Glossary filesystem保存・再接続まで"
-// lifecycle = "permanent"
-// impact = "provider変更でGlossary機能やSession識別が欠けると利用者データを誤保存する"
-// distinction = "stdio testと型検査は共有HTTP listener・protocol・実保存の接続を通らない。モデル不要の小さいfixtureで確認する"
-// @end-test-value
 /** 公開ツール一覧と checkout への書き込みを確認し、プロトコルセッションを張り直しても同じ turn を使えることを確かめる。 */
 test("shared HTTP MCP preserves canonical glossary tools and actor-bound operations", async () => {
   const f = await fixture();
@@ -182,18 +170,6 @@ test("shared HTTP MCP preserves canonical glossary tools and actor-bound operati
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "MCP session IDは別actorの権限にならず、全HTTP methodはturn tokenを検証し、取消・旧turn cleanupは次turnに権限を渡さない"
-// oracle = { type = "adr", ref = "docs/adr/027-shared-localhost-http-mcp-turn-identity.md" }
-// fault = "protocol session IDだけで認可する、GET・DELETEの認証を省く、またはold handle cleanupで次turnを失効する"
-// observable = "HTTP statusと取消前後の共有state、新turn SDK read結果"
-// observation_boundary = "public-boundary"
-// scope = "shared listenerのtoken・MCP session分離とexact turn終了"
-// lifecycle = "permanent"
-// impact = "終了済み・別actorのproviderが現turnの操作を実行するか正常な次turnが誤拒否される"
-// distinction = "coordinator単体testはHTTP header認証とprotocol session選択の組合せを通らない"
-// @end-test-value
 /** HTTP のセッション識別子だけでは認可されず、旧 turn の取り消しと後処理が次の turn を失効させないことを確認する。 */
 test("HTTP session selectors never replace captured turn credentials", async () => {
   const f = await fixture();
@@ -271,18 +247,6 @@ test("HTTP session selectors never replace captured turn credentials", async () 
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "HTTP credentialはownerとbinding generationに固定され、binding撤回とhost shutdownはqueued副作用に渡す共有turn stateも即時失効する"
-// oracle = { type = "adr", ref = "docs/adr/027-shared-localhost-http-mcp-turn-identity.md" }
-// fault = "owner違いでtokenを発行する、registry変更を見逃す、またはsocketだけ閉じてWorker側stateをactiveに残す"
-// observable = "issue拒否・失効後HTTP status・共有stateと新generationのread結果"
-// observation_boundary = "public-boundary"
-// scope = "HTTP hostのcanonical registry subscriptionとruntime lifetime"
-// lifecycle = "permanent"
-// impact = "削除Session・reset前runtimeの遅延処理がDBまたはfileへ副作用を残す"
-// distinction = "Worker testはstateを受ける側だけを検証する。本testはMain側lifecycleがそのstateを失効する結線を確認する"
-// @end-test-value
 /** 異なる runtime 世代への token 発行を拒否し、binding 撤回とホスト停止の双方で共有失効状態が更新されることを確認する。 */
 test("binding revocation and host shutdown revoke the captured shared state", async () => {
   const f = await fixture();

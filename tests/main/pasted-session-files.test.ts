@@ -17,18 +17,6 @@ import {
   saveSessionFile,
 } from "../../src-electron/files/session-files.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "同名同内容は既存fileを無変更で再利用し、別内容は確認まで保持して承認後だけ同じpathへ保存する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md: Composerと保存" }
-// fault = "同内容を再保存・採番する、別内容を無確認で上書きする、または承認後も古い内容を返す"
-// observable = "再利用statusとpath/conflict、保存file内容・mtime・directory entry"
-// observation_boundary = "public-boundary"
-// scope = "paste storage same-name hash and replacement"
-// lifecycle = "permanent"
-// impact = "既存添付の無断変更または不要なコピーを防ぎ、承認済みの内容を参照へ渡す"
-// distinction = "型やrenderer mockでは実filesystemの非書込み・hash比較・rename結果を保証できない"
-// @end-test-value
 /** 同一内容の貼り付けは時刻を変えずに再利用し、別の内容は競合時の比較値で承認するまで既存ファイルを置き換えない。 */
 test("paste storage reuses equal contents and replaces different contents only after confirmation", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-paste-"));
@@ -71,16 +59,6 @@ test("paste storage reuses equal contents and replaces different contents only a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "確認後に既存内容が変化した場合は古い確認で上書きせず新しい内容への確認を要求する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md: 確認中に既存内容が変わった場合" }
-// fault = "古いhashに対する確認を新しいfileにも適用する"
-// observable = "再確認のhash、保持された既存内容、最新確認後の保存内容"
-// observation_boundary = "public-boundary"
-// scope = "paste replacement confirmation freshness"
-// lifecycle = "permanent"
-// @end-test-value
 /** 置換を確認している間に保存先が変わった場合、最新の内容を保持して再確認を求め、更新済みの確認でだけ置き換える。 */
 test("paste storage asks again when contents changed during confirmation", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-paste-"));
@@ -118,16 +96,6 @@ test("paste storage asks again when contents changed during confirmation", async
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "paste比較はfilesystem上の同名だけに限定し別名・別Sessionを再利用せず、同名directoryをfileとして扱わない"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md: 同名の判定と比較範囲" }
-// fault = "caseを一律同一化する、別名や別Sessionの内容を再利用する、またはdirectoryを置換する"
-// observable = "同名case差のfilesystem照合結果、返却path/conflict、別名・別Session・directoryの実体"
-// observation_boundary = "public-boundary"
-// scope = "paste name and filesystem boundary"
-// lifecycle = "permanent"
-// @end-test-value
 /** 保存先のファイルシステムに従って大小文字違いを判定し、別名・別 Session を混同せず、ディレクトリは上書きしない。 */
 test("paste storage respects actual filename semantics and keeps its comparison local", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-paste-"));

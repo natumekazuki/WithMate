@@ -16,18 +16,6 @@ import test from "node:test";
 import koffi from "koffi";
 import { renameDirectoryNoReplace } from "../../src-electron/platform/filesystem/rename-directory-no-replace.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Native no-replace操作を読み込めない環境では通常renameへ退避せず明示的に失敗する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "Native bindingの取得失敗を握りつぶして通常renameでpublishする"
-// observable = "ENOTSUPと元のcause、sourceの残存とdestinationの不存在"
-// observation_boundary = "component-behavior"
-// scope = "SessionFolder publishのno-replace capability境界"
-// lifecycle = "permanent"
-// impact = "排他的renameがない環境で既存SessionFolderを失う危険を防ぐ"
-// distinction = "実FSの成功系ではnative symbolの欠落を再現できず型検査でもfallbackの実行を検出できない"
-// @end-test-value
 /** ネイティブ操作を読み込めない場合に、通常の改名へ切り替えず元の例外を添えて拒否することを確認する。 */
 test("renameDirectoryNoReplace rejects unavailable native bindings without moving the source", (context) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "withmate-no-replace-"));
@@ -57,16 +45,6 @@ test("renameDirectoryNoReplace rejects unavailable native bindings without movin
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "未対応OSでは排他的renameの成功を装わずENOTSUPで停止する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "未対応OSを別OSのnative操作または通常renameへ流す"
-// observable = "未対応platformでのENOTSUP例外"
-// observation_boundary = "component-behavior"
-// scope = "SessionFolder publishのplatform境界"
-// lifecycle = "permanent"
-// @end-test-value
 /** 未対応の OS では排他的な改名を提供できないことを明示する。 */
 test("renameDirectoryNoReplace explicitly rejects unsupported platforms", () => {
   const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
@@ -83,18 +61,6 @@ test("renameDirectoryNoReplace explicitly rejects unsupported platforms", () => 
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "不存在の宛先へのpublishは内容とdirectory identityを維持した単一renameとなる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "copy/deleteによりidentityが変わりcrash後のpublish照合が収束しない"
-// observable = "sourceの不存在、destinationのdev/inoとファイル内容"
-// observation_boundary = "component-behavior"
-// scope = "SessionFolder publishの実filesystem identity"
-// lifecycle = "permanent"
-// impact = "publish直後のcrashから同じdirectoryを照合して再開する前提を守る"
-// distinction = "型検査やmockではOSのrenameとcopy/deleteのidentity差を検出できない"
-// @end-test-value
 /** 存在しない宛先への改名で、Unicode のパスと中身およびディレクトリの同一性を保つことを確認する。 */
 test("renameDirectoryNoReplace moves into a missing destination without changing directory identity", (context) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "withmate-no-replace-"));
@@ -118,19 +84,7 @@ test("renameDirectoryNoReplace moves into a missing destination without changing
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "既存宛先が空directory、非空directory、file、symlinkのいずれでも内容とidentityを置換せずsourceも保持する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "publishで既存entryを上書きし別Sessionのデータまたはリンクを失う"
-// observable = "sourceとdestinationのdev/ino、既存file内容、symlink target、native error情報"
-// observation_boundary = "component-behavior"
-// scope = "SessionFolder publishの実filesystem no-replace境界"
-// lifecycle = "permanent"
-// impact = "宛先衝突時にユーザーの既存SessionFolderを破壊しない"
-// distinction = "通常renameも空directoryを置換できるため実FSでのentry種別別確認が必要"
-// risk_tags = ["irreversible-data-loss"]
-// @end-test-value
+// 通常の rename では空のディレクトリを置き換えられる環境がある。
 /** 宛先の種類を問わず衝突を報告し、改名前の両方の実体と内容を保持することを確認する。 */
 test("renameDirectoryNoReplace preserves every existing destination entry", (context) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "withmate-no-replace-"));

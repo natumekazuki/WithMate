@@ -11,18 +11,6 @@ import type { KeyboardShortcutSettings } from "../../src-shared/settings/keyboar
 
 /** 設定の正規化だけでなく、SQLite の起動処理・保存・再読込・リセットで利用者の選択をどう扱うかを確かめる。 */
 describe("AppSettingsStorage", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "model無効化設定を独立保存し未知IDも再openで保持し、破損JSONや不正値はエラーにしてresetで空に戻す"
-  // oracle = { type = "contract", ref = "src-electron/app/app-settings-storage.ts" }
-  // fault = "無効化指定を永続化しないか読込エラーを空設定へ救済する"
-  // observable = "再open後のgetSettings、破損行読込の例外、resetSettingsの返値"
-  // observation_boundary = "public-boundary"
-  // scope = "model-availability-storage-lifecycle"
-  // lifecycle = "permanent"
-  // impact = "再起動で利用者が無効化したmodelへ送信できるようになる"
-  // distinction = "normalizer単体ではSQLite保存・再open・破損行の読込を検証できない"
-  // @end-test-value
   /** 無効化した Model と未知の ID を再起動後も維持し、壊れた保存値を空の無効化設定に見せず、リセットで初めて空に戻す。 */
   it("model無効化設定を独立保存し読込失敗を空設定へ変えない", async () => {
     const tempDirectory = await mkdtemp(
@@ -77,18 +65,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "storage起動でOpenCode用credentialだけを除去し、他providerとfile設定を保持して再保存でもcredentialを復活させない"
-  // oracle = { type = "contract", ref = "src-electron/app/app-settings-storage.ts" }
-  // fault = "起動時にcredentialを保存したまま返さないだけにするか、他設定を失うか、古いsnapshotから再保存する"
-  // observable = "起動・保存・再open後のSQLite設定JSONとgetSettingsの値"
-  // observation_boundary = "public-boundary"
-  // scope = "opencode-credential-storage-lifecycle"
-  // lifecycle = "permanent"
-  // impact = "廃止したcredentialの保持・再利用や既存provider設定の消失を防ぐ"
-  // distinction = "normalizer単体では実SQLiteの起動cleanupと保存境界を検証できない"
-  // @end-test-value
   /** 旧 OpenCode の鍵を起動時に実 DB から除去し、古い設定を再保存しても復活せず、他 Provider・ファイル設定・ログイン時起動は残る。 */
   it("起動と保存でOpenCode credentialだけを除去し他の設定を保持する", async () => {
     const tempDirectory = await mkdtemp(
@@ -192,18 +168,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "承認通知は既定有効で独立保存され、再openで値を保持し、欠落・不正値とresetでは有効へ戻る"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#decision" }
-  // fault = "承認通知の設定を保存しないかturn通知と混同するか欠落時に無効となる"
-  // observable = "保存、再open、欠落・不正値、reset後のgetSettingsとupdateSettingsの値"
-  // observation_boundary = "public-boundary"
-  // scope = "approval-notification-settings-persistence"
-  // lifecycle = "permanent"
-  // impact = "承認通知の選択が再起動で失われるか既存利用者に通知されない"
-  // distinction = "normalizerやUIだけではSQLiteへの独立key保存と再読込みを検証できない"
-  // @end-test-value
   /** 承認通知の明示的な無効化を turn 通知と独立して保存し、リセットして再度開いた後は既定の有効に戻る。 */
   it("承認通知設定を独立して永続化し既定有効へ戻せる", async () => {
     const tempDirectory = await mkdtemp(
@@ -268,18 +232,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "preview wheelの刻みは新規と既存DBの欠落時に5となり、保存した境界値1と100を再open後も保持する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md" }
-  // fault = "新しい設定keyの既定値補完やwrite/readが欠落し、再起動で選択した刻みか他の設定を失う"
-  // observable = "getSettingsとupdateSettingsのpreviewWheelZoomStep、再open後のlaunchAtLoginEnabledとkeyboardShortcuts"
-  // observation_boundary = "public-boundary"
-  // scope = "preview-wheel-zoom-step-sqlite-persistence"
-  // lifecycle = "permanent"
-  // impact = "利用者のzoom設定が再起動で変わるか、同時保存する他の設定が失われる"
-  // distinction = "normalizer単体や型検査では分からない実SQLiteの欠落key補完と再openによる永続化を確認する"
-  // @end-test-value
   /** ズーム刻みがなければ 5 として読み、両端の有効値はショートカットなど別の設定を変えずに再度開いても保持する。 */
   it("preview wheel zoom stepは欠落時5を補い、境界値を再open後も保持する", async () => {
     const tempDirectory = await mkdtemp(
@@ -332,18 +284,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "preview wheelの不正な刻みは保存前とDB読取り時に拒否し、失敗した保存で既存設定を変更しない"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md" }
-  // fault = "storageが不正な刻みを既定値として成功扱いするか、拒否前に他の設定まで書き換える"
-  // observable = "updateSettingsとgetSettingsの例外、失敗後のpreviewWheelZoomStepとlaunchAtLoginEnabled"
-  // observation_boundary = "public-boundary"
-  // scope = "preview-wheel-zoom-step-sqlite-rejection"
-  // lifecycle = "permanent"
-  // impact = "無効入力が保存済みと表示されるか、既存設定の一部が意図せず変わる"
-  // distinction = "normalizer単体では分からないstorage入口の拒否とDB読取りの不正値伝播を有限ケースで確認する"
-  // @end-test-value
   /** 範囲外などの値を保存時に拒み、既存行に直接入れた不正値も正常な読み込み結果に見せない。 */
   it("preview wheel zoom stepの不正な保存値とDB値を拒否する", async () => {
     const tempDirectory = await mkdtemp(
@@ -454,18 +394,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "AppSettingsStorageの起動時cleanupは廃止microcopy行だけを削除し、他の設定値を保持する"
-  // oracle = { type = "contract", ref = "src-electron/app/app-settings-storage.ts#AppSettingsStorage" }
-  // fault = "廃止行が残るか、起動時cleanupが無関係なAppSettingsまで削除する"
-  // observable = "仮DBの廃止key行とlaunchAtLoginEnabled"
-  // observation_boundary = "public-boundary"
-  // scope = "app-settings-obsolete-microcopy-cleanup"
-  // lifecycle = "permanent"
-  // impact = "削除対象の旧設定が再利用されるか、他のユーザー設定が失われる"
-  // distinction = "廃止値の不在だけでなく、同じDB起動後の既存設定保持を同時に確認する"
-  // @end-test-value
   /** 廃止された microcopy の行を次回起動時に消し、既存のログイン時起動設定は保存されたままにする。 */
   it("起動時に廃止microcopy設定だけを削除する", async () => {
     const tempDirectory = await mkdtemp(
@@ -668,18 +596,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "foreground prompt context の2項目は app settings DB に個別保存され、旧DBの欠損・不正値は既定有効へ戻る"
-  // oracle = { type = "contract", ref = "Prompt context settings persistence" }
-  // fault = "toggle を保存しても次回読み込みで失われるか、既存DBの欠損・不正値で注入が意図せず無効になる"
-  // observable = "AppSettingsStorage の保存・再読込結果"
-  // observation_boundary = "public-boundary"
-  // scope = "app-settings-prompt-context-persistence"
-  // lifecycle = "permanent"
-  // impact = "Settings の次回 turn 反映と既存利用者の注入互換性が崩れる"
-  // distinction = "2つのprompt context key を各項目単独のfalse保存、再読込、欠損、不正値で横断確認する"
-  // @end-test-value
   /** Character 定義と現在日付を別々に切り替えられ、閉じて開き直しても明示値を保ち、欠落や不正な DB 値は有効に戻る。 */
   it("foreground prompt context の個別設定を保存・再読込し、欠損と不正値を既定へ戻す", async () => {
     const tempDirectory = await mkdtemp(
@@ -832,18 +748,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "app settings と chat layout projection が再読込後も一致する"
-  // oracle = { type = "contract", ref = "AppSettingsStorage persisted settings" }
-  // fault = "layout preference または provider settings が再読込で失われる"
-  // observable = "保存・再読込後の AppSettings"
-  // observation_boundary = "public-boundary"
-  // scope = "app-settings-persistence"
-  // lifecycle = "permanent"
-  // impact = "設定変更が次回起動へ反映されない"
-  // distinction = "provider settings と layout projection の保存境界を確認する"
-  // @end-test-value
   /** Codex と Copilot の接続・ファイル設定をほかのアプリ設定と一緒に更新し、DB を開き直した結果全体が保存時と一致する。 */
   it("coding provider settings を canonical key で保存して再読込できる", async () => {
     const tempDirectory = await mkdtemp(
@@ -921,18 +825,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "保存済みの有効なB/N割当を読込・無関係設定更新・再openで維持し、末尾移動の個別割当も共存して保存できる"
-  // oracle = { type = "contract", ref = "docs/features/keyboard-shortcuts.md: 初期未割当と既存割当の維持; docs/releases/README.md: 保存データ継続性" }
-  // fault = "末尾command追加により既存割当を読込正規化で削除するか、再保存・再openで既存または新しい割当を失う"
-  // observable = "保存済みJSONを入力にしたgetSettings、updateSettings、再open後のkeyboardShortcuts"
-  // observation_boundary = "public-boundary"
-  // scope = "keyboard-shortcut-storage-continuity"
-  // lifecycle = "permanent"
-  // impact = "利用中のキー設定が永続値から失われ、再起動後も復元できない"
-  // distinction = "rendererの正規化testではDB読込・無関係設定保存・再openのconsumerを確認できない。使い捨てDB1個で3platformを検証する"
-  // @end-test-value
   /** 既存の B/N 割当を読み込みと無関係な設定変更で保ち、末尾移動の割当を追加して再度開いても両者が残る。 */
   it("既存のB/N割当と末尾移動の個別割当を保存・再openで維持する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1064,18 +956,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "chat layout の単一項目更新は他の app settings を維持する"
-  // oracle = { type = "contract", ref = "Chat layout preference update boundary" }
-  // fault = "layout 更新で他設定が巻き戻るか再読込結果が変わる"
-  // observable = "再読込後のchatLayoutPreferenceと、layout更新直後・再読込後の非既定launchAtLoginEnabled"
-  // observation_boundary = "public-boundary"
-  // scope = "chat-layout-persistence"
-  // lifecycle = "permanent"
-  // impact = "window 初期 layout が保存値と乖離する"
-  // distinction = "専用 update 経路と通常 settings 保存の干渉を確認する"
-  // @end-test-value
   /** 専用 API でチャット配置の一項目だけを書き換え、残りの配置とログイン時起動を直後と再読込後の両方で保持する。 */
   it("chat layout の対象1項目だけを更新し、他の app settings と再読込結果を維持する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1125,18 +1005,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "chat layout 専用更新は対象 storage key だけを UPSERT する"
-  // oracle = { type = "contract", ref = "Chat layout storage key isolation" }
-  // fault = "専用更新が無関係な storage key を変更する"
-  // observable = "app_settings の対象 key 値"
-  // observation_boundary = "public-boundary"
-  // scope = "chat-layout-storage-isolation"
-  // lifecycle = "permanent"
-  // impact = "並行 settings 更新で保存値が破壊される"
-  // distinction = "header 更新時の他 layout key 保持を確認する"
-  // @end-test-value
   /** チャット配置の専用更新を実行した DB の行を直接読み、対象ストレージキーだけに変更が加わることを確かめる。 */
   it("chat layout 専用更新は指定された storage key だけを UPSERT する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1204,18 +1072,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "通常 settings 更新は先行する chat layout 更新を stale snapshot で巻き戻さない"
-  // oracle = { type = "contract", ref = "Concurrent app settings update boundary" }
-  // fault = "stale settings snapshot が最新 layout を上書きする"
-  // observable = "通常更新後の chatLayoutPreference"
-  // observation_boundary = "public-boundary"
-  // scope = "chat-layout-concurrent-update"
-  // lifecycle = "permanent"
-  // impact = "別 window の layout 操作が失われる"
-  // distinction = "layout 専用保存と通常 settings 保存の ordering を確認する"
-  // @end-test-value
   /** 配置変更前に取得した全体設定でログイン時起動を更新しても、既に保存したチャット配置は直後も再読込後も戻らない。 */
   it("通常の settings 更新は先に保存された chat layout を stale snapshot で巻き戻さない", async () => {
     const tempDirectory = await mkdtemp(
@@ -1264,18 +1120,6 @@ describe("AppSettingsStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "resetSettings は priority なしの canonical app settings を再生成する"
-  // oracle = { type = "contract", ref = "AppSettingsStorage reset" }
-  // fault = "reset 後に廃止済み priority または旧 layout key が復活する"
-  // observable = "resetSettings 後の settings と再読込結果"
-  // observation_boundary = "public-boundary"
-  // scope = "app-settings-reset"
-  // lifecycle = "permanent"
-  // impact = "設定リセット後の Session layout が不整合になる"
-  // distinction = "reset と default projection の canonical shape を確認する"
-  // @end-test-value
   /** 変更した設定一式をリセットすると現行既定値と一致し、再度開いても以前の値は復活しない。 */
   it("resetSettings で app settings を canonical default へ戻し、再読込後も維持される", async () => {
     const tempDirectory = await mkdtemp(

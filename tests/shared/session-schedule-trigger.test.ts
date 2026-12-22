@@ -13,16 +13,6 @@ import {
 /** ISO表記のUTC時刻を比較用のDateへ変換する。 */
 const at = (iso: string) => new Date(iso);
 
-// @test-value v2
-// kind = "contract"
-// claim = "Cronの復帰は前回評価より後かつ現在以前の最新一回だけを返し、次回は元の周期を保つ"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "境界ちょうどの発火を落とす・二重に返す、長期休止で古い回を返す、次回が復帰時刻基準にずれる"
-// observable = "最新の発火時刻と次回発火時刻"
-// observation_boundary = "public-boundary"
-// scope = "Cron予約の取り逃し回収"
-// lifecycle = "permanent"
-// @end-test-value
 /** 発火時刻ちょうどの復帰は含め、評価済みの時刻ちょうどは含めない。長期休止後も最新の一回だけを返す。 */
 it("Cronの取り逃しを境界ちょうどで最新一回へまとめる", () => {
   const trigger: SessionScheduleTrigger = {
@@ -67,16 +57,6 @@ it("Cronの取り逃しを境界ちょうどで最新一回へまとめる", () 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "単発予約は指定時刻ちょうどから一回だけ期限到来し、遅れて復帰しても同じ時刻を返す"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "指定時刻ちょうどで発火しない、評価済みの単発を再び返す、復帰後に投入しない"
-// observable = "期限到来した発火時刻と次回発火時刻"
-// observation_boundary = "public-boundary"
-// scope = "単発予約の期限判定"
-// lifecycle = "permanent"
-// @end-test-value
 /** 作成時点より後の指定時刻だけを一回返し、評価済みの時刻以降は次回も期限到来もない。 */
 it("単発予約を指定時刻ちょうどと遅れた復帰で一回だけ返す", () => {
   const trigger: SessionScheduleTrigger = {
@@ -118,16 +98,6 @@ it("単発予約を指定時刻ちょうどと遅れた復帰で一回だけ返�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Cronは実行環境のtime zoneとDSTに関係なくUTCで評価する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "実行環境のローカル時刻で評価し、時差やDST切替で発火時刻がずれる"
-// observable = "異なるTZで計算した発火時刻"
-// observation_boundary = "public-boundary"
-// scope = "Cron予約のtime zone"
-// lifecycle = "permanent"
-// @end-test-value
 /** 米国東部のDST開始日と半時間offsetの地域でも、毎日07:30 UTCを24時間間隔で返す。 */
 it("Cronを実行環境のtime zoneに関係なくUTCで評価する", () => {
   const trigger: SessionScheduleTrigger = {
@@ -161,16 +131,6 @@ it("Cronを実行環境のtime zoneに関係なくUTCで評価する", () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Cronは5-fieldの決定的な式だけを受け付け、日と曜日の両方を限定した場合はORで評価する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "秒付き・別名・不足した式や乱数のHを受け付ける、曜日名を誤って拒否する、日と曜日をANDで評価する"
-// observable = "検証の成否と連続する発火時刻"
-// observation_boundary = "public-boundary"
-// scope = "5-field Cronの構文と意味"
-// lifecycle = "permanent"
-// @end-test-value
 /** 5-field以外、Hを含む式、存在しない日付を拒否し、曜日名を含む式を受け付ける。日と曜日の限定は13日か金曜日のどちらでも発火する。 */
 it("5-field Cronを検証しvixie cronと同じ日付条件で評価する", () => {
   for (const expression of [
@@ -208,16 +168,6 @@ it("5-field Cronを検証しvixie cronと同じ日付条件で評価する", () 
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "有効期間は両端任意・片側のみ・開始＝終了に対応し、境界時刻ちょうどの元の発火を含めて期間外の次回と取り逃しを除外する"
-// oracle = { type = "contract", ref = "ISSUE-627" }
-// fault = "境界時刻の発火を落とす、開始前や終了後の回を次回やcatchupに含める、開始＝終了や片側指定を誤って拒否・除外する"
-// observable = "有効期間の妥当性判定、次回発火時刻、最新の期限到来時刻"
-// observation_boundary = "public-boundary"
-// scope = "予約有効期間の評価"
-// lifecycle = "permanent"
-// @end-test-value
 /** 両端任意・片側指定・開始＝終了・逆転範囲について、Cron と単発の next / latestDue の境界挙動を検証する。 */
 it("有効期間の境界時刻を含め、片側指定・開始＝終了・期間外をCronと単発で一貫評価する", () => {
   assert.equal(isValidSessionScheduleWindow(undefined), true);

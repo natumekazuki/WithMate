@@ -8,18 +8,6 @@ import {
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryでBの実行と下書きを保ったまま確定失敗Aを再送できる。編集再送の受付が不明なら同じ要求で回復し、確定拒否ではその編集だけに理由を表示する"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src/chat/conversation/failed-turn-retry.tsx; src/chat/runtime/session-turn-acceptance.ts" }
-// fault = "実行中に再送を止める、旧結果不明を確定失敗として再送する、履歴やownerを取り違える、応答や下書きを失う、不明受付を新IDで作り直す、確定拒否後も照会を促す、拒否理由を別編集へ持ち越す"
-// observable = "SessionWindowの応答行・下書き・再送と照会の操作・確定拒否の理由、preloadに渡る元入力と編集済み要求、Stop/Steer/通常送信の呼出有無"
-// observation_boundary = "component-behavior"
-// scope = "SessionWindowAppの実行中の履歴Resend。読み取り・受付IPCのみ合成"
-// lifecycle = "permanent"
-// impact = "必要な再試行を予約できない、別依頼を並行実行する、または下書き・現在実行を失う"
-// distinction = "Facadeの成功だけでは実画面が実行中に操作を無効化する不具合を検出できない"
-// @end-test-value
 /** 実行中の別入力を保護し、Main/Aux の再送を同じ要求 ID で確定する。 */
 test(
   "実行中でもMain/Auxの確定失敗Resendを受け付け、未知の受付は同じIDで回復する",

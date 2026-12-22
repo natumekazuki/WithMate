@@ -7,18 +7,6 @@ import test from "node:test";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "incarnation列のない既存V6 Sessionは本文を維持してlegacy ownerへ移行し、同じIDでの再作成は新ownerになる"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts" }
-// fault = "migrationが既存本文を失うか、同じIDの再作成Sessionが旧incarnationを再利用する"
-// observable = "再open後のSession本文・incarnation、thread更新結果と再作成後のincarnation不一致"
-// observation_boundary = "public-boundary"
-// scope = "V6 Sessionの既存DB migration"
-// lifecycle = "permanent"
-// impact = "既存データ更新時に会話本文を失うか、再作成会話へ旧ownerの操作を誤適用する"
-// distinction = "新規DBの競合testと異なり旧列構成を実SQLiteで再現し、再openと再作成を同じ永続データ上で検証する"
-// @end-test-value
 /** 旧 V6 DB で incarnation 列を補完しても本文の読み書きができ、同じ Session ID を再作成した場合は旧所有者と区別する。 */
 test("既存V6 Sessionのincarnation移行は本文を維持し再作成ownerを区別する", async () => {
   const directory = await mkdtemp(

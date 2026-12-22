@@ -23,18 +23,6 @@ import test from "node:test";
 import { listIdentityBoundDirectory } from "../../src-electron/files/identity-bound-directory-listing.js";
 import { SessionFileExplorerService } from "../../src-electron/files/session-file-explorer-service.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "各Session rootと明示absolute resourceのdescriptorはプレビュー実体の絶対パスを返す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 中央 file preview" }
-// fault = "root相対pathや別rootのpathをabsoluteFilePathとして返す"
-// observable = "inspectFileが返すabsoluteFilePathとresourceの識別field"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.inspectFile absolute file path"
-// lifecycle = "permanent"
-// impact = "プレビュー中のfileの所在を正しく確認できる"
-// distinction = "型検査では判別できない複数rootの実filesystemとdescriptorの対応を確認する"
-// @end-test-value
 /** 各ルートと明示された絶対参照について、プレビューする実ファイルの絶対パスが記述子に入ることを確かめる。 */
 test("file descriptor は各rootとabsolute resourceの絶対パスを返す", async () => {
   const temporaryPath = await mkdtemp(
@@ -85,18 +73,6 @@ test("file descriptor は各rootとabsolute resourceの絶対パスを返す", a
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "tree path actionは現在のSession root内にあるroot・directory・regular fileのlexical pathだけを期待kind一致後に返す"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: resolvePathActionTarget" }
-// fault = "renderer指定のtraversal、stale root、symlink、kind不一致target、または空のroot pathがclipboardまたはcomposer用pathへ認可される"
-// observable = "有効なroot/directory/fileの解決結果と、不正requestおよびroot変更・空root pathの拒否Error"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.resolvePathActionTarget"
-// lifecycle = "permanent"
-// impact = "tree actionから未認可pathをclipboardまたはcomposerへ渡すことを防ぐ"
-// distinction = "previewのreal path解決ではなくtree表示上のlexical pathとnode kindを検証する"
-// @end-test-value
 /** ツリー操作は現在のルートと選択時の種別を再確認し、別ルートや型の異なる対象を後続操作へ渡さない。 */
 test("SessionFileExplorerService は tree path actionをcurrent rootとnode kindへ制限する", async () => {
   const tempDirectory = await mkdtemp(
@@ -249,15 +225,6 @@ test("SessionFileExplorerService は tree path actionをcurrent rootとnode kind
   }
 });
 
-// @test-value v1
-// kind = "invariant"
-// claim = "未作成のSession Folder rootはpath actionで認可でき、menu表示前の解決だけではdirectoryを作成しない"
-// oracle = { type = "contract", ref = "accepted behavior: root row path menu and dismiss has no external side effect" }
-// failure_mode = "未作成のSession Folderを右クリックしてmenuを閉じただけでfilesystemへ空directoryを作る"
-// scope = "SessionFileExplorerService.resolvePathActionTarget"
-// lifecycle = "permanent"
-// distinction = "directory展開時の明示的なSession Folder作成は維持し、path menuの事前認可だけをnon-mutatingにする"
-// @end-test-value
 /** 未作成のセッションフォルダーをツリーの操作対象として解決しても、列挙前にはディレクトリを作らない。 */
 test("SessionFileExplorerService は未作成Session Folderのpath action認可でdirectoryを作らない", async () => {
   const tempDirectory = await mkdtemp(
@@ -302,15 +269,6 @@ test("SessionFileExplorerService は未作成Session Folderのpath action認可�
   }
 });
 
-// @test-value v1
-// kind = "security"
-// claim = "tree由来のfile-object copyはlexical leafがregular fileでopened handleと同一identityの間だけoperationを開始する"
-// oracle = { type = "contract", ref = "accepted behavior invariant 1 and 3: symbolic link exclusion before clipboard side effect" }
-// failure_mode = "regular file rowがsymlinkへ差し替わった後もリンク先をfile objectとしてclipboardへ書く"
-// scope = "SessionFileExplorerService.withAuthorizedTreeFilePath"
-// lifecycle = "permanent"
-// distinction = "previewとMarkdownの既存real-path copy境界を変えず、tree consumerだけlexical regular-file identityを要求する"
-// @end-test-value
 /** ツリーが指すファイルの種別が認可中に変わった場合、後続のファイル操作を開始しない。 */
 test("SessionFileExplorerService は tree file operation前にsymlink leafを拒否する", async () => {
   const tempDirectory = await mkdtemp(
@@ -583,17 +541,6 @@ test("SessionFileExplorerService は root 外 file も存在確認し missing �
   assert.deepEqual(probedPaths, ["\\\\server\\share\\file.txt"]);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "regular fileでもdirectoryでもないlocal pathはPreview対象にせず、OS openも行わない"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: resolvePreviewTarget" }
-// fault = "特殊objectをfileやdirectoryとして扱い、PreviewまたはOS openへ渡す"
-// observable = "not-previewable結果とopen呼出回数"
-// observation_boundary = "public-boundary"
-// scope = "local Preview targetのfile種別制限"
-// lifecycle = "permanent"
-// distinction = "実filesystem種別のruntime判定はrequestの型だけでは保証できない"
-// @end-test-value
 /** 通常ファイルでもディレクトリでもない対象は、プレビューにもOSのオープン処理にも渡さない。 */
 test("SessionFileExplorerService は regular file でも directory でもない path を Preview にしない", async () => {
   const tempDirectory = await mkdtemp(
@@ -715,18 +662,6 @@ test("SessionFileExplorerService は absolute preview resource を同じ実体�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "root外へ向くsymlink/junctionは明示linkでcanonical file/directoryへ解決するがdirectory列挙のroot制限は維持する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Link Handling" }
-// fault = "junction directoryの明示openが拒否されるか、そのlink解決によってroot外directoryの列挙まで許可される"
-// observable = "file/directoryのcanonical解決結果とlistDirectoryの拒否"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService link resolution and directory listing"
-// lifecycle = "permanent"
-// impact = "別Worktreeの明示openを可能にしつつエージェントとアプリの自動参照範囲を拡張しない"
-// distinction = "実filesystemのsymlink/junction越しの解決と列挙を比較するため型検査では代替できない"
-// @end-test-value
 /** 明示リンクの実体をプレビュー用に解決できても、ルート外ディレクトリの自動列挙は許可しない。 */
 test("SessionFileExplorerService は root 外への symlink link を解決し列挙は拒否する", async () => {
   const basePath = await mkdtemp(
@@ -800,17 +735,6 @@ test("SessionFileExplorerService は root 外への symlink link を解決し列
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "明示directory linkはroot内外・相対・file URL・preview基準から既存directoryへ解決し、root登録や自動openは行わない"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Link Handling" }
-// fault = "Session外directoryを拒否する、preview基準を無視する、または解決だけでOS openやroot拡張を行う"
-// observable = "canonical directory解決結果、missing/invalid結果、rootsとopen呼出数"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.resolvePreviewTarget"
-// lifecycle = "permanent"
-// distinction = "実filesystemと登録rootを使って明示navigationと自動参照権限の分離を低コストで確認する"
-// @end-test-value
 /** 明示ディレクトリリンクを場所や表記に応じて解決するだけでは、ルート登録もOS操作も行わない。 */
 test("SessionFileExplorerService は root 内外のdirectory linkを権限追加なしで解決する", async () => {
   const tempDirectory = await mkdtemp(
@@ -1054,18 +978,6 @@ test("SessionFileExplorerService は未作成の Session Folder を初回展開�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "root外参照を拒否し、認可したfileだけをrevision固定のchunkとして読み取る"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: inspectFile/readFileChunk" }
-// fault = "path traversalを受け入れる、またはinspect時点のfile identityから変わった内容をchunkとして返す"
-// observable = "traversalの拒否Error、file descriptorのkind/byteLength、全chunkの長さ、revision不一致の拒否Error"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.inspectFile/readFileChunk"
-// lifecycle = "permanent"
-// impact = "root外のfileやinspect後に置換されたfileをrendererへ公開することを防ぐ"
-// distinction = "path boundary、large-file chunk投影、encoding分類、read-time revisionを一連で確認する"
-// @end-test-value
 /** ルート外の要求を拒否し、許可されたファイルの全チャンクを検査時の版に固定して読む。 */
 test("SessionFileExplorerService は root 外参照を拒否し file を revision 固定 chunk で読む", async () => {
   const tempDirectory = await mkdtemp(
@@ -1164,18 +1076,6 @@ test("SessionFileExplorerService は root 外参照を拒否し file を revisio
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "chunk read後に同じfile handleのrevisionが変化した場合は内容を返さず拒否する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: readFileChunk" }
-// fault = "read中に変更されたfileのbytesを、変更検出なしにchunk結果として返す"
-// observable = "readFileChunkの変更検出Error"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.readFileChunk"
-// lifecycle = "permanent"
-// impact = "rendererがstaleまたは部分的に変更されたfile内容を表示することを防ぐ"
-// distinction = "descriptor取得後のpath置換ではなく、同じopen handleのread直後revision変化を確認する"
-// @end-test-value
 /** 読取後の同じハンドルで版の変更が見つかれば、すでに取得したバイト列を呼出元へ返さない。 */
 test("SessionFileExplorerService は chunk read 後に同じ handle の revision が変わった場合も拒否する", async () => {
   const tempDirectory = await mkdtemp(
@@ -1386,17 +1286,6 @@ test("SessionFileExplorerService は identity-bound directory metadata を投影
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "並列directory列挙は全要求を処理しつつprocess全体で最大4件に制限する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: MAX_CONCURRENT_DIRECTORY_LISTINGS/listDirectoryWithAdmission" }
-// fault = "待機要求を失う、または上限を超えてdirectory workerを同時実行する"
-// observable = "完了したlisting呼出数と観測した最大同時数"
-// observation_boundary = "public-boundary"
-// scope = "directory listing admissionの実行上限"
-// lifecycle = "permanent"
-// distinction = "型検査やworker単体では複数要求のadmission動作を確認できない"
-// @end-test-value
 /** 並行したディレクトリ列挙を取りこぼさず、プロセス全体のワーカー処理を最大4件に保つ。 */
 test("SessionFileExplorerService は directory listing の process 全体同時数を固定上限に収める", async () => {
   const basePath = await mkdtemp(
@@ -1449,17 +1338,6 @@ test("SessionFileExplorerService は directory listing の process 全体同時�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "directory列挙の大量要求は超過分を拒否し、認可handleを最大4件に制限して終了時に全解放する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: listDirectoryWithAdmission/listDirectory" }
-// fault = "待機要求を無制限に保持する、待機中もhandleを開く、終了後handleを漏らす"
-// observable = "超過要求の拒否、最大同時handle数、完了後のhandle数"
-// observation_boundary = "public-boundary"
-// scope = "directory listing待機制限とhandle lifecycle"
-// lifecycle = "permanent"
-// distinction = "実行同時数だけのtestでは待機中や終了後のhandle保持を検出できない"
-// @end-test-value
 /** 過剰な列挙を拒否し、待機分のハンドルを早く開きすぎず、終了時にすべて解放する。 */
 test("SessionFileExplorerService は directory listing の待機数と認可 handle 数を固定上限に収める", async () => {
   const basePath = await mkdtemp(
@@ -1533,17 +1411,6 @@ test("SessionFileExplorerService は directory listing の待機数と認可 han
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "別Sessionの大量列挙要求は先に待機するSessionの要求を置換せず、その完了を維持する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: listDirectoryWithAdmission supersessionKey" }
-// fault = "別Sessionからの要求で既存Sessionの待機要求を誤ってsupersedeする"
-// observable = "victim要求の完了順と正常完了、noisy要求の超過拒否"
-// observation_boundary = "public-boundary"
-// scope = "directory admissionのSession所有境界"
-// lifecycle = "permanent"
-// distinction = "単一Sessionの上限制御testではSession間の要求置換を観測できない"
-// @end-test-value
 /** ある会話からの超過要求で、別会話の先着待機要求を破棄しないことを調べる。 */
 test("SessionFileExplorerService は別 Session の待機中 directory listing を supersede しない", async () => {
   const basePath = await mkdtemp(
@@ -1622,18 +1489,6 @@ test("SessionFileExplorerService は別 Session の待機中 directory listing �
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "directory worker timeout後も認可handleをcloseしてresourceを解放する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: listDirectory" }
-// fault = "worker timeoutを拒否Errorにせず、認可したdirectory handleをcloseしない"
-// observable = "100ms timeoutの拒否ErrorとcloseCalls"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.listDirectory timeout cleanup"
-// lifecycle = "permanent"
-// impact = "応答しないdirectory workerによるhandle leakと認可resourceの蓄積を防ぐ"
-// distinction = "通常のdirectory listing成功ではなく、worker timeout後のcleanupを直接確認する"
-// @end-test-value
 /** 応答しないディレクトリワーカーをタイムアウトさせ、認可済みディレクトリを閉じることを確認する。 */
 test("SessionFileExplorerService は directory worker timeout 後に認可 handle を close する", async () => {
   const basePath = await mkdtemp(
@@ -1689,17 +1544,6 @@ test("SessionFileExplorerService は directory worker timeout 後に認可 handl
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "SessionFileExplorerServiceは認可root内のrealpathだけを既定アプリへ渡す"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: open authorization" }
-// fault = "root外またはsymlink経由のpathを既定アプリへ渡し、意図しないファイルを公開する"
-// observable = "openPath requestと拒否結果"
-// observation_boundary = "public-boundary"
-// scope = "session-file-open-authorization"
-// lifecycle = "permanent"
-// distinction = "単純なroot内open成功では検出できないrealpath境界を確認する"
-// @end-test-value
 /** 作業領域内に解決できた実パスのみを、既定アプリへのオープン・表示へ渡す。 */
 test("SessionFileExplorerService は認可 root 内だけを realpath 後に既定アプリへ渡す", async () => {
   const basePath = await mkdtemp(
@@ -1763,18 +1607,6 @@ test("SessionFileExplorerService は認可 root 内だけを realpath 後に既�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "認可したpathと異なる実体のfile handleをreadまたはopenへ渡さない"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: inspectFile/openFile" }
-// fault = "認可時に確認したfileとは異なるhandleの内容をreadし、既定アプリへopenする"
-// observable = "inspectFile/openFileのauthorization拒否ErrorとopenResolvedPathCalls"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService file handle authorization"
-// lifecycle = "permanent"
-// impact = "path authorizationをすり抜けた別fileの読み取りや外部公開を防ぐ"
-// distinction = "realpathのsymlink境界ではなく、同一pathへ異なる実体のhandleを注入した場合を確認する"
-// @end-test-value
 /** 認可した対象と開いたハンドルが異なる場合、読取結果もOS開放操作も許可しない。 */
 test("SessionFileExplorerService は認可した path と異なる実体の handle を read / open へ渡さない", async () => {
   const basePath = await mkdtemp(
@@ -1865,18 +1697,6 @@ test("SessionFileExplorerService はfile operation中のpath置換をidentity不
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "認可したdirectoryと異なる実体の一覧を返さない"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: listDirectory" }
-// fault = "認可時に確認したdirectoryとは異なるhandleをdirectory workerへ渡し、そのentriesを返す"
-// observable = "listDirectoryのauthorization拒否Error"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService directory handle authorization"
-// lifecycle = "permanent"
-// impact = "別directoryのentriesをrendererへ返すpath confusionを防ぐ"
-// distinction = "file handleのauthorization testとは別に、directory listingのhandle identityを確認する"
-// @end-test-value
 /** 列挙対象のディレクトリと開いた実体が一致しなければ、一覧を返さない。 */
 test("SessionFileExplorerService は認可した directory と異なる実体の一覧を返さない", async () => {
   const basePath = await mkdtemp(
@@ -1915,18 +1735,7 @@ test("SessionFileExplorerService は認可した directory と異なる実体の
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "Numberで一致する大きなdevice/inodeでも、異なるfile/directory handleを認可しない"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: openAuthorizedCandidate/confirmOpenedTarget" }
-// fault = "identityをNumberへ丸め、隣接する別device/inodeを同一視する"
-// observable = "bigint指定のstat呼出とinspectFile/listDirectoryのauthorization拒否Error"
-// observation_boundary = "public-boundary"
-// scope = "file/directory authorizationの整数identity精度"
-// lifecycle = "permanent"
-// impact = "別の実体のhandleを認可して内容を公開することを防ぐ"
-// distinction = "実filesystemのinode採番に依存せず、Numberでは識別できない隣接値を各OSで確実に確認する"
-// @end-test-value
+// 実ファイルの採番では丸めで一致する隣接値を選べないため、識別子だけを差し替える。
 /** 大きな整数の実体識別子を丸めず比較し、異なるハンドルを拒否することを検証する。 */
 test("SessionFileExplorerService はNumberで一致する大きなidentityを区別する", async () => {
   const basePath = await mkdtemp(
@@ -1990,18 +1799,6 @@ test("SessionFileExplorerService はNumberで一致する大きなidentityを区
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "認可したdirectory identityと異なるworker結果を返さない"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: listDirectory" }
-// fault = "workerが別directoryのdevice/inodeを返しても認可済みlistingとして受け入れる"
-// observable = "listDirectoryのauthorization後identity拒否Error"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService directory worker identity"
-// lifecycle = "permanent"
-// impact = "worker resultのpath confusionで別directoryのentriesを公開することを防ぐ"
-// distinction = "handleそのものの差し替えではなく、workerが返すidentity metadataの不一致を確認する"
-// @end-test-value
 /** ワーカーが返した一覧の実体と認可済みディレクトリが一致しなければ、項目を公開しない。 */
 test("SessionFileExplorerService は認可した directory identity と異なる worker 結果を返さない", async () => {
   const basePath = await mkdtemp(
@@ -2052,18 +1849,6 @@ test("SessionFileExplorerService は認可した directory identity と異なる
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "同じsize/mtimeに偽装された別fileへの置換をchunk readで検出して拒否する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: readFileChunk" }
-// fault = "inspect時のfileを同じsize/mtimeの別fileへ置換してもchunk bytesを返す"
-// observable = "readFileChunkのfile identity変更Error"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.readFileChunk file identity"
-// lifecycle = "permanent"
-// impact = "mtime/sizeだけでは識別できない置換fileの内容をrendererへ渡すことを防ぐ"
-// distinction = "通常のmtimeまたはsize変更ではなく、両方を維持した別inode置換を確認する"
-// @end-test-value
 /** サイズと更新時刻が同じでも別実体になったファイルは、検査時の版として読み取らない。 */
 test("SessionFileExplorerService は同じ size と mtime の別 file へ置換された chunk read を拒否する", async () => {
   const basePath = await mkdtemp(
@@ -2111,18 +1896,6 @@ test("SessionFileExplorerService は同じ size と mtime の別 file へ置換�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "同じinode/size/mtimeを保った上書きでもctime差分をchunk readで検出して拒否する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: readFileChunk" }
-// fault = "ctimeの変更を無視し、inspect時とは異なるfile内容をchunkとして返す"
-// observable = "readFileChunkのrevision変更Error"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.readFileChunk ctime revision"
-// lifecycle = "permanent"
-// impact = "同一inodeに見える上書きからstaleまたは不正なfile内容を公開することを防ぐ"
-// distinction = "別inode置換とは別に、inode/size/mtimeが同じでもctimeを用いて検出する"
-// @end-test-value
 /** 実体識別子・サイズ・更新時刻が同じでも、状態変更時刻が違えば検査時の内容として返さない。 */
 test("SessionFileExplorerService は同じ inode / size / mtime へ偽装した上書きを拒否する", async () => {
   const basePath = await mkdtemp(
@@ -2201,18 +1974,6 @@ test("SessionFileExplorerService は同じ inode / size / mtime へ偽装した�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "inspection read中にfileが変更された場合はdescriptorを返さず拒否する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: inspectFile" }
-// fault = "inspection開始後に変更されたfileのmetadataとrevisionをdescriptorとして返す"
-// observable = "inspectFileのinspection変更検出Error"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.inspectFile read identity"
-// lifecycle = "permanent"
-// impact = "rendererが変更途中のfileを有効なpreview descriptorとして扱うことを防ぐ"
-// distinction = "chunk read後のrevision検出とは別に、descriptor生成中のread raceを確認する"
-// @end-test-value
 /** 検査のための先頭読取中に対象が変わったときは、有効な記述子を組み立てない。 */
 test("SessionFileExplorerService は inspection read 中の file 変更を descriptor にしない", async () => {
   const basePath = await mkdtemp(

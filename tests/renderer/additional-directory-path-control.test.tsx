@@ -11,18 +11,6 @@ import type { WorkspaceDirectoryValidationResult } from "../../src-shared/window
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-// @test-value v2
-// kind = "contract"
-// claim = "Add Directory By Pathは入力を事前検証し、空欄・検証待ち・無効pathを送信せず、検証失敗を入力保持とalertで示す。処理中の二重送信と閉鎖を止め、保存失敗から再試行できる。取消・成功時はfocusを戻し、閉鎖前の遅い検証結果やdisabled後のdialogを復活させない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Add Directory By Path" }
-// fault = "未検証・無効pathや二重送信を通す、検証/保存失敗で入力を消す、busy中に閉じる、focusを失う、閉じたdialogの検証結果が再open後の追加可否やerrorを上書きする"
-// observable = "描画dialogの見出し・inputのaria-labelと値・alert・Add disabled/busy・callback回数とpath・閉鎖後のdocument.activeElement"
-// observation_boundary = "component-behavior"
-// scope = "AdditionalDirectoryPathControlの入力・保存・失敗・取消・編集制約"
-// lifecycle = "permanent"
-// impact = "directory追加時の入力喪失と二重操作を防ぎ、失敗から再試行できる"
-// distinction = "選択adapterと静的DOM testでは観測しない非同期React状態とcallbackの接続を、制御したPromiseとJSDOMで低コストに確認する。実browserのTab移動・IME・見た目は別途確認する"
-// @end-test-value
 /** 入力の検証待ち・失敗と保存中の操作制限を確認し、再試行・取消・成功で正しくフォーカスを戻す。 */
 test("Add Directory By Pathは入力・busy・失敗からの再試行とfocus復帰を維持する", async () => {
   const dom = new JSDOM(

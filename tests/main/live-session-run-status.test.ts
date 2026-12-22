@@ -34,18 +34,6 @@ const question: LiveElicitationRequest = {
   fields: [{ name: "answer", title: "Choose", type: "text", required: true }],
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "軽量live状態は承認と単一・複数の有効な入力要求をapprovalPendingへ集約し、runStateと取消状態を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Home Window / Monitor" }
-// fault = "入力要求を無視する、空配列を待機扱いする、または待機表示のためにrunStateや取消状態を書き換える"
-// observable = "projectLiveSessionRunStatusが返すapprovalPending、runState、cancellationStateとnull"
-// observation_boundary = "consumer"
-// scope = "Monitorの軽量live状態投影"
-// lifecycle = "permanent"
-// impact = "質問待ちを見落とす、終了後も承認待ちが残る、または取消中の会話を誤分類する"
-// distinction = "型検査やrendererのsummary fixtureはlive入力要求から軽量状態への変換を検査しない"
-// @end-test-value
 /** 承認と有効な質問を同じ待機フラグへ反映し、元の実行状態と取消状態を維持する。 */
 test("軽量live状態は承認と入力待ちを集約し実行・取消状態を維持する", () => {
   assert.equal(projectLiveSessionRunStatus(null), null);
@@ -93,18 +81,6 @@ test("軽量live状態は承認と入力待ちを集約し実行・取消状態�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "共通質問serviceの入力待ちは回答・Close・拒否・失効・終了で解除され、複数要求では最後の解決までMonitor用待機を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Question Forms / Home Window Monitor" }
-// fault = "最初の解決で全待機を落とすか、解決後の入力要求を待機として残す"
-// observable = "実SessionElicitationServiceの公開操作後にprojectLiveSessionRunStatusが返すapprovalPendingと待機Promiseの解決"
-// observation_boundary = "consumer"
-// scope = "共通入力要求のlifecycleからMonitor状態への投影"
-// lifecycle = "permanent"
-// impact = "複数質問の回答漏れや回答済みSessionの誤った待機表示が続く"
-// distinction = "service単体のフォーム一覧検査とrenderer単体のsummary検査の間にある待機集約の結線を少量のin-memory状態で確認する"
-// @end-test-value
 /** 各解決経路で待機が消え、並行する質問のうち一件でも未解決なら待機が続くことを確認する。 */
 test("質問serviceの回答・取消・終了をMonitor用待機状態へ反映する", async () => {
   let state = createState();

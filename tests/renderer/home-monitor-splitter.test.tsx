@@ -243,18 +243,6 @@ test("監視外の全体統括を選択し、検索を重ねたまま停止済�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitor の Stopped は Clear Except（王冠部品＋件数、読み上げは Overall Coordinator 明示）と Clear All（件数）を順に並べ、全体統括だけを残す対象抽出・絞り込み・個別無効化・処理中二重実行抑止を保つ"
-// oracle = { type = "contract", ref = "Local PR e03ab5b8-29d5-458c-a632-ee7dcc6e650b の合意済み3条件" }
-// fault = "OC 文字や絵文字を使う、読み上げ名に Overall Coordinator を欠く、全体統括を Clear Except で解除する、Standalone や配下を落とす、検索・Crew・解除可否と件数がずれる、0件の個別無効化や処理中の片側抑止を誤る"
-// observable = "ボタン順・王冠 SVG path・aria-label・textContent・disabled・aria-busy・clear 呼出の対象配列と action"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContent の Stopped 一括解除操作群"
-// lifecycle = "permanent"
-// impact = "全体統括を残したまま停止済み作業を安全に片付け、意図しない統括閉鎖や二重実行を防げる"
-// distinction = "既存テストは単一 Clear と executor 中心の構成しか扱わず、全体統括除外・王冠部品・読み上げ名・0件個別無効化・実行中ボタン区別を検証しない"
-// @end-test-value
 /** 全体統括を全員残す Clear Except と全件対象の Clear All が、絞り込み・解除可否・処理中制御と一致することを確認する。 */
 test("Monitor の Stopped は王冠付き Clear Except と Clear All を区別して制御する", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -497,18 +485,6 @@ test("Monitor の Stopped は王冠付き Clear Except と Clear All を区別�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AttentionとCoordinationは同じ上段を共有し、上下境界は隣接する段のMain group件数が少ない側を閉じ、同数は前の段を残し、閉じた側の復帰を優先する。件数更新だけでは開閉しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "AttentionとCoordinationを別の段にする、上段の片方だけを上下境界で閉じる、多い側を閉じる、同数で前の段を閉じる、両側closedから後の段を開く、または更新で自動開閉する"
-// observable = "境界click前後と件数更新後のcontentのinert/aria-hidden、closed行指定、DOM同一性、scrollTop、focus"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentの左右分割上段・三段構成と上下境界clickで保持する一覧状態"
-// lifecycle = "permanent"
-// impact = "限られた監視面積を必要な分類へ配分し、閉じた一覧へkeyboard focusが迷い込まず同じ位置へ復帰できる"
-// distinction = "componentの利用操作と更新を跨ぐ状態保持はCSS検査や型checkでは確認できない"
-// @end-test-value
 /** 分類の件数が少ない側を閉じ、同数の優先順位と閉じた側の復帰を守りながらDOMとスクロール位置を保つ。 */
 test("Monitor分類のclickは件数と優先度に従いDOMを保持して開閉する", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -638,18 +614,6 @@ test("Monitor分類のclickは件数と優先度に従いDOMを保持して開�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitorは通常の監視対象だけに保存相談を集約し、閉鎖後も監視中のMainとAuxiliaryを保持してグループ数と項目別の移動先を区別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window; user: 通常Monitorの対象集合へ統一しCoordination右ペインUI以外を修正" }
-// fault = "保存相談だけで監視対象外Sessionを追加する、監視継続中の親を落とす、後続pageやAuxiliary相談を落とす、または複数項目を一件へ限定して開く"
-// observable = "保存query引数、4分類の見出しと件数、相談open identity、共通Auxiliary開閉と子Session open引数"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentから保存summary queryとCoordination navigation APIまで。実Window生成と保存coreは対象外"
-// lifecycle = "permanent"
-// impact = "Monitor全分類で同じ監視対象を扱い、監視継続中のMainとAuxiliaryの正しい相談へ到達できる"
-// distinction = "splitter testは件数配分のみを扱い、queryの保存境界・ページングとidentity付き移動を検証しない"
-// @end-test-value
 /** 保存相談の件数はMain単位で数え、相談別の移動と閉じたMainのAuxiliary移動は分ける。 */
 test("Monitorは保存済みCoordinationのグループ件数と項目別移動先を区別する", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -801,18 +765,6 @@ test("Monitorは保存済みCoordinationのグループ件数と項目別移動�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AttentionとCoordinationの併発時は両方から各対象に移動でき、解消後は残る対応待ちや実行状態に従って再分類する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor; user: 併発時も両方を確認可能にする" }
-// fault = "相談をStoppedやRunningにも重複表示する、AttentionのSession移動を相談移動へ替える、Coordinationの起票元を誤る、または相談解消後も分類が残る"
-// observable = "更新ごとの4分類内のカード名、共通カードからのSession/相談open引数、解消・再発時の表示先"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentの保存相談通知と既存分類入力を統合した投影と移動"
-// lifecycle = "permanent"
-// impact = "承認や相談を見落とすか、別の画面に誘導される"
-// distinction = "型検査や個別query testでは通知による再分類・同時要求の操作接続を検出できない"
-// @end-test-value
 /** 同じ Session の会話と相談に、それぞれの欄から直接移動できることを確認する。 */
 test("MonitorはAttentionとCoordinationを両立し、解消後に再分類する", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -901,17 +853,6 @@ test("MonitorはAttentionとCoordinationを両立し、解消後に再分類す�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitorの相談件数は読込に成功するまで可視・読み上げとも未提示とし、確認済み0件は初回失敗および後続の更新失敗と区別する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗; docs/design/desktop-ui.md: Home MonitorのCoordination初回取得と背景再取得" }
-// fault = "未取得・初回失敗を0件と扱う、または0件の成功後に再取得・失敗で件数を隠す"
-// observable = "Coordination見出しの件数のtextとaccessible名、初回loading status、失敗alertとRetry、確定0件の保持"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentのCoordination件数の初回開始・失敗・再試行と0件取得後の更新"
-// lifecycle = "permanent"
-// distinction = "既存の分類・再取得テストは成功済みの件数しか観測せず、未取得と確定空snapshotを区別しない欠陥を検出しない"
-// @end-test-value
 /** 初回の取得成功まで未確定の件数を通知せず、確認済みのゼロ件と更新失敗を区別する。 */
 test("Monitorの相談件数は初回の成功まで表示せず確定0件は後続の失敗でも保つ", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -999,18 +940,6 @@ test("Monitorの相談件数は初回の成功まで表示せず確定0件は後
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitorの相談再取得は取得済み一覧と操作focusを保ちbusyを通知し、成功0件と更新失敗を区別して反映する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window; user: focus再取得でカードが一瞬ずれる不具合を修正" }
-// fault = "背景更新で初回読込へ戻す、取得済みカードを外す、成功0件を反映しない、または更新失敗を正常0件として扱う"
-// observable = "focus更新中と完了後のaria-busy、card DOM identity、activeElement、分類件数、更新エラー"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentとuseCoordinationMonitorのfocus再取得・直前成功snapshot・error反映。実寸法はbrowserで確認する"
-// lifecycle = "permanent"
-// impact = "他Windowへ移動するためのクリック中も対象とfocusを見失わず、相談解消や更新失敗を取り違えない"
-// distinction = "既存分類通知testは再取得を保留せず、成功空snapshot後の背景更新や失敗を通らない。型検査では非同期中の表示保持を確認できない"
-// @end-test-value
 /** 背景で相談を更新しても一覧とフォーカスを保持し、空の成功と更新の失敗を区別する。 */
 test("Monitorは相談の背景再取得で操作対象を保持し成功0件と失敗を分ける", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -1144,18 +1073,6 @@ test("Monitorは相談の背景再取得で操作対象を保持し成功0件と
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitor境界は隣接領域だけをpointer移動量と24px矢印でresizeし、48px下限・Home/End・drag後click抑止・終了後move無視を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "非隣接領域も変える、deltaを累積する、下限を超える、dragを開閉と誤認する、またはpointer終了後もresizeする"
-// observable = "操作後のgridTemplateRowsから得る領域高、separatorのaria-valuenow、contentのaria-hidden"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentと共通ChatDockSplitterのresize入力"
-// lifecycle = "permanent"
-// impact = "分類の表示面積をpointerとkeyboardで安全に調整し、意図せず一覧を閉じない"
-// distinction = "click契約testやCSS検査ではpointer lifecycleと数値的な配分を確認できない。実寸法はbrowser検証へ分担する"
-// @end-test-value
 /** 境界前後の高さだけを変更し、下限、キーボードの操作量、ドラッグ後のクリック抑止を確かめる。 */
 test("Monitorは隣接分類の高さを調整しdrag後clickを開閉にしない", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -1288,18 +1205,6 @@ test("Monitorは隣接分類の高さを調整しdrag後clickを開閉にしな�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitorは縮小時も開いた分類を48px以上へ配分し、親行が収まらない一覧をinertにしてfocusを境界へ戻し、拡大で同じDOMを復帰する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "Window縮小で最小高を破る、隠れた一覧へfocusを残す、または拡大時に一覧を再mountしてscroll位置を失う"
-// observable = "ResizeObserver通知後のgrid row配分、contentのinert/aria-hidden、document.activeElement、DOM同一性とscrollTop"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentの寸法変更と小領域一覧の操作境界"
-// lifecycle = "permanent"
-// impact = "監視Windowの縮小後も隠れたcontrolを誤操作せず、拡大後に一覧位置を維持して監視を続けられる"
-// distinction = "固定寸法のdrag testと別に外側resizeの通知経路を通す。JSDOMの仮想寸法で数値と操作状態を確認し実寸法はbrowserへ分担する"
-// @end-test-value
 /** ウィンドウ縮小で親行が収まらなくなったら一覧を不活性化し、拡大後も同じDOMとスクロール位置を保つ。 */
 test("Monitorは外側resizeで最小高と小領域一覧のfocusを保つ", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -1396,18 +1301,6 @@ test("Monitorは外側resizeで最小高と小領域一覧のfocusを保つ", as
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitorは縮小後の最初のkeyboardとdragを、現在の高さで補正した境界位置から動かす"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "縮小前の高さを入力の起点に使い、最初の操作で境界を表示位置から跳ばす"
-// observable = "2つの上下境界それぞれの操作後のgrid row配分とseparatorのaria-valuenow"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentの外側resize直後のkeyboard・pointer入力"
-// lifecycle = "permanent"
-// impact = "Windowを縮めた後も仕切りが操作に追従し、支援技術へ現在の配分を伝える"
-// distinction = "固定高での操作とresize通知だけのtestでは、通知前の最初の入力が旧寸法を使う欠陥を検出できない"
-// @end-test-value
 /** 縮小直後の操作が、以前の高さでなく補正後の境界を起点にすることを確認する。 */
 test("Monitorは縮小直後の最初の入力を現在の高さへ合わせる", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -1506,18 +1399,6 @@ test("Monitorは縮小直後の最初の入力を現在の高さへ合わせる"
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitorの分類開閉とWindow resizeは保存した分類比率を変えず、閉じた分類を除いた高さ調整でも復帰後に各分類の配分を保つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "閉じた分類の比率が開閉ごとに減衰する、resizeによる最小高補正を保存比率へ混入する、または閉じた分類の比率をdragで変える"
-// observable = "反復開閉・縮小拡大・閉じた状態でのキー調整後のgrid row配分とcontentのaria-hidden"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentの比率保持と一時的な高さ配分"
-// lifecycle = "permanent"
-// impact = "監視領域を繰り返し開閉しても一覧が意図せず縮小・非表示にならず、調整した配分へ復帰できる"
-// distinction = "既存の単発clickと固定寸法dragでは、開閉・resizeを跨いだ比率の累積変化を検出できない"
-// @end-test-value
 /** 反復開閉とウィンドウ寸法変更を経ても保存した配分を維持し、閉じた行を除いた調整も扱う。 */
 test("Monitorは反復開閉と縮小拡大で分類比率を失わない", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -1631,18 +1512,6 @@ test("Monitorは反復開閉と縮小拡大で分類比率を失わない", asyn
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ分類に残るSessionは、他Sessionの追加・除去・再分類で列境界を跨いでもDOM・操作focus・Auxiliary scrollと展開を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "件数による列再配置で操作中の行を再mountし、disclosureやAuxiliaryのfocusと一覧scrollを失う"
-// observable = "他Session更新前後の親行・Auxiliary一覧のDOM identity、activeElement、scrollTop、aria-expanded、親と子のopen引数"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentの同分類更新と列再配置時の操作状態"
-// lifecycle = "permanent"
-// impact = "他Sessionの実行状態が変わっても操作中の会話と閲覧位置を見失わず、対象Auxiliaryを開ける"
-// distinction = "分類移動時の展開保持testは同分類の列境界変化を通らない。DOM所有関係とfocus・scrollは型検査や静的CSSだけでは検知できない"
-// @end-test-value
 /** 他のSessionの変更で列をまたいでも、操作中の同じカードやAuxiliary一覧を再マウントしない。 */
 test("Monitorは他Sessionの更新で操作中の行を再mountしない", async () => {
   await withMonitor(async ({ dom, root }) => {
@@ -1766,18 +1635,6 @@ test("Monitorは他Sessionの更新で操作中の行を再mountしない", asyn
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitorは分類更新後もAuxiliary展開を維持し、親focus操作・stable child IDでの移動・keyboard context menuを区別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor" }
-// fault = "分類移動で展開を失う、Auxiliary選択を親だけの移動へ変える、またはkeyboard menuで別親IDを渡す"
-// observable = "更新前後のdisclosure aria-expandedとAuxiliary button、およびopen/context menu callback引数"
-// observation_boundary = "component-behavior"
-// scope = "HomeMonitorContentの一覧更新・展開・navigation"
-// lifecycle = "permanent"
-// impact = "状態が頻繁に変わる監視中も選択中のAuxiliaryへ到達でき、親と子を誤って開かない"
-// distinction = "静的markupやprojection testでは検出できないcomponentの更新を跨ぐ操作状態とcallback境界を確認する"
-// @end-test-value
 /** 分類を変更した後も、展開状態、安定した子IDによる移動、親行のキーボードメニュー操作を区別する。 */
 test("Monitorは分類更新を跨いでAuxiliary展開と移動先を維持する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');

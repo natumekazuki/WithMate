@@ -30,16 +30,6 @@ import {
   type SessionShareMenuRequest,
 } from "../../src-shared/window/session-share-menu.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "会話名メニューは見出し付きで、同じ対象と保存名の Markdown だけをコピーする"
-// oracle = { type = "contract", ref = "src-electron/session/session-share-menu.ts" }
-// fault = "選択状態から対象を推測するか、変更・取消後にもコピーする"
-// observable = "ネイティブ項目、座標、IPC結果、clipboard"
-// observation_boundary = "public-boundary"
-// scope = "会話名・一覧の共有 IPC からネイティブメニュー選択まで"
-// lifecycle = "permanent"
-// @end-test-value
 /** ネイティブメニューに示した対象・座標・タイトルを、選択とクリップボードまで維持する。 */
 test("Session share menu copies the named target only while it still matches", async () => {
   const frame = { url: "file:///fixture/session.html" };

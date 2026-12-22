@@ -325,18 +325,6 @@ describe("home-mate-profile-actions", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "画像選択の開始から保存までSelect Imageだけをbusy表示し、成功後に新Avatarと操作可能状態を反映する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Home Window / docs/design/ui-design-guidelines.md ボタン" }
-  // fault = "選択actionの操作種別が表示へ渡らない、または保存完了前にbusyを解除する"
-  // observable = "実handlerとprops builder経由のbuttonのspinner・名前・busy・disabled、Avatar、feedback"
-  // observation_boundary = "consumer"
-  // scope = "Home Avatar選択のhandler→action→state→props→component"
-  // lifecycle = "permanent"
-  // impact = "実行対象の誤認と重複操作を防ぎ、成功結果を確認できる"
-  // distinction = "componentへ正しいbusy propsを直接渡すtestや型検査ではactionの誤帰属を検出できない"
-  // @end-test-value
   /** 画像選択から保存済み結果の到着までSelectだけにspinnerを出し、成功後に新画像と表示名、要約の更新を反映する。 */
   it("アイコン選択で avatar を更新して session summary を refresh する", async () => {
     const picker = deferred<string | null>();
@@ -383,16 +371,6 @@ describe("home-mate-profile-actions", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Mate Profile利用不可ではAvatar選択・保存APIやbusy更新を実行せず理由を返す"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Home Window" }
-  // fault = "利用不可のMateにAvatar更新要求を送る"
-  // observable = "API・state更新callback未呼出しとfeedback"
-  // observation_boundary = "consumer"
-  // scope = "Home Avatar編集の利用可否"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** Mate Profile利用不可の場合は画像pickerも保存も開始せず、操作不能の案内だけを返す。 */
   it("profile_unavailable では avatar 選択 API を呼ばず feedback を返す", async () => {
     const feedback: string[] = [];
@@ -431,18 +409,6 @@ describe("home-mate-profile-actions", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Avatar解除中はClearだけをbusy表示し、成功後にAvatarとClear操作を除きbusyを解除する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Home Window / docs/design/ui-design-guidelines.md ボタン" }
-  // fault = "Clear actionをSelect Imageのbusyとして表示するか成功結果を反映しない"
-  // observable = "実handlerとprops builder経由のbuttonのspinner・名前・busy・disabled、Avatarとfeedback"
-  // observation_boundary = "consumer"
-  // scope = "Home Avatar解除のhandler→action→state→props→component"
-  // lifecycle = "permanent"
-  // impact = "解除中の誤認を防ぎ、完了後の操作を実際のAvatar有無に合わせる"
-  // distinction = "選択と同じbooleanに戻る欠陥は型検査やcomponent単体のprops注入だけでは保証できない"
-  // @end-test-value
   /** Clearはnullを保存し、待機中は解除だけをbusyにする。完了後は画像とClearを除き、選択ボタンを再び使えるようにする。 */
   it("アイコン解除で avatar を null に更新する", async () => {
     const update = deferred<MateProfile>();
@@ -486,16 +452,6 @@ describe("home-mate-profile-actions", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "画像選択をキャンセルすると保存せず元のAvatarと操作可能状態に戻る"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Home Window" }
-  // fault = "pickerキャンセルでbusyが残るか元のAvatarを失う"
-  // observable = "キャンセル後のAvatar、feedback、buttonのbusy・disabled"
-  // observation_boundary = "consumer"
-  // scope = "Home Avatar選択キャンセル"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 画像pickerのキャンセルは保存もエラー表示もせず、元画像を維持して両操作を再度使えるようにする。 */
   it("画像選択のキャンセルでは元のAvatarを保持してbusyを解除する", async () => {
     const picker = deferred<string | null>();
@@ -520,16 +476,6 @@ describe("home-mate-profile-actions", () => {
     assert.equal(document.querySelector(".home-mate-feedback"), null);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Avatar選択・解除の失敗では元のAvatarと失敗理由を保持し両操作を再び利用できる"
-  // oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md ボタン / フィードバックとmotion" }
-  // fault = "失敗を成功扱いするかbusyを解除せず再操作不能にする"
-  // observable = "picker・選択保存・解除保存の拒否後のbutton、Avatar、error feedback"
-  // observation_boundary = "consumer"
-  // scope = "Home Avatar操作の失敗終端"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** picker・選択保存・解除保存それぞれの失敗を、元画像とエラーを残しながらbusyを解除する結果へ収束させる。 */
   it("picker・選択保存・解除保存の失敗でerrorと元のAvatarを保持してbusyを解除する", async () => {
     for (const stage of ["picker", "select", "clear"] as const) {
@@ -566,16 +512,6 @@ describe("home-mate-profile-actions", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Mate保存中のAvatar操作はdisabledだがAvatar更新のbusyとは区別する"
-  // oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md ボタン" }
-  // fault = "creatingによる操作制限を外すかAvatar処理中と誤表示する"
-  // observable = "Avatar buttonのdisabled・aria-busy・spinner"
-  // observation_boundary = "component-behavior"
-  // scope = "Mate保存とAvatar操作の状態境界"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** Mate本体の保存中は画像の選択と解除を両方無効にし、Avatar処理を示すspinnerは表示しない。 */
   it("Mate保存中はAvatar両操作をdisabledにしAvatar用spinnerは出さない", () => {
     assertAvatarButtons(

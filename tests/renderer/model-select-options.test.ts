@@ -33,18 +33,6 @@ const providerCatalog: ModelCatalogProvider = {
   models,
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "モデル選択肢は表示用value/labelと選択確定用の元Model定義を対応付ける"
-// oracle = { type = "contract", ref = "src/settings/model-select-options.ts" }
-// fault = "選択肢の表示と確定用Model定義が別候補になるか定義を失う"
-// observable = "モデル選択肢のvalue/label/model"
-// observation_boundary = "public-boundary"
-// scope = "model option projection"
-// lifecycle = "permanent"
-// impact = "表示候補の選択で別Modelまたは別Depthが保存される"
-// distinction = "型検査では表示値と候補定義の対応値を確認できない"
-// @end-test-value
 /** 選択欄の表示名・値と、選択確定に使う元のモデル定義の対応を確認する。 */
 test("buildModelSelectOptions は model catalog item を select option に変換する", () => {
   assert.deepEqual(buildModelSelectOptions(models), [
@@ -53,18 +41,6 @@ test("buildModelSelectOptions は model catalog item を select option に変換
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "候補外の保存Modelは表示を保持し、候補定義がないことを明示する"
-// oracle = { type = "contract", ref = "src/settings/model-select-options.ts" }
-// fault = "候補外の保存値を消すか別のModel定義を割り当てる"
-// observable = "保存Modelの選択肢とnull定義、取得済み候補の定義"
-// observation_boundary = "public-boundary"
-// scope = "saved model option projection"
-// lifecycle = "permanent"
-// impact = "現在選択の表示を失うか不正な別候補として再選択させる"
-// distinction = "型検査では候補外値とSDK候補の実際の対応を検出できない"
-// @end-test-value
 /** 現在のカタログになくても保存済みモデルを先頭に残し、元定義は割り当てないことを確認する。 */
 test("buildModelSelectOptions は catalog にない選択中 model を先頭に保持する", () => {
   assert.deepEqual(buildModelSelectOptions(models, "legacy-model"), [
@@ -74,18 +50,6 @@ test("buildModelSelectOptions は catalog にない選択中 model を先頭に�
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "モデル候補は取得元表示とSDKのopaque IDを分離し、候補外の保存選択も保持する"
-// oracle = { type = "contract", ref = "Issue #879 source-grouped discovered model picker" }
-// fault = "取得元を落とす、IDを表示用labelへ変える、または未収録の選択を消す"
-// observable = "buildModelSelectOptionsのvalue/label/sourceLabel"
-// observation_boundary = "consumer"
-// scope = "discovered model option projection"
-// lifecycle = "permanent"
-// impact = "取得元の識別または保存済みモデルの再送条件が失われる"
-// distinction = "構造の型検査ではSDK IDと取得元の値が正しく伝わることを確認できない"
-// @end-test-value
 /** 取得元ラベルとSDKに渡す不透明なIDが別々に保持されることを確認する。 */
 test("取得元とopaque model IDを保持して保存済み候補を残す", () => {
   assert.deepEqual(
@@ -117,18 +81,6 @@ test("取得元とopaque model IDを保持して保存済み候補を残す", ()
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "現在のSDK候補から消えた保存済みDepthも選択肢に残す"
-// oracle = { type = "contract", ref = "Issue #879 preserve saved model and Depth during discovery" }
-// fault = "候補更新で選択中のDepthを表示できなくする"
-// observable = "runtime option projectionのreasoningSelectOptions"
-// observation_boundary = "consumer"
-// scope = "saved SDK-specific Depth projection"
-// lifecycle = "permanent"
-// impact = "利用者がSendへ渡される現在のDepthを判断できなくなる"
-// distinction = "型検査では保存値と新しい候補一覧の不一致を検出できない"
-// @end-test-value
 /** SDKの候補更新で消えたDepthも現在値として表示できることを確認する。 */
 test("SDK候補にない保存済みDepthを表示候補に保持する", () => {
   const options = buildRuntimeSelectionOptions({
@@ -148,18 +100,6 @@ test("SDK候補にない保存済みDepthを表示候補に保持する", () => 
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SDK候補があるDepthでは省略値をDefaultとして一度だけ表示し、候補なしでは欄を隠すため空一覧を返す"
-// oracle = { type = "contract", ref = "Issue #879 SDK Depth omission and unsupported Depth controls" }
-// fault = "省略値を先頭のSDK Depthとして表示する、省略optionを重複させる、または非対応モデルへDepth欄を作る"
-// observable = "空選択とSDK候補有無に対するreasoningSelectOptionsのvalueとlabel"
-// observation_boundary = "consumer"
-// scope = "SDK Depth omission option projection"
-// lifecycle = "permanent"
-// impact = "画面の選択DepthとSendへ捕捉される空文字が食い違う"
-// distinction = "型検査ではnative selectが選択option不在時に先頭値を表示する不一致を検出できない"
-// @end-test-value
 /** Depthの未指定を単一のDefaultとして提示し、対応候補がなければ欄を作らないことを確認する。 */
 test("Depthの省略値をDefaultとして一度だけ表示し非対応モデルでは欄を作らない", () => {
   const input = {
@@ -196,16 +136,6 @@ test("Depthの省略値をDefaultとして一度だけ表示し非対応モデ�
   assert.equal(input.selectedReasoningEffort, "");
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "reasoning effort選択肢は保存用IDを保持してTitle Caseの表示名を返す"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#表示言語と文言" }
-// fault = "表示名の変換で選択valueも変わるか、未変換の表示名がselectに露出する"
-// observable = "buildReasoningEffortSelectOptionsが返すvalueとlabelの対応"
-// observation_boundary = "public-boundary"
-// scope = "reasoning effort select options"
-// lifecycle = "permanent"
-// @end-test-value
 /** 表示用の整形でDepthの保存用IDが変わらないことを確認する。 */
 test("buildReasoningEffortSelectOptions は reasoning effort を select option に変換する", () => {
   assert.deepEqual(

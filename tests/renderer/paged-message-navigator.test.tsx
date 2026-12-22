@@ -166,18 +166,6 @@ async function withNavigator(
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Messages一覧は同じuser roleのSession送信者と人間を識別し選択した発言へ移動する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/958" }
-// fault = "保存送信者をUserとして表示するか選択したmessage keyを取り違える"
-// observable = "paged navigatorのaccessible nameとクリック時のjump key"
-// observation_boundary = "component-behavior"
-// scope = "Messages送信者表示とjump"
-// lifecycle = "permanent"
-// impact = "他Sessionからの発言をユーザー本人の入力と誤認する"
-// distinction = "storageのspeaker testでは実際の一覧行の表示と選択先を検証できない"
-// @end-test-value
 /** user role が同じでも Session 送信者名と本人を区別し、選んだ行のメッセージキーで移動することを確認する。 */
 test("paged navigator identifies incoming sender and preserves its jump", async () =>
   withNavigator(async ({ element, render, jumps }) => {
@@ -223,18 +211,6 @@ test("paged navigator identifies incoming sender and preserves its jump", async 
     assert.deepEqual(jumps, ["sender-message"]);
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "local/pagedのMessagesナビで、空要約は代替文や区切りを付けず、話者・Bookmark・Collapsedとジャンプを保持する。実在の本文は残す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Messages navigatorと全履歴query page" }
-// fault = "空要約を見出しに足す、区切りだけ残す、または空行の名前/状態/ジャンプや実在要約を失う"
-// observable = "空行のaria-label/title/実DOMとCollapsed、非空行の名前と実preview、キーボードで渡すkey"
-// observation_boundary = "component-behavior"
-// scope = "SessionContextPaneのlocal/paged各branch、取得済み投影を注入"
-// lifecycle = "permanent"
-// impact = "本文のない結果を実本文に見せたり、有効な一覧行へ移動できなくしたりしない"
-// distinction = "保存projectionは空文字を返しても、一覧の文言・accessible name・操作は保証しない"
-// @end-test-value
 /** ローカル・ページ表示の両方で、空要約に代替文を出さず、話者・ブックマーク・折りたたみと Enter 移動を保つことを確認する。 */
 test("Messages navigator keeps empty previews out of names and rows in both layouts", async () =>
   withNavigator(async ({ dom, element, render, jumps }) => {
@@ -329,18 +305,6 @@ test("Messages navigator keeps empty previews out of names and rows in both layo
     assert.deepEqual(jumps, ["empty", "empty"]);
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "有限pageのMessages navigatorでもHome/End/Arrow/Enterは全件の位置へ移動し、Bookmarkは読込済みpage外を含む対象へ切り替える"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Messages navigatorと全履歴query page" }
-// fault = "keyboard移動が手元pageに限定される、未取得末尾へのfocusを失う、またはBookmark切替を現在pageだけに適用する"
-// observable = "1000件の先頭/末尾focus、wrap移動後のEnter jump key、別総件数200件のBookmark末尾jump"
-// observation_boundary = "component-behavior"
-// scope = "Messages navigatorのpageを跨ぐkeyboard操作とfilter変更"
-// lifecycle = "permanent"
-// impact = "長い会話やBookmark結果の一部へkeyboardで到達できなくなる"
-// distinction = "local array navigatorの既存testは全件数と未取得pageを持たず、type/buildはmounted focusとjumpを観測しない"
-// @end-test-value
 /** Home・End と矢印が未取得範囲をまたいで先頭・末尾へ移動し、ブックマークだけに切り替えた後も全結果の末尾へジャンプすることを確認する。 */
 test("paged navigator moves across the whole result and bookmark pages", async () =>
   withNavigator(async ({ dom, element, render, jumps }) => {
@@ -449,18 +413,6 @@ test("paged navigator moves across the whole result and bookmark pages", async (
     assert.ok(element.querySelectorAll(".messages-navigator-row").length < 64);
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "Messages navigatorのloading/errorは成功した0件結果と区別され、errorからRetryを実行できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Messages navigatorと全履歴query page" }
-// fault = "pendingまたは失敗を空の成功結果として表示する、または再試行できない"
-// observable = "aria-busy、loading表示、error alertとRetry callback、成功0件ではそれらがない状態"
-// observation_boundary = "component-behavior"
-// scope = "Messages navigator queryのloading/error/empty状態"
-// lifecycle = "permanent"
-// impact = "利用者がまだ読込中の履歴や失敗を存在しない履歴と誤認する"
-// distinction = "backend query testsと型検査はmounted UIの状態表示とRetry操作を観測しない"
-// @end-test-value
 /** 同じ0件でも読込中・失敗・正常な空結果を区別し、失敗の再試行ボタンが1回通知することを確認する。 */
 test("paged navigator distinguishes loading and errors from an empty result", async () =>
   withNavigator(async ({ element, render }) => {

@@ -93,18 +93,6 @@ function session() {
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main相手候補の未読はMonitorと同じ終了結果の既読に追従し、会話の更新時刻には該当する保存済み送受信・応答だけを使う"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#main-conversation-switcher" }
-// fault = "スレッドの表示やメタデータ更新から未読／新しさを推定する、片側の既読がもう一方に届かない、または所有外の投影を読む"
-// observable = "所有Windowの実行read IPCとMonitor queryが返す未読、実SQLiteの候補別最終時刻、所有Session外の投影要求の拒否"
-// observation_boundary = "public-boundary"
-// scope = "実ストレージ、Monitor、未読サービス、実行read IPC。Electron Windowと運用データはfixture"
-// lifecycle = "permanent"
-// impact = "最新の相手とのやり取りが埋もれる、MonitorとMainが矛盾する、または別ユーザーの結果状態を露出する"
-// distinction = "既読サービス単体やMonitor単体では、認可済み会話枠との接続と保存活動の帰属を検証しない"
-// @end-test-value
 /** Main と Monitor で終了結果の未読を共有し、会話の最新時刻は保存された該当スレッドの活動から求める。 */
 test("Main thread projection and Monitor share terminal unread state while recency comes from saved thread activity", async () => {
   await fixture(async ({ sessions, turns, queue, read }) => {
@@ -312,18 +300,6 @@ test("Main thread projection and Monitor share terminal unread state while recen
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "履歴の失敗開始は別Turnの実行中もGUIの新しい受付になり、実行中Turnと先行予約の後ろで、元の相手枠を維持する"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src-electron/app/main-session-turn-queue-facade.ts: retryFailedSessionTurn" }
-// fault = "実行中に受付を拒否するか早期dispatchする、先行予約を追い越す、最新Turnの枠を代用する、元受付を変更する、Session送信者を新actorにする"
-// observable = "実SQLiteのrunningとqueued receipt・claim順、起動要求、受付とdispatchの会話枠、GUI actorと元来歴、元受付と相手/初期/ALLの履歴"
-// observation_boundary = "public-boundary"
-// scope = "IPC、MainSessionTurnQueueFacade、queue service、SQLite実行履歴"
-// lifecycle = "permanent"
-// impact = "古い失敗とは異なる指示を実行したり既存履歴を書き換える"
-// distinction = "facadeとUIのfake receiptだけでは実SQLiteのTurn・receipt対応を確認できない"
-// @end-test-value
 /** 選択された古い失敗ターンだけを再試行し、現在の実行、既存の順番、元の本文を保持することを IPC から確認する。 */
 test("IPC retries saved failures before and after Turn start without rerunning the original receipt", async () => {
   await fixture(async (stores) => {
@@ -924,18 +900,6 @@ test("IPC retries saved failures before and after Turn start without rerunning t
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "開始受付、同じTurnへ追加した受付、直接Steerは、それぞれ確定された返信先を本文と別に保存し、再読込しても置き換わらない"
-// oracle = { type = "contract", ref = "docs/design/session-history.md#明示返信" }
-// fault = "最新やTurn開始側の返信先で上書きする、独立した追加入力の参照を捨てる、元の本文を変える"
-// observable = "実SQLiteの受付・保存message pageの本文、正本seq、replyTo、受理済み追加入力"
-// observation_boundary = "public-boundary"
-// scope = "Mainの開始入力・追加queue・直接Steerと既存の一通読取"
-// lifecycle = "permanent"
-// impact = "履歴を開き直したとき別の発言を引用するか、選んだ発言に戻れない"
-// distinction = "provider builderやrendererは保存JSONの往復と三つの記録が混ざらないことを確認できない"
-// @end-test-value
 /** 初回入力、キュー経由の追加入力、直接入力で、それぞれが指定した返信参照を保持する。 */
 test("saved start, queued Steer and direct Steer retain their own reply references", async () => {
   await fixture(({ sessions, turns, queue, read }) => {
@@ -1096,18 +1060,6 @@ test("saved start, queued Steer and direct Steer retain their own reply referenc
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "GUIによる失敗Turn再実行の保存済receiptから今回のactorと元の送信者を別々に読み出せる"
-// oracle = { type = "contract", ref = "src-shared/session/session-turn-queue.ts: SessionTurnQueueCapturedInput.retrySource" }
-// fault = "queue JSONから再実行元を落とす、元Sessionを今回のactorへ投影する"
-// observable = "実SQLiteの受付をexecution schema経由で読んだoriginとretrySource"
-// observation_boundary = "public-boundary"
-// scope = "queue storageからexecution readへの再実行来歴"
-// lifecycle = "permanent"
-// impact = "会話表示とProviderが再実行者と元送信者を混同する"
-// distinction = "facade fixtureだけではSQLite保存とexecution schemaを通した再読込を検出できない"
-// @end-test-value
 /** 失敗ターンの再試行元をキューに保存し、実行照会でも同じ由来が得られることを確認する。 */
 test("failed Turn retry provenance survives queue storage and execution reads", async () => {
   await fixture(({ sessions, queue, read }) => {
@@ -1165,18 +1117,6 @@ test("failed Turn retry provenance survives queue storage and execution reads", 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainの子候補は子自身のキャラ・実行状態を使い、実行終了で表示状態のみが変わる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#main-conversation-switcher" }
-// fault = "全候補に親のキャラを使う、画像なしの子に別の画像を流用する、終了後も実行中を返す"
-// observable = "実SQLiteから実行履歴read契約で返る子IDごとのキャラ名・画像・実行状態"
-// observation_boundary = "public-boundary"
-// scope = "作成済みの子の読取projection。CSSと描画は対象外"
-// lifecycle = "permanent"
-// impact = "送信先確認に必要な人物表示が誤り、終了後も実行中に見える"
-// distinction = "履歴の帰属や単独Session summaryだけでは、枠ごとの表示用情報が正しく返るか分からない"
-// @end-test-value
 /** 子ごとの表示アイコンを保持し、実行の完了を一覧候補の状態に反映する。 */
 test("Main child candidates keep their own avatar and reflect run completion", async () => {
   await fixture(({ sessions, read }) => {
@@ -1263,18 +1203,6 @@ test("Main child candidates keep their own avatar and reflect run completion", a
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "直接の子の枠は正確な来歴に従い、GUI直接／予約Steerだけ実際の対象Turnの所属を継ぎ、Agentの返信参照は現在Turnの起点だけを指す"
-// oracle = { type = "contract", ref = "docs/design/session-history.md#main列の初期枠子session枠; docs/design/session-history.md#明示返信" }
-// fault = "本文で所属を推定する、GUI Steerを初期枠や予約時の枠に残す、またはAgent追加入力をGUIと同じ所属にする"
-// observable = "実SQLiteの枠と正本seq、既存送信一覧と履歴page、同じ保存受付を使うAgent送信の返信先判定"
-// observation_boundary = "public-boundary"
-// scope = "初期枠・直接の子の枠と既存送信一覧・本文pageの接続。人工fixtureだけを使用"
-// lifecycle = "permanent"
-// impact = "アクセス可能な過去の指示を失う、または別人への指示や応答を正しい返信と誤認する"
-// distinction = "既存の送信一覧や単独pagingでは、枠の親子選定、初期枠への重複による混在、別枠送信と正本の対応を検証できない"
-// @end-test-value
 /** Main が作成した子だけを相手枠に含め、相手を特定できない履歴は初期枠に残す。 */
 test("Main conversation frames keep only created children and preserve unattributed history in the initial frame", async () => {
   await fixture(({ sessions, turns, queue, read }) => {
@@ -1647,18 +1575,6 @@ test("Main conversation frames keep only created children and preserve unattribu
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainの通常GUI送信と同Turn応答は表示とlist_messagesで同じ所属を共有し、旧形式では確実な保存返信だけが相手枠に入る"
-// oracle = { type = "contract", ref = "docs/design/session-history.md#main列の初期枠子session枠" }
-// fault = "GUIの通常応答を別枠に置く、旧返信の世代や最終回答Turnを照合しない、または帰属変更のために正本を複製する"
-// observable = "実SQLiteの初期・各相手の正本seq、同じseqの絞込一覧とページング、対象不一致の拒否、正本page"
-// observation_boundary = "public-boundary"
-// scope = "Mainの通常GUI受付・子起点受付を混在させた合成DBの会話投影"
-// lifecycle = "permanent"
-// impact = "古い返信を文脈から切り離すか、別相手の会話へ誤って混ぜる"
-// distinction = "描画と型の検査ではpreview.3の保存JSONとTurnの照合、枠間での本文重複の有無を確認できない"
-// @end-test-value
 /** 画面からの送信を最初に確定した相手枠へ表示し、正しい世代と応答を指す返信だけで帰属を引き継ぐ。 */
 test("Main GUI history projects fixed affinity and follows only exact preview.3 replies", async () => {
   await fixture(({ sessions, turns, queue, read }) => {
@@ -1867,18 +1783,6 @@ test("Main GUI history projects fixed affinity and follows only exact preview.3 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "直接Steerの送信元読取は正確なactor/incarnation/Turnと宛先に結び、4状態と本文全文を複数page・live/保存後で維持する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/966; docs/design/database-schema.md: 親からの直接Steer・送信側の読取" }
-// fault = "queue専用一覧で直接入力を落とす、他世代・別actorの本文を混ぜる、pendingをconfirmed扱いする、cursorで同じTurnの複数入力を欠落させる"
-// observable = "実SQLiteから公開schemaを通して取得する送信元pageの本文、状態、宛先、messageSeq、sourceMessageSeq、cursor"
-// observation_boundary = "public-boundary"
-// scope = "保存済みrecipient message由来の一括送信元projection。通常receiptの一覧は既存testで確認"
-// lifecycle = "permanent"
-// impact = "送った訂正を追えない、未確定入力を受信済みと誤認する、別Sessionの指示を漏らす"
-// distinction = "型・schemaとrenderer fixtureではSQLiteの逆引き条件とmessage keysetの接続を検証できない。単一小型DBで必要な境界をまとめる"
-// @end-test-value
 /** 送信した直接入力の厳密な対象と全文を保存し、四種類の状態をページをまたいで判別できることを確認する。 */
 test("outgoing direct Steers retain exact identity, full text and four states across pages", async () => {
   await fixture(({ sessions, turns, read }) => {
@@ -2021,18 +1925,6 @@ test("outgoing direct Steers retain exact identity, full text and four states ac
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "受信側の一覧と実行読取は同じ保存messageから送信元CharacterとそのSession色を得る"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; https://github.com/natumekazuki/WithMate/issues/958" }
-// fault = "user roleから人間と誤判定するか別Session世代の色を混ぜる"
-// observable = "実SQLite receiptとmessage seqを経由したnavigator speakerとexecution senderTheme"
-// observation_boundary = "public-boundary"
-// scope = "受信一覧とカードの保存来歴"
-// lifecycle = "permanent"
-// impact = "発言者とカード色を別の人やSessionと取り違える"
-// distinction = "renderer fixtureや個別role testでは保存receiptからUI用一覧とカード両方への結合を検証できない"
-// @end-test-value
 /** 受信した本文の送信者とテーマを、対応する正確な保存済み受付から求める。 */
 test("incoming sender and theme follow the exact saved receipt", async () => {
   await fixture(({ sessions, queue, turns, read }) => {
@@ -2168,18 +2060,6 @@ test("incoming sender and theme follow the exact saved receipt", async () => {
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary送信者の色はその保存SessionのCharacterから取得し、世代と親の異なるSessionを混ぜない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; https://github.com/natumekazuki/WithMate/issues/958" }
-// fault = "Auxiliaryの親の色を使うか別世代または別の親の色を使う"
-// observable = "受信receiptのexecution senderThemeと誤った親・世代の結果"
-// observation_boundary = "public-boundary"
-// scope = "Auxiliary送信元の保存色"
-// lifecycle = "permanent"
-// impact = "他の発言者の色を受信カードに表示する"
-// distinction = "Mainの色testではAuxiliaryの別テーブルと親identityの確認を通らない"
-// @end-test-value
 /** 受信した Auxiliary のテーマを、保存済みの厳密な識別情報に結び付ける。 */
 test("incoming Auxiliary theme uses its exact saved identity", async () => {
   await fixture(({ sessions, auxiliary, queue, read }) => {
@@ -2269,18 +2149,6 @@ test("incoming Auxiliary theme uses its exact saved identity", async () => {
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "直接Steer入力の色はTurn開始者ではなく入力自身の保存送信者から解決する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; https://github.com/natumekazuki/WithMate/issues/958" }
-// fault = "追加入力を開始Turnの送信者に帰属させる"
-// observable = "直接Steer message seqのexecution senderThemeとnavigator speaker"
-// observation_boundary = "public-boundary"
-// scope = "直接Steerの保存送信者と色"
-// lifecycle = "permanent"
-// impact = "親Sessionの追加指示を別の発言者の色で表示する"
-// distinction = "queue receiptのtestではmessage本文に保存された直接Steer originを通らない"
-// @end-test-value
 /** 直接入力の発言者とテーマを、ターンの開始者ではなく追加入力の送信者から求める。 */
 test("direct Steer uses the input sender theme and speaker", async () => {
   await fixture(({ sessions, turns, queue, read }) => {
@@ -2397,18 +2265,6 @@ test("direct Steer uses the input sender theme and speaker", async () => {
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ナビゲーターは自動返却の内部JSONでなく保存済みの送信元と一致する子の結果を表示する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/716" }
-// fault = "配信用本文をそのままプレビューに使う、または送信元と一致しない本文を表示する"
-// observable = "メッセージナビゲーター項目のpreview"
-// observation_boundary = "public-boundary"
-// scope = "自動返却入力のConversation Navigator投影"
-// lifecycle = "permanent"
-// impact = "返却結果を識別できず、内部識別子が画面に出る"
-// distinction = "会話本文の表示テストではナビゲーター用の投影を通らない"
-// @end-test-value
 /** 保存済みの結果の順で子名と本文を短く示し、出所と一致しない結果は含めない。 */
 test("managed return navigator preview shows matching child results", () => {
   const sources = ["one", "two", "three"].map((id) => ({
@@ -2465,18 +2321,6 @@ test("managed return navigator preview shows matching child results", () => {
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "複数宛先と同一宛先への受付を順に保持し、再試行では最初の位置を保ち、確定前の履歴では位置を公開しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/953" }
-// fault = "宛先や送信ごとにreceiptを失う、再試行で位置を上書きする、または未検証の位置を保存履歴へ公開する"
-// observable = "receipt IDと宛先の受付順、およびlist_sent_deliveriesの保存後のsourceDisplayPosition"
-// observation_boundary = "public-boundary"
-// scope = "送信receiptへの表示位置保存と履歴読み出し"
-// lifecycle = "permanent"
-// impact = "同じ送信が重複したり、異なる発言位置に表示されたりする"
-// distinction = "型検査と既存のreceiptテストは表示位置の受付と公開条件を検証しない"
-// @end-test-value
 /** 送信元の表示位置は検証済みの確定後だけ公開し、同じ送信を再試行しても最初の位置を保持する。 */
 test("sent position survives idempotent retry only after verification", async () => {
   await fixture(({ sessions, turns, queue, read }) => {
@@ -2609,18 +2453,6 @@ test("sent position survives idempotent retry only after verification", async ()
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "execution読取は未開始と完了後も入力に捕捉した実行設定を返し、受付のない過去Turnでは保存済み設定と未記録を区別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; user request: 現行のProvider等を保持して改善" }
-// fault = "現在のSession設定で受付を上書きする、完了後の保存message参照で設定を落とす、過去Turnへ未記録Reviewer等を補う"
-// observable = "実SQLiteの共通get_executionを公開schemaでparseしたexecutionSettingsとその出典"
-// observation_boundary = "public-boundary"
-// scope = "receiptと保存messageSeq、receipt-less Turnからの実行設定投影"
-// lifecycle = "permanent"
-// impact = "利用者が指示に指定したProvider・Model・承認設定を取り違える"
-// distinction = "型検査とrenderer固定fixtureでは受付の保存値・現在設定・履歴参照の選択を検証できない。単一SQLite fixtureで必要な3状態を確認する"
-// @end-test-value
 /** キューと保存済み入力のどちらを照会しても、要求を受け付けた時点の実行設定を保持する。 */
 test("execution settings retain the captured selection through queued and saved input reads", async () => {
   await fixture(({ sessions, queue, turns, read }) => {
@@ -2729,18 +2561,6 @@ test("execution settings retain the captured selection through queued and saved 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信時のCharacterとSession名は保存済みoriginから取得し、名称変更・編集・終端後も過去の送信者を入れ替えない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/837" }
-// fault = "execution読取のschemaが表示snapshotを落とすか、入力編集・終端で保存済み送信者を置き換える"
-// observable = "実SQLite receiptと保存messageSeqのexecution公開結果に含まれるorigin snapshot"
-// observation_boundary = "public-boundary"
-// scope = "受付originから完了済み会話executionへの投影"
-// lifecycle = "permanent"
-// impact = "別Sessionからの指示を誰の発言か取り違えることを防ぐ"
-// distinction = "型検査とqueue単体ではexecutionの公開schemaと保存message参照を通るsnapshot保持を検証できない"
-// @end-test-value
 /** 送信後の表示名やテーマの変更と実行完了を経ても、受付時の送信者表示を維持する。 */
 test("saved sender display survives edits and completion without adopting current metadata", async () => {
   await fixture(({ sessions, queue, turns, read }) => {
@@ -2842,18 +2662,6 @@ test("saved sender display survives edits and completion without adopting curren
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "表示範囲の送信は実actorのTurnへ一意に結び、原文全文と配送状態を保持し、新旧Coordination通知だけに送受信共通で人向け全文を併記する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/837" }
-// fault = "同じTurnのuserとassistant参照で送信を重複させる、他actorの受付を混ぜる、編集本文を原文へ置換する、またはcursorで送信を欠落する"
-// observable = "共通list_sent_deliveriesのreceipt ID順とcursor、原文、get_executionの正確な受付による新旧Coordination全文、通常JSONの原文維持"
-// observation_boundary = "public-boundary"
-// scope = "既存receiptからの送信側一括execution読取"
-// lifecycle = "permanent"
-// impact = "利用者が送信相手や送信内容、取消済み受付を取り違えることを防ぐ"
-// distinction = "受信側queueや型検査ではsource message群から複数宛先receiptを逆引く結合とkeyset継続を検証できない"
-// @end-test-value
 /** 送信元ターンに厳密に属する配信を完全な本文とともに取得し、次の取得位置を返す。 */
 test("outgoing deliveries batch exact source Turns with full immutable content and cursor", async () => {
   await fixture(({ sessions, turns, queue, read }) => {
@@ -3140,18 +2948,6 @@ test("outgoing deliveries batch exact source Turns with full immutable content a
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "受付とTurnの結果は正確な保存seqを参照し、後続回答・未確定追加入力・取消後の本文確定を取り違えない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/836" }
-// fault = "最新assistantを返す、未確定入力をconfirmedへ含める、または取消時に本文の確定情報を落とす"
-// observable = "実SQLiteから取得するexecutionのTurn参照・input概要・output断片・artifact操作と公開結果schema検証"
-// observation_boundary = "public-boundary"
-// scope = "saved execution exact result and input read"
-// lifecycle = "permanent"
-// impact = "別の依頼結果を回収し、未配送指示を実行済みと誤認することを防ぐ"
-// distinction = "型検査やqueue単体ではreceipt→Turn→Messageと既存artifact読取の結合を保証できない"
-// @end-test-value
 /** 受付 ID とターン ID の厳密な照会で、途中の出力と確定済み入力の関係を保持する。 */
 test("exact receipt and Turn reads preserve partial output and committed input identity", async () => {
   await fixture(({ sessions, turns, queue, read }) => {
@@ -3365,18 +3161,6 @@ test("exact receipt and Turn reads preserve partial output and committed input i
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ追加入力の受付をstartingではpending、interruptedではunknownとして照会でき、復元した予約や保存確定した入力と混ざらない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "interruptedの追加入力を未確定一覧から落とすかpending・確定扱いにする、または復元予約や保存確定入力を未確定として返す"
-// observable = "実SQLiteのget_execution未確定概要、list_execution_inputsのreceipt IDと状態、get_execution_inputの元受付本文とreceiptState、保存確定入力"
-// observation_boundary = "public-boundary"
-// scope = "MCP/CLI共通のbounded execution read projection"
-// lifecycle = "permanent"
-// impact = "利用者が送付済みかもしれない追加入力を未送付と誤認して再送する"
-// distinction = "公開schemaだけでは同一Turn・receiptに紐づくSQLite上の送信証拠が状態変更後も投影されることを保証しない"
-// @end-test-value
 /** 未確定の追加入力を待機中と結果不明に区別し、確定済みと待機へ戻した入力を混ぜない。 */
 test("execution reads keep pending and unknown input claims separate from restored and confirmed input", async () => {
   await fixture(({ sessions, queue, read }) => {
@@ -3498,18 +3282,6 @@ test("execution reads keep pending and unknown input claims separate from restor
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "長文予定入力の続きを編集中の古いsnapshotへ継ぎ足さず、原文比較と未実行受付を結果へ偽装しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/836" }
-// fault = "予定入力の再編集後に旧cursorで新本文を返すか、取消済み未開始受付へ最新Turnを割り当てる"
-// observable = "公開input pageの短いcursor・原文本文・比較状態・restart失敗と未開始のresultState"
-// observation_boundary = "public-boundary"
-// scope = "receipt planned input paging and immutable accepted comparison"
-// lifecycle = "permanent"
-// impact = "異なる入力版を混在させた指示を実行入力として回収することを防ぐ"
-// distinction = "編集storageだけの検証では公開readのcursorと保存snapshot比較を観測しない"
-// @end-test-value
 /** 編集中の入力をページで取得するときは同じ保存版を要求し、最初の入力を上書きしない。 */
 test("mutable input paging requires the same saved version and preserves original", async () => {
   await fixture(({ sessions, queue, read }) => {
@@ -3580,18 +3352,6 @@ test("mutable input paging requires the same saved version and preserves origina
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "受付を持たない既存Auxiliary Turnの保存本文は親identityを検証して取得し、記録されていない出力分類と追加入力網羅性を不明のまま返す"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/836" }
-// fault = "AuxiliaryをMainや別親へ取り違える、原文・最終回答・追加なしを過去本文から捏造する"
-// observable = "実SQLiteのAuxiliary exact Turn読取、unknown分類と原文未記録失敗、異なる親identityでの拒否"
-// observation_boundary = "public-boundary"
-// scope = "Auxiliary saved execution legacy coverage and owner identity"
-// lifecycle = "permanent"
-// impact = "別会話の結果を回収し、欠けている履歴を完全な実行記録と誤認することを防ぐ"
-// distinction = "Main結果のtestはAuxiliaryの別message表・親incarnationの照合を通らない"
-// @end-test-value
 /** 受付のない旧形式の Auxiliary ターンに対して、由来が判定できないという分類を保持する。 */
 test("Auxiliary receipt-less saved Turns preserve unknown historical classification", async () => {
   await fixture(({ sessions, auxiliary, turns, read }) => {

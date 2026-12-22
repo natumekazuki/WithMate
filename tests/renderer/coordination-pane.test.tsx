@@ -13,18 +13,6 @@ import type {
 import type { CoordinationDisplayIdentity } from "../../src-shared/coordination/coordination-window-contract.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Coordinationは未解決のSession名だけをbusyとして示し、取得済みの相談と回答を待ち・欠損・失敗で隠さない"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md 読込・空・失敗と操作とアクセシビリティ; docs/design/desktop-ui.md Coordination" }
-// fault = "名前待ちを本文に表示する、取得失敗や欠損後もbusyにする、または名前だけの再取得で相談行を再マウントする"
-// observable = "各対象名のstatus/busy、相談と回答の表示、確定した名前・欠損・失敗、一覧で保持されたfocus"
-// observation_boundary = "component-behavior"
-// scope = "CoordinationPaneの一覧・詳細・保存回答。記録とidentity APIはfixture"
-// lifecycle = "permanent"
-// impact = "相談の相手が確定していなくても本文と既存操作を利用でき、失敗を待ちと誤認しない"
-// distinction = "identity hookの検査だけでは待ち表示の場所・accessible statusと本文・focusの保持を検出できない"
-// @end-test-value
 /** Session 名の取得だけを個別の busy とし、取得待ちや欠落・失敗時も相談本文と回答を保ち、一覧のフォーカスを失わないことを確認する。 */
 test("Coordination scopes unresolved Session names to accessible busy indicators", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');
@@ -286,18 +274,6 @@ test("Coordination scopes unresolved Session names to accessible busy indicators
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "回答中の取り下げとpane非表示で選択入力を保持し、結果不明の明示retryは同じoperationIdと回答先へ送る"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/839 回答・取り下げ・下書き" }
-// fault = "更新でdraftを消す、取り下げ後回答を拒否する、またはretryで別operationIdを生成して重複回答を作る"
-// observable = "再表示後checkbox状態、Withdrawn理由、executeCoordinationへ渡る2回の回答request"
-// observation_boundary = "component-behavior"
-// scope = "CoordinationPaneの更新・表示切替・回答retry"
-// lifecycle = "permanent"
-// impact = "相談への入力消失、誤配送、回答の重複保存を防ぐ"
-// distinction = "保存coreの整合性や型検査ではrendererのdraftと送信identity保持を確認できない"
-// @end-test-value
 /** 回答にチェックを付けて非表示中に相談が取り下げられても選択を保ち、結果不明からの明示再試行が同じ要求を送ることを確認する。 */
 test("Coordination keeps withdrawn answer draft and retries the same operation", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');
@@ -437,18 +413,6 @@ test("Coordination keeps withdrawn answer draft and retries the same operation",
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "起票元と記録された回答を識別でき、補助操作からEscapeで戻れ、正確なAuxiliaryへ移動する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Coordination" }
-// fault = "起票者や記録された回答を取り違える、icon操作の名前を落とす、補助操作からkeyboardで戻れない、またはAuxiliaryの親を誤って開く"
-// observable = "起票者名/role iconのaccessible name/回答表示、avatar画像、送信iconの操作名、補助操作のEscape後focus・選択値、openSession引数とfilter request"
-// observation_boundary = "component-behavior"
-// scope = "CoordinationPaneのidentity投影と明示origin移動。metadataとcoordination APIはfixture"
-// lifecycle = "permanent"
-// impact = "利用者が相談の起票元を取り違え、別会話を開くことを防ぐ"
-// distinction = "IPC認可・型検査とidentity hook単体では実paneの表示・通常navigation API接続を確認できない"
-// @end-test-value
 /** 起票元の名前と操作名を表示し、補助操作から Escape で戻っても選択を保ち、正しい Main・Auxiliary の組で移動することを確認する。 */
 test("Coordination shows originating identities and opens the exact Auxiliary route", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');
@@ -655,18 +619,6 @@ test("Coordination shows originating identities and opens the exact Auxiliary ro
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "一覧から詳細を開いて戻ると元の行とスクロール位置へ戻り、filter変更では先頭から表示する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md right pane の本文scrollbarとCoordination一覧" }
-// fault = "詳細への遷移で一覧位置を失う、戻った時に選択行へfocusを返さない、または別filterを途中から表示する"
-// observable = "共有スクロール領域のscrollTopと、詳細から戻った後のactiveElement"
-// observation_boundary = "component-behavior"
-// scope = "CoordinationPaneと右ペインから渡される共有スクロール領域。取得APIとスクロール座標はJSDOMのfixture"
-// lifecycle = "permanent"
-// impact = "多件数の相談を確認するたびに読みかけの位置を探し直すことを防ぐ"
-// distinction = "型検査や保存APIのtestでは一覧と詳細の往復時の位置・focusを確認できない"
-// @end-test-value
 /** 一覧から詳細に入ると先頭に移り、戻ると元のスクロール位置と選択行のフォーカスが復帰することを確認する。 */
 test("Coordination restores its list position and focus after opening a detail", async () => {
   const dom = new JSDOM(
@@ -780,18 +732,6 @@ test("Coordination restores its list position and focus after opening a detail",
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "回答の取得後に編集を止めても未送信draftを保持し、現在の引継ぎ理由と訂正先を確認できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Coordinationの回答・引継ぎ・訂正" }
-// fault = "取得後も回答を編集させる、編集中のdraftを消す、または現在の引継ぎ理由・訂正先を失う"
-// observable = "queue通知後の回答の本文・日時・主体・取得状態、readonly draft、引継ぎ理由と訂正先への操作"
-// observation_boundary = "component-behavior"
-// scope = "CoordinationPaneの回答確定と現在の相談情報。保存と配送読取はfixture"
-// lifecycle = "permanent"
-// impact = "確定済み回答の再編集、入力消失、必要な引継ぎ情報への到達不能を防ぐ"
-// distinction = "保存coreと型検査はrenderer上の編集制御・draft保持・現在の相談情報を確認しない"
-// @end-test-value
 /** 起票元が保存回答を取得したら編集を止める一方、未送信下書きと引継ぎ理由・訂正先への導線を保つことを確認する。 */
 test("Coordination preserves the draft and current context when the answer is received", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');
@@ -950,18 +890,6 @@ test("Coordination preserves the draft and current context when the answer is re
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "通信失敗と再取得は取得済み詳細とdraftを保つ。更新中の操作はfocusを保ち重複起動せず、typed削除済みではdraftを残し遅い取得成功で古いrecordを復活させない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Coordinationの詳細・削除通知; docs/design/ui-design-guidelines.md 操作とアクセシビリティ、ボタン" }
-// fault = "一時失敗や再取得で入力を失う、更新操作でfocus喪失または重複読取、削除確認後に遅い成功を適用する"
-// observable = "Refreshのbusy・focusと読取回数、本文・checkbox状態、削除済みstatusとreadonly draft、古いpromise解決後の本文不在"
-// observation_boundary = "component-behavior"
-// scope = "CoordinationPaneのtransient/terminal読取結果と世代の整合"
-// lifecycle = "permanent"
-// impact = "一時障害から入力を守り、削除済み情報を現行状態や送信先として誤表示しない"
-// distinction = "backendの削除判定ではrendererの保持方針と遅延応答の描画順を検出できない"
-// @end-test-value
 /** 一時的な読込失敗と更新中は本文・入力・フォーカスを保ち、削除確定後は下書きだけを残して古い成功を適用しないことを確認する。 */
 test("Coordination distinguishes transient reads from terminal deletion without stale revival", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');
@@ -1136,18 +1064,6 @@ test("Coordination distinguishes transient reads from terminal deletion without 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Agent回答の起票元を正しく読み、引き継がれた相談へユーザーが回答でき、回答変更中の背景更新でもdraftを失わない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Coordinationの回答・下書き" }
-// fault = "Agent回答のturnIdをidentity IPCへ渡す、引継ぎ後のrevisionでユーザーが回答できない、または背景更新で回答変更の入力を隠す"
-// observable = "identity request、回答formの表示、送信request、保存回答、背景更新と再編集後の選択値・focus"
-// observation_boundary = "component-behavior"
-// scope = "CoordinationPaneの回答前・保存後・変更中の遷移。保存と配送読取はfixture"
-// lifecycle = "permanent"
-// impact = "ユーザーが相談に答えられない、または編集中の判断を失う"
-// distinction = "保存coreのrevision検証や型検査ではpaneの編集状態と表示の保持を確認できない"
-// @end-test-value
 /** Agent 回答の主体を Session として照会し、引継ぎ後に現行 revision で回答でき、背景更新で再編集の入力やフォーカスを失わないことを確認する。 */
 test("Coordination preserves answer editing across saved and background states", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');

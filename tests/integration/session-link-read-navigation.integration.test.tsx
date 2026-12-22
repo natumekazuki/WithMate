@@ -12,16 +12,6 @@ import {
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Markdown で開いた同じ窓でも、通常の Mentions 遷移を受理し、指定の返信本文が見えた時だけ未読を解除する"
-// oracle = { type = "contract", ref = "src/app/SessionWindowApp.tsx: Session navigation and read observation" }
-// fault = "Markdown だけで既読になる、または Mentions 遷移後も停止したままになる。モーダル・別世代・見えない返信で早く解除する"
-// observable = "実 SessionWindowApp の保存済み本文、Mentions の既読 IPC と対象 Turn"
-// observation_boundary = "consumer"
-// scope = "Session Window の Markdown 開窓、Mentions 通常遷移、実会話の可視監視"
-// lifecycle = "permanent"
-// @end-test-value
 /** 保存済み返信の見える範囲と二種類の通常購読を使い、実 Window の既読処理を確かめる。 */
 test("opening a Session Markdown link preserves unread until a normal Mentions navigation reveals its reply", async () => {
   const { dom, closeDom } = createSessionWindowDom("https");

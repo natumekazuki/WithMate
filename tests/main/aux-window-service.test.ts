@@ -84,16 +84,6 @@ function createDiffPreview(): DiffPreviewPayload {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "singleton Windowを再利用し、live状態通知の宛先は生存するHomeに限定する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "singleton各windowの再利用・分類判定・close後のregistry解除またはlive状態宛先を誤る"
-// observable = "home/settingsのwindow identity、load mode列、生成数、close後の判定、live状態宛先集合"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** Home の再オープンで同じ実体を使い、実行状態の通知先は開いている Home に限る。 */
 test("AuxWindowService は singleton window を再利用する", async () => {
   const created: unknown[] = [];
@@ -139,18 +129,6 @@ test("AuxWindowService は singleton window を再利用する", async () => {
   assert.deepEqual(service.listLiveSessionRunStatusWindows(), []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "起動状態を表示したWindowはentryを読み直さずHomeとして引き継がれる"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "Homeへの切替で別Windowを生成するか、表示中のentryを読み直して画面をちらつかせる"
-// observable = "Window identity、Home registry、entry load回数、close後のregistry解除"
-// observation_boundary = "public-boundary"
-// scope = "AuxWindowService startup-to-Home handoff"
-// lifecycle = "permanent"
-// impact = "起動とHomeが二重表示されるか、切替時に描画が途切れる"
-// distinction = "buildや単独renderer testではWindow identityとentry再loadの有無を確認できない"
-// @end-test-value
 /** 起動ウィンドウを Home に引き継ぎ、再生成もエントリーの再読込もせず、閉鎖後は登録を外す。 */
 test("AuxWindowService は起動WindowをHomeとして引き継ぐ", async () => {
   const startupWindow = createWindowStub();
@@ -192,16 +170,6 @@ test("AuxWindowService は起動WindowをHomeとして引き継ぐ", async () =>
   assert.equal(service.getHomeWindow(), null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は diff preview を保持し reset 時に close する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "diff previewをregistryへ保存しないか、reset後もpreviewを残す"
-// observable = "diff load token、preview取得結果、reset後のWindow destroyedとregistryのnull"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 差分をトークンで取得でき、初期化対象を閉じると関連ウィンドウと保存した差分を取り除くことを確認する。 */
 test("AuxWindowService は diff preview を保持し reset 時に close する", async () => {
   const diffLoads: string[] = [];
@@ -246,16 +214,6 @@ test("AuxWindowService は diff preview を保持し reset 時に close する",
   assert.equal(service.getDiffPreview("diff-token"), null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は同じ file preview resource を再利用し close 後は作り直す"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "同一resourceを別windowとして重複生成するか、close後にregistry・payloadを残す"
-// observable = "created/focused disposition、window identity、navigation payload、preview payload、生成数"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同じファイルでは表示内容を切り替えて既存ウィンドウを使い、閉鎖後の再表示は新規に開く。 */
 test("AuxWindowService は同じ file preview resource を再利用し close 後は作り直す", async () => {
   const stubs: ReturnType<typeof createWindowStub>[] = [];
@@ -370,16 +328,6 @@ test("AuxWindowService は同じ file preview resource を再利用し close 後
   assert.equal(service.getFilePreviewPayload("preview-3"), null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は file preview entry load 失敗時に registry と window を残さない"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "entry load失敗後に破棄済みwindowまたはpreview registryを残し、再試行を妨げる"
-// observable = "reject error、destroyed state、preview payload null、再open disposition"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** プレビューの読み込みで失敗したらウィンドウと登録を取り除き、同じ対象で再試行できるようにする。 */
 test("AuxWindowService は file preview entry load 失敗時に registry と window を残さない", async () => {
   const stubs: ReturnType<typeof createWindowStub>[] = [];
@@ -444,16 +392,6 @@ test("AuxWindowService は file preview entry load 失敗時に registry と win
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は commit file preview を root・repository・commit・path 単位で再利用する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "repository・commit・pathの識別を混同し、異なるcommitを既存previewへ再利用する"
-// observable = "root・repository・commit・pathの各識別子差分に対するcreated/focused disposition、window identity、stub生成数"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** コミット内ファイルのプレビューをリポジトリ、コミット、ファイルパスの組み合わせで再利用する。 */
 test("AuxWindowService は commit file preview を repository・commit・path 単位で再利用する", async () => {
   const stubs: ReturnType<typeof createWindowStub>[] = [];
@@ -537,16 +475,6 @@ test("AuxWindowService は commit file preview を repository・commit・path �
   assert.equal(stubs.length, 5);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は absolute file preview を path 単位で再利用し close 後に破棄する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "同一absolute pathを再利用せず、close後のpayloadを残す"
-// observable = "created/focused disposition、window生成数、destroy後payload null、window title"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 絶対パスが同じプレビューは再利用し、閉じるとそのパスに対応する登録を取り除く。 */
 test("AuxWindowService は absolute file preview を path 単位で再利用し close 後に破棄する", async () => {
   const stubs: ReturnType<typeof createWindowStub>[] = [];
@@ -604,16 +532,6 @@ test("AuxWindowService は absolute file preview を path 単位で再利用し 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は大小文字だけが異なる absolute path を別 Preview として扱う"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "pathの大文字小文字を正規化しすぎて異なるPreviewを同一windowへ束ねる"
-// observable = "各openのcreated disposition、window identity、stub生成数"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 大文字・小文字だけが違う絶対パスのプレビューを同じウィンドウにまとめない。 */
 test("AuxWindowService は大小文字だけが異なる absolute path を別 Preview として扱う", async () => {
   const stubs: ReturnType<typeof createWindowStub>[] = [];
@@ -667,16 +585,6 @@ test("AuxWindowService は大小文字だけが異なる absolute path を別 Pr
   assert.equal(stubs.length, 2);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は literal backslash を含む canonical path を separator path と区別する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "literal backslashとseparatorを同一pathとして扱いPreviewを誤って共有する"
-// observable = "各openのcreated disposition、window identity、stub生成数"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** パス名に含まれる文字としてのバックスラッシュを区切り記号の別表現に置換しない。 */
 test("AuxWindowService は literal backslash を含む canonical path を separator path と区別する", async () => {
   const stubs: ReturnType<typeof createWindowStub>[] = [];
@@ -724,16 +632,6 @@ test("AuxWindowService は literal backslash を含む canonical path を separa
   assert.equal(stubs.length, 2);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は entry load 中に閉じた Session を opened 扱いにしない"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "entry load中のSession close後もopen処理を成功扱いし、window・payloadを残す"
-// observable = "reject error、destroyed state、preview payload null"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** エントリーの読込中に Session が閉じた場合は完了後も成功として返さず、登録とウィンドウを片付ける。 */
 test("AuxWindowService は entry load 中に閉じた Session を opened 扱いにしない", async () => {
   const stubs: ReturnType<typeof createWindowStub>[] = [];
@@ -780,16 +678,6 @@ test("AuxWindowService は entry load 中に閉じた Session を opened 扱い�
   assert.equal(service.getFilePreviewPayload("delayed-preview"), null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は共有 entry load 中に閉じた Session を reused 扱いにしない"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "共有load中のSession close後に再利用処理を成功扱いし、registryを残す"
-// observable = "両openのreject error、destroyed state、preview payload null"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同じ読込を待つ複数要求は、所有 Session が閉じた時点で新規・再利用のどちらも成功させない。 */
 test("AuxWindowService は共有 entry load 中に閉じた Session を reused 扱いにしない", async () => {
   const stubs: ReturnType<typeof createWindowStub>[] = [];
@@ -839,16 +727,6 @@ test("AuxWindowService は共有 entry load 中に閉じた Session を reused �
   assert.equal(service.getFilePreviewPayload("shared-delayed-preview"), null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は close 済み Session の遅延 file preview admission を拒否する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "close済みSessionのpreview admissionを受け入れwindowやpayloadを作成する"
-// observable = "reject error、stub生成数、preview payload null"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 既に閉じた Session から遅れて届いたプレビューを、ウィンドウも登録も作らず拒否する。 */
 test("AuxWindowService は close 済み Session の遅延 file preview admission を拒否する", async () => {
   const stubs: Array<ReturnType<typeof createWindowStub>> = [];
@@ -893,16 +771,6 @@ test("AuxWindowService は close 済み Session の遅延 file preview admission
   assert.equal(service.getFilePreviewPayload("preview-1"), null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "AuxWindowService は Character Editor window を create/edit key ごとに再利用し、役割に合うtitleを付ける"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
-// fault = "create keyとedit keyのwindowを混同するか、同一keyを再利用しない"
-// observable = "window identity、characterId load列、created optionsのtitle"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/aux-window-service.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** キャラクターの新規作成と既存キャラクターの編集を区別し、同じキーで開いた場合は再利用する。 */
 test("AuxWindowService は Character Editor window を create/edit key ごとに再利用する", async () => {
   const characterEditorLoads: Array<string | null | undefined> = [];

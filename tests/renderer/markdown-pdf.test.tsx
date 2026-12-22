@@ -160,18 +160,6 @@ async function mount(
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex visualize PDFだけが可視化後に共有readerへ渡り、追記でも保持され、本文検索と明示Copy・Quote・PDF基準linkが成立する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#assistant-file-references" }
-// fault = "全PDF linkを自動読込する、未取得や初回待機をReload中と扱う、本文更新で再転送する、補助UIが検索へ混入する、引用やlinkが別文脈へ渡る"
-// observable = "可視化前と初回inspect中のstatus・busy、inspect/chunk request・iframe同一性・load転送回数・検索index・callbackとlink request・Source原文"
-// observation_boundary = "consumer"
-// scope = "MessageRichTextのvisualize PDFと共有reader接続"
-// lifecycle = "permanent"
-// impact = "会話中にPDFを読めない、読書位置を失う、検索位置がずれる、操作先を誤る"
-// distinction = "parser単体と型検査ではrenderer接続・可視化・再描画lifecycle・操作文脈を確認できない"
-// @end-test-value
 /** 表示された visualize PDF だけを読み、本文の追記でも reader を保持しつつ、検索・コピー・引用・PDF 文脈のリンク操作が独立して使えることを確認する。 */
 test("visualize PDFs reuse the inline reader without disrupting chat actions or search", async () => {
   const inspected: unknown[] = [],
@@ -363,18 +351,6 @@ test("visualize PDFs reuse the inline reader without disrupting chat actions or 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "50MiB以上は明示確認前にbytesを取得せず、確認後は通常のReload待機と区別し、読込revision不一致は失敗表示してReloadで回復する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#assistant-file-references" }
-// fault = "大容量を無確認で読み込む、確認後に別操作のReloadを再びbusyにする、revision不一致を成功表示する、失敗後に再読込できない"
-// observable = "読込回数・Load Anyway・明示読込中の本文statusとReloadのaria-busy・error文言・Reload後のiframe"
-// observation_boundary = "component-behavior"
-// scope = "inline PDF大容量確認とerror/retry"
-// lifecycle = "permanent"
-// impact = "意図しない大量メモリー使用、異なる版の混在表示、再表示不能"
-// distinction = "Mainは容量確認UIや取得結果のrendererへの反映を観測できない"
-// @end-test-value
 /** 大容量 PDF は再読み込みだけでは取得せず、読み込みを承認した後の改訂不一致を表示して、再試行で新しいファイルを開けることを確認する。 */
 test("inline PDFs require large-file consent and recover from a stale read", async () => {
   let file = descriptor(target, SESSION_FILE_LARGE_WARNING_BYTES),
@@ -425,18 +401,6 @@ test("inline PDFs require large-file consent and recover from a stale read", asy
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "PDF取得中のSource切替は旧readの継続と表示を止め、再表示時は現在のresourceを読み直す"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#assistant-file-references" }
-// fault = "unmount済みresourceが残りchunkを取得する、stale結果がSourceや別resourceへ反映される"
-// observable = "chunk request数、Source原文、現在resourceのiframe"
-// observation_boundary = "consumer"
-// scope = "inline PDF取消と再表示lifecycle"
-// lifecycle = "permanent"
-// impact = "画面外処理による不要なI/Oとメモリー使用、古い文書の誤表示"
-// distinction = "実際の非同期read途中の画面切替は型検査とparserのtestでは検証できない"
-// @end-test-value
 /** PDF 読取中に Source 表示へ変えると古い応答から後続チャンクやフレームを作らず、次の PDF は新しい対象から読み直すことを確認する。 */
 test("switching to Source prevents stale PDF reads from continuing", async () => {
   const large = descriptor(target, SESSION_FILE_READ_CHUNK_BYTES + 5);

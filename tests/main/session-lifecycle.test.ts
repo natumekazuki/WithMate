@@ -342,17 +342,6 @@ async function childCharacterFixture(
   };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Crew全員が使用中の場合は、使用回数が多くても祖先や直属親より別枝Mainを再利用する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
-// fault = "祖先や直属親を別枝Mainと同じ優先順位で抽選する、または利用数だけで祖先を優先する"
-// observable = "子作成が返すCharacter ID"
-// observation_boundary = "component-behavior"
-// scope = "通常子Mainの新規Character選定と実SQLiteのCrew系譜"
-// lifecycle = "permanent"
-// impact = "別枝のCharacterが使えるのに親や祖先との区別がつかなくなる"
-// @end-test-value
 /** 祖先と直属親より別枝を優先し、使用回数の多さで優先順位が逆転しないことを確認する。 */
 it("reuses a different branch before the ancestor or direct parent", async (t) => {
   const fixture = await childCharacterFixture(
@@ -368,16 +357,6 @@ it("reuses a different branch before the ancestor or direct parent", async (t) =
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "2人のCharacterだけでもA→B→Aの子Main作成と初期Auxiliaryを完了できる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
-// fault = "候補の枯渇で作成を拒否する、または直属親を祖先より先に再利用する"
-// observable = "公開済み子Mainと初期AuxiliaryのCharacter ID"
-// observation_boundary = "public-boundary"
-// scope = "child-session-crew-character-selection"
-// lifecycle = "permanent"
-// @end-test-value
 /** 2人でも直属親だけを最後まで避け、Crewの子と初期補助を揃えて公開する。 */
 it("creates and publishes the child and its initial Auxiliary with only two Crew Characters", async (t) => {
   const fixture = await childCharacterFixture(t, ["sora", "azki"], []);
@@ -394,16 +373,6 @@ it("creates and publishes the child and its initial Auxiliary with only two Crew
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "子Mainのフォルダー準備に失敗しても、固定済みのCharacterを後続Auxが先取せず、再送では元のCharacterを保存する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
-// fault = "Session行がない準備中の割当を集計から漏らし、再送と後続AuxのCharacterを重複させる"
-// observable = "子Main行の有無、後続Auxと再送後の子Mainの保存済みCharacter ID"
-// observation_boundary = "public-boundary"
-// scope = "crew-character-selection-retry"
-// lifecycle = "permanent"
-// @end-test-value
 /** 保存直前に失敗した割当を後続の抽選から保護し、再送で初回の結果を確定する。 */
 it("keeps a prepared child Character reserved across an Auxiliary creation and retry", async (t) => {
   const fixture = await childCharacterFixture(
@@ -424,16 +393,6 @@ it("keeps a prepared child Character reserved across an Auxiliary creation and r
   assert.equal(child.characterId, "unused-1");
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Crew未使用候補が複数あるときに、抽選値に応じて異なる候補を割り当てる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
-// fault = "最上位の複数候補から抽選値を無視して固定のCharacterを選ぶ"
-// observable = "抽選値0と0.99のそれぞれで子作成が返すCharacter ID"
-// observation_boundary = "component-behavior"
-// scope = "未使用Character同士の抽選"
-// lifecycle = "permanent"
-// @end-test-value
 /** どちらも未使用の候補なら、抽選値に従って別の候補が選ばれることを確認する。 */
 it("draws among equally preferred unused Crew Characters", async (t) => {
   const first = await childCharacterFixture(
@@ -455,32 +414,12 @@ it("draws among equally preferred unused Crew Characters", async (t) => {
   assert.deepEqual(new Set(selected), new Set(["unused-1", "unused-2"]));
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "直接の親がactive候補外でも、Crew未使用のactive Characterを割り当てる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
-// fault = "親が候補にいないと作成を拒否するか、未使用の候補を選定から外す"
-// observable = "子作成が返すCharacter ID"
-// observation_boundary = "component-behavior"
-// scope = "親がactive候補外での通常子Main新規作成"
-// lifecycle = "permanent"
-// @end-test-value
 /** 親が候補外でも、使用済みの祖先よりCrew未使用の候補を優先する。 */
 it("uses all active Characters when the direct parent is outside the catalog", async (t) => {
   const fixture = await childCharacterFixture(t, ["sora", "miko"], []);
   assert.equal((await fixture.create()).characterId, "miko");
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "active候補が0件のときに親などで補完せず、専用の失敗理由を返して子Mainを保存しない"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: Crewの作成・削除（Agentの子作成のCharacter選定）" }
-// fault = "active候補が空でも親で作成するか、候補不足であることを呼出元に返さない"
-// observable = "子作成の拒否理由と予約IDに対応するSQLiteの子Mainの不在"
-// observation_boundary = "component-behavior"
-// scope = "active候補0件での通常子Main新規作成"
-// lifecycle = "permanent"
-// @end-test-value
 /** active候補がない要求を専用理由で拒否し、予約IDに子Mainを保存しない。 */
 it("rejects creation without saving a child when there is no active Character", async (t) => {
   const fixture = await childCharacterFixture(t, [], []);
@@ -491,16 +430,6 @@ it("rejects creation without saving a child when there is no active Character", 
   assert.equal(fixture.storage.getSession("reserved-child"), null);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "作成要求のidentityと選択済みCharacterは再open・再試行でも変わらず、初期AuxがないMainは公開一覧へ現れない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "同じ要求を重複予約するか、保存途中のMainを作成成功として公開する"
-// observable = "保存された操作のtargets/preparedSession、一覧ID、初期Auxなしの完了拒否と再open後一覧"
-// observation_boundary = "component-behavior"
-// scope = "Session lifecycle creation persistence"
-// lifecycle = "permanent"
-// @end-test-value
 /** 途中状態をDB再オープンから再利用し、Mainと初期Auxiliaryが揃うまで一覧へ公開しないことを確認する。 */
 it("recovers the same prepared creation and publishes only the complete pair", async () => {
   const directory = await mkdtemp(
@@ -574,16 +503,6 @@ it("recovers the same prepared creation and publishes only the complete pair", a
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Crew削除は全Mainを一括適用し、実行中の子を保護し、DB適用後のFiles cleanupは起動時ではなく明示削除で再開できる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "起点だけ削除する、実行中の子を巻き込む、またはDB削除後にcleanup対象を失う"
-// observable = "削除拒否後のMain件数、起動復旧後のapplied状態と元folder、明示削除後のcleanup完了状態"
-// observation_boundary = "component-behavior"
-// scope = "Crew atomic deletion and owned Files recovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** CrewのDB適用後に残ったFilesは、起動復旧で保持し、明示削除で片付ける。 */
 it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", async () => {
   const directory = await mkdtemp(
@@ -687,18 +606,6 @@ it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", a
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "DB未適用のCrew削除拒否後は、子追加を含む現在のCrew全体と所有Filesを次の明示削除で削除でき、別CrewのデータとFilesを保持する"
-// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#SessionPersistenceService" }
-// fault = "拒否時のtargetsやFilesを再利用して再削除を拒否し続けるか、新しい子のFilesを残すか、別Crewを削除する"
-// observable = "拒否後と回復後の保存Main一覧、Files本文、再削除完了後の操作targetsとresourcesとfolder不存在"
-// observation_boundary = "component-behavior"
-// scope = "Crew explicit deletion retry through facade, persistence, real SQLite and isolated Files"
-// lifecycle = "permanent"
-// impact = "通常のCrew削除が拒否から回復できなくなるか、対象外データを失う"
-// distinction = "型検査やstorage単体testではfacadeによる旧操作再利用と所有Files再収集を通らないため、小さい隔離Crewを実DBで削除する"
-// @end-test-value
 /** 削除拒否後に子が増えたら現在のCrewと所有Filesを取り直し、別Crewを維持することを確認する。 */
 it("reprepares a rejected Crew deletion for the current children and owned Files", async () => {
   const directory = await mkdtemp(
@@ -812,16 +719,6 @@ it("reprepares a rejected Crew deletion for the current children and owned Files
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "同一子作成要求のFiles失敗・初期Aux失敗後の再試行はCharacterとidentityを再利用し、指定されたモデル・深度と権限を保持して完成後だけ公開する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833; docs/features/parent-child-session-rules.md: 親として依頼するとき" }
-// fault = "途中失敗の再試行で再抽選・重複Sessionを作成するか、受付済みの実行設定をGUI defaultsで置換する"
-// observable = "実DBの子Session件数・Character・実行設定、初期Aux、公開一覧、抽選snapshot作成回数"
-// observation_boundary = "component-behavior"
-// scope = "common child Session application with real SQLite and Files"
-// lifecycle = "permanent"
-// @end-test-value
 /** Filesと初期Auxiliaryの失敗を越えて、同じ子・Character・実行設定を保持する。 */
 it("retries child creation without redrawing its Character or replacing requested execution settings", async () => {
   const directory = await mkdtemp(
@@ -1094,16 +991,6 @@ it("retries child creation without redrawing its Character or replacing requeste
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "期限削除はCrew内Auxの新しい活動を保護し、Coordinationの現在owner種別を照合し、候補抽出後の活動更新も削除transactionで保護する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "古いMainだけでCrewを期限対象にする、別Crew同名Auxの相談を誤判定する、または候補抽出後の新しい活動を削除する"
-// observable = "期限候補ID、Coordination blocker IDとallowed、削除拒否後のMain行"
-// observation_boundary = "component-behavior"
-// scope = "Crew expiry and Coordination deletion guards"
-// lifecycle = "permanent"
-// @end-test-value
 /** Crew内のAuxiliary活動と相談のownerを照合し、期限候補確定後の活動更新も削除時に保護する。 */
 it("guards expiry and unresolved Coordination by the actual Crew conversation identity", async () => {
   const directory = await mkdtemp(
@@ -1212,17 +1099,6 @@ it("guards expiry and unresolved Coordination by the actual Crew conversation id
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Crew Files削除と適用済みcleanupの再試行は、非公開Mainと未保存の予約済みWorkspaceを保護する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "公開一覧に出ない作成途中SessionのWorkspaceを所有Filesとして再帰削除する"
-// observable = "公開一覧の非公開維持、削除対象Mainの不在、Workspace内file本文、再cleanup拒否とapplied状態"
-// observation_boundary = "component-behavior"
-// scope = "Crew Files deletion with pending saved and prepared Session workspaces"
-// lifecycle = "permanent"
-// risk_tags = ["irreversible-data-loss"]
-// @end-test-value
 /** 作成途中の非公開・予約済みworkspaceを、Crew削除と適用済みcleanupの再試行から保護する。 */
 it("protects unpublished saved and reserved Workspaces before deletion and cleanup recovery", async () => {
   for (const stage of [
@@ -1338,16 +1214,6 @@ it("protects unpublished saved and reserved Workspaces before deletion and clean
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "親だけがactiveなら親を予約し、別候補が増えても同じ要求は予約したidentityとCharacterを保持する。未保存の再試行では現在のModelとDepth対応を再検証し、完成済み再照会には再検証を課さない"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: Crewの作成・削除（Agentの子作成のCharacter選定）; https://github.com/natumekazuki/WithMate/issues/833（作成再試行）" }
-// fault = "親のみの選定を拒否する、別候補が現れた後に予約を再抽選する、または現在非対応のModelやDepthで子Sessionを新規保存する"
-// observable = "拒否理由、未保存Main、同じprepared Sessionとsnapshot作成回数、完成した子のID・Characterと再照会のincarnation ID"
-// observation_boundary = "component-behavior"
-// scope = "pending child creation retry execution-setting validation"
-// lifecycle = "permanent"
-// @end-test-value
 /** 親のみで取った予約を候補追加後も保持し、未保存の場合だけモデル対応を再検証する。 */
 it("revalidates pending child execution support without redrawing its prepared Character", async () => {
   const directory = await mkdtemp(
@@ -1480,18 +1346,6 @@ it("revalidates pending child execution support without redrawing its prepared C
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "GUIとAgent子の同一作成要求はstaging記録前・記録後publish前・publish後DB前の中断から固定final pathとidentityへ収束する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "mkdir中断をEEXISTとして永久に止める、記録済みdirectoryを再確保する、または同要求から重複Sessionを作る"
-// observable = "再open後receipt、staging/finalのdev/ino、Main/Aux件数、未記録empty staging、公開された固定Session ID"
-// observation_boundary = "component-behavior"
-// scope = "GUI and child lifecycle crash recovery through real SQLite and native no-replace filesystem publication"
-// lifecycle = "permanent"
-// impact = "途中失敗した作成の重複・所有不明directoryの削除を防ぎ、同じ要求を再開可能にする"
-// distinction = "mock Filesや完了後retryだけでは実directory publishとDB保存の中断順序を検証できない"
-// @end-test-value
 /** GUIとAgentの子作成で、staging記録・公開・DB保存の各中断から同じSessionとFilesへ収束することを確認する。 */
 it("converges GUI and child creation across each staging publication crash boundary", async () => {
   for (const mode of ["gui", "child"] as const) {
@@ -1714,18 +1568,6 @@ it("converges GUI and child creation across each staging publication crash bound
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "GUI統括作成は本体が未保存の場合だけ解決済みProviderの参加許可を照合する。拒否後の再許可で保留復旧しない"
-// oracle = { type = "contract", ref = "GitHub Issue #988: GUI creation and recovery participation" }
-// fault = "受理済み操作記録を許可済み本体とみなす、設定変更で既存本体を失う、または拒否済みを起動復旧で自動作成する"
-// observable = "SQLiteのSession・操作phase、解決済みProvider別の許可照合回数、再取得したincarnationとRole"
-// observation_boundary = "public-boundary"
-// scope = "MainSessionCommandFacade + SessionPersistenceService + V6 storage"
-// lifecycle = "permanent"
-// impact = "設定OFFの新規委譲と、既存Sessionの再取得不能を防ぐ"
-// distinction = "純粋な設定検査では操作記録のみ・実体保存済み・拒否済みの復旧差を観測できない"
-// @end-test-value
 /** GUI再試行と起動復旧の両方を、記録だけの場合と実体が保存済みの場合で照合する。 */
 it("gates unresolved coordinator creation on the resolved provider without gating a saved Session", async (t) => {
   const directory = await mkdtemp(

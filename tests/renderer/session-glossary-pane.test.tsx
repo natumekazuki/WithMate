@@ -54,16 +54,6 @@ const baseProps = {
   onBackToList() {},
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "Glossary paneはvalid projectionをterm listと検索導線だけでread-only表示し、編集操作や内部revisionを公開しない"
-// oracle = { type = "contract", ref = "src/glossary/SessionGlossaryPane.tsx: valid projection view" }
-// fault = "aliases・revision・編集操作を誤って表示し、session glossaryをread-only境界から外す"
-// observable = "term、search label、revision/editing markupの有無"
-// observation_boundary = "component-behavior"
-// scope = "session-glossary-valid-pane"
-// lifecycle = "permanent"
-// @end-test-value
 /** 閲覧専用の一覧に検索と用語を表示し、編集用の部品を置かないことを確認する。 */
 test("SessionGlossaryPaneは一覧を用語と検索へ絞りread-onlyで表示する", () => {
   const html = renderToStaticMarkup(
@@ -77,18 +67,6 @@ test("SessionGlossaryPaneは一覧を用語と検索へ絞りread-onlyで表示�
   assert.doesNotMatch(html, /作成|編集|削除|初期化/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Glossary検索失敗はaccessibleな失敗通知・開閉状態付きの詳細入口・Retryを提供し、診断原文だけを非modal popupへ関連付ける"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "詳細入口と理由のnative popup関連またはRetryを落とす、または失敗を空結果と誤認させる"
-// observable = "失敗alert、詳細buttonのpopovertarget/aria-controls/expanded、非modal dialogのaccessible nameと原文、Retryのaccessible name"
-// observation_boundary = "component-behavior"
-// scope = "session-glossary-search-error"
-// lifecycle = "permanent"
-// impact = "障害詳細が一覧を押し下げるか、理由や回復操作へ到達できなくなる"
-// distinction = "ユーザー指定popupの宣言と回復経路をSSRのDOMで確認する。型検査はtargetの実際の関連先を確認しない。native開閉とlayoutは実ブラウザーで別途確認する"
-// @end-test-value
 /** 検索失敗を正常な空結果と区別し、診断と再試行への導線を表示することを確認する。 */
 test("SessionGlossaryPaneは検索失敗を空結果として表示しない", () => {
   const html = renderToStaticMarkup(
@@ -127,16 +105,6 @@ test("SessionGlossaryPaneは検索失敗を空結果として表示しない", (
   assert.doesNotMatch(html, /No matching terms/);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "Glossary definitionはMarkdownやHTMLとして解釈せず、aliasを表示してtextとして安全に完全表示する"
-// oracle = { type = "contract", ref = "src/glossary/SessionGlossaryPane.tsx: definition rendering" }
-// fault = "definitionをHTML化してmarkup injectionを許すか、aliasとback navigationを失う"
-// observable = "escaped definition、literal markdown、alias、Back To Entries label"
-// observation_boundary = "component-behavior"
-// scope = "session-glossary-definition-rendering"
-// lifecycle = "permanent"
-// @end-test-value
 /** 定義内のHTML風文字列やMarkdownをリテラルのまま省略せず表示することを確認する。 */
 test("SessionGlossaryPaneはdefinitionをMarkdownやHTMLとして解釈せず完全表示する", () => {
   const html = renderToStaticMarkup(
@@ -156,16 +124,6 @@ test("SessionGlossaryPaneはdefinitionをMarkdownやHTMLとして解釈せず完
   assert.match(html, /aria-label="Back To Entries"/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Glossary invalid/unsupportedの単一描画で失敗状態と修正案内を表示し、診断原文を詳細popupへ関連付ける"
-// oracle = { type = "contract", ref = "src/glossary/SessionGlossaryPane.tsx; docs/runbooks/repository-glossary.md#session-ui; docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "invalid/unsupportedを正常な空状態として扱う、修正案内をpopup内へ隠す、または診断原文と詳細入口の関連を失う"
-// observable = "単一SSRの失敗alert、popup外の修正案内、詳細buttonのpopovertargetと診断原文"
-// observation_boundary = "component-behavior"
-// scope = "session-glossary-invalid-state"
-// lifecycle = "permanent"
-// @end-test-value
 /** 不正または非対応の用語集を一つの表示で説明し、修正の案内と診断を結び付けることを確認する。 */
 test("SessionGlossaryPaneはinvalid/unsupportedの単一描画で失敗と修正案内を表示し診断popupへ接続する", () => {
   for (const state of [

@@ -305,18 +305,6 @@ test("CharacterEditorApp は編集中の定義を読み取り専用のMarkdown�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "既存Characterの未取得・失敗・not foundは編集/保存を許可せず、失敗概要と原文の詳細入口を提供し、同じIDのRetry成功後だけ対象draftを操作できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#character-editor-window" }
-// fault = "未取得の既存IDを新規作成として保存する、失敗や診断原文への入口を失う、またはRetryで別対象を開く"
-// observable = "loading status/busy、error alert、詳細buttonのaccessible name/expanded/controlsと非modal popoverの診断原文、見出し・編集入力・Save/Archive/Improve disabled、getCharacterのID列、書込API呼出数"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp initial read and retry"
-// lifecycle = "permanent"
-// impact = "既存Characterの取得障害による別Characterの誤作成を防ぎ、同一対象への復帰経路を守る"
-// distinction = "型検査やstate helperでは判定できない取得Promiseと表示・操作gateの接続を少数の制御Promiseで検証する"
-// @end-test-value
 /** 既存IDの取得に失敗しても新規作成へ切り替えず、同じIDで再試行することを確認する。 */
 test("CharacterEditorApp は既存IDの取得失敗から同じ対象へRetryする", async () => {
   const requests: Array<
@@ -439,18 +427,6 @@ test("CharacterEditorApp は既存IDの取得失敗から同じ対象へRetryす
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "IDなしの新規作成では編集内容をcreate APIへ渡し、保存されたCharacterを同じEditorで継続する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#character-editor-window" }
-// fault = "既存IDの取得gateが新規作成を止める、または作成成功後もcreate modeで再保存する"
-// observable = "createCharacter入力・呼出数、Name入力、SaveとImproveのdisabled state"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp create mode"
-// lifecycle = "permanent"
-// impact = "Character新規作成の主要経路と保存後の同一対象継続を維持する"
-// distinction = "draft生成unit testが観測しないcreate APIとの接続と成功後の操作可否を1回の保存で確認する"
-// @end-test-value
 /** IDなしで入力した新規キャラクターが保存され、その結果を同じEditorで編集できることを確認する。 */
 test("CharacterEditorApp は新規Characterを作成して編集を継続する", async () => {
   const inputs: unknown[] = [];
@@ -484,18 +460,6 @@ test("CharacterEditorApp は新規Characterを作成して編集を継続する"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Authoring後の再取得中にProfileと本文を編集してもdraftを保持し、失敗とnot found後のfocus/Retry再試行でも入力と診断詳細へのアクセスを保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#character-editor-window" }
-// fault = "再取得の応答が新しい入力を置換する、focus/Retryで重複要求する、または失敗後の入力や診断詳細/回復操作を失う"
-// observable = "Name・Description・definition・notes入力値、未保存badge、Save disabled、Retry busy/disabled、再取得回数、alert概要とpopover診断原文、成功status"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp authoring refresh and draft preservation"
-// lifecycle = "permanent"
-// impact = "未保存のCharacter定義とProfile入力の消失を防ぐ"
-// distinction = "reconciliation unit testだけでは観測しないfocus event・非同期API・controlled inputの接続を制御Promiseで確認する"
-// @end-test-value
 /** 作成エージェントから戻った後の再取得に失敗しても再試行でき、成功時も未保存のProfile・定義・ノートを残すことを確認する。 */
 test("CharacterEditorApp はAuthoring再取得中のProfileと本文編集を保護する", async () => {
   let current = createCharacterDetail();
@@ -598,18 +562,6 @@ test("CharacterEditorApp はAuthoring再取得中のProfileと本文編集を保
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "後続Authoringの再取得とSaveが完了した後は、古い再取得の成功/失敗でdraft・保存状態・feedbackを上書きしない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#character-editor-window" }
-// fault = "古い再取得応答が後続の取得内容や保存した本文を巻き戻す、または過去の失敗を現在の通知にする"
-// observable = "definition本文、Save disabled、再取得回数、footer feedback"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp stale authoring refresh responses"
-// lifecycle = "permanent"
-// impact = "後続操作の確定した内容を古い応答から保護する"
-// distinction = "helperの比較testでは検出できないrequest lifetimeと後続操作の競合を、API応答順序を逆転して確認する"
-// @end-test-value
 /** 次の作成エージェントや保存の前に始まった再読込が遅れても、最新の本文・状態を上書きしないことを確認する。 */
 test("CharacterEditorApp は後続AuthoringとSave後の古い再取得応答を無視する", async () => {
   let current = createCharacterDetail();
@@ -690,18 +642,6 @@ test("CharacterEditorApp は後続AuthoringとSave後の古い再取得応答を
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "再取得に重なったSave/Archive/Authoring開始が失敗しても、次のfocusで同じCharacterを再取得し、未保存入力と後続の取得結果を古い応答から守る"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#character-editor-window; docs/design/character-authoring-growth.md#product-flow" }
-// fault = "後続操作の失敗で再取得要求を消費し回復不能になる、または旧応答が後続のdraft/通知を上書きする"
-// observable = "getCharacterのID列と回数、失敗通知、definition/notes/Profile入力値、Save disabled、再取得後のstatus"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp interrupted refresh recovery after failed operations"
-// lifecycle = "permanent"
-// impact = "操作失敗後もAuthoringの保存済み更新を確認でき、未保存入力を失わずEditorを継続できる"
-// distinction = "成功する後続操作と単独の取得失敗だけでは観測できない、effect無効化と後続操作失敗の交差を少数のJSDOM/制御Promiseで検証する"
-// @end-test-value
 /** 保存・アーカイブ・作成開始が失敗しても、再フォーカスの再取得と未保存入力の保護が機能することを確認する。 */
 test("CharacterEditorApp は後続操作失敗後も再取得と入力保護を継続する", async () => {
   const scenarios = [
@@ -864,18 +804,6 @@ test("CharacterEditorApp は後続操作失敗後も再取得と入力保護を�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Character Editorは実行したSaveまたはArchiveだけをbusyとして通知し、失敗後にdraftを保持して再試行でき、保存中の追加編集を上書きせず、現在の編集面を通知する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#操作とアクセシビリティ; docs/design/ui-design-guidelines.md#ボタン; docs/design/desktop-ui.md#character-editor-window" }
-// fault = "ArchiveをSaveのbusyとして通知する、失敗後に操作不能となる、保存応答で追加編集を消す、または選択状態を通知しない"
-// observable = "button aria-busy/aria-label/aria-pressed/disabled、spinner、保存API入力、icon入力値、feedback、archive確認回数"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp save/archive lifecycle and editor selectors"
-// lifecycle = "permanent"
-// impact = "操作と状態の誤通知、失敗後の再試行不能、保存中のdraft消失を防ぐ"
-// distinction = "state helperと型検査では観測できない実componentの操作別busy・API応答後の編集保持を少数の保留promiseで検証する"
-// @end-test-value
 /** 保存やアーカイブを待つ間に対応する操作だけが進行を示し、失敗や保存中の編集が適切に扱われることを確認する。 */
 test("CharacterEditorApp は操作別busyと編集状態を成功・失敗後も保つ", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -1046,18 +974,6 @@ test("CharacterEditorApp は操作別busyと編集状態を成功・失敗後も
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Character Editorはproviderのloading/errorを正常emptyと区別し、catalog/settings読取失敗の診断と明示Retryを提供して同じCharacter内容のままStart可能へ復帰する"
-// oracle = { type = "contract", ref = "src/character-editor/CharacterEditorApp.tsx; docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "読取失敗をempty扱いする、診断やRetryを失う、RetryでCharacterを再読込し内容を置換する、またはStart disabledのまま復帰しない"
-// observable = "editor/providerのbusy status、error詳細の原文、Retry後のStart disabledとprovider option、Character入力値とgetCharacter回数"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp authoring provider initial loading and catalog/settings retry lifecycle"
-// lifecycle = "permanent"
-// impact = "provider読取の一時障害でWindow再起動が必須になることと、再試行によるCharacter内容の消失を防ぐ"
-// distinction = "型検査では確認できない実componentの失敗から明示Retryへの配線と、独立したCharacter読込を繰り返さないことをdeferredで検証する"
-// @end-test-value
 /** Providerの読込中や取得障害を空一覧と混同せず、再試行でも読み込み済みのキャラクターを再取得しないことを確認する。 */
 test("CharacterEditorApp はauthoring providerのloading/errorを空一覧と区別する", async () => {
   const dom = new JSDOM(
@@ -1284,17 +1200,6 @@ test("CharacterEditorApp はauthoring providerのloading/errorを空一覧と区
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Character Editorは不正iconのfeedbackで保存を止め、workspace外の定義path errorを表示し、未保存変更の保存後に選択providerとCharacterでauthoringを開始する"
-// oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#product-flow; src-shared/character/character-definition.ts" }
-// fault = "validation errorを表示せず保存する、未保存変更のままauthoringを開始する、または選択provider・Characterを取り違える"
-// observable = "validation/feedback text、definition/metadata更新回数、startCharacterAuthoringSession input、icon picker calls"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp validation/save and Improve with Agent"
-// lifecycle = "permanent"
-// distinction = "shared validatorとstorage拒否testでは観測できないEditorのerror表示、保存API非呼出し、保存後のauthoring開始を同じ操作経路で確認する"
-// @end-test-value
 /** 検証と保存を経た既存キャラクターで、選択したProviderへ作成エージェント開始を渡し、復帰後の変更を扱うことを確認する。 */
 test("CharacterEditorApp は Improve with Agent 押下で authoring session を開始する", async () => {
   const dom = new JSDOM(
@@ -1662,18 +1567,6 @@ test("CharacterEditorApp は Improve with Agent 押下で authoring session を�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "未保存のCharacterではauthoring開始操作を無効にする"
-// oracle = { type = "contract", ref = "src/character-editor/CharacterEditorApp.tsx" }
-// fault = "未保存draftでauthoring開始操作が可能になる"
-// observable = "Author With Agent buttonのdisabled state"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp unsaved authoring gate"
-// lifecycle = "permanent"
-// impact = "保存前の不正なCharacterをauthoringへ渡さず、次に必要な修正操作をユーザーへ残す"
-// distinction = "service境界の拒否testとは別にEditor上の開始操作を確認する"
-// @end-test-value
 /** キャラクターをまだ保存していない場合、作成エージェントを開始できないことを確認する。 */
 test("CharacterEditorApp は未保存 Character では Author with Agent を開始できない", async () => {
   const dom = new JSDOM(
@@ -1777,18 +1670,6 @@ test("CharacterEditorApp は未保存 Character では Author with Agent を開�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "新規Character Editorのdirtyなnative closeは破棄確認を表示し、Cancelでは保持し明示的な破棄後だけWindowを閉じる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#character-editor-window" }
-// fault = "dirty draftのnative closeを確認なしで閉じる、Cancelで内容を失う、または確認後もcloseを実行しない"
-// observable = "beforeunload defaultPrevented、discard dialog copy、Cancel/Discard And Close controls、window close call count"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp dirty native close"
-// lifecycle = "permanent"
-// impact = "ユーザーのCharacter定義・notes・metadataを意図しないcloseから保護する"
-// distinction = "beforeunloadの抑止だけでなく、確認のキャンセルと明示破棄後のcloseを連続操作で確認する"
-// @end-test-value
 /** 未保存の新規入力があるウィンドウの終了で確認を出し、取消なら残し明示破棄のときだけ閉じることを確認する。 */
 test("CharacterEditorApp は新規作成中のnative closeで破棄確認を表示する", async () => {
   const dom = new JSDOM(
@@ -1949,18 +1830,6 @@ test("CharacterEditorApp は新規作成中のnative closeで破棄確認を表�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Character Editor の作成支援起動ダイアログは閉じる専用行を持たず、起動失敗の診断原文を詳細ポップオーバーへ一本化し、開始中に閉じた後の失敗も本体で詳細・再試行へ到達でき、無関係な本体通知と混同しない"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#情報の優先順位; docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "閉じる専用行が残る、起動失敗原文が本体ステータス行へ重複または閉鎖後に残留する、無関係な保存通知を起動失敗と誤認する、または開始中に閉じた後の失敗を黙殺・再露出する"
-// observable = "dialog構造、無関係なSaved通知の非誤認、起動失敗の詳細popoverとRetry、閉鎖後の本体非露出、開始中Escape閉鎖後の本体エラー詳細・Retry回復"
-// observation_boundary = "component-behavior"
-// scope = "CharacterEditorApp authoring launch dialog layout and error isolation"
-// lifecycle = "permanent"
-// impact = "起動失敗の診断重複と誤認を防ぎ、開始中にダイアログを閉じた経路でも失敗を見落とさず回復できる"
-// distinction = "再取得保護テストでは扱わない、本体通知との分離・閉鎖後非残留・開始中Escape閉鎖からの失敗回復を実コンポーネントで検証する"
-// @end-test-value
 /** 起動ダイアログの構造・無関係な通知との分離・開始中に閉じた後の失敗回復を確認する。 */
 test("CharacterEditorApp は起動失敗の診断を起動ダイアログ詳細へ一本化し開始中閉鎖時の失敗も回復可能に保つ", async () => {
   const original = createCharacterDetail();

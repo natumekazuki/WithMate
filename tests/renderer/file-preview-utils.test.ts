@@ -82,16 +82,6 @@ test("PreviewByteAccumulator は破棄時に未完了世代の保持bytesを直�
   assert.throws(() => accumulator.append(Uint8Array.of(4)), /replaced/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "projectFileRootDiffAvailabilityはcleanまたはGit失敗ではdiff scopeを返さず、真のGit失敗messageだけを保持し、対象pathのtracked変更entryだけscopeを返す"
-// oracle = { type = "contract", ref = "src/file-explorer/file-preview-utils.ts" }
-// fault = "Git failureまたは空diffを変更ありとして表示する、または対象pathの変更scopeを欠落させる"
-// observable = "statusとentries入力に対するscopes・message projection"
-// observation_boundary = "public-boundary"
-// scope = "file preview root diff availability"
-// lifecycle = "permanent"
-// @end-test-value
 /** 差分なしと非 Git は通知せず、取得失敗の文言だけを残し、対象パスの追跡対象差分だけを表示候補にすることを確認する。 */
 test("projectFileRootDiffAvailability は変更なしとGit失敗を区別する", () => {
   assert.deepEqual(

@@ -19,18 +19,6 @@ import { captureSessionExecutionOptions } from "../../src-shared/session/session
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import type { WithMateWindowAuxiliaryApi } from "../../src-shared/ipc/withmate-window-api.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "新規Auxiliaryの保存済draftは独立draft incarnationと会話createdAtを維持したまま実renderer Sendからqueue受付へ進み一度だけconsumeする"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Composer の更新・保存境界" }
-// fault = "draft UUIDを会話createdAtと比較して保存済入力のSendを拒否するか、受付で保存本文が喪失する"
-// observable = "Composer saveStateとACK後clear、Worker draft本文/revision/incarnation、queue receipt state/idと捕捉本文/owner"
-// observation_boundary = "public-boundary"
-// scope = "新規作成service→実Storage Worker→renderer draft persistence hook→実Send preflight→Worker queue受付"
-// lifecycle = "permanent"
-// impact = "新規AuxiliaryのSend不能と入力喪失を防ぐ"
-// distinction = "既存Worker queue testはSend preflightを迂回し、renderer mockはdraft incarnationを会話incarnationと同値にできる。実作成の異なるidentityを1件の境界testで維持する"
-// @end-test-value
 /** 新規 Auxiliary の下書きと会話の世代が異なっても、保存本文を実 Worker の待機列に一度だけ渡して消費する。 */
 test("新規Auxiliaryの初回draft保存からqueue受付まで成立する", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-fresh-auxiliary-"));

@@ -53,18 +53,6 @@ const command = "item/commandExecution/requestApproval";
 const inputMethod = "item/tool/requestUserInput";
 const mcpMethod = "mcpServer/elicitation/request";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex MCP formの不正回答は受付境界で拒否し、同じrequestを訂正して元RPCへ一度だけ応答できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms" }
-// fault = "不正回答を受理してformを閉じ、元RPCをprotocol errorで終了する"
-// observable = "受付エラー、live requestと履歴の状態、元RPCに送った応答・エラー"
-// observation_boundary = "consumer"
-// scope = "Codex interaction and SessionElicitationService"
-// lifecycle = "permanent"
-// impact = "利用者が値を訂正できず進行中turnを失敗させる"
-// distinction = "Provider単体testは不正値での終端拒否だけを確認し、受付が同じformを維持することは検証しない"
-// @end-test-value
 /** 不正な MCP 回答を受付で拒否しても同じフォームと返信口を維持し、有効な回答でだけ成功を一度返す。 */
 test("Codex MCP keeps its response port open after an invalid answer at admission", async () => {
   let state: LiveSessionRunState = {
@@ -130,18 +118,6 @@ test("Codex MCP keeps its response port open after an invalid answer at admissio
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "native質問を閉じると正規の空回答を返し、blockingの有無によらず受信位置を保持した後続要求を処理できる"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
-// fault = "Closeをprotocol errorへ変換してturnを終了させるか、後続要求を処理しない"
-// observable = "元RPCへの空answers応答、後続RPCへの回答と表示位置、fatal error callback"
-// observation_boundary = "consumer"
-// scope = "Codex native question-only dismissal"
-// lifecycle = "permanent"
-// impact = "質問を閉じただけで実行中turnが失敗する"
-// distinction = "turn abortのtestではユーザーのClose後に同じturnが継続できることを確認できない"
-// @end-test-value
 /** ブロッキングの有無にかかわらず、閉じた質問には空回答を返し、続く質問は受け付けてそれぞれの表示位置を維持する。 */
 test("native Close returns empty answers and continues serving requests", async () => {
   for (const blocking of [true, false]) {
@@ -187,18 +163,6 @@ test("native Close returns empty answers and continues serving requests", async 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "native Codex質問だけがquestion種別を持ち、blocking/nonblocking両方で回答送信を通知する"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
-// fault = "native質問の種別を落とすかMCP入力要求もquestionとして投影する"
-// observable = "onElicitationRequestへ渡すkindとblocking、元RPCの応答と回答送信通知"
-// observation_boundary = "consumer"
-// scope = "Codex native question discrimination"
-// lifecycle = "permanent"
-// impact = "質問の到着通知を失うかMCP入力要求をCodex質問と誤通知する"
-// distinction = "native RPCから共通UIへの種別投影は型検査や通知service単体では検出できない"
-// @end-test-value
 /** ネイティブ質問と MCP フォームを区別して表示し、各要求に一度だけ応答し、ネイティブ質問の配信を通知する。 */
 test("distinguishes native questions from MCP input requests", async () => {
   const displayed: LiveElicitationRequest[] = [];
@@ -253,18 +217,6 @@ test("distinguishes native questions from MCP input requests", async () => {
   helper.close();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "承認・質問・MCPを一つずつ表示し元のRPCへ回答する"
-// oracle = { type = "contract", ref = "Issue #780: concurrent server requests use the one-slot interaction services" }
-// fault = "異種requestを同時表示してcallbackを上書きする"
-// observable = "callback表示順と各requestのRPC応答"
-// observation_boundary = "consumer"
-// scope = "CodexTurnInteractions"
-// lifecycle = "permanent"
-// impact = "利用者が別の操作を誤承認する"
-// distinction = "型検査では非同期callback競合を検出できない"
-// @end-test-value
 /** 承認を保留している間は次の二要求を表示せず、解除後はネイティブ質問と MCP の順に処理して元の返信口へ返す。 */
 test("serializes approval, native question and MCP with original response ports", async () => {
   const shown: string[] = [];
@@ -319,18 +271,6 @@ test("serializes approval, native question and MCP with original response ports"
   helper.close();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "resolvedは該当requestだけを取り消し次の表示を可能にする"
-// oracle = { type = "contract", ref = "Issue #780: serverRequest/resolved clears queued and visible interactions" }
-// fault = "解決済みcallbackが次のRPCへ回答する、またはqueueを停止する"
-// observable = "callback signalと元RPCの応答件数"
-// observation_boundary = "consumer"
-// scope = "CodexTurnInteractions cancellation"
-// lifecycle = "permanent"
-// impact = "解決済み承認画面が残りturnが進まない"
-// distinction = "callbackがabortを無視する場合の進行はruntime検証が必要"
-// @end-test-value
 /** 表示中と待機中の要求をネイティブ側から解決し、数値と文字列の ID を区別して、遅い旧承認では返信しない。 */
 test("resolves visible and queued requests without stale response or numeric/string ID mixup", async () => {
   const signals: AbortSignal[] = [];
@@ -364,18 +304,6 @@ test("resolves visible and queued requests without stale response or numeric/str
   helper.close();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "turn終了やabortは全pending表示を撤回し応答しない"
-// oracle = { type = "contract", ref = "Issue #780: terminal, abort and disconnect cancel individual interactions" }
-// fault = "切断後の遅延回答をRPCへ送信する"
-// observable = "abort signal、表示件数、応答とerror件数"
-// observation_boundary = "consumer"
-// scope = "CodexTurnInteractions shutdown"
-// lifecycle = "permanent"
-// impact = "別turnへの古い回答混入と表示残留"
-// distinction = "型とschemaでは終了と回答の競合を検出できない"
-// @end-test-value
 /** ターン中断と明示終了のどちらでも表示中の待機に中断を通知し、待機列と遅い回答から返信しない。 */
 test("turn abort and close abort visible request and drop the queue", async () => {
   for (const abortTurn of [true, false]) {
@@ -418,18 +346,6 @@ test("turn abort and close abort visible request and drop the queue", async () =
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "質問のtext・secret・単一option・Otherとnonblockingを明示回答で処理する"
-// oracle = { type = "contract", ref = "Codex 0.159.0 ToolRequestUserInputParams/Question: options nullable, isOther, isSecret, isBlocking" }
-// fault = "optionなしを拒否または自動回答しsecretを平文表示する"
-// observable = "UI投影とRPC answersおよびinvalid回答のreject"
-// observation_boundary = "consumer"
-// scope = "native Codex user input"
-// lifecycle = "permanent"
-// impact = "利用者入力が欠落し秘密が表示される"
-// distinction = "schema型だけではUI投影と回答制約を確認できない"
-// @end-test-value
 /** 任意の選択肢、秘匿入力、単一選択肢を UI に区別して投影し、自動回答せず、不正な選択を拒否する。 */
 test("projects nullable questions, secret input and one-option choices without auto answering", async () => {
   let ui!: LiveElicitationRequest;
@@ -500,19 +416,6 @@ test("projects nullable questions, secret input and one-option choices without a
   helper.close();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "helperは単回acceptかrequested permission subsetだけを与えcallback未設定のrequestを拒否する"
-// oracle = { type = "contract", ref = "Codex 0.159.0 approval response schemas and Issue #780 permission preservation" }
-// fault = "sessionへ権限を拡大またはcallbackなしでgrantする"
-// observable = "decision・permissions・scopeとcallback件数"
-// observation_boundary = "consumer"
-// scope = "CodexTurnInteractions approval callbacks"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "要求外のコマンド実行やfilesystem権限が許可される"
-// distinction = "response schemaではrequested subsetと利用者承認を保証できない"
-// @end-test-value
 /** 許可されていない決定を送らず、要求された権限だけをターンに付与し、確認手段がない場合は権限や回答を与えない。 */
 test("helper honors available decisions, grants requested turn permissions and rejects requests without callbacks", async () => {
   let calls = 0;
@@ -559,18 +462,6 @@ test("helper honors available decisions, grants requested turn permissions and r
   unattended.close();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "MCP formはinteger・minimum・maximumの単独違反と未対応schemaを拒否し有効数値・URLを受け付ける"
-// oracle = { type = "contract", ref = "Codex 0.159.0 McpServerElicitationRequestParams and McpElicitationSchema" }
-// fault = "数値制約や未知schemaを無視してacceptを送信する"
-// observable = "MCP RPC action/content、rejectとUI mode"
-// observation_boundary = "consumer"
-// scope = "Codex MCP elicitation"
-// lifecycle = "permanent"
-// impact = "MCP serverへ利用者が承認していない不正入力が送られる"
-// distinction = "UI validatorを通らないcallbackでもwire前の検査が必要"
-// @end-test-value
 /** MCP フォームの数値制約と非対応スキーマを返信前に検証し、URL モードの承認は本文なしで返す。 */
 test("validates MCP form constraints, unsupported shapes and URL mode", async () => {
   const modes: string[] = [];
@@ -634,18 +525,7 @@ test("validates MCP form constraints, unsupported shapes and URL mode", async ()
   helper.close();
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "MCP date/date-timeは実在する暦日とtimezone付き時刻を検査し有効値を変更せず返信する"
-// oracle = { type = "contract", ref = "Codex 0.159.0 McpElicitationStringFormat; RFC 3339 sections 5.6/5.7; Zod 4.5.4 ISO date/datetime validation" }
-// fault = "Date.parseの暦日補正やtimezone省略によって不正値をacceptする"
-// observable = "元RPCのaccept contentとreject件数"
-// observation_boundary = "consumer"
-// scope = "CodexTurnInteractions MCP date formats"
-// lifecycle = "permanent"
-// impact = "MCP serverへ存在しない日付や曖昧な時刻が送信される"
-// distinction = "callbackはbrowser inputを迂回できるためwire境界の暦日検査が必要"
-// @end-test-value
+// コールバックからの回答はブラウザーの日付入力欄を通るとは限らない。
 /** MCP への回答境界で暦上存在する日付とタイムゾーン付き日時を受理し、不正値を返信せずに拒否する。 */
 test("validates MCP calendar dates and timezone-qualified datetimes at the reply boundary", async () => {
   const cases: {
@@ -716,18 +596,6 @@ test("validates MCP calendar dates and timezone-qualified datetimes at the reply
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "RPC応答書込みが失敗しても二度目のrejectを送らずfailureを通知する"
-// oracle = { type = "contract", ref = "Issue #780: a server request is answered at most once; disconnect fails the active turn" }
-// fault = "respond失敗を隠すか同一RPCへerrorを追加送信する"
-// observable = "respond/reject件数とonError"
-// observation_boundary = "consumer"
-// scope = "Codex interaction transport failure"
-// lifecycle = "permanent"
-// impact = "切断を成功と誤認または二重応答によるprotocol不整合"
-// distinction = "transport failure after response reservation is an asynchronous boundary"
-// @end-test-value
 /** 予約した応答の書き込みが失敗しても、失敗を一度通知し、別の RPC 拒否応答を書き込まない。 */
 test("reports response write failure without duplicate response", async () => {
   const failure = new Error("write failed");

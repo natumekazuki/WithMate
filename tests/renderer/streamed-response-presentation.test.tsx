@@ -5,18 +5,6 @@ import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { useStreamedResponseText } from "../../src/chat/conversation/use-streamed-response-text.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "stream表示はStrictModeで受信済み本文からmountしても更新を継続し、連続受信と同長置換を100ms周期で最新値へ集約し、terminalや入力待ちの即時表示、次run・owner切替・非表示後のtimer失効を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: pending中のlive activity / streaming response" }
-// fault = "effect再実行後にtimerを再開できない、入力ごとに表示やdeadlineを更新する、強い状態変化を待たせる、または旧owner/runのtimerが新しい表示を上書きする"
-// observable = "hook consumerの表示本文と制御clockの各時点、timer進行後のowner/run別本文"
-// observation_boundary = "consumer"
-// scope = "stream response presentation cadence and lifetime"
-// lifecycle = "permanent"
-// impact = "通信のdelta頻度で本文の再layout頻度が変わり、応答終了や承認・質問が見えにくくなる。会話切替では別会話の本文が混入する"
-// distinction = "Markdown単体の集約testはSourceや応答ownerのlifetimeを扱わず、型検査もdeadline延期と古いtimerの適用を検出できない。制御clockの小さいhook fixtureで検証する"
-// @end-test-value
 /** 連続受信でも100msの公開期限を延ばさず、完了時は即時反映し、run・owner・表示状態の切替後は旧予約を反映しないことを確認する。 */
 test("stream presentation keeps a bounded cadence and flushes lifecycle changes", async (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });

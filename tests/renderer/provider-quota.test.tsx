@@ -86,18 +86,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "残率は使用率だけを反転し、非有限・範囲外値を不明として扱い、標準窓と追加窓を分離し未返却窓を補わない"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md#共通の残量表示" }
-// fault = "不正値を0/100にする、追加枠をsummaryへ混ぜるか架空の期間を追加する"
-// observable = "projectionの期間label・残率・summary区分・resetと返却件数"
-// observation_boundary = "public-boundary"
-// scope = "共通quota残率projection"
-// lifecycle = "permanent"
-// impact = "残量や適用期間を誤認してprovider選択を誤る"
-// distinction = "型検査では使用率と残率の方向・欠損値・有限範囲を検出できない"
-// @end-test-value
 /** 使用率だけを残率へ変換し、無効な割合は不明とする。取得済みの標準枠と追加枠は分類し、未取得の枠を追加しない。 */
 test("quotaは残率に統一し未知値と追加枠を分離する", () => {
   for (const [used, expected] of [
@@ -287,18 +275,6 @@ test("Monitor は Antigravity の Gemini 枠と他社の追加枠を代表候補
   assert.equal(extra.remaining, "0.1%");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "quota UIは通知優先とprovider切替の失効を守り、OpenCode Goを明示して正常な枠なしだけを非表示にし、未取得・loading・失敗・前回値を区別する"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md#共通の残量表示" }
-// fault = "旧通知が現在値を巻き戻す、Window表示でremote取得する、Go失敗を枠なしとして隠す、Go枠が返った後も再表示しない、Goのlabelを省く"
-// observable = "表示残率・popupのreset/前回値/時刻・Go名と枠なし時のDOM不在・loading/error indicator・cacheOnly引数・購読解除"
-// observation_boundary = "component-behavior"
-// scope = "ProviderQuotaのsnapshot/通知/切替/unmount lifecycle"
-// lifecycle = "permanent"
-// impact = "別providerや古いaccountの値を現在の残量として表示する"
-// distinction = "実componentのeffectとDOMを通し、projection単体では観測できない非同期競合を検出する"
-// @end-test-value
 /** 初回取得より更新通知を優先し、Provider 切替後に古い値を出さない。未取得・待機・失敗を区別し、OpenCode Go の非対応だけを非表示にする。 */
 test("quota UIは通知と送信先を優先し、失敗時も値と状態を区別する", async () => {
   const { dom, element, root, close } = createQuotaView();
@@ -513,17 +489,6 @@ test("quota UIは通知と送信先を優先し、失敗時も値と状態を区
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "全体残量一覧は設定通知の有効providerだけを購読し、無効化で表示と購読を解除する"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md#共通の残量表示" }
-// fault = "無効providerを残量一覧に残すか、遅い初期設定で新しい有効provider集合を巻き戻す"
-// observable = "provider名付き行・snapshot read ID・quota/settings購読解除"
-// observation_boundary = "component-behavior"
-// scope = "ProviderQuotaOverview設定購読"
-// lifecycle = "permanent"
-// distinction = "Homeの固定fixtureでは有効化変更と初期設定競合を観測できない"
-// @end-test-value
 /** 有効な Provider の利用枠だけを読み込んで表示し、遅い初期設定は新しい通知を上書きせず、無効化後は不要な購読を解除する。 */
 test("quota一覧は有効provider集合へ追従する", async () => {
   const { element, root, close } = createQuotaView();
@@ -611,18 +576,6 @@ test("quota一覧は有効provider集合へ追従する", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitorの残量要約は閉じても購読とDOMを保持し、再展開で最新の残率と取得失敗を表示する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "閉じた要約をunmountして購読を失う、再展開で古い値を表示する、残量更新で一覧を再mountする、またはremote取得する"
-// observable = "要約の残率と失敗indicator、一覧DOM同一性とscrollTop、cacheOnly引数"
-// observation_boundary = "component-behavior"
-// scope = "共通HomeMonitorContentとProviderQuotaOverviewの表示・購読"
-// lifecycle = "permanent"
-// impact = "複数Sessionを監視する一覧の場所を失わず、残量を必要時に再確認できる"
-// distinction = "ProviderQuota単体testではMonitorの状態更新とSession一覧のDOM保持を同時に確認できない"
-// @end-test-value
 /** Monitor の利用枠要約を閉じても更新通知を受け、再表示時に新しい残量と失敗を示す。Session 一覧とスクロール位置は保持する。 */
 test("Monitorの残量要約は開閉中も購読と一覧を維持する", async () => {
   const { element, root, close } = createQuotaView();

@@ -46,16 +46,6 @@ function run(root: string, args: string[] = []) {
   );
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "通常列挙はtests配下の深いTS/TSXを一度ずつpath順に含め、helperと非testを実行対象にしない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/730" }
-// fault = "直下だけを走査する、拡張子を片方だけ拾う、helperまでtestにする"
-// observable = "fixture rootから列挙された相対pathとbyte size"
-// observation_boundary = "public-boundary"
-// scope = "test-file-discovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** 階層の深いTS/TSXのテストだけを相対パス順で一度ずつ列挙し、helperや対象外の拡張子を拾わないことを確認する。 */
 test("discovers nested TS and TSX tests in deterministic path order", () => {
   const root = createFixture();
@@ -76,16 +66,6 @@ test("discovers nested TS and TSX tests in deterministic path order", () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "全shardの和集合は通常集合と一致し、重複・漏れがなく入力列挙順にも依存しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/730" }
-// fault = "同サイズの並べ替えやbucket選択によりtestが重複・脱落する"
-// observable = "各shardの選択path、全shardを連結した集合と件数"
-// observation_boundary = "public-boundary"
-// scope = "test-shard-selection"
-// lifecycle = "permanent"
-// @end-test-value
 /** 入力順や同サイズファイルにかかわらず、全シャードを合わせると漏れや重複のないテスト集合になることを確認する。 */
 test("partitions the complete collection exactly once with stable ties", () => {
   const files = [8, 8, 7, 5, 3, 1].map((size, index) => ({
@@ -112,16 +92,6 @@ test("partitions the complete collection exactly once with stable ties", () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "通常runnerと全shardは列挙したTS/TSXを実際に実行し、不正なshard指定を失敗として返す"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/730" }
-// fault = "listだけ正しく実行から階層testが落ちる、または不正指定を成功扱いする"
-// observable = "runner subprocessのlist JSON、各fixture固有のtest titleと実行件数、exit status"
-// observation_boundary = "consumer"
-// scope = "test-runner-cli"
-// lifecycle = "permanent"
-// @end-test-value
 /** 一覧だけでなく通常実行とシャード分割の双方で階層下のテストが動作し、不正なシャード範囲は失敗することを確認する。 */
 test("normal and shard CLI execute the same nested test collection", () => {
   const root = createFixture();
@@ -183,16 +153,6 @@ test("normal and shard CLI execute the same nested test collection", () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "testの失敗とtestがない場合をrunnerがexit成功へ変換しない"
-// oracle = { type = "contract", ref = "README.md#テスト" }
-// fault = "子processの非zero終了や空集合を親runnerが成功扱いする"
-// observable = "空fixtureと失敗test実行時のsubprocess exit statusとfailure出力"
-// observation_boundary = "consumer"
-// scope = "test-runner-failure-propagation"
-// lifecycle = "permanent"
-// @end-test-value
 /** 実行対象がない場合と子テストが例外を投げた場合の双方を、runnerが非ゼロで終了することを確認する。 */
 test("propagates failing tests and rejects an empty collection", () => {
   const root = createFixture();

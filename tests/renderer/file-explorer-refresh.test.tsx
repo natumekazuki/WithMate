@@ -131,18 +131,6 @@ async function mount(t: TestContext) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Finderは関連Main/Auxiliaryの成功・失敗・取消終端とfocusを集約し、表示中tabだけを更新対象にする"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Agent の File Explorer 更新契機" }
-// fault = "streamingや無関係なSessionで再取得する、失敗や取消終端を落とす、通知の連続で全tabを更新する"
-// observable = "hook consumerのtab別revisionとlive snapshot APIの呼出数"
-// observation_boundary = "component-behavior"
-// scope = "Finderのlive eventとfocusの更新通知"
-// lifecycle = "permanent"
-// impact = "作業終了後も一覧が古いまま残るか、streaming中に不要なfilesystem/Git負荷が増える"
-// distinction = "pane単体testでは扱わないWindow通知と更新対象tabの対応を仮想timerで検証する"
-// @end-test-value
 /** 関連Turnの終了とフォーカス通知をまとめ、表示中のタブ以外や無関係な実行中イベントを更新しないことを確認する。 */
 test("関連turn終端とfocusのburstを表示tabの一度の更新へ集約する", async (t) => {
   const explorer = await mount(t);
@@ -202,18 +190,6 @@ test("関連turn終端とfocusのburstを表示tabの一度の更新へ集約す
   assert.equal(explorer.snapshotReads, 0);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "非表示・無効化中は通知を発行せず、復帰はvisibleとして伝え、旧owner/tabで待機中の更新は新しい対象へ適用しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Agent の File Explorer 非表示と遅延応答" }
-// fault = "hidden中に更新するか、旧ownerのtimerが別root/tabを更新し、復帰直後のfocusがactivation取得を重複する"
-// observable = "hook consumerのvisibleとtab別revision"
-// observation_boundary = "component-behavior"
-// scope = "Finderのpane/Window可視性と通知timerのlifetime"
-// lifecycle = "permanent"
-// impact = "閉じたpaneでもGit readを続ける負荷や、別会話のイベントによる不要な再取得が発生する"
-// distinction = "型・build・pane単体では検出できないdocument visibilityとReact lifecycleの競合を仮想timerで再現する"
-// @end-test-value
 /** 旧表示先の待機更新を切替時に捨て、非表示・無効化中は更新せず、表示復帰を通知することを確認する。 */
 test("非表示とowner/tab変更で待機更新を止め、復帰をpaneへ伝える", async (t) => {
   const explorer = await mount(t);

@@ -3,16 +3,6 @@ import test from "node:test";
 
 import { WindowDialogService } from "../../src-electron/windows/window-dialog-service.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "WindowDialogServiceがdirectory、file、image pickerへ役割に合うtitleを付け、選択結果を返す"
-// oracle = { type = "contract", ref = "src-electron/windows/window-dialog-service.ts" }
-// fault = "dialogのtitleを取り違えるか、選択pathを変換・欠落させる"
-// observable = "dialogのtitleを含む呼出し引数と各pickerの戻り値"
-// observation_boundary = "public-boundary"
-// scope = "window-dialog-service"
-// lifecycle = "permanent"
-// @end-test-value
 /** 用途別のタイトル、初期パス、選択フィルターと選択結果を照合する。 */
 test("WindowDialogService は directory / file / image picker の選択結果を返す", async () => {
   const calls: Array<{ kind: "open"; options: unknown }> = [];
@@ -95,16 +85,6 @@ test("WindowDialogService は directory / file / image picker の選択結果を
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "WindowDialogServiceはopen dialogのcancelをnullまたは空配列へ変換する"
-// oracle = { type = "contract", ref = "src-electron/windows/window-dialog-service.ts picker cancellation" }
-// fault = "cancel結果を選択済みpathとして返す"
-// observable = "各pickerのcancel戻り値"
-// observation_boundary = "public-boundary"
-// scope = "window-dialog-service-cancel"
-// lifecycle = "permanent"
-// @end-test-value
 /** キャンセル時は単一選択と複数選択でそれぞれ別の空値を返す。 */
 test("WindowDialogService は open dialog の cancel を null として返す", async () => {
   const service = new WindowDialogService({

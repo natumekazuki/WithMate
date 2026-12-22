@@ -81,18 +81,6 @@ async function withTempDb<T>(run: (dbPath: string) => Promise<T>): Promise<T> {
   }
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Main Sessionのthread条件付き更新は対象行の本文・model・sandbox・Characterを保持し、owner条件不一致と旧incarnationを拒否する"
-// oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-// fault = "thread patchが別provider・別incarnation・別threadを誤って更新する、またはthread以外の保存状態を失う"
-// observable = "実V6一時DBの更新結果、保持されたSession状態、条件不一致のnull、同ID再作成後の新行不変"
-// observation_boundary = "public-boundary"
-// scope = "session-storage-v6-thread-patch"
-// lifecycle = "permanent"
-// impact = "古いprovider応答が別の会話へ混入し、本文や実行ポリシーを壊す"
-// distinction = "通常upsertではなく実SessionStorageV6の条件付きthread更新SQLを通り、削除・同ID再作成境界まで確認する"
-// @end-test-value
 /** Mainのスレッドだけを更新し、別処理の本文や設定を保持して所有条件不一致を拒否する。 */
 test("SessionStorageV6 thread patchはowner条件を満たすとthreadだけ更新する", async () => {
   await withTempDb(async (dbPath) => {
@@ -180,18 +168,6 @@ test("SessionStorageV6 thread patchはowner条件を満たすとthreadだけ更�
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliaryのthread条件付き更新は対象metadataを更新し、本文とcomposer draftを保持してowner条件不一致・削除後を拒否する"
-// oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-// fault = "Auxiliary patchが親・provider・createdAt・threadの異なる行を更新する、または並行保存された本文・draftを上書きする"
-// observable = "実AuxiliarySessionStorage一時DBの個別取得と一覧のthreadId、更新後のmessages・composerDraft、条件不一致と削除後のnull"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-session-storage-thread-patch"
-// lifecycle = "permanent"
-// impact = "古いAuxiliary応答が別親の会話へ混入し、ユーザーの本文や入力中draftを失う"
-// distinction = "個別取得と一覧に同じthread更新が反映され、並行保存後の本文/draftがDBで保持されることを検証する"
-// @end-test-value
 /** Auxiliaryのスレッド変更を詳細と一覧に反映し、本文・下書きは保ち、対象条件不一致を拒否する。 */
 test("AuxiliarySessionStorage thread patchはmetadata更新を個別取得と一覧に反映する", async () => {
   await withTempDb(async (dbPath) => {
@@ -343,18 +319,6 @@ test("AuxiliarySessionStorage thread patchはmetadata更新を個別取得と一
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "SessionPersistenceServiceのdeferred thread patchは保存成功時だけthreadをcacheへ投影し、応答待ち中に消えたcacheを復活させず新しい本文を保持する"
-// oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-// fault = "storage commit後の遅延応答が、別処理で消えたcacheへSession全体を再挿入するか新しい本文を上書きする"
-// observable = "deferred実storage結果、service cache、実V6 DBのmessagesとthread"
-// observation_boundary = "public-boundary"
-// scope = "session-persistence-service-thread-patch"
-// lifecycle = "permanent"
-// impact = "画面上に消えた会話が復活し、provider thread応答が別のcache状態へ混入する"
-// distinction = "単体storageではなくproduction SessionPersistenceServiceのdeferred adapter経路を一時V6 DBとcontrolled cache mutationで確認する"
-// @end-test-value
 /** 保存後の応答待ちにキャッシュが更新・削除されても、スレッド投影で新しい本文や削除状態を巻き戻さない。 */
 test("SessionPersistenceService deferred thread patchはcacheを安全に投影する", async () => {
   await withTempDb(async (dbPath) => {

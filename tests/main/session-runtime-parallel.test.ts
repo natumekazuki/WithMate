@@ -213,16 +213,6 @@ function makeRuntimeService(
 
 /** 親セッションと複数の補助セッションが同時に実行できることを検査する。 */
 describe("SessionRuntimeService parallel conversations", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "MainとAuxiliary A/Bは同時実行でき、AだけをcancelしてもMain/Bの保存結果とthreadが混線しない"
-  // oracle = { type = "contract", ref = "issue-710 acceptance A/G: independent parallel runs" }
-  // fault = "共有runtime状態やProvider実行を会話間で直列化し、AのcancelでMain/Bを停止または別会話のmessages/threadを保存する"
-  // observable = "各Sessionのrun結果、messages末尾、threadId、cancel後のAの状態"
-  // observation_boundary = "public-boundary"
-  // scope = "session-runtime-parallel"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 一つの補助セッションの中断が、他の二つの保存内容とスレッドに波及しないことを確認する。 */
   it("同一Providerと別Providerの両方でMain/A/Bを独立して完了・cancelする", async () => {
     for (const auxiliaryProvider of ["codex", "gemini"] as const) {

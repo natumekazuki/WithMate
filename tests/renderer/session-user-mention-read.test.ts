@@ -206,18 +206,6 @@ function createHarness() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "未読メンションは前面の可視領域に保存済み応答の確定本文そのものが入った時だけ個別に既読になり、質問カード・成果物詳細・失敗表示・折りたたみ抜粋・仮行では消えず、false/失敗で毎フレーム再予約しない"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "本文以外のカードや折りたたみ抜粋で既読になる、1件で他も消す、または既読IPCのfalse/失敗でrAF無限ループを起こす"
-// observable = "各DOM状態に対する markSessionUserMentionRead の呼出履歴と予約フレーム数"
-// observation_boundary = "component-behavior"
-// scope = "同一会話内の複数未読メンションの本文限定可視既読observer"
-// lifecycle = "permanent"
-// impact = "未確認のメンション返信が意図せず消える、またはフォーカス不一致時に毎フレームIPCを叩き続ける"
-// distinction = "Main単体テストではDOMの本文要素判定・カード除外・rAF再予約停止を検証できない"
-// @end-test-value
 /** 本文そのものによる個別既読、非本文要素の除外、false/例外時の再予約抑止を検証する。 */
 test("未読メンションは確定本文そのものが見えた分だけ既読になり非本文要素やIPC拒否で誤動作しない", async () => {
   const h = createHarness();
@@ -306,18 +294,6 @@ test("未読メンションは確定本文そのものが見えた分だけ既�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "PreviewとSourceで本文と送信カードが同居しても、本文が画面外で送信カードだけ画面内なら既読にならず、本文テキストや画像が可視領域に入った時だけ既読になる"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "親rich-text全体の矩形交差や送信カード内のrich-textで、本文が見えていないのに誤消化する、または画像・コード本文を判定から落とす"
-// observable = "別座標の本文と送信カードに対する markSessionUserMentionRead 呼出履歴"
-// observation_boundary = "component-behavior"
-// scope = "Preview/Source同居送信カードの誤消化防止と画像本文の可視判定"
-// lifecycle = "permanent"
-// impact = "長い送信カードだけ見えて本文を読んでいない返信が誤って既読になる"
-// distinction = "単一要素の矩形テストでは同居した本文と送信カードの別座標による誤交差を検出できない"
-// @end-test-value
 /** Preview・Source の同居送信カードで本文が画面外なら誤消化せず、本文や画像が画面内に入って既読になることを検証する。 */
 test("PreviewとSourceで送信カードだけ可視でも誤消化せず応答本文や画像が画面内に入って既読になる", async () => {
   const dom = new JSDOM(
@@ -511,18 +487,6 @@ test("PreviewとSourceで送信カードだけ可視でも誤消化せず応答�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "未保存プレビュー拒否時はAux選択・管理Subagent表示・幅比率・ジャンプを維持し、受理時だけ管理Subagent解除・Aux選択・列表示を行う"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "未保存確認の前にAuxを選択または管理Subagentを解除してしまう、または拒否してもジャンプが進む"
-// observable = "acceptUserMentionWindowNavigation の副作用順序と返却値、resolveMainMentionJumpFrame の枠選択"
-// observation_boundary = "unit-logic"
-// scope = "Sessionウィンドウ遷移の受理順序とMain会話枠切替"
-// lifecycle = "permanent"
-// impact = "未保存プレビューを破棄してしまったり、管理Subagent表示が残って通常会話へ戻れなくなる"
-// distinction = "IPC単体テストではウィンドウ側の未保存確認・管理Subagent解除・Aux選択の順序を検証できない"
-// @end-test-value
 /** 未保存確認の拒否/受理順序と、Main 別会話枠の切替判定を検証する。 */
 test("メンション遷移の受理順序は未保存確認を最優先し受理時だけ管理Subagent解除とAux選択を行う", () => {
   const mainCaller = {
@@ -749,18 +713,6 @@ test("メンション遷移の受理順序は未保存確認を最優先し受�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "入力先でない可視列ではメンション既読監視だけが動き通常未読監視のisContentActive条件は維持され、Mentionsジャンプは折りたたまれた対象1行だけを展開しアンマウント時はcontrolsを解放する"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "通常Monitor未読まで非アクティブ側で監視する、折りたたまれたメンション返信を展開せず他の折りたたみまで壊す、またはアンマウント後の旧controlsが残る"
-// observable = "isContentActive別のIPC呼出回数、collapsedMessageKeysの変化、unmount時のonColumnControls(null)"
-// observation_boundary = "component-behavior"
-// scope = "左右並列時の通常未読との独立、折りたたみ1行展開、controls解放"
-// lifecycle = "permanent"
-// impact = "左右表示で通常未読が意図せず消えたり、折りたたまれたメンション返信を開いても本文が見えない"
-// distinction = "observer単体ではConversationMessageColumnのisContentActive分離と折りたたみ展開機構の結線を検証できない"
-// @end-test-value
 /** 通常未読との独立、Mentions ジャンプ時の 1 行展開、unmount 時の controls 解放を検証する。 */
 test("ConversationMessageColumnは通常未読とメンション監視を分離し折りたたみ対象1行だけを展開する", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -984,18 +936,6 @@ test("ConversationMessageColumnは通常未読とメンション監視を分離�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ChatWindowのメンションジャンプは左右表示で入力先を変えず別世代を待ってから未読込ページを取得し、単一列表示では隠れた対象列を先に表示してからジャンプする"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "左右表示で入力先を勝手に切り替える、別世代のままジャンプ済みにする、または単一列で隠れた列を表示せずジャンプに失敗する"
-// observable = "onTargetChange の呼出有無と getConversationPage 呼出タイミング"
-// observation_boundary = "component-behavior"
-// scope = "実ChatWindowにおける左右表示・単一列表示・世代待機・未読込ページ取得の結合"
-// lifecycle = "permanent"
-// impact = "狭幅の単一列でメンション返信へ到達できない、または左右表示で入力先が意図せず変わる"
-// distinction = "列単体ではSessionChatScreenのsingleChat判定とChatWindowのジャンプ制御の結合を検証できない"
-// @end-test-value
 /** 実 ChatWindow で単一列表示の列切替・左右表示の入力先維持・別世代待機と未読込ページ取得を検証する。 */
 test("ChatWindowのメンションジャンプは単一列で隠れた列を先に表示し左右表示では入力先を変えず別世代を待つ", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -1744,18 +1684,6 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "実際のInstructionsモーダル等で覆われている間はMentions遷移を保留し左右の既読監視も止め、モーダル閉鎖後に現行親子・世代を再確認して正しい返信だけ遷移・可視既読にする"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "モーダル表示中にAux選択を切り替えてポータルごと未保存編集を破棄する、またはモーダル背後の本文を既読にする"
-// observable = "モーダル内の未保存入力値・Aux選択・既読IPC呼出・モーダル閉鎖後の遷移先と既読結果"
-// observation_boundary = "component-behavior"
-// scope = "Sessionモーダル保護（LaunchDialogShell / dialog[open]）とMentions保留再評価・左右既読停止"
-// lifecycle = "permanent"
-// impact = "Instructions等の未保存編集が消失し、モーダルに隠れて見ていない返信が既読になる"
-// distinction = "純粋関数テストだけではdocument.bodyポータル描画のLaunchDialogShellとkey変更・MutationObserver連動を検証できない"
-// @end-test-value
 /** 実 Instructions モーダル（LaunchDialogShell）と確認 dialog で遷移保留・未保存保護・左右既読停止・閉鎖後再評価を検証する。 */
 test("Instructionsモーダル編集中は選択・入力・未読を保ち閉鎖後に現行親子照合で正しい返信だけ遷移・既読にする", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -2229,18 +2157,6 @@ test("Instructionsモーダル編集中は選択・入力・未読を保ち閉�
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "Previewの画像未読込・取得エラーの代替表示では既読にせず、正常読込後の表示や失敗画像のそばの確定本文・Source記述で既読にする"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "message-image-loadingやmessage-image-error、未完・失敗中imgを本文とみなして既読にする、または画像読込完了時に再確認しない"
-// observable = "実MessageRichText描画に対するmarkSessionUserMentionReadの呼出タイミングと対象turnId"
-// observation_boundary = "component-behavior"
-// scope = "Preview画像状態（loading/error/ready）とSource表示でのメンション既読判定"
-// lifecycle = "permanent"
-// impact = "表示できていないエラー画像だけの返信が既読扱いになったり、遅延読込後に表示された画像返信が未読のまま残る"
-// distinction = "静的HTMLモックではMarkdownImageのdisabled/aria-busy/error状態遷移とloadイベント連動を検証できない"
-// @end-test-value
 /** 実 MessageRichText / MarkdownImage を使い、画像未読込・失敗・正常読込後・共存本文・Source 表示の既読判定を検証する。 */
 test("Previewの画像未読込・取得失敗では既読にせず正常読込後の表示や共存本文・Source記述で既読にする", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -2596,18 +2512,6 @@ test("Previewの画像未読込・取得失敗では既読にせず正常読込�
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "PreviewのMermaid操作欄・エラーやコードのコピー操作ボタンだけ可視では既読にせず、図本体やフォールバック原文・コード本体が画面内に入って既読にする"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "Mermaidの倍率/Fit操作欄や描画・画像エラー、コードのコピーボタンを本文と誤認して図や原文が画面外のまま既読にする"
-// observable = "図/原文と操作欄/エラーに別座標を与えた際のmarkSessionUserMentionRead呼出とturnId"
-// observation_boundary = "component-behavior"
-// scope = "MermaidViewport・Mermaidフォールバック・コードブロック操作欄のメンション既読判定"
-// lifecycle = "permanent"
-// impact = "図やフォールバック原文を見ていないのに操作欄やエラー表示だけで未読メンションが消化される"
-// distinction = "送信カードや画像のテストではMermaidViewportのImageZoomControls・imageErrorsやMermaidフォールバック構造を検証できない"
-// @end-test-value
 /** 実 MermaidViewport とフォールバック・コードブロックで、操作欄／エラーと図／原文の可視範囲を区別して検証する。 */
 test("PreviewのMermaid操作欄やエラーだけ可視では既読にせず図本体やフォールバック原文が画面内に入って既読にする", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -2938,18 +2842,6 @@ test("PreviewのMermaid操作欄やエラーだけ可視では既読にせず図
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "Mermaidフォールバックのpre枠のみ・PDF読込中フレームのみ・HTMLエラーのみでは既読にせず、実テキストRangeや作者の元リンクが画面内に入った時だけ可視と判定する"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "pre枠の矩形やRangeゼロ時の外枠フォールバック、または.message-file-preview-auxiliary内のiframe・Reload・エラー表示だけで既読にする"
-// observable = "isConfirmedAssistantBodyVisibleの真偽値（枠/補助領域のみ可視・Range0x0・実原文/元リンク可視の対比）"
-// observation_boundary = "component-behavior"
-// scope = "Mermaidフォールバック枠のRange厳密判定とMarkdownFilePreviewFrame補助領域の境界除外"
-// lifecycle = "permanent"
-// impact = "原文や参照リンクを見ていないのに余白枠や読込中iframe・エラー表示だけで未読メンションが消化される"
-// distinction = "JSDOMのRange未実装フォールバックだけでは実Chrome相当のRangeゼロ非フォールバックやMarkdownFilePreviewFrameのHTML/PDF補助領域境界を検証できない"
-// @end-test-value
 /** 本番の isConfirmedAssistantBodyVisible を直接呼び、Mermaid 枠のみ・PDF 読込中・HTML エラーの3例と実本文可視を検証する。 */
 test("Mermaid枠のみ・PDF読込中フレームのみ・HTMLエラーのみでは可視にせず実テキストRangeや元リンク表示で可視にする", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {

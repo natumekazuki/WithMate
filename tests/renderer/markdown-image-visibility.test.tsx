@@ -70,17 +70,6 @@ async function withImageDom(
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "本文とlightboxの画像menuはmouse・keyboardで元sourceと表示座標を渡し、通知を本文外・拡大中はdialog内へ出し、lightboxのfocus移動・復帰とexternal画像のpath操作除外を保つ"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling" }
-// fault = "blob URLを元pathとして渡す、lightboxやkeyboardからmenuに到達できない、外部画像をlocal pathと誤認する、通知を本文の重なり内へ置く・2.4秒後も残す、またはdialogへのfocus移動・復帰を失う"
-// observable = "native menu APIのrequest、contextmenuのdefaultPrevented、本文外・lightbox内の通知と2.4秒後の除去、dialog表示時とEscape後のactiveElement"
-// observation_boundary = "component-behavior"
-// scope = "MarkdownImageの通常表示・拡大表示からnative menuへの操作境界"
-// lifecycle = "permanent"
-// distinction = "Main service testはrender済みblobと元sourceの対応やkeyboard座標・portal内の通知を観測できない"
-// @end-test-value
 /** 通常・拡大表示の画像メニューに元パスと適切な座標を渡し、外部画像にはパスを付けず、通知とフォーカスを表示状態に合わせることを確認する。 */
 test("画像menuは通常表示と拡大表示のmouse・keyboardで元sourceを保持する", async () => {
   await withImageDom(async ({ container, dom, root, intersection, timers }) => {
@@ -258,17 +247,6 @@ test("画像menuは通常表示と拡大表示のmouse・keyboardで元sourceを
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "画像menuは失敗をalertへ返し、dismissと同一componentの旧resolver世代への遅延成功を通知しない"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling" }
-// fault = "IPC失敗やdismissをcopy成功として表示する、または同一sourceのresolver変更後に旧menuの遅延結果を表示する"
-// observable = "本文外のstatus/alertの有無と通知text"
-// observation_boundary = "component-behavior"
-// scope = "MarkdownImageのmenu結果とresource寿命"
-// lifecycle = "permanent"
-// distinction = "native menu service testやunmountで分離したcomponentでは、同一componentのresolver世代変更後の通知寿命を観測できない"
-// @end-test-value
 /** メニューの失敗と IPC 拒否は alert で示し、取り消しや旧画像から遅れて届いた成功で通知しないことを確認する。 */
 test("画像menuは失敗を通知しdismissと旧resourceの遅延成功は通知しない", async () => {
   await withImageDom(async ({ container, dom, root, intersection }) => {
@@ -352,18 +330,6 @@ test("画像menuは失敗を通知しdismissと旧resourceの遅延成功は通�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "local画像はviewport到達時だけresolverと待機timerを開始し、表示後は同じresourceを保持する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling" }
-// fault = "画面外で画像取得やtimerを開始する、viewport到達後も取得しない、または親更新で画像を再取得する"
-// observable = "resolver呼出しとsignal、保留timer、画像alt/title/src、preview buttonのdisabled状態"
-// observation_boundary = "component-behavior"
-// scope = "MarkdownImage local viewport demand and ready resource"
-// lifecycle = "permanent"
-// impact = "未閲覧画像の全量取得負荷を抑え、必要な画像とalt・lightbox操作を表示する"
-// distinction = "loader testや型検査ではviewport通知とcomponentの取得開始・表示状態の連動を観測できず、少数の通知で継続契約を確認する"
-// @end-test-value
 /** ローカル画像の取得と待機タイマーをビューポート到達まで遅らせ、ロード後は alt の変更で画像を再取得しないことを確認する。 */
 test("local画像はviewport到達で取得しready画像とaltを保持する", async () => {
   await withImageDom(async ({ container, dom, root, intersection, timers }) => {
@@ -411,18 +377,6 @@ test("local画像はviewport到達で取得しready画像とaltを保持する",
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "source/resolver世代変更はviewport需要を再確認し旧取得をabortしてstale blobを解放し、新世代を再表示する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling" }
-// fault = "旧需要で画面外の新resourceを取得する、旧取得を取消せずstale blobを表示する、またはunmountでowned URLを残す"
-// observable = "resolver呼出し数、AbortSignal、画像src、URL.revokeObjectURL、保留timer"
-// observation_boundary = "component-behavior"
-// scope = "MarkdownImage deferred resource replacement and disposal"
-// lifecycle = "permanent"
-// impact = "reloadや画面切替で不要な全量取得と旧画像混在を防ぎ、再表示とresource解放を両立する"
-// distinction = "従来の常時表示lifecycle testと異なり旧viewport需要を持つまま画面外の新世代に切り替える境界を確認する"
-// @end-test-value
 /** source や resolver を替えたら画面内通知を待ち直し、旧取得を中断して遅延 blob と破棄後の現行 blob を解放することを確認する。 */
 test("local画像の世代変更は再び表示需要を待ち旧取得を取消する", async () => {
   await withImageDom(async ({ container, root, intersection, timers }) => {

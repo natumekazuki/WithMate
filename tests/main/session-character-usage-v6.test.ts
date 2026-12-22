@@ -68,18 +68,6 @@ async function withUsageRows(
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Character usageは通常SessionのSQL effective IDごとの最新行を時刻/id降順で選び、relational優先・JSON fallback・owner回復を維持する"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts#listSessionCharacterUsage" }
-// fault = "無効JSONを評価する、空IDやauthoringを採用する、tie-breakを失う、またはJS正規化後に異なるSQL IDをまとめてしまう"
-// observable = "listSessionCharacterUsageのcharacterId/sessionKind配列全体と順序"
-// observation_boundary = "public-boundary"
-// scope = "session-storage-v6-character-usage"
-// lifecycle = "permanent"
-// impact = "Homeの使用履歴とランダムCharacter選択の重みが変わる、または履歴取得が失敗する"
-// distinction = "既存summary page testは通常ID二つだけであり、型/buildは実DBのJSON評価・SQL TRIMとJS trimの差・tie-breakを検出できない。小さいmetadata fixtureで継続費用を抑える"
-// @end-test-value
 /** 旧 JSON からの復元、通常セッションへの限定、同時刻の ID 順を実 DB で確かめる。 */
 test("Character usage は fallback・空ID・無効JSON・owner回復・同時刻順を保持する", async () => {
   await withUsageRows(
@@ -201,18 +189,6 @@ test("Character usage は fallback・空ID・無効JSON・owner回復・同時�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "少数/多数Characterの通常Session履歴ではrelationalとfallbackの同じIDを一件にまとめ、使用順と返却内容を保つ"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts#listSessionCharacterUsage" }
-// fault = "混在するID経路を別Characterと数える、古い行を選ぶ、または多数Characterの履歴を欠落させる"
-// observable = "3000 Sessionから取得したusage全件のcharacterId/sessionKindと順序"
-// observation_boundary = "public-boundary"
-// scope = "session-storage-v6-character-usage-distribution"
-// lifecycle = "permanent"
-// impact = "Character使用履歴の欠落や重複でHomeのランダム選択の重みが変わる"
-// distinction = "小さいedge fixtureと異なり19/3000 Character分布の全返却を固定した入力規則から検証する。時間閾値は置かず、metadataのみのbatch挿入でCI費用を限定する"
-// @end-test-value
 /** 同じキャラクターに履歴が集中しても全件が別々でも、最新使用順を保つ。 */
 test("Character usage は少数/多数Character分布の全件を最新使用順で返す", async () => {
   const count = 3000;

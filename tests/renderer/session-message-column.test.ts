@@ -61,18 +61,6 @@ import {
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-// @test-value v2
-// kind = "contract"
-// claim = "runtime設定は現在の選択値を正式名の文字で表し、供給された候補と変更通知を保つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: runtime設定の現在値表示" }
-// fault = "選択値の表示名やtitleが追従しない、候補へ未設定値を追加、または変更が別設定へ通知される"
-// observable = "実composerのModel pickerと4 selectのaccessible name、現在値表示とtitle、変更callbackの保存値"
-// observation_boundary = "component-behavior"
-// scope = "Session composer runtime settings"
-// lifecycle = "permanent"
-// impact = "操作前に現在設定を確認し、選んだ値を次送信用設定へ反映できる"
-// distinction = "options生成testや型検査では実composerの表示名・title・変更callbackの接続間違いを検出できない。文字の可視性と収容は実描画で確認する"
-// @end-test-value
 /** 正式名付きの設定候補を選び直すと、選択値とツールチップが揃い、Modelの候補も供給元の2件に限られる。 */
 test("runtime設定は選択値の正式名に追従し、Model名と供給された候補を維持する", async () => {
   const previousWindow = globalThis.window;
@@ -218,18 +206,6 @@ test("runtime設定は選択値の正式名に追従し、Model名と供給さ�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Depth省略値はDefaultとして空valueを表示し、SDK非対応モデルでは保存Depthを変えず欄を非表示にする"
-// oracle = { type = "contract", ref = "Issue #879 SDK Depth omission and unsupported Depth controls" }
-// fault = "空Depthを先頭のSDK値として表示するか、非対応モデルのDepth欄を表示・保存値を置換する"
-// observable = "実ComposerのDepth select valueとselected option表示、非対応時の欄不在と選択props"
-// observation_boundary = "component-behavior"
-// scope = "Composer SDK Depth current-value display"
-// lifecycle = "permanent"
-// impact = "利用者が表示から判断したDepthと次送信設定が食い違う"
-// distinction = "候補生成単体ではnative selectの選択valueと実際の表示文字の一致を検証できない"
-// @end-test-value
 /** Depthを省略した場合は空値のDefaultを選択表示し、非対応モデルでは保持値を変えずに欄を隠す。 */
 test("ComposerのDepthは省略valueとDefault表示を一致させ非対応モデルの欄を隠す", () => {
   const model = {
@@ -425,18 +401,6 @@ function createComposerTestProps(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "ApprovalはProviderに対応する候補を同じ位置に表示し、利用者が選択した値を反映する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Approvalの選択" }
-// fault = "非対応ProviderにAuto Reviewを表示する、旧制限を勝手に置き換える、または変更通知を落とす"
-// observable = "実selectの選択可能値と表示・変更イベントで更新された次Turn設定"
-// observation_boundary = "component-behavior"
-// scope = "Session composerの共通Approval候補と旧設定からの変更"
-// lifecycle = "permanent"
-// impact = "次Turnが手動と自動のどちらか利用者が判断・変更できなくなる"
-// distinction = "helpers単体ではnative selectのプレースホルダーと変更通知を確認できない"
-// @end-test-value
 /** 各ProviderのApproval候補と、選択イベントによる更新を確認する。 */
 test("Approval exposes supported choices and keeps legacy settings until a choice is made", async () => {
   const previousWindow = globalThis.window;
@@ -542,18 +506,6 @@ test("Approval exposes supported choices and keeps legacy settings until a choic
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryの実行中Composerは編集可能な入力と単一のSend操作から予約し、終了凍結中は予約を受け付けない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dockの送信と予約" }
-// fault = "実行中の入力を無効化する、Sendを現在turn入力へ誤配送する、または凍結中にも予約する"
-// observable = "textareaのdisabled、Sendの表示とclickによるowner別の予約callback、freeze後のdisabledとcallback回数"
-// observation_boundary = "component-behavior"
-// scope = "running-composer-send"
-// lifecycle = "permanent"
-// impact = "実行中の次要求を入力・送信できず、誤配送や終了中の受付が発生する"
-// distinction = "feedback helperや型検査では実際のbutton配線とcontroller凍結購読を確認できない"
-// @end-test-value
 /** 実行中のMainとAuxiliaryで編集した下書きが直接入力でなくキューに入り、freeze後の追加はできないことを確かめる。 */
 test("running Main and Auxiliary Send enqueue through the editable Composer and honor freeze", async () => {
   const previousWindow = globalThis.window;
@@ -764,18 +716,6 @@ function createLiveElicitationRequest(): LiveElicitationRequest {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "会話列は応答元providerで固有解析を選び、Codexの保存済み・live・pending応答を通常file linkで表示する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#assistant-file-references" }
-// fault = "MessageRichTextへproviderを渡さずCodex応答のpathが操作できない、または他providerとuserへCodex解析を適用する"
-// observable = "実SessionMessageColumnの通常Markdown linkとfile reference linkのhref・textContent"
-// observation_boundary = "component-behavior"
-// scope = "会話列のprovider別response Markdown接続"
-// lifecycle = "permanent"
-// impact = "生成成果物への導線が欠けるか、別providerの本文を誤解釈する"
-// distinction = "parser単体と型検査では会話列の保存済み・live・pending各callerの適用を観測できない。短いSSR入力だけで接続を維持する"
-// @end-test-value
 /** Codex固有のファイル参照解釈は応答元に従い、保存済み・live・pendingに適用されても他providerやuserに波及しない。 */
 test("会話列は応答元providerの構文を保存済み・live・pendingに適用する", () => {
   const text =
@@ -937,18 +877,6 @@ test("chat shows the pending and saved user address in the speaker slot", () => 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "開始前・空応答・部分応答の確定失敗は応答側の同じ欄に理由を一度表示し、生成本文とDetailsを保持する。受付結果不明はFailedにしない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 確定した送信・実行失敗" }
-// fault = "応答前の失敗欄が異なる、本文に理由が混入する、部分本文・Detailsを失う、または結果不明をFailedにする"
-// observable = "実Columnのassistant行内のalert、本文領域、Show details操作、Failedの有無"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumn failure presentation"
-// lifecycle = "permanent"
-// impact = "失敗箇所の探索負担と理由の二重表示、生成内容の誤認を防ぐ"
-// distinction = "runtime/storage testでは共通欄への描画と本文操作の境界を検証できない。小さいSSR fixtureで表示契約を維持する"
-// @end-test-value
 /** 確定した失敗文言が生成本文に混入せず、応答に属する共通の表示欄に置かれる。 */
 test("確定失敗は応答側の共通欄で生成本文と分離する", () => {
   const reason = "Selected model is at capacity.\nTry a different model.";
@@ -999,18 +927,6 @@ test("確定失敗は応答側の共通欄で生成本文と分離する", () =>
   assert.equal(uncertain.querySelector(".session-run-failure"), null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "artifact詳細は再open・非表示からの復帰時に再取得し、閉じた間の古い取得結果は後の表示を上書きしない。会話本文は維持する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Persistence; docs/design/desktop-ui.md: assistant message ごとのTurn Summary" }
-// fault = "閉じたdetailを再利用して古い操作内容を表示する、遅い取得で新しいdetailを上書きする、または本文を破棄する"
-// observable = "実SessionMessageColumnのartifact取得回数・Run Checksの内容・本文"
-// observation_boundary = "component-behavior"
-// scope = "conversation artifact detail lifecycle"
-// lifecycle = "permanent"
-// impact = "大きな再取得可能detailの積み上がりと古い実行詳細の誤表示を防ぎ、会話の閲覧状態を保つ"
-// distinction = "型検査やページ離脱testでは同じmessageの開閉・非表示・遅延取得順を確認できない。短いdeferred操作でCIの保持負担を限定する"
-// @end-test-value
 /** 詳細の開き直しで再取得し、後から完了した古い要求が新しい詳細を上書きしない。 */
 test("artifactは再openで最新取得し閉じた間の遅いdetailを適用しない", async () => {
   const summary: MessageArtifact = {
@@ -1092,18 +1008,6 @@ test("artifactは再openで最新取得し閉じた間の遅いdetailを適用�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "保存応答の既存Detailsを開くと同じTurnの配送状態を取得し、設定と入力状態を独立開閉しながら操作・配送状態をその応答内で確認できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; user: プロンプト枠は本文、詳細はレスポンス側へ集約" }
-// fault = "応答Detailsから入力詳細へ到達できない、別の応答seqで取得する、または既存の実行設定・操作を失う"
-// observable = "実SessionMessageColumnのDetails展開前後の取得request、assistant行内のRun Checks・Operations・配送状態"
-// observation_boundary = "consumer"
-// scope = "SessionMessageColumnからTurnExecutionDetailsへの接続。共通read APIは保存snapshot fixtureで代替"
-// lifecycle = "permanent"
-// impact = "どの入力で得た応答かを実行設定と同じ場所で確認できなくなる"
-// distinction = "単体の入力状態testや型検査では既存レスポンスDetailsへの接続と取得契機を検出できない。短い1会話の開閉だけを検証する"
-// @end-test-value
 /** 詳細欄に実行設定と配送の完了状態をまとめ、本文と別に確認できる。 */
 test("応答Detailsに実行設定と配送状態を集約する", async () => {
   const response = { ...createArtifactMessage(), historyIndex: 9 };
@@ -1216,18 +1120,6 @@ test("応答Detailsに実行設定と配送状態を集約する", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "artifactのnullと取得失敗は同じ展開・表示期間で一度だけ取得し、再open・再表示・page復帰で再取得できる。本文と失敗の説明を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: assistant message ごとのTurn Summary; docs/design/auxiliary-session.md: Persistence" }
-// fault = "本文更新で欠落・失敗済みdetailを再取得するか、取得試行を解放せず再openでも最新detailを取得できない"
-// observable = "実SessionMessageColumnの取得回数、Loading detailsの終了、欠落・失敗alert、復帰後のRun Checksと本文"
-// observation_boundary = "component-behavior"
-// scope = "artifact detail unsuccessful attempt lifetime"
-// lifecycle = "permanent"
-// impact = "streaming頻度の反復IPCとloading点滅を防ぎ、詳細だけの失敗から会話本文を失わず復帰できる"
-// distinction = "成功detailの解放・遅延取得testではnullとrejectの取得寿命を確認できない。2結果の短いDOM操作だけで継続負担を限定する"
-// @end-test-value
 /** 詳細の欠落と取得失敗はいずれも本文更新で再試行せず、閉じて開き直すと復帰できる。 */
 test("artifactの欠落と失敗は本文更新で再取得せず再openで復帰できる", async () => {
   for (const outcome of ["null", "reject"] as const) {
@@ -1306,18 +1198,6 @@ test("artifactの欠落と失敗は本文更新で再取得せず再openで復�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "本文なし成功結果は取得済みDetailsを展開しfocus中にviewport内で表示すると既読になり、未展開・読込中・取得失敗・画面外では未読を保つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Monitorの自動既読とTurn Summary" }
-// fault = "本文なしの成功結果を既読にできない、またはDetailsの未取得summaryや取得失敗を結果閲覧として既読にする"
-// observable = "実SessionMessageColumnのDetails開閉・非同期取得・表示位置に対する既読API呼出の会話IDとturn ID"
-// observation_boundary = "component-behavior"
-// scope = "artifact-only resultのDetails表示と自動既読observer接続"
-// lifecycle = "permanent"
-// impact = "確認済みのツール結果がMonitorで未読のまま残る、または未閲覧の結果が既読になる"
-// distinction = "observer単体は手製DOMであり実componentの詳細取得状態との接続を検出できない。既存mount helperと3つの短い取得経路で確認する"
-// @end-test-value
 /** 本文がない成功応答は、詳細取得の完了だけでなくフォーカス中に可視となった場合だけ既読になる。 */
 test("本文なし成功結果は取得済みDetailsを表示した時だけ既読にする", async () => {
   for (const mode of ["loaded", "missing", "failed"] as const) {
@@ -2074,18 +1954,6 @@ test("SessionMessageColumn はvalid glossaryを通常messageへだけ投影しSo
   assert.doesNotMatch(sourceHtml, /class="glossary-annotation"/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "個別collapse controlは状態と対象本文を支援技術へ公開しkeyboard focusとclickで操作でき、一括shortcutも維持される"
-// oracle = { type = "contract", ref = "accepted behavior: accessible name、aria-expanded、aria-controlsと一括shortcutを維持する" }
-// fault = "個別controlがkeyboardから到達不能になるかARIAの状態・対象を失う、または一括shortcutが動作しなくなる"
-// observable = "個別collapse buttonのaria-label/aria-expanded/aria-controls、focus、click callback、一括shortcutのpreventDefault"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumn collapse controls"
-// lifecycle = "permanent"
-// impact = "message本文の開閉とkeyboard shortcutによる一括操作が利用できなくなる"
-// distinction = "DOM owner境界ではなく、個別controlのaccessibility contractと一括shortcutの操作経路を検証する"
-// @end-test-value
 /** 個別と一括の縮小操作をネイティブボタンから実行し、それぞれの対象に反映することを確かめる。 */
 test("SessionMessageColumn は個別・一括collapseをnative controlで操作する", async () => {
   const messages: Message[] = [
@@ -2164,17 +2032,6 @@ test("SessionMessageColumn は個別・一括collapseをnative controlで操作�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "本文のない保存済み応答は折りたたんでも代替文を出さず、失敗・Details・開閉のフォーカスと実際の本文を保持する。展開後は表示中の失敗結果を既読にできる"
-// oracle = { type = "contract", ref = "src/ui/markdown/MessageRichText.tsx; docs/design/desktop-ui.md の確定した送信・実行失敗とMonitorの自動既読" }
-// fault = "空のpreviewを作る、失敗を消す、開閉時にfocusや参照先を失う、実本文を消す、または空の本文を開閉したときに誤って既読にする/できない"
-// observable = "開閉ボタンのname/expanded/controlsとactiveElement、空の本文、Failed・Details、別messageの実preview、表示済み失敗に対する開閉前後の既読API呼出"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumn のMain・Aux共通折りたたみ表示"
-// lifecycle = "permanent"
-// distinction = "plain-text projectionや手製DOMのobserver単体では、実Columnでの開閉control・既読の接続を観測できない"
-// @end-test-value
 /** 空本文の失敗に代替本文を作らず、実際の生成本文がある場合も失敗欄から分けておく。 */
 test("SessionMessageColumn は空の失敗本文を埋めず、実本文と別表示を保つ", async () => {
   const messages: Message[] = [
@@ -2309,18 +2166,6 @@ test("SessionMessageColumn は空の失敗本文を埋めず、実本文と別�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "persisted message のbookmark controlは状態をaccessible nameとaria-pressedへ公開し、clickでsource targetを返す"
-// oracle = { type = "contract", ref = "src/chat/conversation/session-message-bookmark-operation.ts: 本文のbookmark control" }
-// fault = "bookmark controlを表示しない、状態を支援技術へ公開しない、または対象messageを誤って返す"
-// observable = "native buttonのaria-label/aria-pressedとonToggleMessageBookmarkへ渡るtarget"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumn bookmark control"
-// lifecycle = "permanent"
-// impact = "bookmarkを追加・解除できず、本文とMessages filterの状態が更新できない"
-// distinction = "static markupだけでなくmount後のclickとtarget identityを確認し、typecheck/buildでは得られない操作契約を補う"
-// @end-test-value
 /** ブックマークがネイティブボタンで切り替わり、通知が対象メッセージを指すことを確かめる。 */
 test("SessionMessageColumn はbookmark controlをnative buttonで操作する", async () => {
   const messages: Message[] = [
@@ -2391,15 +2236,6 @@ test("SessionMessageColumn はbookmark controlをnative buttonで操作する", 
   }
 });
 
-// @test-value v1
-// kind = "regression"
-// claim = "個別collapse controlとmessage本文は同じtext wrapperに属し、Detailsはそのwrapperの外側に残る"
-// oracle = { type = "contract", ref = "accepted behavior: 個別の縮小・展開controlはMessage本文領域だけをownerにする" }
-// failure_mode = "collapse controlのoverlay ownerがmessage card全体になり、展開したDetails上へcontrolが追従する"
-// scope = "SessionMessageColumn message text owner boundary"
-// lifecycle = "permanent"
-// distinction = "個別・一括操作の状態遷移ではなく、本文とDetailsのDOM owner境界を検証する"
-// @end-test-value
 /** 縮小ボタンは本文の操作として置き、別のDetailsを縮小の持ち主にしない。 */
 test("SessionMessageColumn は個別collapse controlを本文wrapper内に保ちDetailsをownerに含めない", async () => {
   const messages = [createArtifactMessage()];
@@ -2580,17 +2416,6 @@ function installMessageFindHighlights(mounted: MountedSessionMessageColumn) {
   return highlights;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Findで選んだ子の結果が折りたたまれていれば展開し、複数の結果本文をまたいで選択した一致だけを現在位置にする"
-// oracle = { type = "contract", ref = "#716 第5版レビュー指摘6" }
-// fault = "一致件数だけ増えて結果内に移動できない、または同じパスがある先頭の結果を選び続ける"
-// observable = "Findの次候補操作後に現在のCSS Highlightが指す本文"
-// observation_boundary = "component-behavior"
-// scope = "保存された管理下の子の結果をSessionMessageColumnで検索"
-// lifecycle = "permanent"
-// distinction = "Storage Workerの一致テストではネストしたMarkdown本文の展開と選択を検出できない"
-// @end-test-value
 /** 同じパスが2件の結果にあっても、次候補では2件目の本文を強調する。 */
 test("paged Find expands and highlights the selected managed result body", async () => {
   const path = "C:\\task\\file.ts";
@@ -2698,18 +2523,6 @@ test("paged Find expands and highlights the selected managed result body", async
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "PreviewとSourceで検索順が違っても同一anchor内の各原文出現とentity・escapeの変換前後を対応付け選択を往復維持する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/913" }
-// fault = "表示mode切替で数値ordinalを持ち越す、同じ強調要素内の別出現へ移る、またはentity・escapeのtoken長差で別のraw出現を選ぶ"
-// observable = "Find現在位置、強調anchor、SourceのCSS Highlightの原文offsetと文字列"
-// observation_boundary = "component-behavior"
-// scope = "local Findの表示mode切替"
-// lifecycle = "permanent"
-// impact = "利用者が選んだURL内や変換された表示文字の出現をSourceで確認できない"
-// distinction = "shared範囲helperはReact選択とmode変更を通らない。各3出現だけで順序逆転・同一要素・token長差を検証する"
-// @end-test-value
 /** PreviewとSourceで見かけの順序が変わっても、同じ元Markdownの出現を選択し続ける。 */
 test("chat Find preserves each raw occurrence across Preview and Source order changes", async () => {
   const text = "[表示](C:/needle/needle.md) needle";
@@ -2811,18 +2624,6 @@ test("chat Find preserves each raw occurrence across Preview and Source order ch
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "原文検索は引用内の参照定義も各出現を一度数え最初の表示参照へ移動し、画像と水平線は対応要素、未参照定義と非表示画像は所属messageを強調する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/913" }
-// fault = "参照先の数だけ件数を増やす、未参照原文や非text表示先を捨てる、または空の引用・装飾要素や無関係の表示文字を強調する"
-// observable = "Find件数、強調要素のlabel・画像shell class・水平線tag・message body属性と所属行"
-// observation_boundary = "component-behavior"
-// scope = "local Findのreference、画像、水平線、表示先なしの強調"
-// lifecycle = "permanent"
-// impact = "画像pathや未参照定義の一致を見失うか誤った場所を一致と理解する"
-// distinction = "parser metadata単体ではcolumnの結果選択とfallbackを確認できない。小さい3messageで一対多と非text表示先・非表示祖先の境界を通す"
-// @end-test-value
 /** Sourceにしかない一致は、最初の参照・画像外枠・メッセージ本体の順に適切な移動先を選ぶ。 */
 test("chat Find targets first reference, image shell and message fallback", async () => {
   const previousIntersectionObserver = globalThis.IntersectionObserver;
@@ -2905,18 +2706,6 @@ test("chat Find targets first reference, image shell and message fallback", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "数式エラーと通常本文に同じ語がある場合、Previewの表示一致は本文を強調し原文一致は数式全体を示してSourceでも同じ出現を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md; src/chat/conversation/message-rendered-search-text.ts" }
-// fault = "数式エラー文字をDOM表示検索へ混ぜ、本文の選択を数式内へずらすか原文一致を見失う"
-// observable = "Find件数・説明、CSS Highlightの文字と親段落、数式target、Sourceの原文offset"
-// observation_boundary = "component-behavior"
-// scope = "local Findの不正math fenceと本文の選択"
-// lifecycle = "permanent"
-// impact = "未完成の数式を含む応答でも利用者が選んだ本文と数式を取り違えず確認できる"
-// distinction = "projection照合だけでは現在選択のDOM ordinalと要素強調・Source切替の接続を確認できない。短い1messageで2出現を辿る"
-// @end-test-value
 /** 数式のエラー表示を通常の可視本文の一致範囲と混同しない。 */
 test("chat Find separates math errors from visible text highlights", async () => {
   const text = "before\n\n```math\n\\frac{needle\n```\n\nafter needle";
@@ -2971,18 +2760,6 @@ test("chat Find separates math errors from visible text highlights", async () =>
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "paged Findは保存領域の総hitに未保存末尾とpendingだけを加算し、globalordinalを移動して保存hitの本文pageへ進み、Closeでqueryをcancelする"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 全履歴Findの総件数・live末尾・取消" }
-// fault = "loaded保存hitを重複加算する、64件pageを全件と表示する、遠いordinalで誤った本文を読み込む、またはCloseでcancelしない"
-// observable = "Find barの件数、onLoadMessagePageのhistory index、queryのoffset/stamp、cancel requestId"
-// observation_boundary = "component-behavior"
-// scope = "paged-conversation-find"
-// lifecycle = "permanent"
-// impact = "大きな保存履歴と未保存送信・待機本文を一つのFindで正確に探索できる"
-// distinction = "query hook testは実際のFind bar、loaded本文と保存件数の重複排除、pendingの順序を通らない"
-// @end-test-value
 /** ページ検索の保存済み総数を使い、現在ページの重複を除いて未保存末尾とpendingだけを加える。 */
 test("paged Find counts global saved hits and only unsaved tail and pending", async () => {
   const requests: Array<
@@ -3083,18 +2860,6 @@ test("paged Find counts global saved hits and only unsaved tail and pending", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Preview検索は原文リンク先の一致をanchor強調とFind説明で示し、表示一致を二重計上せず通常link操作と文字Highlightを保つ"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/887" }
-// fault = "原文一致を数えない、別messageのanchorを強調する、表示本文を二重に数える、または検索が通常link操作を妨げる"
-// observable = "Findの件数と短い説明、強調anchorの所属message、CSS Highlight、linkのopen callback"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumnのlocal Findと原文一致表示"
-// lifecycle = "permanent"
-// impact = "リンク先だけにあるファイル名を検索し、見つかった根拠と通常本文を同時に確認できる"
-// distinction = "shared matcherではReactの結果選択・要素強調・link操作・Closeの接続を確認できない。短い2messageで操作境界を検証する"
-// @end-test-value
 /** リンク先URLだけの一致はSource Matchとして案内し、Markdown表示を置き換えたり可視一致を重複計上したりしない。 */
 test("chat Find shows raw-only link matches without replacing Markdown or duplicating visible hits", async () => {
   /** 可視本文のハイライト登録を元文のみの一致と区別して観測する代替実装。 */
@@ -3234,18 +2999,6 @@ test("chat Find shows raw-only link matches without replacing Markdown or duplic
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "原文一致への移動後はDOM更新で読取位置を強制せず、別の一致を選択すれば再び移動できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 全履歴Findと結果への移動" }
-// fault = "一致選択後の本文更新や仮想行変更のたびに同じ原文一致へスクロールする"
-// observable = "原文一致選択時とDOM更新後のscrollTop、強調要素と現在位置"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumnの原文一致とDOM更新"
-// lifecycle = "permanent"
-// impact = "検索結果を選択したまま会話を読む位置がstreaming中に戻される"
-// distinction = "共有matcherのtestではDOM更新と選択移動の接続を確認できない"
-// @end-test-value
 /** Source Matchへ移動した後でDOMが変わっても、読み進めた位置を奪わない。 */
 test("chat Find preserves the reading position on DOM updates after navigating to a source match", async () => {
   const mounted = await mountSessionMessageColumn({
@@ -3325,18 +3078,6 @@ test("chat Find preserves the reading position on DOM updates after navigating t
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxiliaryのpaged Findは保存原文一致・未保存tail・pendingを各1回数え、要素強調と履歴page移動を対応させ、tailとpendingのmode切替選択を維持する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/887; docs/design/desktop-ui.md: 全履歴Find" }
-// fault = "保存結果ordinalを表示一致ordinalと誤解する、loaded保存本文を加算する、または循環移動やmode切替でtail/pending原文一致の選択を失う"
-// observable = "Find件数と循環移動順、強調anchorのlabelとpending所属、onLoadMessagePageのhistory index"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumnのpaged保存検索とtail/pending合流"
-// lifecycle = "permanent"
-// impact = "Main/Auxiliaryどちらでも保存前後のリンク先を一続きの検索結果として辿れる"
-// distinction = "worker testはrendererの未保存合流とpending表示を通らない。明示した保存API結果で2ownerの接続を検証する"
-// @end-test-value
 /** MainとAuxiliaryの両方で、保存済み・未保存末尾・pendingの元文一致を結合して辿れる。 */
 test("paged raw Find merges saved, tail and pending matches for Main and Auxiliary", async () => {
   for (const sessionId of ["main", "auxiliary"]) {
@@ -3423,18 +3164,6 @@ test("paged raw Find merges saved, tail and pending matches for Main and Auxilia
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryの保存Findはmode切替で原文範囲anchorを初回要求へ渡し返されたglobal ordinalのpageと選択へ移る"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/913" }
-// fault = "anchorを渡さず旧ordinalを使うかanchorOrdinalを無視して最初の保存pageを選ぶ"
-// observable = "searchConversationのanchorとoffset/stamp、Find現在位置、Source Highlight、読み込んだhistory index"
-// observation_boundary = "component-behavior"
-// scope = "paged Findの保存原文出現とmode切替"
-// lifecycle = "permanent"
-// impact = "長い履歴の選択中URLをSourceで確認すると別の保存結果へ移る"
-// distinction = "local切替testは保存APIとglobal ordinal page取得を通らない。2ownerと64件境界だけをcanned保存結果で検証する"
-// @end-test-value
 /** 両ownerでモード切替時に元文アンカーを引き継ぎ、サーバーが返す全体順位へ移動する。 */
 test("paged Find uses raw anchors and returned global ordinals across modes for both owners", async () => {
   for (const sessionId of ["main", "auxiliary"]) {
@@ -3547,16 +3276,6 @@ test("paged Find uses raw anchors and returned global ordinals across modes for 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "検索中もライブ応答の更新と確定を反映し、最新の本文へ移動できる"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
-// fault = "ライブ応答を古い本文で検索し続ける、または確定後もライブ本文が一致に残る"
-// observable = "検索件数、結果移動、CSS Highlightの文字列"
-// observation_boundary = "component-behavior"
-// scope = "ConversationMessageColumnのライブ応答の検索"
-// lifecycle = "permanent"
-// @end-test-value
 /** ライブ応答の更新と確定に合わせて、検索件数と移動先のハイライトが更新される。 */
 test("ConversationMessageColumn の検索はlive更新と確定を反映する", async () => {
   const messages = Array.from({ length: 40 }, (_, index): Message => ({
@@ -3644,16 +3363,6 @@ test("ConversationMessageColumn の検索はlive更新と確定を反映する",
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じキーの本文が更新されたり、対象行が削除されたりすると検索結果も更新される"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/887" }
-// fault = "同じキーやSource表示中に変更した本文を見落とし、古い一致を残す"
-// observable = "本文更新、表示モードの切替、行の削除後の検索件数"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumnの検索結果の更新"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同じキーの本文を表示モードの切替前後で変更しても、新しい本文だけが検索に一致する。 */
 test("SessionMessageColumn の検索は同じkeyの本文変更と削除を反映する", async () => {
   const first: Message = { role: "assistant", text: "**needle** first" };
@@ -3812,18 +3521,6 @@ test("SessionMessageColumn は検索開始時に未mountの最初の一致へ移
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問で分割された本文のFindはsource/previewの一致番号を維持して前後の本文を強調・移動し、質問解決後も検索できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 全履歴Findのsource/preview検索意味とglobal ordinal" }
-// fault = "最初の本文断片しか検索しない、フォームの文字を数える、または置換中の質問分だけ後続本文の一致番号をずらす"
-// observable = "Find件数、CSS HighlightのRange内容と現在Rangeの所属本文、前後移動時のscrollIntoView対象"
-// observation_boundary = "component-behavior"
-// scope = "inline question message Find"
-// lifecycle = "permanent"
-// impact = "質問以降の検索結果に到達できず、会話の情報を見失う"
-// distinction = "既存Find testは質問による本文分割と質問原文の置換を通らない。2質問形式と2表示modeの短いDOM操作で公開検索契約を守る"
-// @end-test-value
 /** 質問カードを挟む本文は本文内の出現順で辿り、質問を解決した後も同じ一致を保つ。 */
 test("質問前後のFindは本文の一致番号で強調・移動し解決後も保持する", async () => {
   /** 質問の前後どちらに現在一致が付いたかをDOM範囲で観測する。 */
@@ -3969,18 +3666,6 @@ test("質問前後のFindは本文の一致番号で強調・移動し解決後�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "承認の要約や詳細と本文に同じ検索語があっても、Findの件数・強調・前後移動は本文の一致だけを対象にする"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Rendering PolicyとStreaming projectionの検索契約" }
-// fault = "承認の要約または閉じた詳細がDOM検索へ混入し、本文の一致番号と強調・移動先がずれる"
-// observable = "Find件数、CSS HighlightのRange内容と所属text、前後移動時のscroll対象、詳細開閉・承認解除後の一致"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumnのPreview／Sourceにおけるinline承認と本文Find"
-// lifecycle = "permanent"
-// impact = "利用者が本文の検索結果へ移動できず、非表示の承認詳細を現在位置として選んでしまう"
-// distinction = "既存の質問Findは操作面が本文DOMの外にあり、承認を含むMarkdown内の検索境界を通らない。既存DOM fixtureで2表示modeの短い操作を確認する"
-// @end-test-value
 /** 承認詳細を開閉し要求を解除しても、Findは承認欄ではなく本文の一致のみを辿る。 */
 test("承認の詳細開閉と解除を通してFindは本文の一致だけを辿る", async () => {
   /** 承認パネルの状態により本文のハイライト範囲がずれていないか観測する。 */
@@ -4085,18 +3770,6 @@ test("承認の詳細開閉と解除を通してFindは本文の一致だけを�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じmessageの表示一致・原文一致の次にpending一致へ移動し、message削除後は残るpendingへ現在位置をclampする"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/887" }
-// fault = "表示と原文の別出現を失う、pendingを誤順序で数える、または結果減少後に選択を失う"
-// observable = "件数、現在highlightの所属node、原文一致の強調anchor、message削除後の件数とhighlight"
-// observation_boundary = "component-behavior"
-// scope = "local chat Findの混在順序と現在位置clamp"
-// lifecycle = "permanent"
-// impact = "保存前後のチャット検索で結果の前後関係と移動先を維持する"
-// distinction = "matcher単体はpendingとの合流とReact再描画後のclampを通らない。短い1messageとpendingの遷移を検証する"
-// @end-test-value
 /** PreviewとSourceで未保存のpendingまで順に数え、件数が減ったとき現在位置を末尾の有効範囲に収める。 */
 test("SessionMessageColumn の検索は表示・原文とpendingを順に数え現在位置をclampする", async () => {
   /** モード切替時に取り直された全一致と現在一致の範囲を捕捉する。 */
@@ -4538,18 +4211,6 @@ test("SessionMessageColumn は上側rowの可変高再計測後も表示位置�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "再計測のscroll補正判定は行末がviewport上端と一致する行を含み、上端を跨ぐ行と下側の行は対象にしない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: message list follow mode" }
-// fault = "viewport先頭を跨ぐanchor行の増減を全量scrollTopへ加算して段落位置をずらす"
-// observable = "境界前後の行に対する補正可否"
-// observation_boundary = "implementation"
-// scope = "virtual message row measurement adjustment boundary"
-// lifecycle = "permanent"
-// impact = "読みかけの行の高さ増減を全量補正すると閲覧位置がずれる"
-// distinction = "DOM testでは到達しにくい行末とviewport上端の一致・1px差を小さい判定testで確認する"
-// @end-test-value
 /** 上方向へ移動中でも、下端が表示先頭以前にある行だけをアンカー補正の対象にする。 */
 test("SessionMessageColumn は上方向scroll中も上側rowのvisible anchorを補正する", () => {
   assert.equal(
@@ -4655,18 +4316,6 @@ test("SessionMessageColumn は非表示から復帰したとき独自に末尾�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "StableSessionMessageColumnはcallbackの再生成だけで既存messageを再描画しない"
-// oracle = { type = "contract", ref = "Issue #714: 親callback更新時も既存Markdown画像を保持する" }
-// fault = "callback参照の更新だけでmemoized message columnが再描画され、既存messageの本文評価や画像lifecycleがやり直される"
-// observable = "既存Message.text getterの読み取り回数"
-// observation_boundary = "component-behavior"
-// scope = "StableSessionMessageColumnのcallback安定化境界"
-// lifecycle = "permanent"
-// impact = "composer入力時の無関係な親更新で表示済み会話の画像が再mountされる"
-// distinction = "ConversationMessageColumnのprojection生成を通した回帰とは別に、共通stable boundary単体のmemo動作を観測する"
-// @end-test-value
 /** コピーのコールバックだけを交換しても、安定化した列の既存本文は再描画しない。 */
 test("StableSessionMessageColumn は callback の再生成だけでは既存 message を再描画しない", async () => {
   let messageTextReadCount = 0;
@@ -4699,18 +4348,6 @@ test("StableSessionMessageColumn は callback の再生成だけでは既存 mes
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "ConversationMessageColumnは親callbackの再生成だけで既存messageの本文を再評価しない"
-// oracle = { type = "contract", ref = "Issue #714: ConversationMessageColumnから共通SessionMessageColumnへの既存Markdown保持" }
-// fault = "ConversationMessageColumnが生成するcharacter・Set・callbackが親更新だけでSessionMessageColumnへ伝播し、既存messageのMarkdown処理が再実行される"
-// observable = "既存Message.text getterの読み取り回数"
-// observation_boundary = "component-behavior"
-// scope = "ConversationMessageColumnの共通stable boundary"
-// lifecycle = "permanent"
-// impact = "composer入力時に表示済み会話のMarkdown画像が再mountされ、loading状態や表示位置が失われる"
-// distinction = "StableSessionMessageColumn単体の確認とは別に、実際のConversationMessageColumn componentでprojection・character・Set生成を通した親更新を観測する"
-// @end-test-value
 /** ConversationMessageColumnでも、通知関数の再生成だけでは既存本文の評価を繰り返さない。 */
 test("ConversationMessageColumn は callback 再生成だけでは既存 message を再評価しない", async () => {
   let messageTextReadCount = 0;
@@ -4743,18 +4380,6 @@ test("ConversationMessageColumn は callback 再生成だけでは既存 message
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "閲覧中は本文更新の前後で同じ末尾復帰buttonを提供し、操作後に会話listへfocusを戻し、追従中はbuttonを隠す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: message list follow mode" }
-// fault = "本文更新で末尾復帰buttonの操作名や内容が変わる、操作callbackが動かない、復帰後のfocusがlistに戻らない、または追従中も表示する"
-// observable = "本文更新前後のbutton数・accessible name・textContent・icon数・callback回数・document.activeElement"
-// observation_boundary = "component-behavior"
-// scope = "session-message-following"
-// lifecycle = "permanent"
-// impact = "履歴を読みながら新着へ戻る経路とkeyboardでの閲覧継続を保証する"
-// distinction = "hookの追従状態testでは検証できない実buttonとfocusを既存DOM fixtureで確認する"
-// @end-test-value
 /** 本文が更新されても末尾復帰ボタンは同じノードであり、操作すると会話にフォーカスを戻す。 */
 test("SessionMessageColumn は本文更新前後で同じ末尾復帰buttonと会話へのfocusを提供する", async () => {
   let jumps = 0;
@@ -4811,18 +4436,6 @@ test("SessionMessageColumn は本文更新前後で同じ末尾復帰buttonと�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "overflowする仮想会話の未mount行へのanchor requestは実測位置からoffsetを復元し、非表示からの復帰と上側行・anchor行自身の行高再計測で位置を失わない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: message list follow mode" }
-// fault = "再表示時の遅いjumpや再計測がanchor offsetを上書きする"
-// observable = "rowのviewport offsetとlist.scrollTop"
-// observation_boundary = "component-behavior"
-// scope = "100行の仮想会話、clampしたscroll、disabledからの再表示、ResizeObserverとRAFを跨ぐanchor補正。非表示中の測定通知・cache保持自体は検証せず、Previewの配線と実CSS折返しはbrowser確認対象"
-// lifecycle = "permanent"
-// impact = "履歴の復帰先を行先頭へずらさず、再計測後も読んでいた段落を維持する"
-// distinction = "cache testのrequest handoffとは異なり、virtualizerがDOMへ投影する行位置、scroll上限と後続の測定通知を通す"
-// @end-test-value
 /** 非表示から再計測した仮想行に、前の可視アンカーとその相対オフセットを復元する。 */
 test("SessionMessageColumn は再計測した行へanchor offsetを復元する", async () => {
   const messageKeys = Array.from(
@@ -4998,18 +4611,6 @@ test("SessionMessageColumn は再計測した行へanchor offsetを復元する"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "応答Detailsは操作ごとの失敗・exit code・error・truncationとpartial出力を一緒に表示し、古い操作の欠損を成功として表示しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Turn Summary Operations" }
-// fault = "出力があるfailed操作の結果を落とすか、古い操作へ成功/exit code 0を補完する"
-// observable = "artifact-operation-body内のFailed、Exit code、error alert、Output Truncated、出力previewと旧操作本文"
-// observation_boundary = "component-behavior"
-// scope = "message-details-individual-operation-result"
-// lifecycle = "permanent"
-// impact = "通常履歴の操作結果と出力完全性を誤認する"
-// distinction = "projectionの値や型検査では実際のDetailsに結果が表示されることを検証できない"
-// @end-test-value
 /** 個別の操作結果を詳細欄で分けて表示し、新しい項目がない旧形式も扱う。 */
 test("Details keeps individual operation results and legacy missing fields", () => {
   const message = createArtifactMessage();
@@ -5353,18 +4954,6 @@ test("SessionMessageColumn は未選択時に response action を描画しない
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "本文選択がない会話操作ではselection toolbar用のviewport矩形を読まない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: UI Implementation Boundary" }
-// fault = "未選択のscrollやDOM更新でもtoolbar位置のlayout計測を行う"
-// observable = "message listのgetBoundingClientRect呼び出し回数"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumn selection response actions"
-// lifecycle = "permanent"
-// impact = "通常の会話閲覧・streaming時に不要な同期layout計測が発生する"
-// distinction = "既存testはtoolbarの有無を検証するが、未選択時のgeometry readを観測しない"
-// @end-test-value
 /** アクションが利用可能でも未選択なら、選択やスクロールのイベントで矩形を取得しない。 */
 test("SessionMessageColumn は未選択時にselection toolbarの矩形を計測しない", async () => {
   const mounted = await mountSessionMessageColumn({
@@ -5452,18 +5041,6 @@ test("SessionMessageColumn は pending response text も response action 対象�
   assert.equal(pendingBody.getAttribute("data-message-text-actions"), "true");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "選択範囲がassistant本文内にあるときresponse action toolbarを表示し、対象外本文では除去する。Source切替時は既存toolbarを除去し、Source本文を新たに選択した場合は再表示する"
-// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx: updateSelectionToolbar" }
-// fault = "user message選択でtoolbarが残る、Source切替後の既存toolbarが残る、Source本文の新規選択でtoolbarが再表示されない、copy/quote actionが選択本文を受け取れない"
-// observable = "mounted SessionMessageColumn DOMとselectionchange・resize・scrollによるtoolbarの表示・除去、Source本文の再選択後のtoolbar、copy/quote callback"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumn selection response actions"
-// lifecycle = "permanent"
-// impact = "assistant response text actionの到達性と非対象messageへの誤表示を防ぐ"
-// distinction = "selection eventの実DOM遷移を検証し、static markupやtypecheckではselection ownerとlifecycleを確認しない"
-// @end-test-value
 /** 適格な本文選択にだけツールバーを出し、コピー・引用の対象を選択文字列に限定する。 */
 test("SessionMessageColumn は選択範囲にだけ response action toolbar を表示する", async () => {
   const copiedTexts: string[] = [];
@@ -5797,18 +5374,6 @@ test("SessionMessageColumn の Source は通常 message と pending の元 Markd
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "pending rowとlive approval/elicitationは既存messageの後、bottom anchorの前へ一度ずつ維持される"
-// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx" }
-// fault = "実行中のrequest UIを既存messageの途中へ挿入するか末尾のpending/approvalを失う"
-// observable = "pending row、承認groupのaccessible name、approval/elicitation custom content、既存messageとanchorのDOM順"
-// observation_boundary = "component-behavior"
-// scope = "session-message-live-request-tail"
-// lifecycle = "permanent"
-// impact = "実行中requestへの承認・入力操作が会話末尾で見つからなくなる"
-// distinction = "Main transcriptの大量messageを含む末尾位置と各live requestの内容を同時に確認する"
-// @end-test-value
 /** 仮想ウィンドウの末尾でpendingと進行中の承認・質問への導線を維持する。 */
 test("SessionMessageColumn は pending と live approval\/elicitation を message window の末尾で維持する", () => {
   const html = renderSessionMessageColumn({
@@ -5836,18 +5401,6 @@ test("SessionMessageColumn は pending と live approval\/elicitation を messag
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "承認要求はページング有無によらず受信時の本文位置付近で操作でき、後続本文より前に保たれ、解決・終了後は会話本文だけを保持する"
-// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx" }
-// fault = "承認が会話の外や後続本文の末尾へ流れる、本文更新で操作中のcardが置換される、別requestへ判断を送る、または解決・終了後も古い承認操作が残る"
-// observable = "応答行内の本文と承認cardのDOM順、許可・拒否callbackのrequestとdecision、解決・終了後の本文と操作面"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumnのページングと未投影・投影済み応答における承認操作"
-// lifecycle = "permanent"
-// impact = "利用者が実行中の会話から承認を見つけられず、古い要求や別の要求へ判断する誤操作につながる"
-// distinction = "既存のcard単体testでは会話内の配置を、末尾SSR testではページングと解決時の操作遷移を検出できない。既存DOM fixtureの4組合せで確認する"
-// @end-test-value
 /** 承認は届いた応答位置に表示され、そこで選択した判断を通知して閉じられる。 */
 test("SessionMessageColumn は承認を受信時の応答位置で操作して閉じる", async () => {
   for (const paged of [false, true]) {
@@ -5990,18 +5543,6 @@ test("SessionMessageColumn は承認を受信時の応答位置で操作して�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ承認要求を空本文へ表示した後に本文が届いても、詳細の開状態とkeyboard focusを保持して同じ要求を判断できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#approval-requestsとdocs/design/ui-design-guidelines.mdの操作位置・focus維持" }
-// fault = "空本文から非空本文への遷移で承認cardが再mountされ、詳細が閉じるかfocusが外れる"
-// observable = "詳細toggleとcardのDOM同一性、aria-expanded、詳細のhidden、document.activeElement、許可callbackのrequestとdecision"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumnの未投影／投影済み応答とPreview／Sourceにおける空本文からの承認操作"
-// lifecycle = "permanent"
-// impact = "詳細を読んでいる途中に内容と操作位置を失い、keyboardで承認判断を継続できなくなる"
-// distinction = "既存の承認位置testは初めから本文があり、card単体testは本文rendererの親切替を通らない。既存DOM fixtureの4条件で状態とfocusを直接確認する"
-// @end-test-value
 /** 空の応答に届いた承認は、後から本文が到着しても詳細の開閉状態と操作フォーカスを失わない。 */
 test("空本文への承認は本文到着後も詳細とfocusを保持する", async () => {
   for (const projected of [false, true]) {
@@ -6077,18 +5618,6 @@ test("空本文への承認は本文到着後も詳細とfocusを保持する", 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同一承認の詳細とfocusは、同じturnの質問の追加・更新・解決を通して保持され、質問回答と次の承認判断を継続できる"
-// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx; docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
-// fault = "質問による本文分割の変化で承認が再mountされ、詳細やfocusが失われる、または質問と承認の応答先を取り違える"
-// observable = "承認cardと詳細toggleのDOM同一性、aria-expanded、詳細のhidden、activeElement、質問回答と許可・拒否callback、新しい承認の初期状態"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumnの未投影／投影済み応答とPreview／Sourceにおける承認と質問の同時表示"
-// lifecycle = "permanent"
-// impact = "質問が届くたびに閲覧中の詳細とkeyboard操作位置を失い、承認判断の継続が妨げられる"
-// distinction = "既存の空本文・本文更新testでは質問による描画ownerの分割と結合を通らない。既存DOM fixtureで同時要求の操作継続性を検証し、型検査や静的描画では分からない再mountを検出する"
-// @end-test-value
 /** 質問が追加・更新・解決されても、共存する承認カードの詳細とフォーカスを維持する。 */
 test("質問の追加・更新・解決でも同じ承認の詳細とfocusを保持する", async () => {
   for (const projected of [false, true]) {
@@ -6245,18 +5774,6 @@ test("質問の追加・更新・解決でも同じ承認の詳細とfocusを保
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "承認はMarkdownのblockを分断せず受信位置付近へ入り、参照linkと後続本文を保ち、Sourceや縮小済み応答でも操作できる"
-// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx" }
-// fault = "code fence途中へcardを挿入して本文を壊す、参照定義との分割でlinkを失う、またはSourceやcollapseで承認を隠す"
-// observable = "code block・link・承認card・後続段落のDOM順序、元source本文と承認control"
-// observation_boundary = "component-behavior"
-// scope = "SessionMessageColumnから実Markdown rendererへの承認挿入"
-// lifecycle = "permanent"
-// impact = "実行内容の説明を読めなくなるか、承認待ちを解消できなくなる"
-// distinction = "本文とcardの平文順序testではMarkdown構造・参照解決・表示切替を検証できない。短い1応答のPreviewとSourceで確認する"
-// @end-test-value
 /** 承認はMarkdownブロックの途中を壊さない位置に挿入され、Sourceでも縮小済みの応答でも操作できる。 */
 test("承認はMarkdownのblock境界へ入りSourceと縮小済み応答でも操作できる", async () => {
   const text =
@@ -6334,18 +5851,6 @@ test("承認はMarkdownのblock境界へ入りSourceと縮小済み応答でも�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "投影済みの実行中assistant本文と処理中bubbleを同じレスポンス枠に表示する"
-// oracle = { type = "contract", ref = "Issue #742: 完了条件; docs/design/desktop-ui.md: pending中のlive activity / streaming response" }
-// fault = "streaming本文と処理中bubbleが別のassistant行に分かれ、avatarと本文を重複して見せる"
-// observable = "assistant本文を持つmessage row内の処理中bubble、avatar、本文の出現回数"
-// observation_boundary = "component-behavior"
-// scope = "session-message-streaming-response"
-// lifecycle = "permanent"
-// impact = "返答と処理状態の所属が分からず、別の応答が始まったように誤認する"
-// distinction = "内容未到着の応答枠を確認するtestと異なり、本文投影後の同一枠を確認する"
-// @end-test-value
 /** 投影済みの実行中本文を再利用しながら、末尾の処理中バブルは別に表示する。 */
 test("SessionMessageColumn は projection 済みの実行中 assistant text と末尾の処理中bubbleを表示する", () => {
   const liveAssistant = {
@@ -6404,18 +5909,6 @@ test("SessionMessageColumn は projection 済みの実行中 assistant text と�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainまたはAuxiliaryの応答は本文未到着・streaming・保存済み本文との不一致でも一つの応答枠に処理中表示を保ち、終了後と次のrunでは前の応答を処理中にしない"
-// oracle = { type = "contract", ref = "Issue #742: 完了条件" }
-// fault = "保存済み本文がlive本文と異なると別のpending行へ戻るか、run終了後もindicatorや重複本文が残るか、次のrunで前の応答へindicatorが付く"
-// observable = "ConversationMessageColumnの投影を通した各状態の応答枠内indicator数、avatar数、本文と独立pending行の数"
-// observation_boundary = "component-behavior"
-// scope = "session-message-streaming-terminal-transition"
-// lifecycle = "permanent"
-// impact = "利用者が応答終了を判断できず、同じ返答を別のメッセージと誤認する"
-// distinction = "同じmounted conversationで実投影とbridge保持を通す小規模な状態遷移検証。型検査や単体projection検証ではDOM内の所属・重複を検出できない。provider別の終端通知生成は対象外"
-// @end-test-value
 /** ライブと保存本文が一時的に一致しなくても、各実行終端まで応答枠を入れ替えない。 */
 test("ConversationMessageColumn は本文不一致を含む応答遷移から各終端まで同じ応答枠を維持する", async () => {
   for (const messageSourceKind of ["session", "auxiliary"] as const) {
@@ -6567,18 +6060,6 @@ test("ConversationMessageColumn は本文不一致を含む応答遷移から各
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実行開始直後から内容未到着でも会話末尾に処理中bubbleとaccessible statusを表示する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: pending中のlive activity / streaming response" }
-// fault = "最初のassistant本文やrequestが到着するまで実行状態の行が表示されない"
-// observable = "最後のmessage、pending indicator、bottom anchorのDOM順とstatus announcement"
-// observation_boundary = "component-behavior"
-// scope = "session-message-empty-running-tail"
-// lifecycle = "permanent"
-// impact = "送信直後に処理が開始されたか分からず、応答待ちの状態を見失う"
-// distinction = "本文やrequestを持つ応答枠のtestと異なり、run開始直後の空状態を確認する"
-// @end-test-value
 /** 実行開始時にまだ本文が届いていなくても、処理中であることを末尾のバブルで示す。 */
 test("SessionMessageColumn は内容未到着でも末尾に処理中bubbleを描画する", () => {
   const html = renderSessionMessageColumn({
@@ -6602,18 +6083,6 @@ test("SessionMessageColumn は内容未到着でも末尾に処理中bubbleを�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryの実行中応答内のelicitationは、履歴スクロール後も同一requestの未送信回答を保持して送信し、新しいrequestには持ち越さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: pending中のlive activity / streaming response" }
-// fault = "仮想化で入力formが再mountされて選択が初期値へ戻り、意図しない回答を送信するか、request終了後も応答行を保持し続ける"
-// observable = "実projectionを通した履歴の往復scroll後のselect値と送信payload、次requestの初期値、request終了後の仮想rowの解放"
-// observation_boundary = "component-behavior"
-// scope = "conversation-elicitation-virtualization"
-// lifecycle = "permanent"
-// impact = "過去の会話を参照しただけで入力が失われ、別のブランチへの操作など誤った回答につながる"
-// distinction = "既存のpending配置testは入力状態と仮想範囲の往復を扱わない。2種類の会話で実DOM操作と送信結果を検証し、全履歴の常時mountによる代替も検出する"
-// @end-test-value
 /** 仮想スクロールで入力中の質問を画面外へ出しても、送っていない回答を失わない。 */
 test("ConversationMessageColumn は履歴スクロールを挟んでも elicitation の未送信回答を保持する", async () => {
   for (const messageSourceKind of ["session", "auxiliary"] as const) {
@@ -6753,18 +6222,6 @@ test("ConversationMessageColumn は履歴スクロールを挟んでも elicitat
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問の会話pageを離れて戻っても同じrequestの未送信回答を保持し、質問は元の会話位置で送信できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Elicitationの入力待ち" }
-// fault = "最新pageから過去pageへ移動した際に未送信回答を初期値へ戻す"
-// observable = "過去pageでのフォーム非表示と最新pageへ戻ったDOM内select値、Submit応答payload"
-// observation_boundary = "component-behavior"
-// scope = "conversation-paging-elicitation"
-// lifecycle = "permanent"
-// impact = "履歴を参照しただけで操作対象の回答が初期化される誤送信を防ぐ"
-// distinction = "既存scroll testはmessagesのpage交換とpending rowの消滅を通らない"
-// @end-test-value
 /** 表示する履歴ページを入れ替えても、入力待ち質問の回答を保持する。 */
 test("SessionMessageColumn はpage交換でも入力待ち回答を保持する", async () => {
   const request: LiveElicitationRequest = {
@@ -6850,18 +6307,6 @@ test("SessionMessageColumn はpage交換でも入力待ち回答を保持する"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "canonical会話のelicitation送信中は履歴の往復でも実行buttonのspinnerを保持し、失敗後は同じ要求の操作へ戻る"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#ボタン; docs/design/desktop-ui.md: Elicitationの入力待ち" }
-// fault = "表示面の再描画で実行actionを失う、非実行buttonもspinnerになる、または送信失敗後にbusyが残る"
-// observable = "resolve APIのpayload、履歴scroll前後のspinner所属とdisabled、失敗後の操作可能性とerror"
-// observation_boundary = "consumer"
-// scope = "canonical-elicitation-action-feedback"
-// lifecycle = "permanent"
-// impact = "回答受付の完了を誤認した再操作や、失敗後に再送できない状態を防ぐ"
-// distinction = "request propsだけのcomponent testではconversationのaction保持と非同期失敗からの復帰を通らない。実hookと仮想化された表示を小さいfixtureで接続する"
-// @end-test-value
 /** 質問を送信して応答待ちの間は履歴を往復しても待機表示が続き、失敗した時点で解除される。 */
 test("ConversationMessageColumn は送信actionの待機表示を履歴往復と失敗まで維持する", async () => {
   const request = { ...createLiveElicitationRequest(), fields: [] };
@@ -6975,18 +6420,6 @@ test("ConversationMessageColumn は送信actionの待機表示を履歴往復と
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryの実会話投影で質問を該当位置へ一度だけ表示し、回答後と保存履歴で元本文と構造化候補を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms" }
-// fault = "共通質問componentへの配線漏れにより末尾へ重複表示するか、後続本文や解決済みの質問を失う"
-// observable = "実ConversationMessageColumnの質問前後のDOM順序、フォーム数、解決後および保存履歴の本文・候補"
-// observation_boundary = "component-behavior"
-// scope = "Main/Auxiliary inline question integration"
-// lifecycle = "permanent"
-// impact = "会話中の質問位置と文脈が変わり、質問に回答できない"
-// distinction = "InlineResponseContent単体の描画はconversationのowner判定とlive recordの受け渡しを通らない"
-// @end-test-value
 /** MainとAuxiliaryの本文で質問範囲を対応付け、回答後は質問を含む本文表示へ戻す。 */
 test("Main/Auxiliaryの会話へ質問範囲を接続し回答後に本文へ戻す", async () => {
   for (const messageSourceKind of ["session", "auxiliary"] as const) {
@@ -7105,18 +6538,6 @@ test("Main/Auxiliaryの会話へ質問範囲を接続し回答後に本文へ戻
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問内に表示できる受付済み回答だけを重複する入力行から隠し未確認や未取得の入力は維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms" }
-// fault = "質問内に回答がないまま元の入力を隠す、または質問と入力を二重表示する"
-// observable = "対応する質問の回答と各入力状態におけるuser row"
-// observation_boundary = "component-behavior"
-// scope = "Codex question response history projection"
-// lifecycle = "permanent"
-// impact = "回答を閲覧できなくなるか、同じ回答が会話内に重複する"
-// distinction = "入力storageのtestだけでは現在pageでの質問と回答の表示関係を検証できない"
-// @end-test-value
 /** 質問にひも付く入力は、対応する確定回答が画面に見えるときだけ非表示にする。 */
 test("question-linked input is hidden only when its confirmed answer is visible", async () => {
   const question: Message = {
@@ -7191,18 +6612,6 @@ test("SessionMessageColumn は pending message text があれば実行開始直�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "pending message textのconsumer可視性だけを切り替え、built-in待機文を省略しても処理中bubble・custom text・approval・error・実本文を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: pending中のlive activity / streaming response" }
-// fault = "built-in待機文を本文へ表示する、custom textを隠す、または同じrunのbubble/approval/error/live assistant textまで消す"
-// observable = "応答枠と本文textの独立した有無、approval/error/live assistant textのDOM"
-// observation_boundary = "component-behavior"
-// scope = "session-message-pending-text-visibility"
-// lifecycle = "permanent"
-// impact = "既定待機説明の重複を抑えながらrun状態、request、生成内容を失わない"
-// distinction = "text visibilityだけをfalseにし、run stateとlive request payloadは各入力へ独立して与える"
-// @end-test-value
 /** 組み込みのpending文言だけを省略し、カスタム文言と実行内容は表示に残す。 */
 test("SessionMessageColumn は built-in pending text を省略しても custom と実行内容を保持する", () => {
   const builtInHiddenHtml = renderSessionMessageColumn({
@@ -7307,18 +6716,6 @@ test("SessionMessageColumn は Auxiliary 実行中の pending row を group 内�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainと複数Auxiliaryを混在投影しても、保存済み本文と異なるlive応答の処理中状態は対象会話の指定位置にだけ表示される"
-// oracle = { type = "contract", ref = "Issue #742: 完了条件; docs/design/desktop-ui.md: pending中のlive activity / streaming response" }
-// fault = "本文一致または最後のassistantを選ぶため別会話・同じ会話の後続応答へindicatorが付くか、独立pending行とavatarが増える"
-// observable = "指定位置の保存済み応答枠内と全体のindicator数、assistant avatar数、独立pending行数"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-streaming-response-group"
-// lifecycle = "permanent"
-// impact = "処理中の対象会話を取り違え、別のassistant応答が始まったように見える"
-// distinction = "単一conversationの状態遷移testと異なり、実projectionで複数sourceを挿入した位置の所属を少数fixtureで検証する。型検査とprojection単体testでは表示側の取り違えを検出できない"
-// @end-test-value
 /** 同じライブ文字列が各履歴にあっても、応答の置換対象はMainと各Auxiliaryの投影キーで選ぶ。 */
 test("SessionMessageColumn は本文が異なるMain/Auxiliary応答を投影keyで識別する", () => {
   /** owner固有の保存本文と全ownerに共通するライブ文字列を組み合わせる。 */
@@ -7417,18 +6814,6 @@ test("SessionMessageColumn は pending 対象の Auxiliary group が window 外�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionComposerExpandedのidle DOMはattachment/view操作、closedなattachment menu、Add Directory/Add Directory By Path/Dirs、target dock、Cancel予約slot、settingsとSendの構成を維持し、Hide/reopen導線を置かず、Cancel slotを非activeで保つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock / Add Directory By Path" }
-// fault = "idle表示でattachment/view action・closedなattachment menu・Add Directory/Add Directory By Path/Dirs・target dock・Cancel slot・SendのDOM配置が崩れる、Hide/reopen導線が混入する、Cancel slotがactiveまたはbuttonを持つ、Sendがsettings group内へ移動する"
-// observable = "parsed SessionComposerExpandedのidle DOMにおけるattachment toolbar、closedなattachment menu、Skill直後のAdd Directory/Add Directory By Path/Dirs、composer-toolbar-view-actions、Hide/reopen導線の不在、target/Cancel slot、composer-control-row内のsettings groupとその外側のSend button"
-// observation_boundary = "component-behavior"
-// scope = "expanded ActionDock idle layout and Cancel slot"
-// lifecycle = "permanent"
-// impact = "SessionComposerExpandedのidle DOMで主操作とCancel予約領域の位置を維持し、誤操作可能なCancelを表示しない"
-// distinction = "CSS declaration testは共有slotの幅を確認し、running component testはactiveなCancelとdisabled Sendを確認し、このtestはSessionComposerExpanded単体のidle DOMを確認する"
-// @end-test-value
 /** 展開時はHideを出さず、設定を変える欄とは別のグループにSendを置く。 */
 test("SessionComposerExpanded は Hide を描画せず、Send を設定グループの外へ配置する", () => {
   const html = renderToStaticMarkup(
@@ -7659,18 +7044,7 @@ test("SessionComposerExpanded は Hide を描画せず、Send を設定グルー
   assert.equal(sendButton.disabled, true);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queue受付を提供しないComposerではrunning中のSendとApproval/Sandbox/Model/Depthを変更不可にし、Cancelの配置とidle/read-onlyの操作制約を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock" }
-// fault = "queue受付のないComposerでCancel/Sendのrunning状態が誤る、設定がrunning中に変更できる、またはread-onlyでも変更できる"
-// observable = "running/idle/read-onlyのCancel slot、Send disabled/title、Approval/Sandbox/Depth selectとModel triggerのdisabled属性"
-// observation_boundary = "component-behavior"
-// scope = "expanded ActionDock primary action without onQueueTurn"
-// lifecycle = "permanent"
-// impact = "queue受付のない状態で実行中の設定変更を防ぎ、CancelとSendの位置を維持する"
-// distinction = "queue受付未提供のComposer単体の描画属性を確認し、queue対応Appの次送信用設定やMain側の捕捉/保存の検査と区別する"
-// @end-test-value
+// ここではキュー受付を渡さない。実行中も次の送信向けに設定を変えられる場合とは区別する。
 /** 実行操作に続く右端に末尾移動と表示切替を置き、実行中の設定変更は無効にする。 */
 test("SessionComposerExpanded は実行中の操作後に jump button と表示切替を右側 group へ描画する", () => {
   /** 同一の展開Composerを実行中・待機中・ブロック中で描き分ける。 */
@@ -7901,18 +7275,6 @@ test("SessionComposerExpanded は実行中の操作後に jump button と表示�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionComposerExpandedは送信受付待ちにSendを無効化し、理由をtitleとstatusで伝え、常設文言の代わりにspinnerとaria-busyで示す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Send disabled理由とtitle; docs/design/ui-design-guidelines.md: ボタン" }
-// fault = "busy中のSendが理由と異なるtitleや常設helper feedbackを表示する、spinnerまたはaria-busyが欠ける、または送信を許可する"
-// observable = "Send buttonのdisabled・aria-busy・title・spinner、textareaのaria-busy、status announcement、feedback DOM"
-// observation_boundary = "component-behavior"
-// scope = "expanded composer send admission pending"
-// lifecycle = "permanent"
-// impact = "送信直後の待機状態を簡潔な視覚表示とaccessible statusで示し、同じbusy説明の重複表示を防ぐ"
-// distinction = "sendability state testはbusy/error併存判定を確認し、このtestはSessionComposerExpandedへの表示投影を確認する"
-// @end-test-value
 /** 送信がbusyの間は通常のSend操作の代わりに進行表示とステータスを出す。 */
 test("SessionComposerExpanded は busy 中の Send を spinner と status にする", () => {
   const busyReason = "Message submission is in progress.";
@@ -7962,18 +7324,6 @@ test("SessionComposerExpanded は busy 中の Send を spinner と status にす
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "idleのcompact ActionDockはpreview/source切替とjumpを表示し、send・draftの重複UIを表示しない"
-// oracle = { type = "contract", ref = "src/chat/approval/session-action-dock.tsx" }
-// fault = "idle状態でもSendまたはdraftを複製するか、preview/source・jump affordanceを失う"
-// observable = "Jump To Latest、Preview/Source、expand label、Send/draftのDOM有無"
-// observation_boundary = "component-behavior"
-// scope = "compact-action-dock-idle"
-// lifecycle = "permanent"
-// impact = "同じ操作をMain composerと重複表示し、compact dockの対象切替を妨げる"
-// distinction = "running compact表示のpending/cancel契約とは分離してidle表示の重複抑止を確認する"
-// @end-test-value
 /** 待機時の折りたたみ行には表示モードと末尾移動を残すが、Sendや下書きは出さない。 */
 test("SessionActionDockCompactRow は通常時に preview/source と jump を表示し Send と下書きを表示しない", () => {
   const html = renderToStaticMarkup(
@@ -8010,18 +7360,6 @@ test("SessionActionDockCompactRow は通常時に preview/source と jump を表
   assert.doesNotMatch(html, /Draft|下書きなし/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "compact ActionDockはidle、会話通知あり、runningの全状態で同じmeta領域から展開でき、会話通知は展開buttonではなく操作列に置く"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock" }
-// fault = "runningか会話通知の有無でmeta領域のbuttonが消える、実行状態によって同じ領域から展開できない、または会話通知が展開buttonへ入り押すとDockを開くだけになる"
-// observable = "各状態のbuttonのaccessible name、展開button内の要素不在、操作列内の会話通知、click後のonExpand呼出回数"
-// observation_boundary = "component-behavior"
-// scope = "compact ActionDock expand interaction"
-// lifecycle = "permanent"
-// impact = "実行中だけmeta領域から再展開できず、状態によって開閉操作が変わる"
-// distinction = "既存の静的DOM testとは異なり、React上で各状態のmeta領域をclickして同一callbackを確認する"
-// @end-test-value
 /** 実行状態によらずmeta領域から展開できることをクリックで確認する。 */
 test("SessionActionDockCompactRow は状態によらずmeta領域から展開する", async () => {
   const previousWindow = globalThis.window;
@@ -8129,18 +7467,6 @@ test("SessionActionDockCompactRow は状態によらずmeta領域から展開す
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "compact ActionDockは実行中に会話通知、Cancel、Main / Auxiliary、jump操作を同じ列に維持し、会話通知は先頭に置く"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock" }
-// fault = "実行中のcompact ActionDockから会話通知、Cancel、Main / Auxiliary、jump操作が欠けるか、会話通知が先頭にない、またはCancelがtarget slotの直前にない"
-// observable = "SessionActionDockCompactRowの実行中DOMにおける会話通知、jump button、Cancel、target slot、操作列のDOM順"
-// observation_boundary = "component-behavior"
-// scope = "compact ActionDock running presentation"
-// lifecycle = "permanent"
-// impact = "実行中のcompact ActionDockで停止操作と会話対象の切替位置を見失わない"
-// distinction = "同一React treeのidle/running遷移は別testで確認し、このtestは実行中の操作列を確認する"
-// @end-test-value
 /** 折りたたみ中でも実行中なら末尾移動と取消を操作できる表示にする。 */
 test("SessionActionDockCompactRow は実行中に jump button と Cancel を描画する", () => {
   const html = renderToStaticMarkup(
@@ -8192,18 +7518,6 @@ test("SessionActionDockCompactRow は実行中に jump button と Cancel を描�
   assert.equal(targetSlot.textContent, "Main / Auxiliary");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "compact ActionDockはidleとrunningの双方向遷移でもCancel予約slotをMain / Auxiliary直前に保つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock" }
-// fault = "idleまたはrunningでslotが消えるか、双方向の実行状態切替でCancelがMain / Auxiliary直前以外へ移動する、active状態・aria・Cancel buttonのenabled状態が崩れる"
-// observable = "React stateをidle/runningへ双方向に更新したSessionActionDockCompactRowのslot順序、target内容、class、aria、Cancel button"
-// observation_boundary = "component-behavior"
-// scope = "compact ActionDock Cancel slot"
-// lifecycle = "permanent"
-// impact = "compactとexpandedでCancelの相対位置を揃え、target切替とrun状態変更による操作位置の横ずれを双方向に防ぐ"
-// distinction = "CSS declaration testは固定幅を確認し、component testはReact state更新後もslotのDOM位置とtarget内容を確認する"
-// @end-test-value
 /** 実行状態や対象ラベルが変わっても、Cancelに予約した枠をMain／Auxiliaryの直前に維持する。 */
 test("SessionActionDockCompactRow は実行状態が変わっても Main / Auxiliary 直前の Cancel 予約slotを維持する", async () => {
   const previousWindow = globalThis.window;
@@ -8354,18 +7668,7 @@ test("SessionActionDockCompactRow は実行状態が変わっても Main / Auxil
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queue受付を提供しないComposerのModelとDepthはrunning・blocked・freezeのいずれかで値を保持したまま変更不可となる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/776; docs/design/desktop-ui.md: runtime settings" }
-// fault = "queue受付のないComposerで実行中のModel/Depthが編集可能になる、blocked/freeze制限が消える、または無効化で選択値が変わる"
-// observable = "実Composer DOMのModel triggerとDepth selectのdisabled、現在値の表示名とtitle"
-// observation_boundary = "component-behavior"
-// scope = "session-composer-model-depth-availability without onQueueTurn"
-// lifecycle = "permanent"
-// impact = "queue受付のない実行中の設定変更、利用制限中の編集、idleでの設定変更不能を防ぐ"
-// distinction = "queue受付未提供のcomponent条件で各制限の独立性を8組合せで確認する。queue対応Appのrunning編集可は別境界のtestが担う"
-// @end-test-value
+// キュー受付があると実行中でも次の送信用に Model と Depth を選べるため、ここでは渡さない。
 /** ModelとDepthの保持値を変えず、操作ごとに許可・制限を独立して適用する。 */
 test("SessionComposerExpanded は Model/Depth の値を保持し各利用制限を独立に適用する", () => {
   for (const isRunning of [false, true]) {
@@ -8451,18 +7754,6 @@ test("SessionComposerExpanded は Model/Depth の値を保持し各利用制限�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "freeze済みComposerは入力・添付・Agent/Skill/Template・directory・Model/Depthの操作をdisabledにし、open要求が残っていてもAgent候補を表示せず、空欄shortcutの強制feedbackを表示する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: close/app quit flush; docs/design/desktop-ui.md: composer feedback" }
-// fault = "終了flush中に入力・picker・template・directory・Model/Depth操作が実行可能なまま残る、Agent候補を表示する、または空欄shortcutのMessage is empty表示が失われる"
-// observable = "freeze済みComposerのtextarea・操作button・Depth selectのdisabled属性、Agent triggerのaria-expandedと候補listbox不在、composer-sendability-feedbackの本文・textarea aria-describedby"
-// observation_boundary = "component-behavior"
-// scope = "frozen composer mutation controls and forced sendability feedback"
-// lifecycle = "permanent"
-// impact = "flush中に捨てられる入力操作を利用者へ実行可能と見せず、keyboard送信を抑止した理由を表示する"
-// distinction = "これは実Appのflush開始・非同期picker適用ではなく、共通ComposerのUI契約を確認する。controller通知・main handlerの統合挙動はintegration testで確認する"
-// @end-test-value
 /** freeze中には設定変更を無効化し、明示されたブロック理由を表示する。 */
 test("SessionComposerExpanded はfreeze中の変更操作を無効化し、強制blocked feedbackを表示する", () => {
   const registry = new ComposerControllerRegistry();
@@ -8535,16 +7826,6 @@ test("SessionComposerExpanded はfreeze中の変更操作を無効化し、強�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "latest commandがないright paneはempty shellを維持する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/729" }
-// fault = "latest commandがない状態でempty shellが表示されない"
-// observable = "right paneのempty shell markup"
-// observation_boundary = "component-behavior"
-// scope = "session-context-pane-empty-command"
-// lifecycle = "permanent"
-// @end-test-value
 /** 最後のコマンドが取得できないときも、コンテキストペインの空の枠を残す。 */
 test("SessionContextPane は latest command がないとき empty shell を維持する", () => {
   const html = renderToStaticMarkup(

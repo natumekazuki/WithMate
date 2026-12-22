@@ -52,16 +52,6 @@ test("sessionSummariesToSessions は表示用に空 messages / stream を付け�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "summary一覧から取得できるfull detailだけを返し、全Sessionの一括取得には依存しない"
-// oracle = { type = "contract", ref = "src-electron/session-summary-adapter.ts hydrateSessionsFromSummaries" }
-// fault = "messagesとstreamをsummary用の空値へ置換する、取得不能なSessionを含める、またはlistSessionsを呼ぶ"
-// observable = "返却Sessionのmessagesとstreamを含む全体、およびlistSessions呼び出し回数"
-// observation_boundary = "public-boundary"
-// scope = "hydrateSessionsFromSummaries"
-// lifecycle = "permanent"
-// @end-test-value
 /** 詳細取得は既存の会話履歴を保ち、見つからないIDを除外し、一括取得に頼らない。 */
 test("hydrateSessionsFromSummaries は summary shape ではなく full detail を返す", () => {
   const fullSession: Session = {
