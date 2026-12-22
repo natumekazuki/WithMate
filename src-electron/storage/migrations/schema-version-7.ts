@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { CREATE_SESSION_SCHEDULE_SCHEMA_SQL } from "../../session/session-schedule-schema-v9.js";
 
 const retiredTables = [
   "character_affect_turn_settlements",
@@ -40,6 +41,18 @@ export function hasRetiredTables(tables: ReadonlySet<unknown>): boolean {
   return retiredTables.some((name) => tables.has(name));
 }
 
+/** 更新歴によって追加列の位置が異なるため、新規DDLの列名で対応付ける。 */
+function copyRows(db: DatabaseSync, source: string, destination: string): void {
+  const columns = db
+    .prepare(`PRAGMA table_info(${destination})`)
+    .all()
+    .map(({ name }) => name)
+    .join(", ");
+  db.exec(
+    `INSERT INTO ${destination} (${columns}) SELECT ${columns} FROM ${source}`,
+  );
+}
+
 /** v10.1.0で現用名に移行済みの表を改名する。参照先と自動採番の更新はSQLiteに任せる。 */
 export function migrateDatabaseFromVersion6(
   db: DatabaseSync,
@@ -62,7 +75,21 @@ export function migrateDatabaseFromVersion6(
     db.exec(`DROP INDEX "${String(name).replaceAll('"', '""')}"`);
   }
 
-  // 旧版から更新した受付表は追加列の位置が異なる。削除済みの最大受付番号も再利用しない。
+  // v9由来の履歴表だけはexecution_idがretry_atの後にある。旧索引は旧表とともに落ち、共通DDLで復元される。
+  const runColumns = db
+    .prepare("PRAGMA table_info(session_schedule_runs_v9)")
+    .all()
+    .map(({ name }) => name);
+  if (runColumns.indexOf("execution_id") > runColumns.indexOf("retry_at")) {
+    db.exec(
+      "ALTER TABLE session_schedule_runs_v9 RENAME TO previous_schedule_runs",
+    );
+    db.exec(CREATE_SESSION_SCHEDULE_SCHEMA_SQL);
+    copyRows(db, "previous_schedule_runs", "session_schedule_runs_v9");
+    db.exec("DROP TABLE previous_schedule_runs");
+  }
+
+  // 削除済みの最大受付番号も再利用しない。
   if (
     db
       .prepare("SELECT 1 FROM sqlite_schema WHERE name = 'session_turn_queue'")
@@ -71,13 +98,8 @@ export function migrateDatabaseFromVersion6(
     throw new Error("Destination session_turn_queue already exists.");
   }
   db.exec(createQueue);
-  const columns = db
-    .prepare("PRAGMA table_info(session_turn_queue)")
-    .all()
-    .map(({ name }) => name)
-    .join(", ");
+  copyRows(db, "session_turn_queue_v6", "session_turn_queue");
   db.exec(`
-    INSERT INTO session_turn_queue (${columns}) SELECT ${columns} FROM session_turn_queue_v6;
     UPDATE sqlite_sequence SET seq = max(seq, coalesce(
       (SELECT seq FROM sqlite_sequence WHERE name = 'session_turn_queue_v6'), 0
     )) WHERE name = 'session_turn_queue';

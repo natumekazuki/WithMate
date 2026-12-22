@@ -6,6 +6,12 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import { prepareAppDatabase } from "../../src-electron/storage/app-database-path.js";
+import { ensureDatabaseSchema } from "../../src-electron/storage/database-schema.js";
+
+const releasedSchema = new URL(
+  "./fixtures/released-10.1.0-preview.0.sql",
+  import.meta.url,
+);
 
 /** ALTER TABLEが付ける識別子の引用符と、DDLの整形だけを比較から除く。 */
 function schema(db: DatabaseSync) {
@@ -29,10 +35,7 @@ test("v10.1.0-preview.0からの更新はFK違反で全体を戻し、再試行�
   /** 合成データを入れた一時ディレクトリだけを取り除く。 */
   t.after(() => rm(root, { recursive: true, force: true }));
   const file = join(root, "withmate.sqlite");
-  const ddl = await readFile(
-    new URL("./fixtures/released-10.1.0-preview.0.sql", import.meta.url),
-    "utf8",
-  );
+  const ddl = await readFile(releasedSchema, "utf8");
   const source = new DatabaseSync(file);
   try {
     source.exec(ddl);
@@ -126,6 +129,64 @@ test("v10.1.0-preview.0からの更新はFK違反で全体を戻し、再試行�
     assert.equal(
       db.prepare("SELECT 1 FROM local_pr_chat_links_v7").get(),
       undefined,
+    );
+  } finally {
+    db.close();
+    fresh.close();
+  }
+});
+
+/** 新規作成時とは違い、v9.0.0からの更新では実行IDが再試行日時の後に追加される。 */
+test("v9.0.0からv10.1.0-preview.0に更新した予約履歴は実行IDを保ち新規DBと同じ構造になる", async () => {
+  const db = new DatabaseSync(":memory:");
+  const fresh = new DatabaseSync(":memory:");
+  try {
+    db.exec(await readFile(releasedSchema, "utf8"));
+    db.exec(`
+      DROP TABLE session_schedule_runs_v9;
+      CREATE TABLE session_schedule_runs_v9 (
+        schedule_id TEXT NOT NULL REFERENCES session_schedules_v9(id) ON DELETE CASCADE,
+        occurrence_at TEXT NOT NULL,
+        attempt INTEGER NOT NULL CHECK(attempt >= 1),
+        fired_at TEXT NOT NULL,
+        receipt_id TEXT UNIQUE,
+        confirmed_state TEXT CHECK(confirmed_state IS NULL OR confirmed_state IN ('completed','failed','canceled')),
+        reason TEXT,
+        retry_at TEXT, execution_id TEXT, error_acknowledged INTEGER NOT NULL DEFAULT 0, command_rejected INTEGER NOT NULL DEFAULT 0, manual_request_id TEXT, manual_error_attempts_json TEXT,
+        PRIMARY KEY (schedule_id, occurrence_at, attempt)
+      ) STRICT;
+      CREATE INDEX idx_session_schedule_runs_v9_retry
+        ON session_schedule_runs_v9(retry_at) WHERE retry_at IS NOT NULL;
+      CREATE UNIQUE INDEX idx_session_schedule_manual_request
+        ON session_schedule_runs_v9(schedule_id, manual_request_id) WHERE manual_request_id IS NOT NULL;
+      INSERT INTO sessions_v6 (id, incarnation_id, title, state, provider_id, catalog_revision, model_id, approval_mode,
+        created_at, updated_at, last_active_at)
+        VALUES ('main', 'owner', 'Title', 'active', 'codex', 1, 'model', 'on-request', 'now', 'now', 'now');
+      INSERT INTO session_schedules_v9 (id, session_id, incarnation_id, main_incarnation_id, state,
+        revision, evaluated_through, definition_json, created_at, updated_at)
+        VALUES ('schedule', 'main', 'owner', 'owner', 'active', 1, 'now', '{}', 'now', 'now');
+      INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id,
+        confirmed_state, reason, retry_at, execution_id)
+        VALUES ('schedule', 'now', 1, 'now', 'receipt', 'failed', 'error', 'later', 'execution');
+    `);
+    ensureDatabaseSchema(db);
+    ensureDatabaseSchema(fresh);
+    assert.deepEqual(schema(db), schema(fresh));
+    assert.deepEqual(
+      {
+        ...db
+          .prepare(
+            "SELECT receipt_id, execution_id, confirmed_state, reason, retry_at FROM session_schedule_runs_v9 WHERE schedule_id = 'schedule'",
+          )
+          .get(),
+      },
+      {
+        receipt_id: "receipt",
+        execution_id: "execution",
+        confirmed_state: "failed",
+        reason: "error",
+        retry_at: "later",
+      },
     );
   } finally {
     db.close();
