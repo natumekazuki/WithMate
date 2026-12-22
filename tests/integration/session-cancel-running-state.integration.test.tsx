@@ -201,6 +201,16 @@ test(
         live = { ...live!, cancellationState: "requested" };
         broadcastLive();
       });
+      assert.ok(cancelingButtons().length >= 2);
+      for (const button of cancelingButtons()) {
+        assert.equal(button.disabled, true);
+        assert.equal(button.getAttribute("aria-busy"), "true");
+        assert.equal(
+          button.querySelector(".button-content-spinner"),
+          null,
+          "both docks keep cancellation busy without animating while awaiting stop",
+        );
+      }
       assert.equal(send().disabled, true);
       await act(async () => {
         session = { ...session, runState: "idle", status: "idle" };

@@ -60,6 +60,12 @@ export type HomeSchedulesPanelProps = {
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
 };
 
+/** HomeRightPane から予約機能へまとめて渡す、検索語以外の表示・遷移状態。 */
+export type HomeSchedulesFeatureProps = Omit<
+  HomeSchedulesPanelProps,
+  "api" | "searchText"
+>;
+
 /** 有効期間が設定された予約の一覧表示用ラベルとフル表記ツールチップを組み立てる。 */
 function formatCompactScheduleWindow(
   startsAt: string | null,
