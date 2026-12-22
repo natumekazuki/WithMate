@@ -46,7 +46,7 @@ async function createTempPaths(): Promise<{
     path.join(os.tmpdir(), "withmate-character-storage-"),
   );
   return {
-    dbPath: path.join(tmpDir, "withmate-v4.db"),
+    dbPath: path.join(tmpDir, "withmate.sqlite"),
     userDataPath: path.join(tmpDir, "user-data"),
     /** 試験が作成した一時ディレクトリを、ファイル解放の遅れを見込んで再試行付きで削除する。 */
     cleanup: async () => {
