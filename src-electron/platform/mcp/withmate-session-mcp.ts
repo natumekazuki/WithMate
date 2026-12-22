@@ -1,9 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { isSessionOperatingPolicyOperation } from "../../../src-shared/session/session-operating-policy.js";
-import { isSessionCommandOperation } from "../../../src-shared/session/session-command.js";
-import { isSessionScheduleAgentOperation } from "../../../src-shared/session/session-schedule-agent-operations.js";
-import { isLocalPrAgentOperation } from "../../../src-shared/local-pr/local-pr-agent-operations.js";
 import {
   sessionOperationRequestSchemas,
   sessionOperationInputJsonSchema,
@@ -33,28 +29,6 @@ export function createWithMateSessionMcpServer(
     sessionOperationRequestSchemas,
   ) as SessionOperation[]) {
     const read = SESSION_READ_OPERATIONS.includes(operation);
-    const requestSchema = sessionOperationRequestSchemas[operation];
-    // 厳密なスキーマを公開しつつ、実際の引数は共通クライアントで検証する。
-    // これにより SDK が共通の SESSION_INVALID_REQUEST/effect エンベロープをテキストだけのエラーに置き換えない。
-    const inputSchema =
-      isLocalPrAgentOperation(operation) ||
-      isSessionScheduleAgentOperation(operation) ||
-      isSessionOperatingPolicyOperation(operation) ||
-      isSessionCommandOperation(operation) ||
-      operation === "get_instructions" ||
-      operation === "get_turn_context" ||
-      operation === "set_user_mention" ||
-      operation === "list_logs" ||
-      operation === "list_live_requests" ||
-      operation === "answer_live_request" ||
-      operation === "collect_turn_input" ||
-      operation === "create_child" ||
-      operation === "start_subagent" ||
-      operation === "list_subagents" ||
-      operation === "list_crew_subagents" ||
-      operation === "set_instructions"
-        ? z.looseObject({}).meta(sessionOperationInputJsonSchema(operation))
-        : requestSchema;
     const canScheduleCommand =
       operation === "schedule_create" ||
       operation === "schedule_update" ||
@@ -64,7 +38,10 @@ export function createWithMateSessionMcpServer(
       `session${nameSeparator}${operation}`,
       {
         description: SESSION_OPERATION_DESCRIPTIONS[operation],
-        inputSchema,
+        // SDK の先行検証で構造化エラーを失わないよう、厳密な公開スキーマはメタデータとして渡す。
+        inputSchema: z
+          .looseObject({})
+          .meta(sessionOperationInputJsonSchema(operation)),
         outputSchema: sessionOperationOutputSchema(operation),
         annotations: {
           readOnlyHint: read,
