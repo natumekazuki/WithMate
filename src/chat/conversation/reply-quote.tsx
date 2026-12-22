@@ -8,7 +8,7 @@ import { conversationPeerKey } from "../../../src-shared/session/conversation-th
 import type { SessionTurnQueueOrigin } from "../../../src-shared/session/session-turn-queue.js";
 import type { ReplyLocation } from "./reply-location.js";
 import type { SessionTarget } from "../../../src-shared/session/session-target.js";
-import type { SentInstructionCard } from "../../../src-shared/session/session-execution-read.js";
+import type { SentInstructionCard } from "../../../src-shared/session/session-execution-window-contract.js";
 import { LoadingIndicator } from "../../ui/loading-indicator.js";
 
 /** 保存済みの返信元の参照と引用本文。受付から読んだ場合は送信来歴も持てる。 */

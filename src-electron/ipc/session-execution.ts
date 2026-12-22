@@ -4,7 +4,7 @@ import {
   executionWindowResultSchemas,
   type ExecutionReadInput,
   type ExecutionWindowReadOperation,
-} from "../../src-shared/session/session-execution-read.js";
+} from "../../src-shared/session/session-execution-window-contract.js";
 import type {
   IpcHandleRegistrar,
   MainIpcEventWindowDeps,

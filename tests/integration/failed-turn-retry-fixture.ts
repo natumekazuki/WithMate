@@ -4,7 +4,7 @@ import type {
   RetryFailedSessionTurnRequest,
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
-import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { getProviderAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
