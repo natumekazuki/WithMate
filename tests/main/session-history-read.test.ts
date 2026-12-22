@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
@@ -22,8 +22,8 @@ import type {
 } from "../../src-shared/session-history/session-history-contract.js";
 import type { SessionHistoryReadScope } from "../../src-shared/session/session-history-read-scope.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
 
 const longDetail = "ab😀cdef";
 const messages: Message[] = [
@@ -138,7 +138,7 @@ function auxiliarySession(parentSessionId: string): AuxiliarySession {
 }
 
 /** 会話に完了・失敗・実行中のターンを割り当て、メッセージ列から正しく引けるようにする。 */
-function addTurns(turns: SessionTurnStorageV6, sessionId: string): void {
+function addTurns(turns: SessionTurnStorage, sessionId: string): void {
   const base = {
     sessionId,
     provider: "codex",
@@ -173,9 +173,9 @@ function addTurns(turns: SessionTurnStorageV6, sessionId: string): void {
 /** 同じ一時 SQLite DB に Main・Auxiliary・ターンを保存し、検証の成否にかかわらず閉じて削除する。 */
 async function withStorages(
   action: (context: {
-    main: SessionStorageV6;
+    main: SessionStorage;
     auxiliary: AuxiliarySessionStorage;
-    turns: SessionTurnStorageV6;
+    turns: SessionTurnStorage;
     dbPath: string;
   }) => Promise<void>,
 ) {
@@ -183,9 +183,9 @@ async function withStorages(
     path.join(os.tmpdir(), "withmate-session-history-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const main = new SessionStorageV6(dbPath);
+  const main = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
-  const turns = new SessionTurnStorageV6(dbPath);
+  const turns = new SessionTurnStorage(dbPath);
   try {
     await action({ main, auxiliary, turns, dbPath });
   } finally {
@@ -203,7 +203,7 @@ async function withStorages(
 
 /** 現時点の会話識別子と所有者を捕捉し、終端シーケンスまでの履歴範囲を固定する。 */
 function mainScope(
-  storage: SessionStorageV6,
+  storage: SessionStorage,
   session: Session,
   toSeq = 4,
 ): SessionHistoryReadScope {
@@ -258,7 +258,7 @@ test("背景履歴へ保存済み配送元のCharacterと固定ユーザーを�
   await withStorages(async ({ main, turns, dbPath }) => {
     const session = main.insertSession(mainSession("source"));
     addTurns(turns, session.id);
-    const queue = new SessionTurnQueueStorageV6(dbPath);
+    const queue = new SessionTurnQueueStorage(dbPath);
     const owner = {
       sessionId: session.id,
       incarnationId: getSessionIncarnationId(session),

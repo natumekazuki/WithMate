@@ -15,7 +15,7 @@ import {
 } from "../../src-shared/coordination/coordination-contract.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import type { CoordinationStatus } from "../../src-shared/coordination/coordination-window-contract.js";
-import { SessionTurnQueueStorageV6 } from "../session/session-turn-queue-storage-v6.js";
+import { SessionTurnQueueStorage } from "../session/session-turn-queue-storage.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import { ensureCoordinationSchemaV7 } from "./coordination-schema-v7.js";
 import { assertSessionLifecycleReady } from "../session/session-lifecycle-operation.js";
@@ -54,12 +54,12 @@ type StoredCoordinationRecord = CoordinationRecord & {
 /** 相談状態と関連するキュー操作を、ストレージ所有者の同じ SQLite トランザクションで確定する。 */
 export class CoordinationStorageV7 {
   private readonly db: DatabaseSync;
-  private readonly queue: SessionTurnQueueStorageV6;
+  private readonly queue: SessionTurnQueueStorage;
   /** 相談テーブルを準備し、Turn キューと同じ SQLite 接続を使う。 */
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
     ensureCoordinationSchemaV7(this.db);
-    this.queue = new SessionTurnQueueStorageV6(this.db);
+    this.queue = new SessionTurnQueueStorage(this.db);
   }
   /** 相談とキューの保存に使っていたこの接続を閉じる。 */
   close() {
@@ -213,7 +213,7 @@ export class CoordinationStorageV7 {
       throw new Error("Coordination Auxiliary identity is unavailable.");
     const main = this.db
       .prepare(
-        `SELECT id,root_session_id FROM sessions_v6 WHERE id=? ${identity.kind === "main" ? "AND incarnation_id=?" : ""}`,
+        `SELECT id,root_session_id FROM sessions WHERE id=? ${identity.kind === "main" ? "AND incarnation_id=?" : ""}`,
       )
       .get(
         ...(identity.kind === "main"
@@ -226,7 +226,7 @@ export class CoordinationStorageV7 {
       turnId &&
       !this.db
         .prepare(
-          `SELECT 1 FROM session_turns_v6 WHERE id=? AND ${identity.kind === "main" ? "session_id=? AND auxiliary_session_id IS NULL" : "auxiliary_session_id=? AND session_id IS NULL"}`,
+          `SELECT 1 FROM session_turns WHERE id=? AND ${identity.kind === "main" ? "session_id=? AND auxiliary_session_id IS NULL" : "auxiliary_session_id=? AND session_id IS NULL"}`,
         )
         .get(turnId, identity.sessionId)
     )
@@ -253,8 +253,8 @@ export class CoordinationStorageV7 {
   } {
     const origin = this.db
       .prepare(
-        `SELECT id,accepted_json FROM session_turn_queue_v6 WHERE turn_id=? AND COALESCE(auxiliary_session_id,session_id)=? AND incarnation_id=?
-      AND input_turn_id IS NULL AND user_message_seq=(SELECT user_message_seq FROM session_turns_v6 WHERE id=?)
+        `SELECT id,accepted_json FROM session_turn_queue WHERE turn_id=? AND COALESCE(auxiliary_session_id,session_id)=? AND incarnation_id=?
+      AND input_turn_id IS NULL AND user_message_seq=(SELECT user_message_seq FROM session_turns WHERE id=?)
       ORDER BY sequence LIMIT 1`,
       )
       .get(actor.turnId, actor.sessionId, actor.incarnationId, actor.turnId) as
@@ -362,7 +362,7 @@ export class CoordinationStorageV7 {
       if (
         request.mainSessionId &&
         !this.db
-          .prepare("SELECT 1 FROM sessions_v6 WHERE id=?")
+          .prepare("SELECT 1 FROM sessions WHERE id=?")
           .get(request.mainSessionId)
       )
         throw new CoordinationDeletedError(
@@ -371,7 +371,7 @@ export class CoordinationStorageV7 {
       if (
         !request.allCrews &&
         root &&
-        !this.db.prepare("SELECT 1 FROM sessions_v6 WHERE id=?").get(root)
+        !this.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(root)
       )
         throw new CoordinationDeletedError(
           "The Coordination Crew was deleted or does not exist.",
@@ -437,7 +437,7 @@ export class CoordinationStorageV7 {
         return { record, initiatorTarget: { ...identity, kind: "main" } };
       const { mainId } = this.identity(identity);
       const main = this.db
-        .prepare("SELECT incarnation_id FROM sessions_v6 WHERE id=?")
+        .prepare("SELECT incarnation_id FROM sessions WHERE id=?")
         .get(mainId) as { incarnation_id: string };
       return {
         record,

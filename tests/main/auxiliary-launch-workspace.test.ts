@@ -8,7 +8,7 @@ import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { ProviderRuntimeOperationCoordinator } from "../../src-electron/providers/provider-runtime-operation-coordinator.js";
 import { SessionLaunchSelectionService } from "../../src-electron/session/session-launch-selection-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import type {
   CharacterCatalogEntry,
   CharacterRuntimeSnapshot,
@@ -32,7 +32,7 @@ test("latest-session の Auxiliary 作成は親の Workspace 向けモデルを�
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-launch-workspace-"),
   );
-  const sessionStorage = new SessionStorageV6(path.join(directory, "app.db"));
+  const sessionStorage = new SessionStorage(path.join(directory, "app.db"));
   const auxiliaryStorage = new AuxiliarySessionStorage(
     path.join(directory, "app.db"),
   );

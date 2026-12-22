@@ -34,8 +34,8 @@ test("closing the storage worker waits for WAL maintenance", async () => {
 });
 
 /** 実際の保存先を使い、旧世代のファイルに変更がないことを確かめる。 */
-test("database reset reopens V6 without removing the old DB or its files", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "withmate-v6-reset-"));
+test("database reset reopens without removing the old DB or its files", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "withmate-reset-"));
   /** 検証用データだけを後片付けする。 */
   t.after(() => rm(root, { recursive: true, force: true }));
   const retiredPaths = [

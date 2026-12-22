@@ -6,16 +6,16 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { StorageWorkerGenerationError } from "../../src-electron/storage/storage-worker-client.js";
 
-/** 一時 V6 DB と実 Storage Worker を初期化し、同じ設定で Worker を作り直せるようにする。 */
+/** 一時 DB と実 Storage Worker を初期化し、同じ設定で Worker を作り直せるようにする。 */
 async function fixture() {
   const userDataPath = await mkdtemp(
     join(tmpdir(), "withmate-runtime-worker-"),
   );
-  const { dbPath } = await createOrVerifyV6FreshDatabase(userDataPath);
+  const { dbPath } = await createOrVerifyAppDatabase(userDataPath);
   const options = {
     dbPath,
     userDataPath,
@@ -30,7 +30,7 @@ async function fixture() {
     ),
     workerOptions: { execArgv: ["--import", "tsx"] },
   };
-  const bundle = createV6StorageWorkerBundle(options);
+  const bundle = createStorageWorkerBundle(options);
   await bundle.initialize();
   return {
     options,
@@ -66,7 +66,7 @@ function session(id: string) {
 // fault = "allowlist欠落やstructured clone不整合でruntime commandが実行できない、terminal失敗でmessageだけ保存する、旧generationが新DBを更新する"
 // observable = "metadata ACK、identity、turn phase、失敗後count、close後のGenerationErrorとreopen後のcount"
 // observation_boundary = "public-boundary"
-// scope = "実V6 storage WorkerのMain/Aux runtime command"
+// scope = "実SQLite storage WorkerのMain/Aux runtime command"
 // lifecycle = "permanent"
 // impact = "非同期永続化境界で確定入力や結果を失い別ownerへ書くことを防ぐ"
 // distinction = "direct storage testはWorker allowlist、clone、async generationを通らず、この一連の実Worker testでのみ接続を確認する"
@@ -74,7 +74,7 @@ function session(id: string) {
 /** 実 Worker 上で Main と Auxiliary の開始・steer・checkpoint・終了を通し、不一致の終了は本文と phase を部分更新せず、閉じた世代のハンドルでは再開した DB を操作できないことを確認する。 */
 test("runtime metadata commandは実Workerのownerとatomic境界を保つ", async () => {
   const f = await fixture();
-  let reopened: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let reopened: ReturnType<typeof createStorageWorkerBundle> | undefined;
   try {
     const main = await f.bundle.stores.session.insertSession(session("main"));
     const owner = { sessionId: main.id, incarnationId: main.incarnationId! };
@@ -276,7 +276,7 @@ test("runtime metadata commandは実Workerのownerとatomic境界を保つ", asy
     const oldMain = f.bundle.stores.session;
     const oldAux = f.bundle.stores.auxiliary;
     await f.bundle.client.close();
-    reopened = createV6StorageWorkerBundle(f.options);
+    reopened = createStorageWorkerBundle(f.options);
     await reopened.initialize();
     await assert.rejects(
       oldMain.getSessionMetadata(main.id),
@@ -336,7 +336,7 @@ test("runtime commandのrequestとACKは保存本文bytesに依存しない", as
       const db = new DatabaseSync(f.options.dbPath);
       try {
         db.prepare(
-          "UPDATE session_messages_v6 SET body = ? WHERE session_id = ?",
+          "UPDATE session_messages SET body = ? WHERE session_id = ?",
         ).run(
           JSON.stringify({ role: "user", text: "x".repeat(bodyBytes) }),
           id,

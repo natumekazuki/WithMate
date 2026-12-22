@@ -36,7 +36,7 @@ import type {
 } from "../../src-shared/session/session-turn-queue.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
-import { ensureV6Schema } from "../storage/database-schema-v6.js";
+import { ensureDatabaseSchema } from "../storage/database-schema.js";
 import {
   assertNormalSessionTarget,
   ownsSavedSessionTurn,
@@ -49,7 +49,7 @@ import {
   SessionScheduleNotFoundError,
   SessionScheduleRejectedError,
 } from "./session-schedule-errors.js";
-import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
+import { SessionTurnQueueStorage } from "./session-turn-queue-storage.js";
 import {
   assertSessionCommandCwd,
   SessionCommandStorage,
@@ -153,12 +153,12 @@ const runColumns = `r.*, q.state AS receipt_state, q.turn_id AS receipt_turn_id,
     c.error_acknowledged AS command_acknowledged, c.retry_of AS command_retry_of,
     ${commandRunCurrentOwnerSql("c")} AS command_current_owner,
     ${scheduleRunUnconfirmedSql} AS unconfirmed_error
-  FROM session_schedule_runs_v9 r LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
+  FROM session_schedule_runs_v9 r LEFT JOIN session_turn_queue q ON q.id = r.receipt_id
   JOIN session_schedules_v9 parent ON parent.id = r.schedule_id
   LEFT JOIN session_commands c ON c.execution_id = r.execution_id`;
 // 前回分が受付待ち・実行中・再試行待ち・結果照合待ちなら、重なった回を積み増さない。
 const unfinishedRunSql = `SELECT 1 FROM session_schedule_runs_v9 r
-  LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
+  LEFT JOIN session_turn_queue q ON q.id = r.receipt_id
   LEFT JOIN session_commands c ON c.execution_id = r.execution_id
   WHERE r.schedule_id = ? AND r.manual_request_id IS NULL
     AND (r.retry_at IS NOT NULL OR q.state IN ('queued','starting','running','interrupted')
@@ -215,7 +215,7 @@ function runStatus(row: RunRow): SessionScheduleRunStatus {
 /** 予約定義と試行を保存し、発火した回を通常キューの受付と同じトランザクションで結ぶ。 */
 export class SessionScheduleStorage {
   private readonly db: DatabaseSync;
-  private readonly queue: SessionTurnQueueStorageV6;
+  private readonly queue: SessionTurnQueueStorage;
 
   /** 予約テーブルを含むスキーマを準備し、受付と同じ接続を使う。 */
   constructor(
@@ -223,8 +223,8 @@ export class SessionScheduleStorage {
     private readonly userDataPath?: string,
   ) {
     this.db = openAppDatabase(dbPath);
-    ensureV6Schema(this.db);
-    this.queue = new SessionTurnQueueStorageV6(this.db);
+    ensureDatabaseSchema(this.db);
+    this.queue = new SessionTurnQueueStorage(this.db);
   }
 
   /** 予約と受付の保存に使っていた接続を閉じる。 */
@@ -816,7 +816,7 @@ export class SessionScheduleStorage {
             json_extract(q.accepted_json, '$.origin.requestedExecutionOptions') AS requested
           FROM session_schedule_runs_v9 r
           JOIN session_schedules_v9 s ON s.id = r.schedule_id
-          JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
+          JOIN session_turn_queue q ON q.id = r.receipt_id
           WHERE r.retry_at IS NOT NULL AND r.retry_at <= ? AND s.state = 'active'
           ORDER BY r.retry_at, r.schedule_id`,
         )

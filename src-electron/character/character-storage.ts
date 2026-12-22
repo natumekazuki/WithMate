@@ -37,7 +37,7 @@ import {
   validateCharacterIconRegistrationPath,
 } from "../../src-shared/character/character-icon.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
-import { CREATE_V6_CHARACTERS_TABLE_SQL } from "../storage/database-schema-v6.js";
+import { CREATE_CHARACTERS_TABLE_SQL } from "../storage/database-schema.js";
 
 const CHARACTER_ROOT_DIRECTORY = "characters";
 const CHARACTER_DEFINITION_FILE = "character.md";
@@ -207,7 +207,7 @@ export class CharacterStorage {
 
   /** 既存のカタログ行を維持したまま、必要なテーブルと索引を作る。 */
   private ensureSchema(): void {
-    this.db.exec(CREATE_V6_CHARACTERS_TABLE_SQL);
+    this.db.exec(CREATE_CHARACTERS_TABLE_SQL);
   }
 
   /** 識別子が単一の許可済みパス要素か検証し、Character の専用パスを求める。 */

@@ -7,9 +7,8 @@ import {
   RuntimeTurnInactiveError,
   runWithRuntimeTurnAdmission,
 } from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { openAppDatabase } from "../../src-electron/storage/sqlite-connection.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { SessionInstructionsTarget } from "../../src-shared/session/session-instructions.js";
 import {
@@ -17,12 +16,12 @@ import {
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 
-/** 列の追加を伴う移行、置換エラー、再オープンを経ても既存の会話が維持され、所有者間で指示が共有されないことを確認する。 */
+/** 置換エラー、再オープンを経ても既存の会話が維持され、所有者間で指示が共有されないことを確認する。 */
 it("persists exact UTF-8 instructions for Main and Auxiliary through the storage worker", async () => {
   const userDataPath = await mkdtemp(join(tmpdir(), "withmate-instructions-"));
-  const dbPath = join(userDataPath, APP_DATABASE_V6_FILENAME);
-  /** 同じ隔離 DB を対象に新しい Worker を開き、移行と永続化後の読み戻しを別の Worker 世代で検証する。 */
-  const open = () => createV6StorageWorkerBundle({ dbPath, userDataPath });
+  const dbPath = join(userDataPath, APP_DATABASE_FILENAME);
+  /** 同じ隔離 DB を対象に新しい Worker を開き、永続化後の読み戻しを別の Worker 世代で検証する。 */
+  const open = () => createStorageWorkerBundle({ dbPath, userDataPath });
   const parent = buildNewSession({
     id: "main",
     taskTitle: "Main",
@@ -58,7 +57,6 @@ it("persists exact UTF-8 instructions for Main and Auxiliary through the storage
   };
   let bundle = open();
   try {
-    // 既存の所有者行を持つ合成 V6 データベースを作り、機能追加前のスキーマを再現する。
     await bundle.initialize();
     const storedParent = await bundle.stores.session.upsertSession({
       ...parent,
@@ -79,16 +77,6 @@ it("persists exact UTF-8 instructions for Main and Auxiliary through the storage
     };
     await bundle.stores.auxiliary.upsertAuxiliarySession(auxiliary);
     await bundle.client.close();
-    const db = openAppDatabase(dbPath);
-    try {
-      db.exec(
-        "ALTER TABLE sessions_v6 DROP COLUMN instructions_json; ALTER TABLE auxiliary_sessions DROP COLUMN instructions_json",
-      );
-    } finally {
-      db.close();
-    }
-
-    // 再オープン時に列を追加しても、既存の履歴、スレッド、下書きは変わらない。
     bundle = open();
     await bundle.initialize();
     const { instructions, session, auxiliary: auxiliaryStore } = bundle.stores;

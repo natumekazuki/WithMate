@@ -12,8 +12,8 @@ import { SessionTurnQueueRow } from "../../src/chat/conversation/session-turn-qu
 import { projectSessionTurnQueue } from "../../src/chat/conversation/session-turn-queue-projection.js";
 import { SessionMessageColumn } from "../../src/chat/conversation/session-message-column.js";
 import { formatLocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-review-notice.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
 import type { ComposerAttachment } from "../../src-shared/session/runtime-state.js";
 import {
@@ -250,8 +250,8 @@ test("Retry queue cards distinguish a replay from a user edit", async () => {
 test("Retry cards preserve the original sender route and theme only for an exact replay", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-retry-author-"));
   const database = join(directory, "fixture.db");
-  const sessions = new SessionStorageV6(database);
-  const queue = new SessionTurnQueueStorageV6(database);
+  const sessions = new SessionStorage(database);
+  const queue = new SessionTurnQueueStorage(database);
   const dom = new JSDOM("<div id='root'></div>", {
     pretendToBeVisual: true,
     url: "http://localhost",
@@ -614,9 +614,7 @@ test("Retry cards preserve the original sender route and theme only for an exact
     const fixture = new DatabaseSync(database);
     try {
       fixture
-        .prepare(
-          "UPDATE session_turn_queue_v6 SET accepted_json=NULL WHERE id=?",
-        )
+        .prepare("UPDATE session_turn_queue SET accepted_json=NULL WHERE id=?")
         .run(unknown.receiptId);
     } finally {
       fixture.close();
@@ -631,7 +629,7 @@ test("Retry cards preserve the original sender route and theme only for an exact
     for (const round of ["saved", "reopened"]) {
       const reader = new SessionExecutionReadStorage(database);
       const history =
-        round === "saved" ? sessions : new SessionStorageV6(database);
+        round === "saved" ? sessions : new SessionStorage(database);
       const root = createRoot(container);
       const displayReads = new Map<number, boolean | null>();
       const operations: string[] = [];

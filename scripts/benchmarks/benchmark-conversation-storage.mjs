@@ -15,17 +15,17 @@ const mode = arg("--mode", "full");
 process.env.WITHMATE_BENCHMARK_SOURCE_ROOT = sourceRoot;
 /** ベンチマークスクリプト自身の配置ではなく、指定した比較対象の実装を読み込む。 */
 const load = (path) => import(pathToFileURL(resolve(sourceRoot, path)).href);
-const { createV6StorageWorkerBundle } = await load(
+const { createStorageWorkerBundle } = await load(
   "src-electron/storage/storage-worker-bundle.ts",
 );
-const { createOrVerifyV6FreshDatabase } = await load(
-  "src-electron/storage/app-database-v6-bootstrap.ts",
+const { createOrVerifyAppDatabase } = await load(
+  "src-electron/storage/app-database-bootstrap.ts",
 );
 const { buildNewSession } = await load("src-shared/session/session-state.ts");
 const userDataPath = resolve(outputDir, `${label}-sqlite-data`);
 mkdirSync(userDataPath, { recursive: true });
-const bootstrap = await createOrVerifyV6FreshDatabase(userDataPath);
-const bundle = createV6StorageWorkerBundle({
+const bootstrap = await createOrVerifyAppDatabase(userDataPath);
+const bundle = createStorageWorkerBundle({
   dbPath: bootstrap.dbPath,
   userDataPath,
   bundledModelCatalogPath: resolve(sourceRoot, "public/model-catalog.json"),
@@ -132,7 +132,7 @@ try {
         mode,
         sourceRoot,
         measurement:
-          "real SQLite V6 stores via production Storage Worker; synthetic persisted data, 6000x1024B Main and each of20 Auxiliary; not app main cache or renderer",
+          "real SQLite stores via production Storage Worker; synthetic persisted data, 6000x1024B Main and each of20 Auxiliary; not app main cache or renderer",
         conditions: { messages: 6000, bodyBytes: 1024, auxiliaryCount: 20 },
         generatedMemory,
         afterMain,

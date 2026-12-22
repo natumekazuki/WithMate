@@ -7,15 +7,15 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { CoordinationStorageV7 } from "../../src-electron/coordination/coordination-storage-v7.js";
 import { listCrewCoordinationBlockers } from "../../src-electron/coordination/coordination-schema-v7.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { CoordinationApplicationService } from "../../src-electron/coordination/coordination-application-service.js";
 import type {
   CoordinationIdentity,
@@ -47,7 +47,7 @@ const record = (result: CoordinationResult): CoordinationRecord => {
 // fault = "回答とqueueを別transactionへ分離、再送で二重配送、Turn保存の失敗後も取得済みにする、またはTurn保存後も回答変更を許す"
 // observable = "実SQLiteの自然文と受付/採用通知、開始保存失敗時のrollback、Providerへの自然文と別context、新旧保存本文の再読込と原文を変えないexecution投影、取得後の変更拒否"
 // observation_boundary = "public-boundary"
-// scope = "CoordinationStorageV7.execute、SessionTurnQueueStorageV6、SessionRuntimeServiceとMain atomic start/terminalの実SQLite連携"
+// scope = "CoordinationStorageV7.execute、SessionTurnQueueStorage、SessionRuntimeServiceとMain atomic start/terminalの実SQLite連携"
 // lifecycle = "permanent"
 // impact = "判断情報の喪失とユーザー回答の二重配送を防ぐ"
 // distinction = "既存queue testはCoordinationの回答revision・取り下げ状態と同一transactionを扱わない"
@@ -55,8 +55,8 @@ const record = (result: CoordinationResult): CoordinationRecord => {
 /** 取り下げ後の回答を自然文のまま一度だけ保存し、配送開始と取得確定を同じ保存単位にする。 */
 test("Coordination answers survive withdrawal and atomic queue acceptance", async () => {
   const temporary = await mkdtemp(join(os.tmpdir(), "withmate-coordination-"));
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
   const source = sessions.insertSession(
     buildNewSession({
       id: "origin",
@@ -82,10 +82,10 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
   const db = new DatabaseSync(dbPath);
   db.exec("PRAGMA foreign_keys=ON");
   db.prepare(
-    "INSERT INTO session_turns_v6(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
+    "INSERT INTO session_turns(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
   ).run(source.id);
   const store = new CoordinationStorageV7(dbPath);
-  const queue = new SessionTurnQueueStorageV6(dbPath);
+  const queue = new SessionTurnQueueStorage(dbPath);
   const user = { kind: "user" as const };
   /** 回答配送に使う実行条件を起票元から固定し、本文はストレージ側の置換対象とする。 */
   const captured = (operationId: string) => ({
@@ -135,7 +135,7 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
       send: true,
     };
     db.exec(
-      "CREATE TRIGGER reject_coordination_queue BEFORE INSERT ON session_turn_queue_v6 BEGIN SELECT RAISE(ABORT,'queue rejected'); END",
+      "CREATE TRIGGER reject_coordination_queue BEFORE INSERT ON session_turn_queue BEGIN SELECT RAISE(ABORT,'queue rejected'); END",
     );
     assert.throws(
       () =>
@@ -215,13 +215,11 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
     const options = queuedInput.request.executionOptions;
     const turnCountBefore = (
       db
-        .prepare(
-          "SELECT count(*) AS n FROM session_turns_v6 WHERE session_id=?",
-        )
+        .prepare("SELECT count(*) AS n FROM session_turns WHERE session_id=?")
         .get(source.id) as { n: number }
     ).n;
     db.exec(
-      "CREATE TRIGGER reject_main_queue_start BEFORE UPDATE ON session_turn_queue_v6 WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'main start failed'); END",
+      "CREATE TRIGGER reject_main_queue_start BEFORE UPDATE ON session_turn_queue WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'main start failed'); END",
     );
     assert.throws(
       () =>
@@ -264,9 +262,7 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
     assert.equal(
       (
         db
-          .prepare(
-            "SELECT count(*) AS n FROM session_turns_v6 WHERE session_id=?",
-          )
+          .prepare("SELECT count(*) AS n FROM session_turns WHERE session_id=?")
           .get(source.id) as { n: number }
       ).n,
       turnCountBefore,
@@ -476,7 +472,7 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
       );
       delete legacy.coordination!.notification;
       db.prepare(
-        "UPDATE session_turn_queue_v6 SET captured_json=?,accepted_json=?,dispatched_json=? WHERE id=?",
+        "UPDATE session_turn_queue SET captured_json=?,accepted_json=?,dispatched_json=? WHERE id=?",
       ).run(
         JSON.stringify(legacy),
         JSON.stringify(legacy),
@@ -484,7 +480,7 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
         finished.id,
       );
       db.prepare(
-        "UPDATE session_messages_v6 SET body=json_set(json_remove(body,'$.isCoordinationAnswer'),'$.text',?) WHERE session_id=? AND seq=0",
+        "UPDATE session_messages SET body=json_set(json_remove(body,'$.isCoordinationAnswer'),'$.text',?) WHERE session_id=? AND seq=0",
       ).run(legacy.request.userMessage, source.id);
       const legacyPage = sessions.getConversationPage(source.id)!;
       assert.equal(legacyPage.messages[0]?.isCoordinationAnswer, true);
@@ -594,8 +590,8 @@ test("Coordination escalation retains original initiator and exact saved caller"
   const temporary = await mkdtemp(
     join(os.tmpdir(), "withmate-coordination-routing-"),
   );
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
   /** 通知の依頼元、起票元、無関係な会話を同じ実 DB に用意する。 */
   const create = (id: string) =>
     sessions.insertSession(
@@ -628,7 +624,7 @@ test("Coordination escalation retains original initiator and exact saved caller"
   const db = new DatabaseSync(dbPath);
   for (const value of [caller, initiator, other])
     db.prepare(
-      "INSERT INTO session_turns_v6(id,session_id,phase,user_message_seq,started_at,updated_at) VALUES(?,?,'completed',0,'now','now')",
+      "INSERT INTO session_turns(id,session_id,phase,user_message_seq,started_at,updated_at) VALUES(?,?,'completed',0,'now','now')",
     ).run(value.turnId, value.sessionId);
   /** それぞれの配送先で受け取る実行条件を、操作 ID とともに固定する。 */
   const captured = (session: typeof a, operationId: string) => ({
@@ -641,7 +637,7 @@ test("Coordination escalation retains original initiator and exact saved caller"
     provider: session.provider,
     workspacePath: session.workspacePath,
   });
-  const queue = new SessionTurnQueueStorageV6(dbPath);
+  const queue = new SessionTurnQueueStorage(dbPath);
   const originId = randomUUID();
   const origin = queue.enqueue(initiator, {
     ...captured(b, originId),
@@ -657,7 +653,7 @@ test("Coordination escalation retains original initiator and exact saved caller"
     },
   });
   db.prepare(
-    "UPDATE session_turn_queue_v6 SET state='completed',turn_id='2',user_message_seq=0 WHERE id=?",
+    "UPDATE session_turn_queue SET state='completed',turn_id='2',user_message_seq=0 WHERE id=?",
   ).run(origin.id);
   const store = new CoordinationStorageV7(dbPath);
   try {
@@ -715,7 +711,7 @@ test("Coordination escalation retains original initiator and exact saved caller"
     legacy.request.userMessage = JSON.stringify(legacyNotification);
     delete legacy.coordination!.notification;
     db.prepare(
-      "UPDATE session_turn_queue_v6 SET captured_json=?,accepted_json=? WHERE id=?",
+      "UPDATE session_turn_queue SET captured_json=?,accepted_json=? WHERE id=?",
     ).run(JSON.stringify(legacy), JSON.stringify(legacy), created.receipt.id);
     const deliveredQuestion = queue.claimNext(caller)!;
     assert.deepEqual(deliveredQuestion.accepted, legacy);
@@ -825,9 +821,9 @@ test("Coordination uses the Turn start receipt after reordered GUI Steer", async
   const temporary = await mkdtemp(
     join(os.tmpdir(), "withmate-coordination-start-"),
   );
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
-  const queue = new SessionTurnQueueStorageV6(dbPath);
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
+  const queue = new SessionTurnQueueStorage(dbPath);
   const store = new CoordinationStorageV7(dbPath);
   const executions = new SessionExecutionReadStorage(dbPath);
   /** 親 ID を指定できる実会話を作り、直接開始と親からの開始を比較する。 */
@@ -1105,7 +1101,7 @@ test("Coordination uses the Turn start receipt after reordered GUI Steer", async
 // fault = "Worker command未登録、再起動時の相談消失、または通知例外で確定受付を失敗応答に変換する"
 // observable = "Worker経由list/getのidentityと取得済み状態、Application回答のreceipt、再取得した回答本文、欠落get/listのCOORDINATION_DELETED code"
 // observation_boundary = "public-boundary"
-// scope = "V6StorageWorkerBundle.coordinationとCoordinationApplicationService.executeUser"
+// scope = "StorageWorkerBundle.coordinationとCoordinationApplicationService.executeUser"
 // lifecycle = "permanent"
 // impact = "閉じたWindowから判断依頼が消えることと確定回答の誤再送を防ぐ"
 // distinction = "直接SQLite testではWorkerのallowlist・structured clone・再起動と保存後通知の境界を通らない"
@@ -1116,7 +1112,7 @@ test("Coordination Worker restart and failed notification preserve accepted answ
     join(os.tmpdir(), "withmate-coordination-worker-"),
   );
   const options = {
-    dbPath: join(temporary, "withmate-v6.db"),
+    dbPath: join(temporary, "withmate.sqlite"),
     userDataPath: temporary,
     bundledModelCatalogPath: join(
       process.cwd(),
@@ -1124,7 +1120,7 @@ test("Coordination Worker restart and failed notification preserve accepted answ
       "model-catalog.json",
     ),
   };
-  let bundle = createV6StorageWorkerBundle(options);
+  let bundle = createStorageWorkerBundle(options);
   try {
     await bundle.initialize();
     const source = await bundle.stores.session.insertSession(
@@ -1143,7 +1139,7 @@ test("Coordination Worker restart and failed notification preserve accepted answ
     );
     const db = new DatabaseSync(options.dbPath);
     db.prepare(
-      "INSERT INTO session_turns_v6(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
+      "INSERT INTO session_turns(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
     ).run(source.id);
     db.close();
     const actor = {
@@ -1166,7 +1162,7 @@ test("Coordination Worker restart and failed notification preserve accepted answ
       }),
     );
     await bundle.client.close();
-    bundle = createV6StorageWorkerBundle(options);
+    bundle = createStorageWorkerBundle(options);
     await bundle.initialize();
     const pending = await bundle.stores.coordination.execute({
       actor,
@@ -1263,7 +1259,7 @@ test("Coordination Worker restart and failed notification preserve accepted answ
 // fault = "GUIや他Sessionの参照で確定する、旧回答を配送する、または起票元の取得後に別の回答を受け付ける"
 // observable = "各actorの取得状態、Coordination本体の現在回答、旧配送の取消、新配送の固定本文、取得後の変更拒否"
 // observation_boundary = "public-boundary"
-// scope = "実SQLiteのCoordinationStorageV7とSessionTurnQueueStorageV6"
+// scope = "実SQLiteのCoordinationStorageV7とSessionTurnQueueStorage"
 // lifecycle = "permanent"
 // impact = "起票元へ古い判断が届くことと取得済み回答のすり替えを防ぐ"
 // distinction = "描画fixtureや通常queue testはactor identityと回答変更・配送のtransactionを検証しない"
@@ -1273,8 +1269,8 @@ test("only the origin acquires the current answer and queued replacements delive
   const temporary = await mkdtemp(
     join(os.tmpdir(), "withmate-coordination-acquire-"),
   );
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
   /** 起票元と無関係な会話を、別の永続 ID で作る。 */
   const create = (id: string) =>
     sessions.insertSession(
@@ -1307,10 +1303,10 @@ test("only the origin acquires the current answer and queued replacements delive
   };
   const db = new DatabaseSync(dbPath);
   db.prepare(
-    "INSERT INTO session_turns_v6(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
+    "INSERT INTO session_turns(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
   ).run(source.id);
   const store = new CoordinationStorageV7(dbPath),
-    queue = new SessionTurnQueueStorageV6(dbPath);
+    queue = new SessionTurnQueueStorage(dbPath);
   const user = { kind: "user" as const };
   /** キューに入れる実行条件を元の会話から採取し、回答差し替えを受付 ID で識別する。 */
   const capture = (id: string) => ({
@@ -1450,7 +1446,7 @@ test("only the origin acquires the current answer and queued replacements delive
 // fault = "管理下の子への本人回答を拒否する、一般受付まで許可する、または実際の開始前に取得を確定する"
 // observable = "開始中・保存失敗後・成功後の回答取得状態と回答変更の拒否"
 // observation_boundary = "public-boundary"
-// scope = "実SQLiteのAuxiliarySessionStorage、SessionTurnQueueStorageV6とCoordinationStorageV7"
+// scope = "実SQLiteのAuxiliarySessionStorage、SessionTurnQueueStorageとCoordinationStorageV7"
 // lifecycle = "permanent"
 // impact = "未配送を取得済みと誤認することと配送済み回答の変更を防ぐ"
 // distinction = "Mainのruntime testはAuxiliaryの別の原子的開始経路とrollbackを通らない"
@@ -1460,8 +1456,8 @@ test("Managed child accepts a GUI Coordination answer and acquires it with the T
   const temporary = await mkdtemp(
     join(os.tmpdir(), "withmate-coordination-aux-acquire-"),
   );
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath),
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath),
     auxiliaries = new AuxiliarySessionStorage(dbPath);
   const source = sessions.insertSession(
     buildNewSession({
@@ -1516,10 +1512,10 @@ test("Managed child accepts a GUI Coordination answer and acquires it with the T
   };
   const db = new DatabaseSync(dbPath);
   db.prepare(
-    "INSERT INTO session_turns_v6(id,auxiliary_session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
+    "INSERT INTO session_turns(id,auxiliary_session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
   ).run(aux.id);
   const store = new CoordinationStorageV7(dbPath),
-    queue = new SessionTurnQueueStorageV6(dbPath);
+    queue = new SessionTurnQueueStorage(dbPath);
   const user = { kind: "user" as const };
   try {
     const created = record(
@@ -1619,7 +1615,7 @@ test("Managed child accepts a GUI Coordination answer and acquires it with the T
       /being delivered/,
     );
     db.exec(
-      "CREATE TRIGGER fail_coordination_start BEFORE UPDATE ON session_turn_queue_v6 WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'start failed'); END",
+      "CREATE TRIGGER fail_coordination_start BEFORE UPDATE ON session_turn_queue WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'start failed'); END",
     );
     assert.throws(
       () => auxiliaries.appendAuxiliaryRunningTurnStart(start),

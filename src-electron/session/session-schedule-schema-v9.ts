@@ -17,7 +17,7 @@ import {
 export const CREATE_SESSION_SCHEDULE_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS session_schedules_v9 (
     id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions_v6(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     auxiliary_session_id TEXT REFERENCES auxiliary_sessions(id) ON DELETE CASCADE,
     incarnation_id TEXT NOT NULL CHECK(incarnation_id <> ''),
     main_incarnation_id TEXT NOT NULL CHECK(main_incarnation_id <> ''),
@@ -28,7 +28,8 @@ export const CREATE_SESSION_SCHEDULE_SCHEMA_SQL = `
     pending_occurrence_at TEXT,
     definition_json TEXT NOT NULL CHECK(json_valid(definition_json)),
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0
   ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_session_schedules_v9_due
     ON session_schedules_v9(state, next_at);
@@ -44,29 +45,17 @@ export const CREATE_SESSION_SCHEDULE_SCHEMA_SQL = `
     confirmed_state TEXT CHECK(confirmed_state IS NULL OR confirmed_state IN ('completed','failed','canceled')),
     reason TEXT,
     retry_at TEXT,
+    error_acknowledged INTEGER NOT NULL DEFAULT 0,
+    command_rejected INTEGER NOT NULL DEFAULT 0,
+    manual_request_id TEXT,
+    manual_error_attempts_json TEXT,
     PRIMARY KEY (schedule_id, occurrence_at, attempt)
   ) STRICT;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_session_schedule_manual_request
+    ON session_schedule_runs_v9(schedule_id, manual_request_id) WHERE manual_request_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_session_schedule_runs_v9_retry
     ON session_schedule_runs_v9(retry_at) WHERE retry_at IS NOT NULL;
 `;
-
-/** 旧版の自動再試行は通常 Turn のみ。claim の turn_id ではなく、開始時に保存する入力の連番を根拠にする。 */
-export function migrateStartedScheduleRetryAcknowledgements(
-  db: DatabaseSync,
-): void {
-  db.exec(`UPDATE session_schedule_runs_v9 AS failed
-    SET error_acknowledged = 1
-    WHERE failed.execution_id IS NULL
-      AND (failed.reason IS NOT NULL OR failed.confirmed_state = 'failed')
-      AND EXISTS (
-        SELECT 1 FROM session_schedule_runs_v9 retry
-        JOIN session_turn_queue_v6 q ON q.id = retry.receipt_id
-        WHERE retry.schedule_id = failed.schedule_id
-          AND retry.occurrence_at = failed.occurrence_at
-          AND retry.attempt > failed.attempt
-          AND q.user_message_seq IS NOT NULL
-      )`);
-}
 
 /** 定義JSONの中で、無効な入力・設定を理由に WithMate が止めたことを示す説明を設定する。 */
 export function pauseSessionScheduleForInvalidInput(
@@ -135,7 +124,7 @@ export function recordSessionScheduleSettlement(
         json_extract(q.accepted_json, '$.origin.requestedExecutionOptions') AS requested
       FROM session_schedule_runs_v9 r
       JOIN session_schedules_v9 s ON s.id = r.schedule_id
-      LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
+      LEFT JOIN session_turn_queue q ON q.id = r.receipt_id
       WHERE r.receipt_id = ? AND r.confirmed_state IS NULL`,
     )
     .get(receipt.id) as

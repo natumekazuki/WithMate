@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { ConversationQueryCoordinator } from "../../src-electron/storage/conversation-query-coordinator.js";
 import type { ConversationQuerySnapshot } from "../../src-electron/storage/conversation-query.js";
 import {
@@ -20,7 +20,7 @@ async function fixture() {
     join(tmpdir(), "withmate-conversation-query-"),
   );
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     bundledModelCatalogPath: join(
       process.cwd(),
@@ -28,7 +28,7 @@ async function fixture() {
       "model-catalog.json",
     ),
   };
-  const bundle = createV6StorageWorkerBundle(options);
+  const bundle = createStorageWorkerBundle(options);
   await bundle.initialize();
   const session = await bundle.stores.session.insertSession({
     ...buildNewSession({
@@ -501,7 +501,7 @@ test("保存された子の結果のFindはPreviewとSourceを区別する", asy
 // fault = "末尾会話だけを検索するか全matchを一度に返すかMarkdown原文固有の一致をpreview検索から落とす"
 // observable = "実Workerから取得したtotalCount、64件page、stamp再取得page、source/preview件数、navigator Bookmarkとpreview"
 // observation_boundary = "public-boundary"
-// scope = "v6-storage-worker-conversation-query"
+// scope = "storage-worker-conversation-query"
 // lifecycle = "permanent"
 // impact = "過去検索とBookmark移動の欠落、Rendererへの巨大結果転送を防ぐ"
 // distinction = "同期page storage testや型検査ではCPU Worker・専用command・全履歴paged query結果を観測できない。小SQLite fixtureの実Workerを利用する"
@@ -672,7 +672,7 @@ test("query全体は通常DB commandのtailを占有しない", async () => {
 // fault = "batch byte上限で巨大本文を切り捨てるかoccurrence上限で件数を減らすかpreviewをUTF-16単位で切る"
 // observable = "巨大本文検索のtotalCountと末尾offset page、絵文字previewのcodepoint件数と末尾記号"
 // observation_boundary = "public-boundary"
-// scope = "v6-query-large-message-and-unicode-preview"
+// scope = "query-large-message-and-unicode-preview"
 // lifecycle = "permanent"
 // impact = "長い会話の検索漏れとpreviewの文字破損、巨大結果転送を防ぐ"
 // distinction = "135件の小本文fixtureはbyte上限超過も一本文内の大量matchも検証しない。実Workerで1MiBのsourceを利用し巨大match配列をoracleに作らない"
@@ -736,7 +736,7 @@ test("巨大な単独本文を切らず大量matchを有限pageで返す", async
 // fault = "全mutationでqueryを失効させるか対象の変更後も古い結果pageを再公開する"
 // observable = "metadata変更後のcompleteと本文・Bookmark・再作成・reopen後のinvalidated outcome"
 // observation_boundary = "public-boundary"
-// scope = "v6-query-owner-revision-and-generation"
+// scope = "query-owner-revision-and-generation"
 // lifecycle = "permanent"
 // impact = "実行中の別会話による検索取消と古い会話結果への移動を防ぐ"
 // distinction = "SQL保存testや型検査はquery cacheのtarget revisionとgeneration寿命を観測しない。実Workerの操作結果を確認する"
@@ -842,7 +842,7 @@ test("query stampは対象revisionとgenerationだけに従う", async () => {
       "invalidated",
     );
     await f.bundle.client.close();
-    const reopened = createV6StorageWorkerBundle(f.options);
+    const reopened = createStorageWorkerBundle(f.options);
     try {
       await reopened.initialize();
       assert.equal(
@@ -869,7 +869,7 @@ test("query stampは対象revisionとgenerationだけに従う", async () => {
 // fault = "append commandがquery revision通知を欠いて古いpageとCPU投影を再利用するかmetadata checkpointが本文queryを取り消す"
 // observable = "実Workerのappend後invalidated outcomeと再検索の件数・末尾seq、checkpoint後の同stamp complete"
 // observation_boundary = "public-boundary"
-// scope = "v6-storage-worker-runtime-append-query-revision"
+// scope = "storage-worker-runtime-append-query-revision"
 // lifecycle = "permanent"
 // impact = "実行中の追加入力と確定応答が検索から欠落すること、本文不変の更新による不要な検索取消を防ぐ"
 // distinction = "full upsertやBookmarkのquery testはmetadata-only runtimeのappend経路を通らず、append保存testはquery cacheの寿命を観測しない。小SQLite fixtureで実Workerの結果を検査する"
@@ -1086,7 +1086,7 @@ test(
     };
     const coordinator = new ConversationQueryCoordinator(
       "test-generation",
-      { session_messages_v6: reader, auxiliary_session_messages: reader },
+      { session_messages: reader, auxiliary_session_messages: reader },
       new URL(
         "./fixtures/conversation-obsolete-cpu-worker.ts",
         import.meta.url,
@@ -1094,7 +1094,7 @@ test(
     );
     try {
       const old = coordinator.request(
-        "session_messages_v6",
+        "session_messages",
         "main",
         {
           requestId: "old",
@@ -1107,7 +1107,7 @@ test(
       );
       await new Promise((resolve) => setTimeout(resolve, 750));
       const latest = coordinator.request(
-        "session_messages_v6",
+        "session_messages",
         "main",
         {
           requestId: "latest",
@@ -1127,7 +1127,7 @@ test(
           { messageIndex: 0, occurrenceIndex: 0 },
         ]);
       const active = coordinator.request(
-        "session_messages_v6",
+        "session_messages",
         "main",
         {
           requestId: "close",

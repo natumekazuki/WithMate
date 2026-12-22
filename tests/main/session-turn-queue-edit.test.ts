@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test, { mock } from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import {
@@ -26,9 +26,9 @@ import { executionOperationResultSchemas } from "../../src-shared/session/sessio
 /** 実SQLite上にキューとセッションを作り、サービスが使う非同期のストア窓口へ接続する。 */
 async function fixture(model?: string) {
   const temporary = await mkdtemp(join(os.tmpdir(), "withmate-queue-edit-"));
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
-  const queue = new SessionTurnQueueStorageV6(dbPath);
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
+  const queue = new SessionTurnQueueStorage(dbPath);
   const session = sessions.insertSession(
     buildNewSession({
       taskTitle: "Queue",
@@ -478,7 +478,7 @@ test("Coordination edit and Steer reject before acquiring an edit hold or dispat
 // fault = "編集で再試行照合元を置換する、claim後に採用入力を失う、過去行の現在値を原文として返す"
 // observable = "再open後のaccepted/dispatched/captured、再試行receipt ID、競合例外とID照会結果"
 // observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueStorageV6のSQLite受付・編集・claim・終端・過去行読取"
+// scope = "SessionTurnQueueStorageDBのSQLite受付・編集・claim・終端・過去行読取"
 // lifecycle = "permanent"
 // impact = "再送による二重実行と送信原文の誤表示を防ぐ"
 // distinction = "既存編集testのplanned本文とdispatch順だけでは不変原文と固定採用入力の永続性を検出できない"
@@ -522,7 +522,7 @@ test("受付原文とclaim採用入力は編集・取消・再open後も取り�
       "interrupted",
       "provider reply unknown",
     );
-    const reopened = new SessionTurnQueueStorageV6(f.dbPath);
+    const reopened = new SessionTurnQueueStorage(f.dbPath);
     try {
       const saved = reopened.getReceipt(f.owner, receipt.requestId)!;
       assert.deepEqual(saved.accepted, sent);
@@ -534,7 +534,7 @@ test("受付原文とclaim採用入力は編集・取消・再open後も取り�
     const db = new DatabaseSync(f.dbPath);
     try {
       db.prepare(
-        "UPDATE session_turn_queue_v6 SET accepted_json = NULL, dispatched_json = NULL WHERE id = ?",
+        "UPDATE session_turn_queue SET accepted_json = NULL, dispatched_json = NULL WHERE id = ?",
       ).run(receipt.id);
     } finally {
       db.close();
@@ -563,7 +563,7 @@ test("受付原文とclaim採用入力は編集・取消・再open後も取り�
 // fault = "同ms再編集で同じupdatedAtを返し古いcursorの続きに新本文を混ぜる"
 // observable = "時刻固定下の2編集のreceipt.updatedAtとcaptured本文"
 // observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueStorageV6.updateQueuedの既存更新時刻"
+// scope = "SessionTurnQueueStorage.updateQueuedの既存更新時刻"
 // lifecycle = "permanent"
 // distinction = "通常の編集永続化testは同ms複数保存の更新識別を検証しない"
 // @end-test-value
@@ -812,14 +812,14 @@ test("編集失敗は停止を保持し取消と成功時だけ再開する", as
 // fault = "Worker methodが未公開、部分的に本文だけ保存、他ownerまたはstarting receiptの編集を保存する"
 // observable = "Worker更新replyとSQLite正本のcaptured、ID/requestID/sequence/queuePosition、失敗後payload、owner/state拒否"
 // observation_boundary = "public-boundary"
-// scope = "V6StorageWorkerBundle.stores.queue.updateQueued"
+// scope = "StorageWorkerBundle.stores.queue.updateQueued"
 // lifecycle = "permanent"
 // distinction = "直接storageやservice fixtureはWorker allowlistと実SQLite失敗時の原子性を保証しない"
 // @end-test-value
 /** ワーカー経由でも本文と添付を同じ受付に保存し、書込失敗や対象外の受付には部分変更を残さない。 */
 test("Worker queue編集は本文添付を同じreceiptへ原子的に保存する", async () => {
   const f = await fixture();
-  const bundle = createV6StorageWorkerBundle({
+  const bundle = createStorageWorkerBundle({
     dbPath: f.dbPath,
     userDataPath: f.temporary,
   });
@@ -854,7 +854,7 @@ test("Worker queue編集は本文添付を同じreceiptへ原子的に保存す�
       },
     });
     db.exec(
-      "CREATE TRIGGER reject_edit BEFORE UPDATE OF captured_json ON session_turn_queue_v6 BEGIN SELECT RAISE(ABORT, 'edit save failed'); END",
+      "CREATE TRIGGER reject_edit BEFORE UPDATE OF captured_json ON session_turn_queue BEGIN SELECT RAISE(ABORT, 'edit save failed'); END",
     );
     await assert.rejects(
       bundle.stores.queue.updateQueued(f.owner, receipt.id, {

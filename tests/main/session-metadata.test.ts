@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 
 // @test-value v2
@@ -21,7 +21,7 @@ import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-
 it("keeps current metadata across stale Main and Auxiliary runtime saves", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "withmate-metadata-"));
   const dbPath = path.join(directory, "app.db");
-  const main = new SessionStorageV6(dbPath);
+  const main = new SessionStorage(dbPath);
   const aux = new AuxiliarySessionStorage(dbPath);
   try {
     const root = main.insertSession({

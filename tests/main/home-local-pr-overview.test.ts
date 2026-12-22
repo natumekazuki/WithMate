@@ -7,8 +7,8 @@ import { test } from "node:test";
 import { LocalPrDesktopNotifications } from "../../src-electron/local-pr/local-pr-desktop-notifications.js";
 import { LocalPrOverviewService } from "../../src-electron/local-pr/local-pr-overview-service.js";
 import type { LocalPrSummary } from "../../src-electron/local-pr/local-pr-store.js";
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import type {
   LocalPrVersion,
   LocalPrWindowTarget,
@@ -44,8 +44,8 @@ function summary(state: LocalPrSummary["state"]): LocalPrSummary {
 /** 途中で更新順が変わっても共通の全件ページを取り直し、同名 repo の内訳を漏らさない。 */
 test("Home Local PR counts every common page and retries a changed page boundary", async () => {
   const folder = await mkdtemp(path.join(tmpdir(), "withmate-home-pr-"));
-  const bundle = createV6StorageWorkerBundle({
-    dbPath: path.join(folder, APP_DATABASE_V6_FILENAME),
+  const bundle = createStorageWorkerBundle({
+    dbPath: path.join(folder, APP_DATABASE_FILENAME),
     userDataPath: folder,
   });
   try {

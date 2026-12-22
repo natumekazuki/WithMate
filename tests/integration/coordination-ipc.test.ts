@@ -18,7 +18,7 @@ import { registerCoordinationHandlers } from "../../src-electron/ipc/coordinatio
 import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
 import { createCoordinationApi } from "../../src-electron/preload/coordination-api.js";
 import type { IpcRendererLike } from "../../src-electron/preload/ipc.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
@@ -112,8 +112,8 @@ test("Coordination status IPC projects the saved state without transferring or a
   const temporary = await mkdtemp(
     join(tmpdir(), "withmate-coordination-status-"),
   );
-  const dbPath = join(temporary, "withmate-v6.db");
-  const bundle = createV6StorageWorkerBundle({
+  const dbPath = join(temporary, "withmate.sqlite");
+  const bundle = createStorageWorkerBundle({
     dbPath,
     userDataPath: temporary,
   });
@@ -136,7 +136,7 @@ test("Coordination status IPC projects the saved state without transferring or a
     const db = new DatabaseSync(dbPath);
     try {
       db.prepare(
-        "INSERT INTO session_turns_v6(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
+        "INSERT INTO session_turns(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
       ).run(source.id);
     } finally {
       db.close();

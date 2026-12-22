@@ -23,13 +23,13 @@ export function readCrew(
     .prepare(
       `WITH RECURSIVE crew(id, incarnation_id, parent_id, role, root_id, depth, character_id) AS (
         SELECT r.id, r.incarnation_id, NULL, r.session_role, r.id, 0, ${characterId("r")}
-        FROM sessions_v6 a JOIN sessions_v6 r
+        FROM sessions a JOIN sessions r
           ON r.id = CASE WHEN NULLIF(TRIM(a.parent_session_id), '') IS NULL THEN a.id ELSE a.root_session_id END
         WHERE a.id = ? AND NULLIF(TRIM(r.parent_session_id), '') IS NULL
           ${forCharacterUsage ? "" : `AND ${readySessionClause("r.id")}`}
         UNION ALL
         SELECT s.id, s.incarnation_id, s.parent_session_id, s.session_role, p.root_id, p.depth + 1, ${characterId("s")}
-        FROM crew p JOIN sessions_v6 s ON s.parent_session_id = p.id
+        FROM crew p JOIN sessions s ON s.parent_session_id = p.id
         WHERE s.root_session_id = p.root_id
           AND s.created_by_session_id = p.id AND s.session_kind = 'default'
           AND ((p.role = 'overall-coordinator' AND s.session_role IN ('task-coordinator', 'executor'))
@@ -74,8 +74,8 @@ export function readPreparedCrewMainCharacters(
           json_extract(o.targets_json, '$[0].parentSessionId') AS parent_id,
           json_extract(o.targets_json, '$[0].parentIncarnationId') AS parent_incarnation_id,
           json_extract(o.prepared_json, '$.characterId') AS character_id
-        FROM session_lifecycle_operations_v6 o
-        LEFT JOIN sessions_v6 s ON s.id = json_extract(o.targets_json, '$[0].id')
+        FROM session_lifecycle_operations o
+        LEFT JOIN sessions s ON s.id = json_extract(o.targets_json, '$[0].id')
         WHERE o.kind = 'create' AND o.phase = 'preparing' AND o.prepared_json IS NOT NULL
           AND s.id IS NULL
           AND json_extract(o.targets_json, '$[0].parentSessionId') IN (SELECT value FROM json_each(?))`,

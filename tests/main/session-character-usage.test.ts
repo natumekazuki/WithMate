@@ -7,9 +7,9 @@ import { test } from "node:test";
 
 import { UNKNOWN_CHARACTER_OWNER_ID } from "../../src-shared/character/character-owner.js";
 import type { SessionCharacterUsage } from "../../src-shared/session/session-state.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
-/** v6 の利用履歴に投入するセッション行の主要列と旧ポリシー JSON。 */
+/** 利用履歴に投入するセッション行の主要列と旧ポリシー JSON。 */
 type UsageRow = {
   id: string;
   characterId: string | null;
@@ -24,12 +24,12 @@ async function withUsageRows(
   check: (usage: SessionCharacterUsage[]) => void,
 ): Promise<void> {
   const directory = await mkdtemp(
-    path.join(os.tmpdir(), "withmate-character-usage-v6-"),
+    path.join(os.tmpdir(), "withmate-character-usage-"),
   );
-  const dbPath = path.join(directory, "withmate-v6.db");
-  let storage: SessionStorageV6 | null = null;
+  const dbPath = path.join(directory, "withmate.sqlite");
+  let storage: SessionStorage | null = null;
   try {
-    storage = new SessionStorageV6(dbPath);
+    storage = new SessionStorage(dbPath);
     const db = new DatabaseSync(dbPath);
     try {
       db.exec("PRAGMA foreign_keys = ON; BEGIN;");
@@ -38,7 +38,7 @@ async function withUsageRows(
         VALUES (?, ?, '', '')
       `);
       const insert = db.prepare(`
-        INSERT INTO sessions_v6 (
+        INSERT INTO sessions (
           id, title, state, session_kind, provider_id, catalog_revision, model_id,
           approval_mode, runtime_policy_json, character_id, character_snapshot_json,
           created_at, updated_at, last_active_at
@@ -71,11 +71,11 @@ async function withUsageRows(
 // @test-value v2
 // kind = "contract"
 // claim = "Character usageは通常SessionのSQL effective IDごとの最新行を時刻/id降順で選び、relational優先・JSON fallback・owner回復を維持する"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts#listSessionCharacterUsage" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage.ts#listSessionCharacterUsage" }
 // fault = "無効JSONを評価する、空IDやauthoringを採用する、tie-breakを失う、またはJS正規化後に異なるSQL IDをまとめてしまう"
 // observable = "listSessionCharacterUsageのcharacterId/sessionKind配列全体と順序"
 // observation_boundary = "public-boundary"
-// scope = "session-storage-v6-character-usage"
+// scope = "session-storage-character-usage"
 // lifecycle = "permanent"
 // impact = "Homeの使用履歴とランダムCharacter選択の重みが変わる、または履歴取得が失敗する"
 // distinction = "既存summary page testは通常ID二つだけであり、型/buildは実DBのJSON評価・SQL TRIMとJS trimの差・tie-breakを検出できない。小さいmetadata fixtureで継続費用を抑える"
@@ -204,11 +204,11 @@ test("Character usage は fallback・空ID・無効JSON・owner回復・同時�
 // @test-value v2
 // kind = "contract"
 // claim = "少数/多数Characterの通常Session履歴ではrelationalとfallbackの同じIDを一件にまとめ、使用順と返却内容を保つ"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts#listSessionCharacterUsage" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage.ts#listSessionCharacterUsage" }
 // fault = "混在するID経路を別Characterと数える、古い行を選ぶ、または多数Characterの履歴を欠落させる"
 // observable = "3000 Sessionから取得したusage全件のcharacterId/sessionKindと順序"
 // observation_boundary = "public-boundary"
-// scope = "session-storage-v6-character-usage-distribution"
+// scope = "session-storage-character-usage-distribution"
 // lifecycle = "permanent"
 // impact = "Character使用履歴の欠落や重複でHomeのランダム選択の重みが変わる"
 // distinction = "小さいedge fixtureと異なり19/3000 Character分布の全返却を固定した入力規則から検証する。時間閾値は置かず、metadataのみのbatch挿入でCI費用を限定する"

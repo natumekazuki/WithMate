@@ -7,7 +7,7 @@ import {
   parseUpdatePromptTemplateInput,
   type PromptTemplate,
 } from "../../src-shared/prompt-template.js";
-import { CREATE_V6_PROMPT_TEMPLATES_TABLE_SQL } from "../storage/database-schema-v6.js";
+import { CREATE_PROMPT_TEMPLATES_TABLE_SQL } from "../storage/database-schema.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 
 /** テンプレートの保存行。作成・更新時刻は SQLite 上の列名で保持する。 */
@@ -47,7 +47,7 @@ export class PromptTemplateStorage {
   /** テンプレート用の接続を開き、保存に必要なテーブルを用意する。 */
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
-    this.db.exec(CREATE_V6_PROMPT_TEMPLATES_TABLE_SQL);
+    this.db.exec(CREATE_PROMPT_TEMPLATES_TABLE_SQL);
   }
 
   /** テンプレートを名前の大文字小文字を区別しない順、同順では作成時刻順で返す。 */

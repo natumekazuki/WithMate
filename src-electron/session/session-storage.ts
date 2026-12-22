@@ -30,7 +30,7 @@ import {
 } from "../storage/conversation-query.js";
 import { withMessageRunFailure } from "../../src-shared/session/message-run-failure.js";
 import type { ConversationPageRequest } from "../../src-shared/session/conversation-page.js";
-import { claimCollectedQueueInput } from "./session-turn-queue-storage-v6.js";
+import { claimCollectedQueueInput } from "./session-turn-queue-storage.js";
 import { recordSessionScheduleSettlement } from "./session-schedule-schema-v9.js";
 import { acknowledgeBeforeScheduleRunStart } from "./session-run-error-state.js";
 import type {
@@ -108,10 +108,10 @@ import {
 import {
   deleteSessionTurnsForTargets,
   insertSessionTurn,
-} from "./session-turn-storage-v6.js";
+} from "./session-turn-storage.js";
 import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionTurnRecord } from "../../src-shared/session/session-turn-state.js";
-import { ensureV6Schema } from "../storage/database-schema-v6.js";
+import { ensureDatabaseSchema } from "../storage/database-schema.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import {
   SessionIdCollisionError,
@@ -163,7 +163,7 @@ import {
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 
 /** Main Session の識別・関係・実行設定を保持し、会話本文を含まない保存行。 */
-type SessionV6Row = {
+type SessionRow = {
   id: string;
   incarnation_id: string;
   title: string;
@@ -208,7 +208,7 @@ type RelatedAuxiliaryRow = AuxiliarySessionSummaryRow & {
 };
 
 /** Home 一覧で使う表示属性を、会話本文を取得せずに投影した行。 */
-type HomeSessionSummaryV6Row = {
+type HomeSessionSummaryRow = {
   id: string;
   session_role: string;
   root_session_id: string;
@@ -236,7 +236,7 @@ type HomeSessionSummaryV6Row = {
 };
 
 /** 会話の復元に使う本文と、必要な読み取りでのみ取得する artifact 本体や turn 失敗理由。 */
-type MessageV6Row = {
+type MessageRow = {
   role: "user" | "assistant" | "tool" | "system";
   body: string;
   artifact_body?: string | null;
@@ -307,14 +307,12 @@ export type SessionCredentialThreadInfo = Pick<
 > & { incarnationId: string };
 
 /** 保存行から復元した実行方針・Character 所有者と、その所有者に対して有効な snapshot・thread。 */
-type DecodedSessionV6RuntimeState = {
+type DecodedSessionRuntimeState = {
   runtimePolicy: Record<string, unknown>;
   characterId: string;
   snapshot: ReturnType<typeof parseCharacterRuntimeSnapshotJson>;
   threadId: string;
 };
-
-const AUXILIARY_SESSIONS_TABLE_NAME = "auxiliary_sessions";
 
 /** 保存時のローカル分精度と ISO 日時を、端末時刻と明示オフセットの意味を保って比較する。 */
 export function registerSessionActivityTime(db: DatabaseSync): void {
@@ -338,46 +336,45 @@ const NORMALIZED_MESSAGE_PREDICATE = `(CASE WHEN role IN ('user', 'assistant') T
   ELSE 0 END)`;
 
 /** 別名 s の実行方針から指定の JSON 値を取り出し、無効な JSON は NULL にする SQL 式を返す。 */
-function v6RuntimeJsonValue(path: string): string {
+function runtimeJsonValue(path: string): string {
   return `CASE WHEN json_valid(s.runtime_policy_json) THEN json_extract(s.runtime_policy_json, '${path}') ELSE NULL END`;
 }
 
 /** 別名 s の Character snapshot から指定の JSON 値を取り出す SQL 式を返す。JSON が無効なら NULL。 */
-function v6SnapshotJsonValue(path: string): string {
+function snapshotJsonValue(path: string): string {
   return `CASE WHEN json_valid(s.character_snapshot_json) THEN json_extract(s.character_snapshot_json, '${path}') ELSE NULL END`;
 }
 
-const V6_HOME_RUNTIME_CHARACTER_ID_EXPRESSION =
-  v6RuntimeJsonValue("$.characterId");
-const V6_HOME_CHARACTER_ID_EXPRESSION = `COALESCE(
+const HOME_RUNTIME_CHARACTER_ID_EXPRESSION = runtimeJsonValue("$.characterId");
+const HOME_CHARACTER_ID_EXPRESSION = `COALESCE(
   NULLIF(TRIM(s.character_id), ''),
-  NULLIF(TRIM(CAST(${V6_HOME_RUNTIME_CHARACTER_ID_EXPRESSION} AS TEXT)), ''),
+  NULLIF(TRIM(CAST(${HOME_RUNTIME_CHARACTER_ID_EXPRESSION} AS TEXT)), ''),
   '${UNKNOWN_CHARACTER_OWNER_ID}'
 )`;
-const V6_HOME_SNAPSHOT_STRUCTURE_EXPRESSION = `CASE WHEN json_valid(s.character_snapshot_json) THEN
+const HOME_SNAPSHOT_STRUCTURE_EXPRESSION = `CASE WHEN json_valid(s.character_snapshot_json) THEN
   CASE WHEN json_type(s.character_snapshot_json, '$.characterId') = 'text'
     AND json_type(s.character_snapshot_json, '$.name') = 'text'
     AND json_type(s.character_snapshot_json, '$.definitionMarkdown') = 'text'
     THEN 1 ELSE 0 END
   ELSE 0 END`;
-const V6_HOME_SNAPSHOT_MATCH_EXPRESSION = `CASE WHEN ${V6_HOME_SNAPSHOT_STRUCTURE_EXPRESSION} = 1 THEN
-  CASE WHEN TRIM(COALESCE(json_extract(s.character_snapshot_json, '$.characterId'), '')) = TRIM(${V6_HOME_CHARACTER_ID_EXPRESSION})
-    AND TRIM(${V6_HOME_CHARACTER_ID_EXPRESSION}) <> '${UNKNOWN_CHARACTER_OWNER_ID}'
+const HOME_SNAPSHOT_MATCH_EXPRESSION = `CASE WHEN ${HOME_SNAPSHOT_STRUCTURE_EXPRESSION} = 1 THEN
+  CASE WHEN TRIM(COALESCE(json_extract(s.character_snapshot_json, '$.characterId'), '')) = TRIM(${HOME_CHARACTER_ID_EXPRESSION})
+    AND TRIM(${HOME_CHARACTER_ID_EXPRESSION}) <> '${UNKNOWN_CHARACTER_OWNER_ID}'
     THEN 1 ELSE 0 END
   ELSE 0 END`;
-const V6_HOME_CHARACTER_NAME_EXPRESSION = `CASE WHEN ${V6_HOME_SNAPSHOT_MATCH_EXPRESSION} = 1
-  THEN ${v6SnapshotJsonValue("$.name")}
-  ELSE ${v6RuntimeJsonValue("$.characterName")}
+const HOME_CHARACTER_NAME_EXPRESSION = `CASE WHEN ${HOME_SNAPSHOT_MATCH_EXPRESSION} = 1
+  THEN ${snapshotJsonValue("$.name")}
+  ELSE ${runtimeJsonValue("$.characterName")}
 END`;
-// Main Session の要約と、会話切り替えの候補で共用する（sessions_v6 の別名は s）。
+// Main Session の要約と、会話切り替えの候補で共用する（sessions の別名は s）。
 /** 所有者と一致する snapshot を優先した Character の名前・アイコンと、実行状態を選択する列。 */
 export const MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS = `
-  ${V6_HOME_CHARACTER_NAME_EXPRESSION} AS character_name,
-  CASE WHEN ${V6_HOME_SNAPSHOT_MATCH_EXPRESSION} = 1
-    THEN ${v6SnapshotJsonValue("$.iconFilePath")}
-    ELSE ${v6RuntimeJsonValue("$.characterIconPath")}
+  ${HOME_CHARACTER_NAME_EXPRESSION} AS character_name,
+  CASE WHEN ${HOME_SNAPSHOT_MATCH_EXPRESSION} = 1
+    THEN ${snapshotJsonValue("$.iconFilePath")}
+    ELSE ${runtimeJsonValue("$.characterIconPath")}
   END AS character_icon_path,
-  COALESCE(${v6RuntimeJsonValue("$.runState")}, 'idle') AS run_state
+  COALESCE(${runtimeJsonValue("$.runState")}, 'idle') AS run_state
 `;
 const HOME_SESSION_SUMMARY_SELECT_COLUMNS = `
   s.id,
@@ -386,25 +383,25 @@ const HOME_SESSION_SUMMARY_SELECT_COLUMNS = `
   s.incarnation_id,
   s.title AS task_title,
   CASE
-    WHEN ${v6RuntimeJsonValue("$.appStatus")} IN ('running', 'idle', 'saved') THEN ${v6RuntimeJsonValue("$.appStatus")}
+    WHEN ${runtimeJsonValue("$.appStatus")} IN ('running', 'idle', 'saved') THEN ${runtimeJsonValue("$.appStatus")}
     WHEN s.state = 'active' THEN 'running'
     ELSE 'idle'
   END AS status,
   COALESCE(NULLIF(s.updated_at, ''), s.last_active_at) AS updated_at,
-  COALESCE(${v6RuntimeJsonValue("$.workspaceLabel")}, '') AS workspace_label,
+  COALESCE(${runtimeJsonValue("$.workspaceLabel")}, '') AS workspace_label,
   s.workspace_path,
   s.session_kind,
-  COALESCE(${v6RuntimeJsonValue("$.accessMode")}, 'active') AS access_mode,
-  COALESCE(${v6RuntimeJsonValue("$.sourceSchemaVersion")}, ${CURRENT_SESSION_SCHEMA_VERSION}) AS source_schema_version,
-  ${V6_HOME_CHARACTER_ID_EXPRESSION} AS character_id,
+  COALESCE(${runtimeJsonValue("$.accessMode")}, 'active') AS access_mode,
+  COALESCE(${runtimeJsonValue("$.sourceSchemaVersion")}, ${CURRENT_SESSION_SCHEMA_VERSION}) AS source_schema_version,
+  ${HOME_CHARACTER_ID_EXPRESSION} AS character_id,
   ${MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS},
-  CASE WHEN ${V6_HOME_SNAPSHOT_MATCH_EXPRESSION} = 1
-    THEN ${v6SnapshotJsonValue("$.theme.main")}
-    ELSE ${v6RuntimeJsonValue("$.characterThemeColors.main")}
+  CASE WHEN ${HOME_SNAPSHOT_MATCH_EXPRESSION} = 1
+    THEN ${snapshotJsonValue("$.theme.main")}
+    ELSE ${runtimeJsonValue("$.characterThemeColors.main")}
   END AS character_theme_main,
-  CASE WHEN ${V6_HOME_SNAPSHOT_MATCH_EXPRESSION} = 1
-    THEN ${v6SnapshotJsonValue("$.theme.sub")}
-    ELSE ${v6RuntimeJsonValue("$.characterThemeColors.sub")}
+  CASE WHEN ${HOME_SNAPSHOT_MATCH_EXPRESSION} = 1
+    THEN ${snapshotJsonValue("$.theme.sub")}
+    ELSE ${runtimeJsonValue("$.characterThemeColors.sub")}
   END AS character_theme_sub,
   s.is_pinned,
   s.last_active_at
@@ -418,8 +415,8 @@ function logSessionRunStuckInvestigation(
   console.info(SESSION_RUN_STUCK_INVESTIGATION_LOG, event, details);
 }
 
-/** アプリ上の running のみを V6 の active とし、その他の状態は completed に対応させる。 */
-function toV6State(session: Session): string {
+/** アプリ上の running のみを DB の active とし、その他の状態は completed に対応させる。 */
+function toStoredState(session: Session): string {
   if (session.status === "running") {
     return "active";
   }
@@ -449,15 +446,15 @@ function parseJsonArray(value: string): unknown[] {
 }
 
 /** 列の所有者を実行方針より優先し、所有者不明または保存 snapshot が無効なら thread を引き継がない。 */
-function decodeSessionV6RuntimeState(
+function decodeSessionRuntimeState(
   row: Pick<
-    SessionV6Row,
+    SessionRow,
     | "runtime_policy_json"
     | "character_id"
     | "character_snapshot_json"
     | "thread_id"
   >,
-): DecodedSessionV6RuntimeState {
+): DecodedSessionRuntimeState {
   const runtimePolicy = parseJsonObject(row.runtime_policy_json);
   const runtimeCharacterId = normalizeCharacterOwnerId(
     runtimePolicy.characterId,
@@ -497,7 +494,7 @@ function registerRelatedSessionSearch(db: DatabaseSync): void {
     "related_main_matches",
     { deterministic: true },
     (search, title, description, owner, policy, snapshot) => {
-      const decoded = decodeSessionV6RuntimeState({
+      const decoded = decodeSessionRuntimeState({
         character_id: textValue(owner),
         runtime_policy_json: textValue(policy),
         character_snapshot_json: textValue(snapshot),
@@ -664,7 +661,7 @@ function decodeMessageArtifact(
 }
 
 /** 正規化済みメッセージに turn の失敗理由を反映し、旧形式の user・assistant 本文は生テキストとして復元する。 */
-function decodeMessage(row: MessageV6Row): Message | null {
+function decodeMessage(row: MessageRow): Message | null {
   const parsed = normalizeMessage(parseJsonObject(row.body));
   if (parsed) {
     return withMessageRunFailure(parsed, row.runFailure);
@@ -676,10 +673,10 @@ function decodeMessage(row: MessageV6Row): Message | null {
 }
 
 /** Main Session の SQLite 保存を担当し、会話・実行 metadata と一覧や管理用の投影を提供する。 */
-export class SessionStorageV6 {
+export class SessionStorage {
   private readonly db: DatabaseSync;
 
-  /** DB を開き、検索・正規化関数を登録して、読み書きに必要な V6 スキーマを整える。 */
+  /** DB を開き、検索・正規化関数を登録して、読み書きに必要なスキーマを整える。 */
   constructor(
     dbPath: string,
     private readonly onConversationChanged: ConversationMutationSink = () => {},
@@ -688,8 +685,7 @@ export class SessionStorageV6 {
     registerSessionProviderIdNormalizer(this.db);
     registerRelatedSessionSearch(this.db);
     registerSessionActivityTime(this.db);
-    ensureV6Schema(this.db);
-    this.ensureSchema();
+    ensureDatabaseSchema(this.db);
   }
 
   /** 作成済みの Main Session を最終活動の新しい順で、会話を含む独立したコピーとして返す。 */
@@ -698,12 +694,12 @@ export class SessionStorageV6 {
       .prepare(
         `
       SELECT *
-      FROM sessions_v6
-      WHERE ${readySessionClause("sessions_v6.id")}
+      FROM sessions
+      WHERE ${readySessionClause("sessions.id")}
       ORDER BY last_active_at DESC, id DESC
     `,
       )
-      .all() as SessionV6Row[];
+      .all() as SessionRow[];
     return cloneSessions(rows.map((row) => this.rowToSession(row)));
   }
 
@@ -711,9 +707,7 @@ export class SessionStorageV6 {
   private assertFilePinOwner(owner: SessionFilePinOwner): void {
     if (
       !this.db
-        .prepare(
-          "SELECT 1 FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
-        )
+        .prepare("SELECT 1 FROM sessions WHERE id = ? AND incarnation_id = ?")
         .get(owner.sessionId, owner.incarnationId)
     ) {
       throw new Error("The File Pin owner session is no longer available.");
@@ -727,7 +721,7 @@ export class SessionStorageV6 {
       .prepare(
         `SELECT root_kind AS rootKind, root_path AS rootPath,
       relative_path AS relativePath, kind, root_label AS rootLabel
-      FROM session_file_pins_v6 WHERE session_id = ? ORDER BY root_kind, root_path, relative_path
+      FROM session_file_pins WHERE session_id = ? ORDER BY root_kind, root_path, relative_path
     `,
       )
       .all(owner.sessionId) as StoredSessionFilePin[];
@@ -738,7 +732,7 @@ export class SessionStorageV6 {
     this.assertFilePinOwner(owner);
     this.db
       .prepare(
-        `INSERT INTO session_file_pins_v6
+        `INSERT INTO session_file_pins
       (session_id, root_kind, root_path, relative_path, relative_path_key, kind, root_label) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (session_id, root_kind, root_path, relative_path_key)
       DO UPDATE SET kind = excluded.kind, root_label = excluded.root_label, relative_path = excluded.relative_path
@@ -765,7 +759,7 @@ export class SessionStorageV6 {
     this.assertFilePinOwner(owner);
     this.db
       .prepare(
-        `DELETE FROM session_file_pins_v6 WHERE session_id = ?
+        `DELETE FROM session_file_pins WHERE session_id = ?
       AND root_kind = ? AND root_path = ? AND relative_path_key = ?
     `,
       )
@@ -785,12 +779,12 @@ export class SessionStorageV6 {
       .prepare(
         `
       SELECT *
-      FROM sessions_v6
-      WHERE ${readySessionClause("sessions_v6.id")}
+      FROM sessions
+      WHERE ${readySessionClause("sessions.id")}
       ORDER BY last_active_at DESC, id DESC
     `,
       )
-      .all() as SessionV6Row[];
+      .all() as SessionRow[];
     return cloneSessionSummaries(
       rows.map((row) => this.rowToSessionSummary(row)),
     );
@@ -829,7 +823,7 @@ export class SessionStorageV6 {
     const row = this.db
       .prepare(
         `SELECT ${AUXILIARY_SUMMARY_COLUMNS}, ${RELATED_AUXILIARY_PARENT_COLUMNS}
-      FROM auxiliary_sessions a JOIN sessions_v6 s ON s.id = a.parent_session_id
+      FROM auxiliary_sessions a JOIN sessions s ON s.id = a.parent_session_id
       WHERE a.id = ? AND ${readySessionClause("s.id")}`,
       )
       .get(reference.sessionId) as RelatedAuxiliaryRow | undefined;
@@ -887,7 +881,7 @@ export class SessionStorageV6 {
         );
         args.push(search);
       }
-      const from = `FROM sessions_v6 s WHERE ${where.join(" AND ")}`;
+      const from = `FROM sessions s WHERE ${where.join(" AND ")}`;
       mainCount = (
         this.db.prepare(`SELECT COUNT(*) AS count ${from}`).get(...args) as {
           count: number;
@@ -899,7 +893,7 @@ export class SessionStorageV6 {
             `SELECT ${MAIN_SUMMARY_COLUMNS} ${from}
           ORDER BY s.last_active_at DESC, s.id DESC LIMIT ? OFFSET ?`,
           )
-          .all(...args, limit, offset) as SessionV6Row[];
+          .all(...args, limit, offset) as SessionRow[];
         for (const row of rows)
           entries.push(resolveRelatedMain(this.rowToSessionSummary(row)));
       }
@@ -927,7 +921,7 @@ export class SessionStorageV6 {
         args.push(search);
       }
       const from =
-        "FROM auxiliary_sessions a JOIN sessions_v6 s ON s.id = a.parent_session_id";
+        "FROM auxiliary_sessions a JOIN sessions s ON s.id = a.parent_session_id";
       const filter = `WHERE ${where.join(" AND ")}`;
       // 件数の取得に、ドラフトの並び順や要約の列は不要。
       auxiliaryCount = (
@@ -973,7 +967,7 @@ export class SessionStorageV6 {
     const search = buildSessionSummarySearchClause(
       "s",
       parsed.searchText,
-      V6_HOME_CHARACTER_NAME_EXPRESSION,
+      HOME_CHARACTER_NAME_EXPRESSION,
     );
     const keyset = buildSessionSummaryKeysetClause("s", cursor);
     const where: string[] = [readySessionClause("s.id")];
@@ -1001,7 +995,7 @@ export class SessionStorageV6 {
     // 監視外の全体統括も同じ一覧クエリで識別し、手動・管理を問わず配下の相談を解除判定に含める。
     const monitorJoin = isOpenScope
       ? `LEFT JOIN (SELECT s.id, s.title, ${MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS}
-          FROM sessions_v6 AS s) AS root
+          FROM sessions AS s) AS root
         ON root.id=s.root_session_id AND s.session_role <> 'standalone'`
       : "";
     const monitorColumns = isOpenScope
@@ -1021,14 +1015,14 @@ export class SessionStorageV6 {
       .prepare(
         `
       SELECT ${HOME_SESSION_SUMMARY_SELECT_COLUMNS}${monitorColumns}
-      FROM sessions_v6 AS s
+      FROM sessions AS s
       ${monitorJoin}
       ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY s.last_active_at DESC, s.id DESC
       LIMIT ?
     `,
       )
-      .all(...params, parsed.limit + 1) as HomeSessionSummaryV6Row[];
+      .all(...params, parsed.limit + 1) as HomeSessionSummaryRow[];
     const visibleRows = rows.slice(0, parsed.limit);
     const entries = cloneHomeSessionSummaries(
       visibleRows
@@ -1064,13 +1058,13 @@ export class SessionStorageV6 {
       .prepare(
         `
       SELECT ${HOME_SESSION_SUMMARY_SELECT_COLUMNS}, s.parent_session_id, s.created_at
-      FROM sessions_v6 AS s
+      FROM sessions AS s
       WHERE s.id > ? AND ${readySessionClause("s.id")}
         AND s.root_session_id IN (
           SELECT opened.root_session_id FROM json_each(?) AS ids
-          JOIN sessions_v6 AS opened ON opened.id = json_extract(ids.value, '$.sessionId')
+          JOIN sessions AS opened ON opened.id = json_extract(ids.value, '$.sessionId')
             AND opened.incarnation_id = json_extract(ids.value, '$.incarnationId')
-          JOIN sessions_v6 AS root ON root.id = opened.root_session_id AND root.parent_session_id IS NULL
+          JOIN sessions AS root ON root.id = opened.root_session_id AND root.parent_session_id IS NULL
           WHERE ${readySessionClause("opened.id")} AND ${readySessionClause("root.id")}
         )
       ORDER BY s.id ASC
@@ -1081,9 +1075,9 @@ export class SessionStorageV6 {
         afterId ?? "",
         JSON.stringify(openWindows),
         limit + 1,
-      ) as (HomeSessionSummaryV6Row &
+      ) as (HomeSessionSummaryRow &
       Pick<
-        SessionV6Row,
+        SessionRow,
         "incarnation_id" | "root_session_id" | "parent_session_id"
       > & { created_at: string })[];
     return rows.map((row) => {
@@ -1111,7 +1105,7 @@ export class SessionStorageV6 {
         `
       SELECT
         ${characterIdExpression} AS character_id
-      FROM sessions_v6 AS s
+      FROM sessions AS s
       WHERE s.session_kind = 'default'
         AND ${characterIdExpression} IS NOT NULL
       ORDER BY s.last_active_at DESC, s.id DESC
@@ -1149,34 +1143,33 @@ export class SessionStorageV6 {
       .prepare(
         `
       SELECT *
-      FROM sessions_v6
+      FROM sessions
       WHERE ${SESSION_PROVIDER_ID_NORMALIZER_SQL_FUNCTION}(provider_id) = ?
       ORDER BY last_active_at DESC, id DESC
       LIMIT 1
     `,
       )
-      .get(normalizeProviderId(normalizedProviderId)) as
-      SessionV6Row | undefined;
+      .get(normalizeProviderId(normalizedProviderId)) as SessionRow | undefined;
     return row ? this.rowToSessionSummary(row) : null;
   }
 
   /** ID が一致する Main の保存行を初期化状態で絞らず、会話を含めて復元する。 */
   getSession(sessionId: string): Session | null {
     const row = this.db
-      .prepare("SELECT * FROM sessions_v6 WHERE id = ?")
-      .get(sessionId) as SessionV6Row | undefined;
+      .prepare("SELECT * FROM sessions WHERE id = ?")
+      .get(sessionId) as SessionRow | undefined;
     return row ? this.rowToSession(row) : null;
   }
 
   /** 保存行の世代に結び付く会話ページを取得し、Session がなければ null を返す。 */
   getConversationPage(sessionId: string, request?: ConversationPageRequest) {
     const row = this.db
-      .prepare("SELECT * FROM sessions_v6 WHERE id = ?")
-      .get(sessionId) as SessionV6Row | undefined;
+      .prepare("SELECT * FROM sessions WHERE id = ?")
+      .get(sessionId) as SessionRow | undefined;
     return row
       ? readConversationPage(
           this.db,
-          "session_messages_v6",
+          "session_messages",
           sessionId,
           row.incarnation_id?.trim() || `legacy:${sessionId}`,
           request,
@@ -1187,16 +1180,16 @@ export class SessionStorageV6 {
   /** 表示用 metadata と会話の末尾ページを復元し、ページ外にあっても最新の user メッセージを返す。 */
   getSessionView(sessionId: string): Session | null {
     const row = this.db
-      .prepare("SELECT * FROM sessions_v6 WHERE id = ?")
-      .get(sessionId) as SessionV6Row | undefined;
+      .prepare("SELECT * FROM sessions WHERE id = ?")
+      .get(sessionId) as SessionRow | undefined;
     if (!row) return null;
     const page = readConversationPage(
       this.db,
-      "session_messages_v6",
+      "session_messages",
       sessionId,
       row.incarnation_id?.trim() || `legacy:${sessionId}`,
     );
-    const decoded = decodeSessionV6RuntimeState(row);
+    const decoded = decodeSessionRuntimeState(row);
     const session = normalizeSession({
       ...this.rowToSessionSummary(row, decoded),
       characterRuntimeSnapshot: decoded.snapshot,
@@ -1204,14 +1197,12 @@ export class SessionStorageV6 {
       stream: [],
     });
     if (!session)
-      throw new Error(
-        `The V6 Session row could not be converted: ${sessionId}`,
-      );
+      throw new Error(`The Session row could not be converted: ${sessionId}`);
     const latestUserRow = this.db
       .prepare(
-        "SELECT seq, role, body FROM session_messages_v6 WHERE session_id = ? AND role = 'user' ORDER BY seq DESC LIMIT 1",
+        "SELECT seq, role, body FROM session_messages WHERE session_id = ? AND role = 'user' ORDER BY seq DESC LIMIT 1",
       )
-      .get(sessionId) as (MessageV6Row & { seq: number }) | undefined;
+      .get(sessionId) as (MessageRow & { seq: number }) | undefined;
     const latestUser = latestUserRow ? decodeMessage(latestUserRow) : null;
     return {
       ...session,
@@ -1228,7 +1219,7 @@ export class SessionStorageV6 {
   getConversationQuerySnapshot(sessionId: string) {
     return readConversationQuerySnapshot(
       this.db,
-      "session_messages_v6",
+      "session_messages",
       sessionId,
     );
   }
@@ -1242,7 +1233,7 @@ export class SessionStorageV6 {
   ) {
     return readConversationQueryBatch(
       this.db,
-      "session_messages_v6",
+      "session_messages",
       sessionId,
       afterSeq,
       includeInputOrigins,
@@ -1276,19 +1267,19 @@ export class SessionStorageV6 {
       .prepare(
         `
       SELECT ${MAIN_SUMMARY_COLUMNS}
-      FROM sessions_v6
-      WHERE id = ? ${readyOnly ? `AND ${readySessionClause("sessions_v6.id")}` : ""}
+      FROM sessions
+      WHERE id = ? ${readyOnly ? `AND ${readySessionClause("sessions.id")}` : ""}
     `,
       )
-      .get(sessionId) as SessionV6Row | undefined;
+      .get(sessionId) as SessionRow | undefined;
     return row ? this.rowToSessionSummary(row) : null;
   }
 
   /** 保存済みの要約・Character snapshot と、正規化対象メッセージの総数を返す。 */
   getSessionMetadata(sessionId: string): SessionMetadataResult | null {
     const row = this.db
-      .prepare("SELECT * FROM sessions_v6 WHERE id = ?")
-      .get(sessionId) as SessionV6Row | undefined;
+      .prepare("SELECT * FROM sessions WHERE id = ?")
+      .get(sessionId) as SessionRow | undefined;
     return row ? this.rowToSessionMetadata(row) : null;
   }
 
@@ -1301,9 +1292,9 @@ export class SessionStorageV6 {
     const row = this.db
       .prepare(
         `
-      SELECT seq, role, body FROM session_messages_v6
+      SELECT seq, role, body FROM session_messages
       WHERE session_id = ? AND ${NORMALIZED_MESSAGE_PREDICATE}
-        AND EXISTS (SELECT 1 FROM sessions_v6 WHERE id = ? AND incarnation_id = ?)
+        AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND incarnation_id = ?)
       ORDER BY seq LIMIT 1 OFFSET ?
     `,
       )
@@ -1312,7 +1303,7 @@ export class SessionStorageV6 {
         input.sessionId,
         input.incarnationId,
         input.messageIndex,
-      ) as (MessageV6Row & { seq: number }) | undefined;
+      ) as (MessageRow & { seq: number }) | undefined;
     const message = row ? decodeMessage(row) : null;
     return message && row
       ? { role: message.role, text: message.text, historyIndex: row.seq }
@@ -1324,7 +1315,7 @@ export class SessionStorageV6 {
     return (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS count FROM session_messages_v6
+          `SELECT COUNT(*) AS count FROM session_messages
       WHERE session_id = ? AND ${NORMALIZED_MESSAGE_PREDICATE}`,
         )
         .get(sessionId) as { count: number }
@@ -1332,8 +1323,8 @@ export class SessionStorageV6 {
   }
 
   /** 保存行から Character の所有状態を一度復元し、要約と snapshot に件数を添える。 */
-  private rowToSessionMetadata(row: SessionV6Row): SessionMetadataResult {
-    const decoded = decodeSessionV6RuntimeState(row);
+  private rowToSessionMetadata(row: SessionRow): SessionMetadataResult {
+    const decoded = decodeSessionRuntimeState(row);
     return {
       summary: this.rowToSessionSummary(row, decoded),
       characterRuntimeSnapshot: decoded.snapshot,
@@ -1349,7 +1340,7 @@ export class SessionStorageV6 {
       expectedMessageCount: number;
     },
     turnId: number,
-  ): SessionV6Row {
+  ): SessionRow {
     if (
       !input.sessionId.trim() ||
       !Number.isSafeInteger(input.expectedMessageCount) ||
@@ -1359,8 +1350,8 @@ export class SessionStorageV6 {
     )
       throw new Error("The Session append owner is invalid.");
     const row = this.db
-      .prepare("SELECT * FROM sessions_v6 WHERE id = ? AND incarnation_id = ?")
-      .get(input.sessionId, input.incarnationId) as SessionV6Row | undefined;
+      .prepare("SELECT * FROM sessions WHERE id = ? AND incarnation_id = ?")
+      .get(input.sessionId, input.incarnationId) as SessionRow | undefined;
     if (!row) throw new SessionNotFoundError(input.sessionId);
     const summary = this.rowToSessionSummary(row);
     if (summary.accessMode !== "active")
@@ -1368,7 +1359,7 @@ export class SessionStorageV6 {
     if (
       !this.db
         .prepare(
-          `SELECT 1 FROM session_turns_v6 WHERE id = ? AND session_id = ?
+          `SELECT 1 FROM session_turns WHERE id = ? AND session_id = ?
       AND auxiliary_session_id IS NULL AND phase = 'running'`,
         )
         .get(turnId, input.sessionId)
@@ -1384,7 +1375,7 @@ export class SessionStorageV6 {
       );
     const tail = this.db
       .prepare(
-        "SELECT MAX(seq) AS seq FROM session_messages_v6 WHERE session_id = ?",
+        "SELECT MAX(seq) AS seq FROM session_messages WHERE session_id = ?",
       )
       .get(input.sessionId) as { seq: number | null };
     const nextSeq = tail.seq === null ? 0 : tail.seq + 1;
@@ -1405,13 +1396,13 @@ export class SessionStorageV6 {
   ): number {
     const tail = this.db
       .prepare(
-        "SELECT MAX(seq) AS seq FROM session_messages_v6 WHERE session_id = ?",
+        "SELECT MAX(seq) AS seq FROM session_messages WHERE session_id = ?",
       )
       .get(sessionId) as { seq: number | null };
     const seq = tail.seq === null ? 0 : tail.seq + 1;
     this.db
       .prepare(
-        `INSERT INTO session_messages_v6 (session_id, seq, role, body, artifact_body, created_at)
+        `INSERT INTO session_messages (session_id, seq, role, body, artifact_body, created_at)
       VALUES (?, ?, ?, ?, ?, ?)`,
       )
       .run(
@@ -1442,7 +1433,7 @@ export class SessionStorageV6 {
         this.rowToSessionSummary(row).runState !== "running" ||
         !this.db
           .prepare(
-            "SELECT 1 FROM session_turns_v6 WHERE id = ? AND id = (SELECT MAX(id) FROM session_turns_v6 WHERE session_id = ?)",
+            "SELECT 1 FROM session_turns WHERE id = ? AND id = (SELECT MAX(id) FROM session_turns WHERE session_id = ?)",
           )
           .get(input.turnId, input.sessionId)
       )
@@ -1456,7 +1447,7 @@ export class SessionStorageV6 {
         );
         const receipt = this.db
           .prepare(
-            `SELECT dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
+            `SELECT dispatched_json AS captured_json FROM session_turn_queue WHERE id = ?
           AND session_id = ? AND auxiliary_session_id IS NULL AND incarnation_id = ?
           AND state = 'starting' AND input_turn_id = ? AND user_message_seq IS NULL AND turn_id = ? AND dispatched_json IS NOT NULL`,
           )
@@ -1497,7 +1488,7 @@ export class SessionStorageV6 {
       if (input.queuedInput) {
         const result = this.db
           .prepare(
-            `UPDATE session_turn_queue_v6 SET state = 'completed', turn_id = ?,
+            `UPDATE session_turn_queue SET state = 'completed', turn_id = ?,
           user_message_seq = ?, updated_at = ? WHERE id = ? AND state = 'starting' AND input_turn_id = ?`,
           )
           .run(
@@ -1512,7 +1503,7 @@ export class SessionStorageV6 {
       }
       this.db
         .prepare(
-          "UPDATE sessions_v6 SET updated_at = ?, last_active_at = ? WHERE id = ?",
+          "UPDATE sessions SET updated_at = ?, last_active_at = ? WHERE id = ?",
         )
         .run(input.updatedAt, input.updatedAt, input.sessionId);
       const result = this.rowToSessionMetadata({
@@ -1521,7 +1512,7 @@ export class SessionStorageV6 {
         last_active_at: input.updatedAt,
       });
       this.db.exec("COMMIT");
-      this.onConversationChanged("session_messages_v6", input.sessionId);
+      this.onConversationChanged("session_messages", input.sessionId);
       return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -1574,7 +1565,7 @@ export class SessionStorageV6 {
       const owner = this.assertAppendOwner(input, input.turnId);
       const row = this.db
         .prepare(
-          "SELECT body FROM session_messages_v6 WHERE session_id = ? AND seq = ? AND role = 'user'",
+          "SELECT body FROM session_messages WHERE session_id = ? AND seq = ? AND role = 'user'",
         )
         .get(input.sessionId, input.messageSeq) as { body: string } | undefined;
       const message = row ? normalizeMessage(JSON.parse(row.body)) : null;
@@ -1588,7 +1579,7 @@ export class SessionStorageV6 {
         throw new Error("The pending Steer input no longer matches.");
       this.db
         .prepare(
-          "UPDATE session_messages_v6 SET body = ? WHERE session_id = ? AND seq = ?",
+          "UPDATE session_messages SET body = ? WHERE session_id = ? AND seq = ?",
         )
         .run(
           encodeMessage({
@@ -1600,7 +1591,7 @@ export class SessionStorageV6 {
         );
       const result = this.rowToSessionMetadata(owner);
       this.db.exec("COMMIT");
-      this.onConversationChanged("session_messages_v6", input.sessionId);
+      this.onConversationChanged("session_messages", input.sessionId);
       return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -1639,7 +1630,7 @@ export class SessionStorageV6 {
       });
       this.db
         .prepare(
-          `UPDATE sessions_v6 SET state = 'completed', runtime_policy_json = ?, thread_id = ?,
+          `UPDATE sessions SET state = 'completed', runtime_policy_json = ?, thread_id = ?,
         updated_at = ?, last_active_at = ? WHERE id = ?`,
         )
         .run(
@@ -1655,10 +1646,10 @@ export class SessionStorageV6 {
       });
       const settledReceipt = this.db
         .prepare(
-          `UPDATE session_turn_queue_v6
+          `UPDATE session_turn_queue
         SET state = ?, reason = ?, updated_at = ?
         WHERE session_id = ? AND auxiliary_session_id IS NULL AND input_turn_id IS NULL AND incarnation_id = ? AND turn_id = ? AND state = 'running'
-          AND user_message_seq = (SELECT user_message_seq FROM session_turns_v6 WHERE id = ? AND session_id = ?)
+          AND user_message_seq = (SELECT user_message_seq FROM session_turns WHERE id = ? AND session_id = ?)
         RETURNING id, json_extract(accepted_json, '$.origin.kind') AS origin_kind`,
         )
         .get(
@@ -1687,7 +1678,7 @@ export class SessionStorageV6 {
         !settledReceipt &&
         this.db
           .prepare(
-            `SELECT 1 FROM session_turn_queue_v6
+            `SELECT 1 FROM session_turn_queue
         WHERE session_id = ? AND auxiliary_session_id IS NULL AND input_turn_id IS NULL AND incarnation_id = ? AND turn_id = ? AND state = 'running'`,
           )
           .get(input.sessionId, input.incarnationId, String(commit.turnId))
@@ -1705,7 +1696,7 @@ export class SessionStorageV6 {
         last_active_at: input.metadata.updatedAt,
       });
       this.db.exec("COMMIT");
-      this.onConversationChanged("session_messages_v6", input.sessionId);
+      this.onConversationChanged("session_messages", input.sessionId);
       return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -1720,10 +1711,8 @@ export class SessionStorageV6 {
     this.db.exec("BEGIN IMMEDIATE TRANSACTION");
     try {
       const row = this.db
-        .prepare(
-          "SELECT * FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
-        )
-        .get(input.sessionId, input.incarnationId) as SessionV6Row | undefined;
+        .prepare("SELECT * FROM sessions WHERE id = ? AND incarnation_id = ?")
+        .get(input.sessionId, input.incarnationId) as SessionRow | undefined;
       if (!row) {
         this.db.exec("ROLLBACK");
         return null;
@@ -1752,7 +1741,7 @@ export class SessionStorageV6 {
       const state = input.next.status === "running" ? "active" : "completed";
       this.db
         .prepare(
-          `UPDATE sessions_v6 SET state = ?, runtime_policy_json = ?, thread_id = ?,
+          `UPDATE sessions SET state = ?, runtime_policy_json = ?, thread_id = ?,
         updated_at = ?, last_active_at = ? WHERE id = ?`,
         )
         .run(
@@ -1785,12 +1774,12 @@ export class SessionStorageV6 {
       .prepare(
         `
       SELECT id, incarnation_id, provider_id, thread_id, state, runtime_policy_json
-      FROM sessions_v6
+      FROM sessions
     `,
       )
       .all() as Array<
       Pick<
-        SessionV6Row,
+        SessionRow,
         | "id"
         | "incarnation_id"
         | "provider_id"
@@ -1829,7 +1818,7 @@ export class SessionStorageV6 {
     const result = this.db
       .prepare(
         `
-      UPDATE sessions_v6 SET title = ?
+      UPDATE sessions SET title = ?
       WHERE id = ? AND incarnation_id = ?
     `,
       )
@@ -1846,7 +1835,7 @@ export class SessionStorageV6 {
     assertRuntimeTurnAdmission();
     const result = this.db
       .prepare(
-        "UPDATE sessions_v6 SET allowed_additional_directories_json = ? WHERE id = ? AND incarnation_id = ?",
+        "UPDATE sessions SET allowed_additional_directories_json = ? WHERE id = ? AND incarnation_id = ?",
       )
       .run(JSON.stringify(directories), sessionId, incarnationId);
     if (Number(result.changes) !== 1) throw new SessionNotFoundError(sessionId);
@@ -1876,12 +1865,12 @@ export class SessionStorageV6 {
         throw new Error("The Crew deletion root identity is invalid.");
       const ids = (
         this.db
-          .prepare("SELECT id FROM sessions_v6 WHERE root_session_id = ?")
+          .prepare("SELECT id FROM sessions WHERE root_session_id = ?")
           .all(rootSessionId) as Array<{ id: string }>
       ).map((row) => row.id);
       const blockers = this.readCrewDeletionBlockers(
         ids,
-        this.listAuxiliarySessionIdsForParentsIfTableExists(ids),
+        this.listAuxiliarySessionIdsForParents(ids),
       );
       this.db.exec("COMMIT");
       return { allowed: blockers.length === 0, blockers };
@@ -1908,7 +1897,7 @@ export class SessionStorageV6 {
     }));
     for (const row of this.db
       .prepare(
-        `SELECT id FROM sessions_v6 WHERE id IN (${placeholders}) AND state = 'active'`,
+        `SELECT id FROM sessions WHERE id IN (${placeholders}) AND state = 'active'`,
       )
       .all(...mainIds) as Array<{ id: string }>) {
       blockers.push({
@@ -1932,7 +1921,7 @@ export class SessionStorageV6 {
     }
     for (const row of this.db
       .prepare(
-        `SELECT id, session_id FROM session_turn_queue_v6 WHERE session_id IN (${placeholders})
+        `SELECT id, session_id FROM session_turn_queue WHERE session_id IN (${placeholders})
       AND (state IN ('queued','starting','running') OR (state='interrupted' AND released_at IS NULL))`,
       )
       .all(...mainIds) as Array<{ id: string; session_id: string }>) {
@@ -1945,7 +1934,7 @@ export class SessionStorageV6 {
     }
     for (const row of this.db
       .prepare(
-        `SELECT DISTINCT operation.operation_id FROM session_lifecycle_operations_v6 operation, json_each(operation.targets_json) target
+        `SELECT DISTINCT operation.operation_id FROM session_lifecycle_operations operation, json_each(operation.targets_json) target
       WHERE operation.kind='create' AND operation.phase<>'complete' AND (json_extract(target.value,'$.id') IN (${placeholders}) OR json_extract(target.value,'$.rootSessionId') IN (${placeholders}))`,
       )
       .all(...mainIds, ...mainIds) as Array<{ operation_id: string }>) {
@@ -1974,7 +1963,7 @@ export class SessionStorageV6 {
   ): SessionLifecycleOperation[] {
     const rows = this.db
       .prepare(
-        `SELECT operation_id FROM session_lifecycle_operations_v6
+        `SELECT operation_id FROM session_lifecycle_operations
          WHERE phase <> 'complete'${kind ? " AND kind = ?" : ""}
          ORDER BY created_at, operation_id`,
       )
@@ -2005,7 +1994,7 @@ export class SessionStorageV6 {
       if (operation.kind === "delete" && operation.phase === "preparing") {
         this.db
           .prepare(
-            "UPDATE session_lifecycle_operations_v6 SET targets_json = ?, resources_json = ?, updated_at = ? WHERE operation_id = ?",
+            "UPDATE session_lifecycle_operations SET targets_json = ?, resources_json = ?, updated_at = ? WHERE operation_id = ?",
           )
           .run(
             JSON.stringify(input.targets),
@@ -2065,7 +2054,7 @@ export class SessionStorageV6 {
       if (!operation.preparedSession)
         this.db
           .prepare(
-            "UPDATE session_lifecycle_operations_v6 SET prepared_json = ?, updated_at = ? WHERE operation_id = ? AND prepared_json IS NULL",
+            "UPDATE session_lifecycle_operations SET prepared_json = ?, updated_at = ? WHERE operation_id = ? AND prepared_json IS NULL",
           )
           .run(JSON.stringify(input), new Date().toISOString(), operationId);
       const result = readSessionLifecycleOperation(this.db, operationId)!;
@@ -2170,7 +2159,7 @@ export class SessionStorageV6 {
         throw new Error("Owned resource cleanup is not complete.");
       this.db
         .prepare(
-          "UPDATE session_lifecycle_operations_v6 SET phase = ?, resources_json = ?, targets_json = ?, updated_at = ? WHERE operation_id = ?",
+          "UPDATE session_lifecycle_operations SET phase = ?, resources_json = ?, targets_json = ?, updated_at = ? WHERE operation_id = ?",
         )
         .run(
           phase,
@@ -2197,7 +2186,7 @@ export class SessionStorageV6 {
     const value = validateSessionMetadataPatch(patch);
     const result = this.db
       .prepare(
-        `UPDATE sessions_v6 SET title = COALESCE(?, title), description = COALESCE(?, description)
+        `UPDATE sessions SET title = COALESCE(?, title), description = COALESCE(?, description)
       WHERE id = ? AND incarnation_id = ?`,
       )
       .run(
@@ -2217,7 +2206,7 @@ export class SessionStorageV6 {
   ): SessionSummary {
     const result = this.db
       .prepare(
-        `UPDATE sessions_v6 SET session_role = 'overall-coordinator'
+        `UPDATE sessions SET session_role = 'overall-coordinator'
       WHERE id = ? AND incarnation_id = ? AND session_role = 'standalone' AND root_session_id = id
         AND parent_session_id IS NULL AND session_kind = 'default' AND state <> 'active'`,
       )
@@ -2240,18 +2229,18 @@ export class SessionStorageV6 {
       throw new Error("The message index is invalid.");
     const previous = this.db
       .prepare(
-        "SELECT json_type(body, '$.isBookmarked') AS bookmark FROM session_messages_v6 WHERE session_id = ? AND seq = ?",
+        "SELECT json_type(body, '$.isBookmarked') AS bookmark FROM session_messages WHERE session_id = ? AND seq = ?",
       )
       .get(sessionId, messageIndex) as { bookmark: string | null } | undefined;
     const result = this.db
       .prepare(
         `
-      UPDATE session_messages_v6
+      UPDATE session_messages
       SET body = CASE WHEN ? = 1
         THEN json_set(body, '$.isBookmarked', json('true'))
         ELSE json_remove(body, '$.isBookmarked') END
       WHERE session_id = ? AND seq = ? AND json_valid(body)
-        AND EXISTS (SELECT 1 FROM sessions_v6 WHERE id = ? AND incarnation_id = ?)
+        AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND incarnation_id = ?)
     `,
       )
       .run(
@@ -2263,7 +2252,7 @@ export class SessionStorageV6 {
       );
     if (Number(result.changes) !== 1) throw new SessionNotFoundError(sessionId);
     if ((previous?.bookmark === "true") !== isBookmarked)
-      this.onConversationChanged("session_messages_v6", sessionId);
+      this.onConversationChanged("session_messages", sessionId);
   }
 
   /** 指定世代の実行オプションだけを更新し、実行方針 JSON が有効なら他の項目を保持する。 */
@@ -2275,7 +2264,7 @@ export class SessionStorageV6 {
     const result = this.db
       .prepare(
         `
-      UPDATE sessions_v6
+      UPDATE sessions
       SET model_id = ?, reasoning_effort = ?, approval_mode = ?,
           codex_sandbox_mode = ?, custom_agent_name = ?,
           runtime_policy_json = json_set(
@@ -2302,11 +2291,11 @@ export class SessionStorageV6 {
   /** 指定 ID のピン状態だけを変更し、本文も更新時刻も変えずに新しい要約を返す。 */
   setSessionPinned(sessionId: string, isPinned: boolean): SessionSummary {
     this.db
-      .prepare("UPDATE sessions_v6 SET is_pinned = ? WHERE id = ?")
+      .prepare("UPDATE sessions SET is_pinned = ? WHERE id = ?")
       .run(isPinned ? 1 : 0, sessionId);
     const row = this.db
-      .prepare("SELECT * FROM sessions_v6 WHERE id = ?")
-      .get(sessionId) as SessionV6Row | undefined;
+      .prepare("SELECT * FROM sessions WHERE id = ?")
+      .get(sessionId) as SessionRow | undefined;
     if (!row) {
       throw new Error("The session could not be found.");
     }
@@ -2322,11 +2311,11 @@ export class SessionStorageV6 {
       .prepare(
         `
       SELECT role, body, artifact_body
-      FROM session_messages_v6
+      FROM session_messages
       WHERE session_id = ? AND seq = ?
     `,
       )
-      .get(sessionId, messageIndex) as MessageV6Row | undefined;
+      .get(sessionId, messageIndex) as MessageRow | undefined;
     return row
       ? (decodeMessageArtifact(row.artifact_body) ??
           decodeMessage(row)?.artifact ??
@@ -2339,26 +2328,21 @@ export class SessionStorageV6 {
     cutoff: DeleteSessionsLastActiveBeforeCutoff,
     rootSessionId?: string,
   ): string[] {
-    const includeDrafts = this.auxiliaryDraftsTableExists();
     const rows = this.db
       .prepare(
         `
-      SELECT root.id FROM sessions_v6 root
+      SELECT root.id FROM sessions root
       WHERE root.parent_session_id IS NULL
-        AND NOT EXISTS (SELECT 1 FROM sessions_v6 member
+        AND NOT EXISTS (SELECT 1 FROM sessions member
           WHERE COALESCE(member.root_session_id, member.id) = root.id
             AND ((session_activity_ms(member.last_active_at) < ?) IS NOT TRUE
               OR NOT (${readySessionClause("member.id")})))
-        AND NOT EXISTS (SELECT 1 FROM auxiliary_sessions auxiliary JOIN sessions_v6 member ON member.id = auxiliary.parent_session_id
+        AND NOT EXISTS (SELECT 1 FROM auxiliary_sessions auxiliary JOIN sessions member ON member.id = auxiliary.parent_session_id
           WHERE COALESCE(member.root_session_id, member.id) = root.id
             AND (session_activity_ms(auxiliary.updated_at) < ?) IS NOT TRUE)
-        ${
-          includeDrafts
-            ? `AND NOT EXISTS (SELECT 1 FROM auxiliary_session_drafts draft JOIN sessions_v6 member ON member.id = draft.parent_session_id
+        AND NOT EXISTS (SELECT 1 FROM auxiliary_session_drafts draft JOIN sessions member ON member.id = draft.parent_session_id
           WHERE COALESCE(member.root_session_id, member.id) = root.id
-            AND (session_activity_ms(draft.updated_at) < ?) IS NOT TRUE)`
-            : ""
-        }
+            AND (session_activity_ms(draft.updated_at) < ?) IS NOT TRUE)
         ${rootSessionId === undefined ? "" : "AND root.id = ?"}
       ORDER BY session_activity_ms(root.last_active_at) ASC, root.id ASC
     `,
@@ -2366,7 +2350,7 @@ export class SessionStorageV6 {
       .all(
         cutoff.cutoffTimestampMs,
         cutoff.cutoffTimestampMs,
-        ...(includeDrafts ? [cutoff.cutoffTimestampMs] : []),
+        cutoff.cutoffTimestampMs,
         ...(rootSessionId === undefined ? [] : [rootSessionId]),
       ) as SessionIdRow[];
     return rows.map((row) => row.id).filter((id) => id.trim().length > 0);
@@ -2386,7 +2370,7 @@ export class SessionStorageV6 {
       const result = this.db
         .prepare(
           `
-        UPDATE sessions_v6
+        UPDATE sessions
         SET thread_id = ?, updated_at = ?, last_active_at = ?
         WHERE id = ? AND incarnation_id = ? AND provider_id = ? AND thread_id = ?
       `,
@@ -2425,7 +2409,7 @@ export class SessionStorageV6 {
       const result = this.db
         .prepare(
           `
-        UPDATE sessions_v6
+        UPDATE sessions
         SET provider_id = ?, catalog_revision = ?, model_id = ?, reasoning_effort = ?,
             thread_id = ?, updated_at = ?, last_active_at = ?
         WHERE id = ? AND incarnation_id = ? AND provider_id = ? AND catalog_revision = ?
@@ -2493,8 +2477,8 @@ export class SessionStorageV6 {
     this.db.exec("BEGIN IMMEDIATE TRANSACTION");
     try {
       const currentRow = this.db
-        .prepare("SELECT * FROM sessions_v6 WHERE id = ?")
-        .get(sessionId) as SessionV6Row | undefined;
+        .prepare("SELECT * FROM sessions WHERE id = ?")
+        .get(sessionId) as SessionRow | undefined;
       if (!currentRow) {
         throw new Error("The session could not be found.");
       }
@@ -2516,7 +2500,7 @@ export class SessionStorageV6 {
       const updateResult = this.db
         .prepare(
           `
-        UPDATE sessions_v6
+        UPDATE sessions
         SET character_snapshot_json = NULL,
             character_id = NULL,
             thread_id = ''
@@ -2530,7 +2514,7 @@ export class SessionStorageV6 {
         );
       }
 
-      const storedRow: SessionV6Row = {
+      const storedRow: SessionRow = {
         ...currentRow,
         character_snapshot_json: null,
         character_id: null,
@@ -2539,7 +2523,7 @@ export class SessionStorageV6 {
       const storedResult: SessionCharacterAuthoringRuntimeClearResult = {
         summary: this.rowToSessionSummary(
           storedRow,
-          decodeSessionV6RuntimeState(storedRow),
+          decodeSessionRuntimeState(storedRow),
         ),
         characterRuntimeSnapshot: null,
       };
@@ -2572,8 +2556,8 @@ export class SessionStorageV6 {
     this.db.exec("BEGIN IMMEDIATE TRANSACTION");
     try {
       const currentRow = this.db
-        .prepare("SELECT * FROM sessions_v6 WHERE id = ?")
-        .get(sessionId) as SessionV6Row | undefined;
+        .prepare("SELECT * FROM sessions WHERE id = ?")
+        .get(sessionId) as SessionRow | undefined;
       if (!currentRow) {
         throw new Error("The session could not be found.");
       }
@@ -2590,7 +2574,7 @@ export class SessionStorageV6 {
       const updatesCharacterSnapshot =
         input.characterRuntimeSnapshot !== undefined;
       const nextCharacterSnapshot = input.characterRuntimeSnapshot;
-      const currentRuntimeState = decodeSessionV6RuntimeState(currentRow);
+      const currentRuntimeState = decodeSessionRuntimeState(currentRow);
       if (updatesCharacterSnapshot) {
         if (currentRow.session_kind !== "character-authoring") {
           assertCharacterDefinitionSnapshotUpdate(
@@ -2613,7 +2597,7 @@ export class SessionStorageV6 {
         .prepare(
           `
         SELECT seq
-        FROM session_messages_v6
+        FROM session_messages
         WHERE session_id = ?
         ORDER BY seq DESC
         LIMIT 1
@@ -2633,7 +2617,7 @@ export class SessionStorageV6 {
         const { queueId, turn } = input.queuedTurn;
         const queueRow = this.db
           .prepare(
-            `SELECT state, reason, dispatched_json AS captured_json, request_id FROM session_turn_queue_v6
+            `SELECT state, reason, dispatched_json AS captured_json, request_id FROM session_turn_queue
           WHERE id = ? AND session_id = ? AND auxiliary_session_id IS NULL AND input_turn_id IS NULL AND incarnation_id = ? AND dispatched_json IS NOT NULL`,
           )
           .get(queueId, sessionId, currentRow.incarnation_id) as
@@ -2720,7 +2704,7 @@ export class SessionStorageV6 {
       const updateResult = this.db
         .prepare(
           `
-        UPDATE sessions_v6
+        UPDATE sessions
         SET state = 'active',
             runtime_policy_json = ?,
             character_snapshot_json = CASE WHEN ? = 1 THEN ? ELSE character_snapshot_json END,
@@ -2750,7 +2734,7 @@ export class SessionStorageV6 {
       this.db
         .prepare(
           `
-        INSERT INTO session_messages_v6 (session_id, seq, role, body, artifact_body, created_at)
+        INSERT INTO session_messages (session_id, seq, role, body, artifact_body, created_at)
         VALUES (?, ?, 'user', ?, NULL, ?)
       `,
         )
@@ -2769,7 +2753,7 @@ export class SessionStorageV6 {
         );
         const queueUpdate = this.db
           .prepare(
-            `UPDATE session_turn_queue_v6
+            `UPDATE session_turn_queue
           SET state = 'running', turn_id = ?, user_message_seq = ?, updated_at = ?
           WHERE id = ? AND session_id = ? AND auxiliary_session_id IS NULL AND input_turn_id IS NULL AND incarnation_id = ? AND state = 'starting'`,
           )
@@ -2789,7 +2773,7 @@ export class SessionStorageV6 {
           input.queuedTurn.queueId,
         );
       }
-      const storedRow: SessionV6Row = {
+      const storedRow: SessionRow = {
         ...currentRow,
         state: "active",
         runtime_policy_json: runtimePolicyJson,
@@ -2799,14 +2783,14 @@ export class SessionStorageV6 {
         updated_at: input.updatedAt,
         last_active_at: input.updatedAt,
       };
-      const decodedStoredRow = decodeSessionV6RuntimeState(storedRow);
+      const decodedStoredRow = decodeSessionRuntimeState(storedRow);
       const storedResult: SessionRunningTurnStartResult = {
         summary: this.rowToSessionSummary(storedRow, decodedStoredRow),
         characterRuntimeSnapshot: decodedStoredRow.snapshot,
         ...(queuedTurn ? { queuedTurn } : {}),
       };
       this.db.exec("COMMIT");
-      this.onConversationChanged("session_messages_v6", sessionId);
+      this.onConversationChanged("session_messages", sessionId);
       return storedResult;
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -2843,8 +2827,8 @@ export class SessionStorageV6 {
         operation === "create"
           ? undefined
           : (this.db
-              .prepare("SELECT * FROM sessions_v6 WHERE id = ?")
-              .get(normalized.id) as SessionV6Row | undefined);
+              .prepare("SELECT * FROM sessions WHERE id = ?")
+              .get(normalized.id) as SessionRow | undefined);
       if (existing) {
         normalized.taskTitle = existing.title;
         normalized.description = existing.description;
@@ -2921,20 +2905,17 @@ export class SessionStorageV6 {
       }
       this.db.exec("COMMIT");
       if (conversationChanged || !existing)
-        this.onConversationChanged("session_messages_v6", normalized.id);
+        this.onConversationChanged("session_messages", normalized.id);
     } catch (error) {
       this.db.exec("ROLLBACK");
-      logSessionRunStuckInvestigation(
-        `storage-v6.${operation}-session.failed`,
-        {
-          sessionId: normalized.id,
-          durationMs: Date.now() - startedAt,
-          messageCount: normalized.messages.length,
-          runState: normalized.runState,
-          status: normalized.status,
-          errorMessage: error instanceof Error ? error.message : String(error),
-        },
-      );
+      logSessionRunStuckInvestigation(`storage.${operation}-session.failed`, {
+        sessionId: normalized.id,
+        durationMs: Date.now() - startedAt,
+        messageCount: normalized.messages.length,
+        runState: normalized.runState,
+        status: normalized.status,
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
       throw error;
     }
 
@@ -2944,7 +2925,7 @@ export class SessionStorageV6 {
     } catch (error) {
       console.warn("Committed Session read-back failed", error);
     }
-    logSessionRunStuckInvestigation(`storage-v6.${operation}-session.done`, {
+    logSessionRunStuckInvestigation(`storage.${operation}-session.done`, {
       sessionId: normalized.id,
       durationMs: Date.now() - startedAt,
       messageCount: normalized.messages.length,
@@ -2980,13 +2961,13 @@ export class SessionStorageV6 {
         sessionIds: removedSessionIds,
         auxiliarySessionIds: removedAuxiliarySessionIds,
       });
-      this.db.exec("DELETE FROM session_messages_v6;");
+      this.db.exec("DELETE FROM session_messages;");
       if (normalizedSessions.length === 0)
-        this.db.exec("DELETE FROM session_lifecycle_operations_v6;");
+        this.db.exec("DELETE FROM session_lifecycle_operations;");
       this.deleteStoredSessionsByIds(removedSessionIds);
       for (const session of normalizedSessions) {
         const existing = this.db
-          .prepare("SELECT incarnation_id FROM sessions_v6 WHERE id = ?")
+          .prepare("SELECT incarnation_id FROM sessions WHERE id = ?")
           .get(session.id) as { incarnation_id?: string } | undefined;
         this.writeSession(
           session,
@@ -2996,11 +2977,9 @@ export class SessionStorageV6 {
             : randomUUID(),
         );
       }
-      this.deleteAuxiliarySessionsByIdsIfTableExists(
-        removedAuxiliarySessionIds,
-      );
+      this.deleteAuxiliarySessionsByIds(removedAuxiliarySessionIds);
       this.db.exec("COMMIT");
-      this.onConversationChanged("session_messages_v6");
+      this.onConversationChanged("session_messages");
       removedAuxiliarySessionIds.forEach((id) =>
         this.onConversationChanged("auxiliary_session_messages", id),
       );
@@ -3061,8 +3040,8 @@ export class SessionStorageV6 {
     try {
       const members = this.db
         .prepare(
-          `SELECT id, incarnation_id, root_session_id, parent_session_id, state FROM sessions_v6
-        WHERE root_session_id IN (SELECT root_session_id FROM sessions_v6 WHERE id IN (${placeholders}))`,
+          `SELECT id, incarnation_id, root_session_id, parent_session_id, state FROM sessions
+        WHERE root_session_id IN (SELECT root_session_id FROM sessions WHERE id IN (${placeholders}))`,
         )
         .all(...uniqueSessionIds) as Array<{
         id: string;
@@ -3116,7 +3095,7 @@ export class SessionStorageV6 {
       if (members.some((member) => !requestedIds.has(member.id)))
         throw new Error("A Crew must be deleted as a whole.");
       const auxiliarySessionIds =
-        this.listAuxiliarySessionIdsForParentsIfTableExists(uniqueSessionIds);
+        this.listAuxiliarySessionIdsForParents(uniqueSessionIds);
       if (
         "cutoff" in options &&
         readActiveSessionCommands(this.db, uniqueSessionIds).length > 0
@@ -3139,18 +3118,18 @@ export class SessionStorageV6 {
         auxiliarySessionIds,
       });
       this.db
-        .prepare(`DELETE FROM sessions_v6 WHERE id IN (${placeholders})`)
+        .prepare(`DELETE FROM sessions WHERE id IN (${placeholders})`)
         .run(...uniqueSessionIds);
-      this.deleteAuxiliarySessionsForParentsIfTableExists(uniqueSessionIds);
+      this.deleteAuxiliarySessionsForParents(uniqueSessionIds);
       if (lifecycleOperationId)
         this.db
           .prepare(
-            "UPDATE session_lifecycle_operations_v6 SET phase = 'applied', updated_at = ? WHERE operation_id = ? AND kind = 'delete'",
+            "UPDATE session_lifecycle_operations SET phase = 'applied', updated_at = ? WHERE operation_id = ? AND kind = 'delete'",
           )
           .run(new Date().toISOString(), lifecycleOperationId);
       this.db.exec("COMMIT");
       uniqueSessionIds.forEach((id) =>
-        this.onConversationChanged("session_messages_v6", id),
+        this.onConversationChanged("session_messages", id),
       );
       auxiliarySessionIds.forEach((id) =>
         this.onConversationChanged("auxiliary_session_messages", id),
@@ -3171,12 +3150,12 @@ export class SessionStorageV6 {
           "A command is waiting, running, or saving its result.",
         );
       deleteSessionTurnsForTargets(this.db, { allSessionTargets: true });
-      this.db.exec("DELETE FROM session_lifecycle_operations_v6;");
-      this.db.exec("DELETE FROM session_messages_v6;");
-      this.db.exec("DELETE FROM sessions_v6;");
-      this.deleteAllAuxiliarySessionsIfTableExists();
+      this.db.exec("DELETE FROM session_lifecycle_operations;");
+      this.db.exec("DELETE FROM session_messages;");
+      this.db.exec("DELETE FROM sessions;");
+      this.deleteAllAuxiliarySessions();
       this.db.exec("COMMIT");
-      this.onConversationChanged("session_messages_v6");
+      this.onConversationChanged("session_messages");
       this.onConversationChanged("auxiliary_session_messages");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -3240,7 +3219,7 @@ export class SessionStorageV6 {
     const result = this.db
       .prepare(
         `
-      INSERT INTO sessions_v6 (
+      INSERT INTO sessions (
         id,
         incarnation_id,
         title,
@@ -3282,7 +3261,7 @@ export class SessionStorageV6 {
         session.rootSessionId ?? session.id,
         session.parentSessionId ?? null,
         session.createdBySessionId ?? null,
-        toV6State(session),
+        toStoredState(session),
         session.sessionKind,
         session.provider,
         session.catalogRevision,
@@ -3311,8 +3290,8 @@ export class SessionStorageV6 {
         this.db
           .prepare(
             `
-        SELECT ${conversationMessageColumns("session_messages_v6", this.db)}, artifact_body
-        FROM session_messages_v6
+        SELECT ${conversationMessageColumns("session_messages")}, artifact_body
+        FROM session_messages
         WHERE session_id = ?
       `,
           )
@@ -3321,11 +3300,11 @@ export class SessionStorageV6 {
     );
 
     const insertMessage = this.db.prepare(`
-      INSERT INTO session_messages_v6 (session_id, seq, role, body, artifact_body, created_at)
+      INSERT INTO session_messages (session_id, seq, role, body, artifact_body, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
     `);
     const updateMessage = this.db.prepare(`
-      UPDATE session_messages_v6
+      UPDATE session_messages
       SET role = ?, body = ?, artifact_body = ?, created_at = ?
       WHERE session_id = ? AND seq = ?
     `);
@@ -3381,11 +3360,9 @@ export class SessionStorageV6 {
       }
     });
     this.db
-      .prepare(
-        "DELETE FROM session_messages_v6 WHERE session_id = ? AND seq >= ?",
-      )
+      .prepare("DELETE FROM session_messages WHERE session_id = ? AND seq >= ?")
       .run(session.id, session.messages.length);
-    logSessionRunStuckInvestigation("storage-v6.write-session.done", {
+    logSessionRunStuckInvestigation("storage.write-session.done", {
       sessionId: session.id,
       durationMs: Date.now() - startedAt,
       messageCount: session.messages.length,
@@ -3396,29 +3373,10 @@ export class SessionStorageV6 {
     return conversationChanged;
   }
 
-  /** artifact の詳細列がない既存のメッセージ表に列だけを追加し、本文は移し替えない。 */
-  private ensureSchema(): void {
-    const columns = new Set(
-      (
-        this.db
-          .prepare("PRAGMA table_info(session_messages_v6)")
-          .all() as Array<{ name?: unknown }>
-      )
-        .map((column) => column.name)
-        .filter((name): name is string => typeof name === "string"),
-    );
-
-    if (!columns.has("artifact_body")) {
-      this.db.exec(
-        "ALTER TABLE session_messages_v6 ADD COLUMN artifact_body TEXT;",
-      );
-    }
-  }
-
   /** 保存行と復元済みの実行状態を要約に変換し、要約として正規化できない行はエラーにする。 */
   private rowToSessionSummary(
-    row: SessionV6Row,
-    decoded = decodeSessionV6RuntimeState(row),
+    row: SessionRow,
+    decoded = decodeSessionRuntimeState(row),
   ): SessionSummary {
     const { runtimePolicy, snapshot } = decoded;
     const summary = normalizeSessionSummary({
@@ -3469,7 +3427,7 @@ export class SessionStorageV6 {
     });
     if (!summary) {
       throw new Error(
-        `The V6 Session row could not be converted to a summary: ${row.id}`,
+        `The Session row could not be converted to a summary: ${row.id}`,
       );
     }
     return summary;
@@ -3477,7 +3435,7 @@ export class SessionStorageV6 {
 
   /** Home 向けに投影された列を一覧用の要約へ正規化し、扱えない行は null とする。 */
   private rowToHomeSessionSummary(
-    row: HomeSessionSummaryV6Row,
+    row: HomeSessionSummaryRow,
   ): HomeSessionSummary | null {
     assertSessionRole(row.session_role);
     return normalizeHomeSessionSummary({
@@ -3514,19 +3472,19 @@ export class SessionStorageV6 {
   }
 
   /** 保存要約と有効な Character snapshot に、seq 順の保存履歴を合わせて Main Session を復元する。 */
-  private rowToSession(row: SessionV6Row): Session {
-    const decoded = decodeSessionV6RuntimeState(row);
+  private rowToSession(row: SessionRow): Session {
+    const decoded = decodeSessionRuntimeState(row);
     const summary = this.rowToSessionSummary(row, decoded);
     const messageRows = this.db
       .prepare(
         `
-      SELECT ${conversationMessageColumns("session_messages_v6", this.db)}
-      FROM session_messages_v6
+      SELECT ${conversationMessageColumns("session_messages")}
+      FROM session_messages
       WHERE session_id = ?
       ORDER BY seq ASC
     `,
       )
-      .all(row.id) as MessageV6Row[];
+      .all(row.id) as MessageRow[];
     const session = normalizeSession({
       ...summary,
       characterRuntimeSnapshot: decoded.snapshot,
@@ -3537,26 +3495,10 @@ export class SessionStorageV6 {
     });
     if (!session) {
       throw new Error(
-        `The V6 Session row could not be converted to a Session: ${row.id}`,
+        `The Session row could not be converted to a Session: ${row.id}`,
       );
     }
     return session;
-  }
-
-  /** Auxiliary 表を参照する補助処理の前に、SQLite のカタログで表の有無を調べる。 */
-  private auxiliarySessionsTableExists(): boolean {
-    return Boolean(
-      this.db
-        .prepare(
-          `
-      SELECT 1
-      FROM sqlite_master
-      WHERE type = 'table'
-        AND name = ?
-    `,
-        )
-        .get(AUXILIARY_SESSIONS_TABLE_NAME),
-    );
   }
 
   /** 全件置換で残す ID を除き、削除対象となる Main の保存 ID を抽出する。 */
@@ -3569,7 +3511,7 @@ export class SessionStorageV6 {
         .filter(Boolean),
     );
     const rows = this.db
-      .prepare("SELECT id FROM sessions_v6")
+      .prepare("SELECT id FROM sessions")
       .all() as SessionIdRow[];
     return rows.map((row) => row.id).filter((id) => !retained.has(id));
   }
@@ -3585,18 +3527,14 @@ export class SessionStorageV6 {
 
     const placeholders = uniqueSessionIds.map(() => "?").join(", ");
     this.db
-      .prepare(`DELETE FROM sessions_v6 WHERE id IN (${placeholders})`)
+      .prepare(`DELETE FROM sessions WHERE id IN (${placeholders})`)
       .run(...uniqueSessionIds);
   }
 
-  /** Auxiliary 表があれば、指定した親に所属する保存済み Auxiliary の空でない ID を列挙する。 */
-  private listAuxiliarySessionIdsForParentsIfTableExists(
+  /** 指定した親に所属する保存済み Auxiliary の空でない ID を列挙する。 */
+  private listAuxiliarySessionIdsForParents(
     parentSessionIds: readonly string[],
   ): string[] {
-    if (!this.auxiliarySessionsTableExists()) {
-      return [];
-    }
-
     const uniqueParentIds = Array.from(
       new Set(
         parentSessionIds
@@ -3621,14 +3559,10 @@ export class SessionStorageV6 {
     return rows.map((row) => row.id).filter((id) => id.trim().length > 0);
   }
 
-  /** Auxiliary 表がある場合、削除対象の親にひも付く Auxiliary とドラフトを取り除く。 */
-  private deleteAuxiliarySessionsForParentsIfTableExists(
+  /** 削除対象の親にひも付く Auxiliary とドラフトを取り除く。 */
+  private deleteAuxiliarySessionsForParents(
     parentSessionIds: readonly string[],
   ): void {
-    if (!this.auxiliarySessionsTableExists()) {
-      return;
-    }
-
     const uniqueParentIds = Array.from(
       new Set(
         parentSessionIds
@@ -3646,23 +3580,17 @@ export class SessionStorageV6 {
         `DELETE FROM auxiliary_sessions WHERE parent_session_id IN (${placeholders})`,
       )
       .run(...uniqueParentIds);
-    if (this.auxiliaryDraftsTableExists()) {
-      this.db
-        .prepare(
-          `DELETE FROM auxiliary_session_drafts WHERE parent_session_id IN (${placeholders})`,
-        )
-        .run(...uniqueParentIds);
-    }
+    this.db
+      .prepare(
+        `DELETE FROM auxiliary_session_drafts WHERE parent_session_id IN (${placeholders})`,
+      )
+      .run(...uniqueParentIds);
   }
 
   /** 全件置換で除外された Auxiliary だけを ID で削除し、対応するドラフトも片付ける。 */
-  private deleteAuxiliarySessionsByIdsIfTableExists(
+  private deleteAuxiliarySessionsByIds(
     auxiliarySessionIds: readonly string[],
   ): void {
-    if (!this.auxiliarySessionsTableExists()) {
-      return;
-    }
-
     const uniqueAuxiliarySessionIds = Array.from(
       new Set(
         auxiliarySessionIds
@@ -3678,45 +3606,23 @@ export class SessionStorageV6 {
     this.db
       .prepare(`DELETE FROM auxiliary_sessions WHERE id IN (${placeholders})`)
       .run(...uniqueAuxiliarySessionIds);
-    if (this.auxiliaryDraftsTableExists()) {
-      this.db
-        .prepare(
-          `DELETE FROM auxiliary_session_drafts WHERE auxiliary_session_id IN (${placeholders})`,
-        )
-        .run(...uniqueAuxiliarySessionIds);
-    }
+    this.db
+      .prepare(
+        `DELETE FROM auxiliary_session_drafts WHERE auxiliary_session_id IN (${placeholders})`,
+      )
+      .run(...uniqueAuxiliarySessionIds);
   }
 
-  /** 全件消去時に Auxiliary 表を空にし、Auxiliary 表とドラフト表が両方存在すればドラフトも消去する。 */
-  private deleteAllAuxiliarySessionsIfTableExists(): void {
-    if (!this.auxiliarySessionsTableExists()) {
-      return;
-    }
-
+  /** 全件消去時に Auxiliary とそのドラフトを空にする。 */
+  private deleteAllAuxiliarySessions(): void {
     this.db.prepare("DELETE FROM auxiliary_sessions").run();
-    if (this.auxiliaryDraftsTableExists())
-      this.db.prepare("DELETE FROM auxiliary_session_drafts").run();
-  }
-
-  /** ドラフト表を持たない DB でも一覧・削除を扱えるよう、参照前に表の有無を確認する。 */
-  private auxiliaryDraftsTableExists(): boolean {
-    return Boolean(
-      this.db
-        .prepare(
-          `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auxiliary_session_drafts'`,
-        )
-        .get(),
-    );
+    this.db.prepare("DELETE FROM auxiliary_session_drafts").run();
   }
 
   /** 全件置換後に親が残らない Auxiliary の ID を抽出し、残す親がなければ全件を対象にする。 */
   private listAuxiliarySessionIdsWithoutValidParents(
     retainedParentSessionIds: Iterable<string>,
   ): string[] {
-    if (!this.auxiliarySessionsTableExists()) {
-      return [];
-    }
-
     const validParentSessionIds = Array.from(
       new Set([...retainedParentSessionIds]),
     );

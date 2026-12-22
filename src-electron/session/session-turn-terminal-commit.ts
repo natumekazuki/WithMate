@@ -24,7 +24,7 @@ export function writeSessionTurnTerminalCommit(
   const result = db
     .prepare(
       `
-    UPDATE session_turns_v6
+    UPDATE session_turns
     SET phase = ?,
         assistant_message_seq = ?,
         thread_id = ?,
@@ -55,7 +55,7 @@ export function writeSessionTurnTerminalCommit(
   const messageTable =
     ownerKind === "auxiliary"
       ? "auxiliary_session_messages"
-      : "session_messages_v6";
+      : "session_messages";
   // 保存済みで保留中の入力をプロバイダーが受け取っている可能性がある。該当する Turn の終了後、
   // 不明なのは配信結果だけであり、その根拠となる情報は書き換えない。
   db.prepare(
@@ -63,7 +63,7 @@ export function writeSessionTurnTerminalCommit(
     UPDATE ${messageTable}
     SET body = json_set(body, '$.turnInput.state', 'unknown')
     WHERE ${ownerColumn} = ? AND role = 'user'
-      AND seq > (SELECT user_message_seq FROM session_turns_v6 WHERE id = ?)
+      AND seq > (SELECT user_message_seq FROM session_turns WHERE id = ?)
       AND seq < ?
       AND CASE WHEN json_valid(body) THEN
         json_extract(body, '$.turnInput.turnId') = ?

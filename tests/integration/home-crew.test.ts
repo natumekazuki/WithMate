@@ -18,8 +18,8 @@ import { readHomeCrewCloseRunIdentities } from "../../src-electron/session/home-
 import { HomeCrewContextMenuService } from "../../src-electron/session/home-crew-context-menu-service.js";
 import { readHomeCrewPage } from "../../src-electron/session/home-crew-query.js";
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import type { DraftFlushRequest } from "../../src-electron/platform/draft-flush-coordinator.js";
 import { TerminalService } from "../../src-electron/terminal/terminal-service.js";
 import type { TerminalPty } from "../../src-electron/terminal/utility-terminal-pty.js";
@@ -245,8 +245,8 @@ function connectIpc(
 /** 現世代の Window を持つ Crew の保存階層を閉じた枝も含めて実ストレージから取得し、一覧更新後は古いページの続きが拒否されることを確かめる。 */
 test("Home Crew pages join real Window IDs to the saved hierarchy through preload, IPC and SQLite Worker", async () => {
   const userDataPath = await mkdtemp(join(tmpdir(), "withmate-home-crew-"));
-  const bootstrap = await createOrVerifyV6FreshDatabase(userDataPath);
-  const bundle = createV6StorageWorkerBundle({
+  const bootstrap = await createOrVerifyAppDatabase(userDataPath);
+  const bundle = createStorageWorkerBundle({
     dbPath: bootstrap.dbPath,
     userDataPath,
     workerUrl: new URL(

@@ -38,7 +38,7 @@ import {
 } from "../../src-electron/session/session-relationship-resolver.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import type {
@@ -87,7 +87,7 @@ const deferred = () => {
 async function fixture(provider = "codex") {
   const directory = await mkdtemp(join(tmpdir(), "withmate-parent-steer-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     workerUrl: new URL(
       "../../src-electron/storage/storage-worker-entry.ts",
@@ -99,7 +99,7 @@ async function fixture(provider = "codex") {
     ),
     workerOptions: { execArgv: ["--import", "tsx"] },
   };
-  const bundle = createV6StorageWorkerBundle(options);
+  const bundle = createStorageWorkerBundle(options);
   let api: AgentRuntimeApiHandle | undefined;
   try {
     await bundle.initialize();

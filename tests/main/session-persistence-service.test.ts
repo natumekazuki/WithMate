@@ -23,7 +23,7 @@ import type {
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import { CurrentExecutionSelections } from "../../src-electron/session/current-execution-selections.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { createSessionPersistenceAssembly } from "../../src-electron/session/session-persistence-assembly.js";
 
 /** 保存前後の差分だけを上書きできるよう、既定の作業場所と Character を持つ Session を組み立てる。 */
@@ -410,7 +410,7 @@ describe("SessionPersistenceService", () => {
   // claim = "title更新は実DB保存失敗をrejectし、commit後cache/通知/owner失効を保存済み結果として返して履歴を保持する"
   // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts; Issue #738 STORAGE-1" }
   // fault = "commit後例外を保存失敗としてrejectする、保存失敗時にcacheを更新する、またはtitle復旧で履歴を上書きする"
-  // observable = "serviceのcommit結果/拒否、V6 DB再読込titleとmessages、cache title、通知対象"
+  // observable = "serviceのcommit結果/拒否、DB再読込titleとmessages、cache title、通知対象"
   // observation_boundary = "public-boundary"
   // scope = "main-title-commit-boundary"
   // lifecycle = "permanent"
@@ -431,7 +431,7 @@ describe("SessionPersistenceService", () => {
         "owner",
       ] as const) {
         const dbPath = path.join(directory, `${fault}.db`);
-        const storage = new SessionStorageV6(dbPath);
+        const storage = new SessionStorage(dbPath);
         try {
           const session = storage.insertSession(
             createSession({
@@ -444,7 +444,7 @@ describe("SessionPersistenceService", () => {
             const db = new DatabaseSync(dbPath);
             try {
               db.exec(
-                "CREATE TRIGGER reject_title BEFORE UPDATE OF title ON sessions_v6 BEGIN SELECT RAISE(ABORT, 'title write rejected'); END;",
+                "CREATE TRIGGER reject_title BEFORE UPDATE OF title ON sessions BEGIN SELECT RAISE(ABORT, 'title write rejected'); END;",
               );
             } finally {
               db.close();
@@ -568,7 +568,7 @@ describe("SessionPersistenceService", () => {
   // scope = "session-persistence-service-narrow-metadata"
   // lifecycle = "permanent"
   // impact = "長い履歴の操作が重くなり、並行するturnの本文を上書きする"
-  // distinction = "V6 SQLテストとは異なり、serviceからfull read/writeへ戻らない接続経路を観測する"
+  // distinction = " SQLテストとは異なり、serviceからfull read/writeへ戻らない接続経路を観測する"
   // @end-test-value
   /** タイトルとブックマークだけを更新する操作が履歴全体を読書きしないことを確認する。開始中と実行中のタイトル変更は拒否し、先に確定したタイトルを維持する。 */
   it("titleとbookmarkは狭いstorage呼出しだけを行う", async () => {

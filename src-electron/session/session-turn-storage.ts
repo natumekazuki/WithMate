@@ -3,14 +3,14 @@ import type {
   SessionTurnInput,
   SessionTurnRecord,
 } from "../../src-shared/session/session-turn-state.js";
-import { ensureV6Schema } from "../storage/database-schema-v6.js";
+import { ensureDatabaseSchema } from "../storage/database-schema.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import {
   readSandboxSelection,
   writeSandboxSelection,
 } from "../storage/provider-sandbox-selection.js";
 
-/** V6 の Turn 行。Main と Auxiliary は別の所有列を使い、開始・終了と入出力の位置を保持する。 */
+/** DB の Turn 行。Main と Auxiliary は別の所有列を使い、開始・終了と入出力の位置を保持する。 */
 type TurnRow = {
   id: number;
   session_id: string | null;
@@ -40,7 +40,7 @@ export function deleteSessionTurnsForTargets(
   },
 ): void {
   if (input.allSessionTargets) {
-    db.prepare("DELETE FROM session_turns_v6").run();
+    db.prepare("DELETE FROM session_turns").run();
     return;
   }
   const conditions: string[] = [];
@@ -59,11 +59,11 @@ export function deleteSessionTurnsForTargets(
   }
   if (conditions.length)
     db.prepare(
-      `DELETE FROM session_turns_v6 WHERE ${conditions.join(" OR ")}`,
+      `DELETE FROM session_turns WHERE ${conditions.join(" OR ")}`,
     ).run(...params);
 }
 
-/** V6 行を共通の Turn レコードへ変換し、未設定のメッセージ位置・終了時刻などは省く。 */
+/** 行を共通の Turn レコードへ変換し、未設定のメッセージ位置・終了時刻などは省く。 */
 function turnRowToRecord(row: TurnRow): SessionTurnRecord {
   const sandbox = readSandboxSelection(row.sandbox_mode);
   return {
@@ -101,7 +101,7 @@ export function insertSessionTurn(
   const result = db
     .prepare(
       `
-    INSERT INTO session_turns_v6 (session_id, auxiliary_session_id, phase, provider_id, model_id,
+    INSERT INTO session_turns (session_id, auxiliary_session_id, phase, provider_id, model_id,
       reasoning_effort, approval_mode, sandbox_mode, user_message_seq, assistant_message_seq,
       thread_id, error_summary, started_at, completed_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -128,18 +128,18 @@ export function insertSessionTurn(
       input.updatedAt ?? input.createdAt,
     );
   const row = db
-    .prepare("SELECT * FROM session_turns_v6 WHERE id = ?")
+    .prepare("SELECT * FROM session_turns WHERE id = ?")
     .get(Number(result.lastInsertRowid)) as TurnRow;
   return turnRowToRecord(row);
 }
 
-/** V6 の SQLite 接続を使い、直接の所有者ごとに Turn レコードの作成・更新・確認を行う。 */
-export class SessionTurnStorageV6 {
+/** DB の SQLite 接続を使い、直接の所有者ごとに Turn レコードの作成・更新・確認を行う。 */
+export class SessionTurnStorage {
   private readonly db;
-  /** 指定のデータベースに接続し、V6 のスキーマを使用できる状態にする。 */
+  /** 指定のデータベースに接続し、DB のスキーマを使用できる状態にする。 */
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
-    ensureV6Schema(this.db);
+    ensureDatabaseSchema(this.db);
   }
 
   /** 入力の Session ID から直接所有者を解決して Turn を保存する。 */
@@ -154,7 +154,7 @@ export class SessionTurnStorageV6 {
     const result = this.db
       .prepare(
         `
-      UPDATE session_turns_v6 SET phase = ?, provider_id = ?, model_id = ?, reasoning_effort = ?,
+      UPDATE session_turns SET phase = ?, provider_id = ?, model_id = ?, reasoning_effort = ?,
         approval_mode = ?, sandbox_mode = ?, user_message_seq = COALESCE(?, user_message_seq),
         assistant_message_seq = ?, thread_id = ?, error_summary = ?, completed_at = ?, updated_at = ?
       WHERE id = ? AND session_id IS ? AND auxiliary_session_id IS ? AND phase = 'running'
@@ -191,7 +191,7 @@ export class SessionTurnStorageV6 {
   getLatestSessionTurn(sessionId: string): SessionTurnRecord | null {
     const row = this.db
       .prepare(
-        "SELECT * FROM session_turns_v6 WHERE session_id = ? OR auxiliary_session_id = ? ORDER BY id DESC LIMIT 1",
+        "SELECT * FROM session_turns WHERE session_id = ? OR auxiliary_session_id = ? ORDER BY id DESC LIMIT 1",
       )
       .get(sessionId, sessionId) as TurnRow | undefined;
     return row ? turnRowToRecord(row) : null;
@@ -206,7 +206,7 @@ export class SessionTurnStorageV6 {
   private readTurn(id: number, sessionId: string): SessionTurnRecord | null {
     const row = this.db
       .prepare(
-        "SELECT * FROM session_turns_v6 WHERE id = ? AND (session_id = ? OR auxiliary_session_id = ?)",
+        "SELECT * FROM session_turns WHERE id = ? AND (session_id = ? OR auxiliary_session_id = ?)",
       )
       .get(id, sessionId, sessionId) as TurnRow | undefined;
     return row ? turnRowToRecord(row) : null;
@@ -217,9 +217,7 @@ export class SessionTurnStorageV6 {
     sessionId: string | null;
     auxiliarySessionId: string | null;
   } {
-    if (
-      this.db.prepare("SELECT id FROM sessions_v6 WHERE id = ?").get(sessionId)
-    )
+    if (this.db.prepare("SELECT id FROM sessions WHERE id = ?").get(sessionId))
       return { sessionId, auxiliarySessionId: null };
     if (
       this.db

@@ -10,8 +10,8 @@ import {
   deleteOrphanedSessionFolders,
   maintainSessionStorage,
 } from "../../src-electron/session/session-storage-maintenance.js";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   SessionWindowBridge,
   type SessionWindowCloseEvent,
@@ -38,7 +38,7 @@ import {
 // fault = "リンク先、稼働中の Crew の履歴、または管理下の子の添付を消す"
 // observable = "実 Worker の SQLite にある会話と Turn、通常一覧に載らない管理下の子を含む作業ファイル、操作結果の Crew 件数"
 // observation_boundary = "public-boundary"
-// scope = "Storage Maintenance の主処理、永続化サービス、V6 Worker、実 filesystem"
+// scope = "Storage Maintenance の主処理、永続化サービス、Worker、実 filesystem"
 // lifecycle = "permanent"
 // impact = "会話や管理外のファイルを消す事故と、失敗の隠蔽を防ぐ"
 // distinction = "共有選定から管理ファイルの掃除・履歴削除までを本番モジュールで通す"
@@ -50,8 +50,8 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
   );
   /** Worker を閉じた後で今回作った一時データを片付ける。 */
   t.after(() => fs.rm(userDataPath, { recursive: true, force: true }));
-  const { dbPath } = await createOrVerifyV6FreshDatabase(userDataPath);
-  const bundle = createV6StorageWorkerBundle({
+  const { dbPath } = await createOrVerifyAppDatabase(userDataPath);
+  const bundle = createStorageWorkerBundle({
     dbPath,
     userDataPath,
     workerUrl: new URL(
@@ -769,8 +769,8 @@ test(
     );
     /** Worker を閉じた後で一時ディレクトリを片付ける。 */
     t.after(() => fs.rm(userDataPath, { recursive: true, force: true }));
-    const { dbPath } = await createOrVerifyV6FreshDatabase(userDataPath);
-    const bundle = createV6StorageWorkerBundle({
+    const { dbPath } = await createOrVerifyAppDatabase(userDataPath);
+    const bundle = createStorageWorkerBundle({
       dbPath,
       userDataPath,
       workerUrl: new URL(

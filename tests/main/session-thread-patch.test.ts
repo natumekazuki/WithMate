@@ -12,7 +12,7 @@ import {
 } from "../../src-shared/session/session-state.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
 const FIRST_TIME = "2026-09-19T00:00:00.000Z";
 const SECOND_TIME = "2026-09-19T00:01:00.000Z";
@@ -86,17 +86,17 @@ async function withTempDb<T>(run: (dbPath: string) => Promise<T>): Promise<T> {
 // claim = "Main Sessionのthread条件付き更新は対象行の本文・model・sandbox・Characterを保持し、owner条件不一致と旧incarnationを拒否する"
 // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
 // fault = "thread patchが別provider・別incarnation・別threadを誤って更新する、またはthread以外の保存状態を失う"
-// observable = "実V6一時DBの更新結果、保持されたSession状態、条件不一致のnull、同ID再作成後の新行不変"
+// observable = "実一時DBの更新結果、保持されたSession状態、条件不一致のnull、同ID再作成後の新行不変"
 // observation_boundary = "public-boundary"
-// scope = "session-storage-v6-thread-patch"
+// scope = "session-storage-thread-patch"
 // lifecycle = "permanent"
 // impact = "古いprovider応答が別の会話へ混入し、本文や実行ポリシーを壊す"
-// distinction = "通常upsertではなく実SessionStorageV6の条件付きthread更新SQLを通り、削除・同ID再作成境界まで確認する"
+// distinction = "通常upsertではなく実SessionStorageDBの条件付きthread更新SQLを通り、削除・同ID再作成境界まで確認する"
 // @end-test-value
 /** Mainのスレッドだけを更新し、別処理の本文や設定を保持して所有条件不一致を拒否する。 */
-test("SessionStorageV6 thread patchはowner条件を満たすとthreadだけ更新する", async () => {
+test("SessionStorage thread patchはowner条件を満たすとthreadだけ更新する", async () => {
   await withTempDb(async (dbPath) => {
-    const storage = new SessionStorageV6(dbPath);
+    const storage = new SessionStorage(dbPath);
     try {
       const first = storage.insertSession(createSession("main-1"));
       const input = {
@@ -196,7 +196,7 @@ test("SessionStorageV6 thread patchはowner条件を満たすとthreadだけ更�
 test("AuxiliarySessionStorage thread patchはmetadata更新を個別取得と一覧に反映する", async () => {
   await withTempDb(async (dbPath) => {
     const storage = new AuxiliarySessionStorage(dbPath);
-    const parentStorage = new SessionStorageV6(dbPath);
+    const parentStorage = new SessionStorage(dbPath);
     parentStorage.upsertSession(createSession("parent-1"));
     try {
       const stored = storage.upsertAuxiliarySession(createAuxiliary());
@@ -348,17 +348,17 @@ test("AuxiliarySessionStorage thread patchはmetadata更新を個別取得と一
 // claim = "SessionPersistenceServiceのdeferred thread patchは保存成功時だけthreadをcacheへ投影し、応答待ち中に消えたcacheを復活させず新しい本文を保持する"
 // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
 // fault = "storage commit後の遅延応答が、別処理で消えたcacheへSession全体を再挿入するか新しい本文を上書きする"
-// observable = "deferred実storage結果、service cache、実V6 DBのmessagesとthread"
+// observable = "deferred実storage結果、service cache、実DBのmessagesとthread"
 // observation_boundary = "public-boundary"
 // scope = "session-persistence-service-thread-patch"
 // lifecycle = "permanent"
 // impact = "画面上に消えた会話が復活し、provider thread応答が別のcache状態へ混入する"
-// distinction = "単体storageではなくproduction SessionPersistenceServiceのdeferred adapter経路を一時V6 DBとcontrolled cache mutationで確認する"
+// distinction = "単体storageではなくproduction SessionPersistenceServiceのdeferred adapter経路を一時DBとcontrolled cache mutationで確認する"
 // @end-test-value
 /** 保存後の応答待ちにキャッシュが更新・削除されても、スレッド投影で新しい本文や削除状態を巻き戻さない。 */
 test("SessionPersistenceService deferred thread patchはcacheを安全に投影する", async () => {
   await withTempDb(async (dbPath) => {
-    const storage = new SessionStorageV6(dbPath);
+    const storage = new SessionStorage(dbPath);
     try {
       const initial = storage.insertSession(createSession("service-main"));
       let cached = [initial];

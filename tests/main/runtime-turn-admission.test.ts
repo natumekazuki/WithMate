@@ -8,9 +8,9 @@ import {
   runWithRuntimeTurnAdmission,
   RuntimeTurnInactiveError,
 } from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
@@ -34,9 +34,9 @@ test("shared storage checks captured turn admission on arrival without blocking 
   const directory = await mkdtemp(
     join(tmpdir(), "withmate-shared-turn-worker-"),
   );
-  const { dbPath } = await createOrVerifyV6FreshDatabase(directory);
-  const fixtureStorage = new SessionStorageV6(dbPath);
-  let saved: ReturnType<SessionStorageV6["insertSession"]>;
+  const { dbPath } = await createOrVerifyAppDatabase(directory);
+  const fixtureStorage = new SessionStorage(dbPath);
+  let saved: ReturnType<SessionStorage["insertSession"]>;
   try {
     saved = fixtureStorage.insertSession({
       ...buildNewSession({
@@ -56,7 +56,7 @@ test("shared storage checks captured turn admission on arrival without blocking 
   } finally {
     fixtureStorage.close();
   }
-  const worker = createV6StorageWorkerBundle({
+  const worker = createStorageWorkerBundle({
     dbPath,
     userDataPath: directory,
   });
