@@ -156,12 +156,6 @@
     "win": {
       "icon": "build/icon.ico",
       "artifactName": "${productName} Setup ${version}.${ext}",
-      "extraResources": [
-        {
-          "from": "dist-electron/installer/withmate-db-handoff.mjs",
-          "to": "withmate-db-handoff.mjs"
-        }
-      ],
       "target": [
         "nsis"
       ]

@@ -11,7 +11,7 @@ import {
   type SentInstructionBody,
   type SentInstructionBodyKey,
   type SentInstructionCardRequest,
-} from "../../../src-shared/session/session-execution-read.js";
+} from "../../../src-shared/session/session-execution-window-contract.js";
 import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import { LoadingIndicator } from "../../ui/loading-indicator.js";
 

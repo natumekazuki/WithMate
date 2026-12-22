@@ -1,16 +1,18 @@
 import type { SessionTurnRecord } from "../../src-shared/session/session-turn-state.js";
 import assert from "node:assert/strict";
-import { ChildProcess } from "node:child_process";
 import { it } from "node:test";
-import {
-  CopilotClient,
-  RuntimeConnection,
-  type CopilotSession,
-  type SessionEvent,
-} from "@github/copilot-sdk";
 
 import { CopilotAdapter } from "../../src-electron/providers/copilot/copilot-adapter.js";
+import {
+  FakeClient,
+  FakeCopilotSdk,
+  completeFakeTurn,
+  copilotTestBinding,
+  deferred,
+  until,
+} from "./fixtures/copilot-fake-sdk.js";
 import { SessionRuntimeFixture as SessionRuntimeService } from "./session-runtime-fixture.js";
+import type { ProviderAgentRuntimeBindingProjection } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderTurnError } from "../../src-electron/providers/provider-runtime.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
@@ -20,210 +22,6 @@ import type {
   LiveSessionRunState,
 } from "../../src-shared/session/runtime-state.js";
 import type { ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
-
-/** SDK の応答順をテスト側で選ぶため、外部から解決・拒否できる Promise を作る。 */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: Error) => void;
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
-/** 非同期の境界まで短く待機し、到達しないケースをタイムアウトとして失敗させる。 */
-async function until(check: () => boolean) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (check()) return;
-    await new Promise<void>((resolve) => setTimeout(resolve, 1));
-  }
-  assert.fail("lifecycle boundary was not reached");
-}
-
-/** 送信、取り消し、切断、回答 ACK と SDK のイベントを個別に進められるセッションを模擬する。 */
-class FakeSession {
-  private eventSequence = 0;
-  readonly inputAck = deferred<{ success: boolean }>();
-  readonly inputAckStarted = deferred<void>();
-  readonly rpc = {
-    eventLog: {
-      /** イベントの種類を登録ハンドルとして返す。 */
-      registerInterest: async ({ eventType }: { eventType: string }) => ({
-        handle: eventType,
-      }),
-      /** テスト用のイベント関心を追加処理なしで解除する。 */
-      releaseInterest: async () => ({}),
-    },
-    ui: {
-      /** ネイティブ質問への回答処理開始を通知し、テストが解放するまで ACK を保留する。 */
-      handlePendingUserInput: async () => {
-        this.inputAckStarted.resolve();
-        return this.inputAck.promise;
-      },
-      /** MCP 入力の回答も開始通知と保留した ACK を使い、取り消しとの順序を選べるようにする。 */
-      handlePendingElicitation: async () => {
-        this.inputAckStarted.resolve();
-        return this.inputAck.promise;
-      },
-    },
-  };
-  readonly sessionId = "preserved-thread";
-  readonly listeners = new Set<(event: SessionEvent) => void>();
-  readonly retainedListeners = new Set<(event: SessionEvent) => void>();
-  readonly sends: ReturnType<typeof deferred<string>>[] = [];
-  onSend?: (prompt: string) => void;
-  readonly abortReply = deferred<void>();
-  readonly abortStarted = deferred<void>();
-  readonly disconnectStarted = deferred<void>();
-  readonly disconnectReply = deferred<void>();
-  abortCalls = 0;
-  disconnectCalls = 0;
-  delayDisconnect = false;
-  /** 現在の購読者を登録し、解除後にも遅延コールバックを模擬できる参照を保持する。 */
-  on(listener: (event: SessionEvent) => void) {
-    this.listeners.add(listener);
-    this.retainedListeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-  /** 送信済みのプロンプトを記録可能にし、SDK の送信 ACK を後で確定できるようにする。 */
-  send({ prompt }: { prompt: string }) {
-    const reply = deferred<string>();
-    this.sends.push(reply);
-    this.onSend?.(prompt);
-    return reply.promise;
-  }
-  /** 取り消し要求を数え、ACK の到着をテスト側で制御する。 */
-  abort() {
-    this.abortCalls += 1;
-    this.abortStarted.resolve();
-    return this.abortReply.promise;
-  }
-  /** セッション切断の開始を知らせ、設定に応じて応答を保留する。 */
-  disconnect() {
-    this.disconnectCalls += 1;
-    this.disconnectStarted.resolve();
-    if (this.delayDisconnect) return this.disconnectReply.promise;
-    this.listeners.clear();
-    return Promise.resolve();
-  }
-  /** 通常の購読者または解除済みの購読者に一意なイベントを送り、到着順を再現する。 */
-  emit(type: string, data: Record<string, unknown> = {}, late = false) {
-    const event = {
-      id: `event-${++this.eventSequence}`,
-      type,
-      data,
-    } as SessionEvent;
-    for (const listener of late ? this.retainedListeners : this.listeners) {
-      listener(event);
-    }
-  }
-  /** 通信終了を模擬し、保留中の送信を接続切断エラーで拒否する。 */
-  closeTransport() {
-    this.listeners.clear();
-    for (const reply of this.sends)
-      reply.reject(new Error("Connection is closed."));
-    this.abortReply.reject(new Error("Connection is closed."));
-    this.disconnectReply.reject(new Error("Connection is closed."));
-    this.inputAck.reject(new Error("Connection is closed."));
-    // 使われなかった RPC の待機点は fixture の制御用であり、送出された要求ではない。
-    void this.abortReply.promise.catch(() => undefined);
-    void this.disconnectReply.promise.catch(() => undefined);
-    void this.inputAck.promise.catch(() => undefined);
-  }
-}
-
-/** 停止要求の受理と実際の終了イベントを分離した子プロセスを模擬する。 */
-class FakeProcess extends ChildProcess {
-  readonly exited = deferred<void>();
-  autoExit = true;
-  killAccepted = true;
-  killCalls = 0;
-  /** 停止シグナルの回数を記録し、設定に応じて拒否または即時終了する。 */
-  override kill() {
-    this.killCalls += 1;
-    if (!this.killAccepted) return false;
-    if (this.autoExit) this.exit();
-    return true;
-  }
-  /** 終了コードを設定し、終了待ちと SDK の終了イベントを進める。 */
-  exit() {
-    Reflect.set(this, "exitCode", 0);
-    this.emit("exit", 0, null);
-    this.exited.resolve();
-  }
-}
-
-/** SDK クライアントの作成・再開・通常停止・強制停止をテストから制御できるようにする。 */
-class FakeClient {
-  readonly child = new FakeProcess();
-  cliProcess: FakeProcess | null = this.child;
-  readonly sessions: FakeSession[] = [];
-  readonly resumeIds: string[] = [];
-  readonly stopStarted = deferred<void>();
-  readonly stopReply = deferred<Error[]>();
-  readonly forceStarted = deferred<void>();
-  readonly forceReply = deferred<void>();
-  stopMode: "normal" | "pending" | "reject" | "failed-kill" = "normal";
-  forceMode: "normal" | "pending" | "reject" = "normal";
-  stopCalls = 0;
-  forceCalls = 0;
-  deferRpcClosure = false;
-  onSend?: (prompt: string) => void;
-  /** 新規セッションを生成し、送信観測用のフックを引き継ぐ。 */
-  createSession() {
-    const session = new FakeSession();
-    session.onSend = this.onSend;
-    this.sessions.push(session);
-    return Promise.resolve(session);
-  }
-  /** 再開したスレッド ID を記録し、別の疑似セッションを返す。 */
-  resumeSession(id: string) {
-    this.resumeIds.push(id);
-    return this.createSession();
-  }
-  /** RPC 終了を保留する指定がなければ、配下のセッションを閉じて停止応答を解放する。 */
-  closeTransport() {
-    if (this.deferRpcClosure) return;
-    for (const session of this.sessions) session.closeTransport();
-    this.stopReply.resolve([]);
-  }
-  /** 設定どおりに停止を保留・拒否し、正常系だけ子プロセスの終了完了まで待つ。 */
-  async stop() {
-    this.stopCalls += 1;
-    this.stopStarted.resolve();
-    if (this.stopMode === "pending") return this.stopReply.promise;
-    if (this.stopMode === "reject") throw new Error("stop unavailable");
-    this.closeTransport();
-    this.cliProcess = null;
-    if (this.stopMode === "failed-kill") {
-      this.child.kill();
-      return [new Error("kill was not accepted")];
-    }
-    this.child.kill();
-    await this.child.exited.promise;
-    return [];
-  }
-  /** 強制停止では設定した故障を再現し、終了が確定する前にプロセスハンドルを失い得る。 */
-  async forceStop() {
-    this.forceCalls += 1;
-    this.forceStarted.resolve();
-    if (this.forceMode === "pending") await this.forceReply.promise;
-    if (this.forceMode === "reject") throw new Error("force stop unavailable");
-    this.closeTransport();
-    // 終了に失敗する場合も含め、プロセスの終了確認なしで通信経路を破棄する状況を再現する。
-    // アダプターは取得済みの子プロセスの生存期間を引き続き追跡する必要がある。
-    const child = this.cliProcess;
-    this.cliProcess = null;
-    try {
-      child?.kill();
-    } catch {
-      /* SDK は `kill` の失敗を握りつぶす。 */
-    }
-  }
-}
 
 /** 実アダプターとランタイムを疑似 Copilot 接続およびメモリ内のセッション・ターン保存に結線する。 */
 function fixture(
@@ -251,7 +49,11 @@ function fixture(
   });
   let live: LiveSessionRunState | null = null;
   const turns: SessionTurnRecord[] = [];
-  const clients: FakeClient[] = [];
+  const sdk = new FakeCopilotSdk({
+    realForceStop: options.realForceStop,
+    configureClient: options.configureClient,
+  });
+  const clients = sdk.clients;
   const logs: string[] = [];
   const catalog: ModelCatalogProvider = {
     id: "copilot",
@@ -264,6 +66,7 @@ function fixture(
     turnCancelGraceMs: options.cancelGraceMs ?? 0,
     sessionDisconnectTimeoutMs: 0,
     clientStopTimeoutMs: 0,
+    createClient: sdk.createClient,
     /** 終了や停止が失敗したときに残す診断文を記録する。 */
     log: (entry) => {
       logs.push(entry.message);
@@ -280,53 +83,17 @@ function fixture(
     imagePaths: [],
     additionalDirectories: [],
   });
-  const ports = adapter as unknown as {
-    clients: Map<string, CopilotClient>;
-    /** テスト用接続を返すアダプター内部のクライアント取得口。 */
-    getClient(): { client: CopilotClient; clientKey: string };
-  };
-  ports.getClient = () => {
-    const clientKey = "owned-client";
-    let client = ports.clients.get(clientKey);
-    if (!client) {
-      const fake = new FakeClient();
-      options.configureClient?.(fake, clients.length);
-      clients.push(fake);
-      if (options.realForceStop) {
-        // プロセスを起動せず、Copilot に接続せずに SDK のインスタンスを作る。
-        const sdk = new CopilotClient({
-          connection: RuntimeConnection.forStdio({
-            path: "unused-cancel-fixture",
-          }),
-        });
-        sdk.createSession = async () =>
-          (await fake.createSession()) as unknown as CopilotSession;
-        sdk.resumeSession = async (id) =>
-          (await fake.resumeSession(id)) as unknown as CopilotSession;
-        sdk.stop = async () => {
-          const result = await fake.stop();
-          Reflect.set(sdk, "cliProcess", fake.cliProcess);
-          return result;
-        };
-        Reflect.set(sdk, "cliProcess", fake.child);
-        Reflect.set(sdk, "connection", {
-          /** SDK が接続を破棄したとき、疑似クライアントの RPC を閉じる。 */
-          dispose: () => fake.closeTransport(),
-        });
-        const forceStop = sdk.forceStop.bind(sdk);
-        sdk.forceStop = async () => {
-          fake.forceCalls += 1;
-          fake.forceStarted.resolve();
-          await forceStop();
-        };
-        client = sdk;
-      } else {
-        client = fake as unknown as CopilotClient;
-      }
-      ports.clients.set(clientKey, client);
-    }
-    return { client, clientKey };
-  };
+  // Runtime 経由の入力には実行主体の binding が付かないため、Provider への入口で本番と同じ形の binding を補う。
+  const runSessionTurn = adapter.runSessionTurn.bind(adapter);
+  adapter.runSessionTurn = (input, onProgress) =>
+    runSessionTurn(
+      {
+        ...input,
+        agentRuntimeBinding:
+          input.agentRuntimeBinding ?? copilotTestBinding("owned-client"),
+      },
+      onProgress,
+    );
   const service = new SessionRuntimeService({
     providerCancelGraceMs: options.runtimeGraceMs ?? 1000,
     /** 直前に保存したセッションを返し、次の実行で参照させる。 */
@@ -399,7 +166,6 @@ function fixture(
   });
   return {
     adapter,
-    ports,
     service,
     clients,
     turns,
@@ -409,11 +175,16 @@ function fixture(
     /** 実行の停止段階を観測できるライブ状態を取得する。 */
     live: () => live,
     /** ランタイム保存を介さず、アダプターに直接ターンを渡して応答の境界を試す。 */
-    runAdapter: (userMessage: string) =>
+    runAdapter: (
+      userMessage: string,
+      agentRuntimeBinding?: ProviderAgentRuntimeBindingProjection,
+      session = stored,
+    ) =>
       adapter.runSessionTurn({
-        session: stored,
+        agentRuntimeBinding,
+        session,
         userMessage,
-        executionOptions: captureSessionExecutionOptions(stored),
+        executionOptions: captureSessionExecutionOptions(session),
         providerCatalog: catalog,
         appSettings: normalizeAppSettings({}),
         attachments: [],
@@ -791,7 +562,7 @@ it(
 // claim = "旧取消cleanupは捕捉ownerだけを停止し同一keyの新接続と無関係接続を停止しない"
 // oracle = { type = "contract", ref = "Issue #782 cache ownership boundary; docs/design/session-run-lifecycle.md" }
 // fault = "遅いcleanupがcacheを再取得して新clientまたは別Sessionを停止する"
-// observable = "旧owner/新owner/無関係clientのstop件数とcache identity"
+// observable = "旧owner/新owner/無関係clientのstop件数と後続実行でのclient再利用"
 // observation_boundary = "component-behavior"
 // scope = "Copilot captured cancellation owner across cache replacement"
 // lifecycle = "permanent"
@@ -811,17 +582,46 @@ it(
     old.forceMode = "pending";
     f.cancel();
     await old.forceStarted.promise;
-    const fresh = new FakeClient();
-    const unrelated = new FakeClient();
-    f.ports.clients.set("owned-client", fresh as unknown as CopilotClient);
-    f.ports.clients.set("unrelated", unrelated as unknown as CopilotClient);
+    // 取消の後始末中に、別 Session が同じ key の新しい接続を、さらに別 Session が別 key の接続を adapter の入口から作る。
+    const successorSession = { ...f.stored(), id: "successor-session" };
+    const successor = f.runAdapter("successor", undefined, successorSession);
+    await until(() => f.clients[1]?.sessions[0]?.sends.length === 1);
+    const otherSession = { ...f.stored(), id: "unrelated-session" };
+    const unrelatedRun = f.runAdapter(
+      "unrelated",
+      copilotTestBinding("other"),
+      otherSession,
+    );
+    await until(() => f.clients[2]?.sessions[0]?.sends.length === 1);
+    const [fresh, unrelated] = [f.clients[1], f.clients[2]];
+    completeFakeTurn(fresh.sessions[0]);
+    completeFakeTurn(unrelated.sessions[0]);
+    await Promise.all([successor, unrelatedRun]);
     old.forceReply.resolve();
     await run;
-    assert.equal(f.ports.clients.get("owned-client"), fresh);
-    assert.equal(f.ports.clients.get("unrelated"), unrelated);
     assert.equal(fresh.stopCalls + fresh.forceCalls, 0);
     assert.equal(unrelated.stopCalls + unrelated.forceCalls, 0);
     assert.equal(session.listeners.size, 0);
+    // 遅れて終わった旧 cleanup の後も、両方の接続が各 key の現行接続として再利用される。
+    const again = f.runAdapter("again", undefined, successorSession);
+    const otherAgain = f.runAdapter(
+      "again",
+      copilotTestBinding("other"),
+      otherSession,
+    );
+    await until(
+      () =>
+        fresh.sessions[0].sends.length === 2 &&
+        unrelated.sessions[0].sends.length === 2,
+    );
+    completeFakeTurn(fresh.sessions[0]);
+    completeFakeTurn(unrelated.sessions[0]);
+    await Promise.all([again, otherAgain]);
+    assert.equal(f.clients.length, 3);
+    assert.equal(fresh.sessions.length, 1);
+    assert.equal(unrelated.sessions.length, 1);
+    assert.equal(fresh.stopCalls + fresh.forceCalls, 0);
+    assert.equal(unrelated.stopCalls + unrelated.forceCalls, 0);
   },
 );
 

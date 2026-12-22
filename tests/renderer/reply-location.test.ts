@@ -22,7 +22,7 @@ import {
   conversationThreadsResultSchema,
 } from "../../src-shared/session/conversation-threads.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
-import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 
 // @test-value v2
 // kind = "contract"
