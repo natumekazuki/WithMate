@@ -13,7 +13,6 @@ import {
   captureSessionExecutionOptions,
   type SessionExecutionOptions,
 } from "../../../src-shared/session/session-execution-options.js";
-import type { ConfirmedReviewerChange } from "../../../src-shared/session/session-mutation-contract.js";
 import type { SessionApprovalChoice } from "../../../src-shared/settings/session-approval-choice.js";
 import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-api.js";
 import type { SessionTurnQueueReceipt } from "../../../src-shared/session/session-turn-queue.js";
@@ -139,11 +138,7 @@ export function useMainSessionRuntime({
   );
 
   const selectExecutionOptions = useCallback(
-    (
-      session: Session,
-      confirmedReviewerChange?: ConfirmedReviewerChange,
-      approvalChoice?: SessionApprovalChoice,
-    ) => {
+    (session: Session, approvalChoice?: SessionApprovalChoice) => {
       const options = captureSessionExecutionOptions(session);
       const incarnationId = getSessionIncarnationId(session);
       const revision = ++selectionRequestRevisionRef.current;
@@ -162,7 +157,6 @@ export function useMainSessionRuntime({
             sessionId: session.id,
             incarnationId,
             executionOptions: options,
-            ...(confirmedReviewerChange ? { confirmedReviewerChange } : {}),
             ...(approvalChoice ? { approvalChoice } : {}),
           })
           .then((result) => {

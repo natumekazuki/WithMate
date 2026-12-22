@@ -17,7 +17,7 @@ import {
 } from "../../src-shared/session/managed-subagent-delivery.js";
 import { formatSystemNoticeDisplayText } from "../../src-shared/session/conversation-page.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
-import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 import type {
   SessionTurnQueueOrigin,
   SessionTurnQueueReceipt,

@@ -13,6 +13,7 @@ import {
 } from "../../src-shared/session/session-state.js";
 import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
+import type { SessionApprovalChoice } from "../../src-shared/settings/session-approval-choice.js";
 import { DEFAULT_CODEX_SANDBOX_MODE } from "../../src-shared/settings/codex-sandbox-mode.js";
 import type {
   CharacterCatalogEntry,
@@ -194,7 +195,7 @@ function characterCandidates(): CharacterCatalogEntry[] {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Claude Auxiliaryは有効な承認方針だけ保存し、Reviewerを伴う変更は確認済みの場合に一括保存する"
+// claim = "Claude Auxiliaryは共通選択と矛盾する更新を拒否し、旧承認方針への変更では確認時の状態を再照合する"
 // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
 // fault = "非対応や未確認の組合せを保存するか、確認済み変更を保存できない"
 // observable = "作成・更新APIのrejectとACK、SQLiteの作成件数・保存approvalMode・codexReviewer"
@@ -204,7 +205,7 @@ function characterCandidates(): CharacterCatalogEntry[] {
 // impact = "見かけ上正常な新規Auxiliaryが送信不能になることを防ぐ"
 // distinction = "共通enumや送信時validationでは作成APIが保存前に拒否することを保証できず、短い実DB確認で維持する"
 // @end-test-value
-/** Claudeで非対応の承認方針を保存せず、確認を伴うReviewer変更だけを原子的に反映することを確かめる。 */
+/** Claudeの共通選択と旧承認方針への変更を、実際の保存値で確認する。 */
 test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作成する", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-claude-approval-"),
@@ -273,6 +274,7 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
       approvalMode: SessionExecutionOptions["approvalMode"],
       codexReviewer: SessionExecutionOptions["codexReviewer"],
       previousApprovalMode?: SessionExecutionOptions["approvalMode"],
+      approvalChoice?: SessionApprovalChoice,
     ) =>
       service.setAuxiliaryExecutionOptions({
         auxiliarySessionId: created.id,
@@ -286,6 +288,7 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
         ...(previousApprovalMode
           ? { confirmedReviewerChange: { previousApprovalMode } }
           : {}),
+        approvalChoice,
       });
     assert.deepEqual(await update("on-request", "auto-review"), {
       status: "accepted",
@@ -334,6 +337,21 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
       "on-request",
     );
     await update("never", "auto-review");
+    await assert.rejects(
+      update("on-request", "auto-review", undefined, "user"),
+      /Approval choice does not match/,
+    );
+    assert.equal(
+      storage.getAuxiliarySession(created.id)?.approvalMode,
+      "never",
+    );
+    await update("on-request", "user", undefined, "user");
+    assert.equal(
+      storage.getAuxiliarySession(created.id)?.codexReviewer,
+      "user",
+    );
+    await update("on-request", "auto-review", undefined, "auto-review");
+    await update("never", "auto-review", undefined, "auto-run");
     await assert.rejects(
       update("plan", "user"),
       /reviewer is not supported with this approval mode/,
@@ -1432,8 +1450,8 @@ test("Auxiliary作成はcancelの永続化lookup中に割り込んだcreateと�
 // claim = "Auxiliary作成のcancel先着はcommitを止め、処理終了後はレコードを回収して旧世代の同一要求を拒否する"
 // oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
 // fault = "cancel受付前に作成を開始する、またはcancel後の同一要求を再実行する"
-// observable = "取消結果、作成拒否、保存行なし、処理終了後のcreationRecords件数"
-// observation_boundary = "implementation"
+// observable = "取消結果、作成拒否、保存行なし、取消時の通知、処理終了後のgetAuxiliaryCreation状態（回収後のexpired）"
+// observation_boundary = "public-boundary"
 // scope = "auxiliary-creation-lifecycle"
 // lifecycle = "permanent"
 // impact = "取消要求の蓄積によるMainのメモリ増加と、late create responseによる不要な作成を防ぐ"
@@ -1517,9 +1535,9 @@ test("Auxiliary作成のcancel先着は未作成要求をtombstoneで拒否す�
     releaseParent();
     await assert.rejects(creation, /Auxiliary Session creation was canceled/);
     assert.equal(
-      (service as unknown as { creationRecords: Map<string, unknown> })
-        .creationRecords.size,
-      0,
+      (await service.getAuxiliaryCreation(request)).status,
+      "expired",
+      "処理終了後は取消済みレコードを回収し、再照会で取消状態を残さない",
     );
     await assert.rejects(
       service.createAuxiliarySession(request),
@@ -2258,8 +2276,8 @@ test("Auxiliary作成commitは最新親設定を保存し同一clientRequestId�
 // claim = "異なるIDの未作成取消を繰り返しても終端レコードは増えず、旧世代の遅延createを拒否し登録済みの別要求と新しい作成は継続できる"
 // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Runtime Model（取消済み作成レコードの回収）" }
 // fault = "取消済みレコードを蓄積する、回収後に取消済み要求を保存する、または世代更新で登録済みの別要求を取り消す"
-// observable = "creationRecords件数、unknownからcancelledへの再照会、旧要求の作成拒否、別要求と新contextの保存結果"
-// observation_boundary = "implementation"
+// observable = "取消ごとのgetAuxiliaryCreation状態（unknownからcancelled、回収後のexpired）、旧要求の作成拒否、登録済みの別要求と新contextの保存結果"
+// observation_boundary = "public-boundary"
 // scope = "auxiliary-creation-cancellation-retention"
 // lifecycle = "permanent"
 // impact = "長時間稼働するMainのメモリ増加と、取消済み会話の復活・無関係な作成の中断を防ぐ"
@@ -2300,9 +2318,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
     getCatalog: () => catalog(),
     provider: new ProviderRuntimeOperationCoordinator(),
   });
-  const records = (
-    service as unknown as { creationRecords: Map<string, unknown> }
-  ).creationRecords;
   let creation:
     ReturnType<AuxiliarySessionService["createAuxiliarySession"]> | undefined;
   try {
@@ -2335,7 +2350,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
           (await service.cancelAuxiliaryCreation(request)).status,
           "unknown",
         );
-        assert.equal(records.size, 2);
         storage.listAuxiliarySessions = originalList;
         assert.equal(
           (await service.getAuxiliaryCreation(request)).status,
@@ -2347,7 +2361,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
           "cancelled",
         );
       }
-      assert.equal(records.size, 1);
       assert.equal(
         (await service.getAuxiliaryCreation(request)).status,
         "expired",
@@ -2364,7 +2377,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
     releaseParent();
     const created = await creation;
     assert.equal(created.clientRequestId, admittedRequest.clientRequestId);
-    assert.equal(records.size, 0);
     const next = await service.createAuxiliarySession({
       ...admittedRequest,
       clientRequestId: "fresh-request",
@@ -2373,7 +2385,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
       ),
     });
     assert.notEqual(next.id, created.id);
-    assert.equal(records.size, 0);
     assert.equal(originalList(currentParent.id).length, 2);
   } finally {
     releaseParent();

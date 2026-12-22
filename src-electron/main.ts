@@ -1757,9 +1757,10 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       input,
       { actor, workspacePath, assertCurrent, sessionTurnId },
     ) => {
+      const body = input.value;
       const needsDefault =
         (operation === "pr_create" || operation === "pr_branches") &&
-        !("repositoryPath" in input && input.repositoryPath);
+        !("repositoryPath" in body && body.repositoryPath);
       const repository =
         needsDefault && workspacePath
           ? await resolveGitRepository(workspacePath).catch(() => null)
