@@ -1703,7 +1703,7 @@ it("受付照会から再開した子の終了後に保存済みの報告を親�
     path.join(tmpdir(), "withmate-parent-report-"),
   );
   const bundle = createV6StorageWorkerBundle({
-    dbPath: path.join(directory, "withmate-v6.db"),
+    dbPath: path.join(directory, "withmate.sqlite"),
     userDataPath: directory,
   });
   const {

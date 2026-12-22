@@ -78,7 +78,7 @@ const connection: AgentRuntimeConnection = {
 async function fixture(provider = "codex", childProvider = provider) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-enqueue-settings-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     workerUrl: new URL(
       "../../src-electron/storage/storage-worker-entry.ts",

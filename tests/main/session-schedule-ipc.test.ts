@@ -765,7 +765,7 @@ test("Session Schedule Command IPC enforces Home boundary for single-run get and
 test("readHomeCommandRunItem resolves waitingPosition past page 1 and recovers from concurrent queue shifts", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-cmd-detail-read-"));
   const bundle = createV6StorageWorkerBundle({
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
   });
   /** 隔離 DB と一時領域を閉じて片付ける。 */

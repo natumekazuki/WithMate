@@ -1472,7 +1472,7 @@ test("serviceは順変更の返信不明を再送せず保存順をdispatchす�
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "withmate-queue-target-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     bundledModelCatalogPath: join(process.cwd(), "public/model-catalog.json"),
   };

@@ -20,7 +20,7 @@ async function fixture() {
     join(tmpdir(), "withmate-conversation-query-"),
   );
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     bundledModelCatalogPath: join(
       process.cwd(),
