@@ -1,14 +1,14 @@
-import {
-  localPrAgentInput,
-  type LocalPrAgentOperation,
-  type LocalPrInput,
-  type LocalPrResult,
+import type {
+  LocalPrAgentOperation,
+  LocalPrResult,
 } from "../../src-shared/local-pr/local-pr-contract.js";
+import { isLocalPrAgentOperation } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
   matchesRelatedSession,
   type SessionManagementScope,
 } from "../session/session-relationship-resolver.js";
+import { checkLocalPrInput, type CheckedInput } from "./local-pr-input.js";
 
 /** 認証した主体と、新規作成・ブランチ一覧の既定として使う作業場所。 */
 export type LocalPrAgentContext = Readonly<{
@@ -24,7 +24,7 @@ export type LocalPrAgentRuntimeDeps = {
   /** 認可済みの実行コンテキストで、操作ごとの検証済み入力を Local PR に渡す。 */
   execute<K extends LocalPrAgentOperation>(
     operation: K,
-    input: LocalPrInput<K>,
+    input: CheckedInput<K>,
     context: LocalPrAgentContext,
   ): Promise<LocalPrResult<K>>;
 };
@@ -43,7 +43,14 @@ export async function executeLocalPrAgentOperation<
   readSavedScope: (actor: SessionTarget) => Promise<SessionManagementScope>;
 }): Promise<LocalPrResult<K>> {
   const { deps, operation, body, binding } = input;
-  const parsed = localPrAgentInput[operation].safeParse(body);
+  if (!isLocalPrAgentOperation(operation))
+    return {
+      ok: false,
+      code: "SESSION_INVALID_REQUEST",
+      message: "Unknown Local PR agent operation.",
+      effect: "none",
+    };
+  const parsed = checkLocalPrInput("agent", operation, body);
   // 直接やり取りするクライアントにも、MCP や CLI と同じ厳密なスキーマを適用する。
   if (!parsed.success)
     return {
@@ -88,7 +95,7 @@ export async function executeLocalPrAgentOperation<
       message: "Local PR operations are unavailable.",
       effect: "none",
     };
-  return deps.execute(operation, parsed.data as LocalPrInput<K>, {
+  return deps.execute(operation, parsed.data, {
     ...binding,
     workspacePath:
       typeof binding.workspacePath === "string" ? binding.workspacePath : null,
