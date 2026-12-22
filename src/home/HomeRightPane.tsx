@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
-import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
   SessionMonitorContextMenuPoint,
   SessionMonitorEntryKind,
@@ -22,7 +21,7 @@ import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 import type { HomeUserMentionsState } from "./use-home-user-mentions.js";
 import {
   HomeSchedulesPanel,
-  type HomeSchedulesPanelProps,
+  type HomeSchedulesFeatureProps,
 } from "./HomeSchedulesPanel.js";
 
 /** 現在の右ペインに表示する検索・監視・Character の状態と、各操作の実行先。 */
@@ -49,12 +48,7 @@ export type HomeRightPaneProps = {
   onCreateCharacter: () => void;
   onEditCharacter: (characterId: string) => void;
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
-  scheduleTargetFilter?: SessionTarget | null;
-  scheduleExecutionId?: string;
-  scheduleNavigationToken?: number;
-  scheduleLink?: HomeSchedulesPanelProps["scheduleLink"];
-  onScheduleViewInteraction?: () => void;
-  onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
+  schedules: HomeSchedulesFeatureProps;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
     sessionId: string,
@@ -89,12 +83,7 @@ export function HomeRightPane({
   onCreateCharacter,
   onEditCharacter,
   onOpenSession,
-  scheduleTargetFilter = null,
-  scheduleExecutionId,
-  scheduleNavigationToken = 0,
-  scheduleLink,
-  onScheduleViewInteraction,
-  onChangeScheduleTargetFilter,
+  schedules,
   onShowSessionMonitorContextMenu,
   localPrWindowOpen,
   userMentions,
@@ -146,15 +135,7 @@ export function HomeRightPane({
           <HomePreviewsPanel searchText={searchText} />
         </section>
       ) : rightPaneView === "schedules" ? (
-        <HomeSchedulesPanel
-          searchText={searchText}
-          selectedTarget={scheduleTargetFilter}
-          executionId={scheduleExecutionId}
-          navigationToken={scheduleNavigationToken}
-          scheduleLink={scheduleLink}
-          onViewInteraction={onScheduleViewInteraction}
-          onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
-        />
+        <HomeSchedulesPanel searchText={searchText} {...schedules} />
       ) : rightPaneView === "localPr" ? (
         <HomeLocalPrPanel
           searchText={searchText}

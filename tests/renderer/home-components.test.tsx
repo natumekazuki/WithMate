@@ -3538,6 +3538,10 @@ describe("HomeRightPane", () => {
           onCreateCharacter={noOp}
           onEditCharacter={noOp}
           onOpenSession={noOp}
+          schedules={{
+            selectedTarget: null,
+            onChangeSelectedTarget: noOp,
+          }}
           onShowSessionMonitorContextMenu={noOp}
           sessionMonitorFeedback={sessionMonitorFeedback}
           localPrWindowOpen={idleLocalPrWindowOpen}
