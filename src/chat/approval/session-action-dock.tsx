@@ -8,6 +8,7 @@ import {
   SHORTCUT_COMMAND_IDS,
 } from "../../settings/shortcut-registry.js";
 import { ComposerIcon } from "../composer/composer-icon.js";
+import { isStopButtonBusy } from "../session-stop-button-state.js";
 
 /** アクションドックで使う入力先。プロンプト入力かターミナルかを区別する。 */
 export type SessionActionDockMode = "prompt" | "terminal";
@@ -138,7 +139,9 @@ export function SessionActionDockCompactRow({
               disabled={isCanceling}
               aria-busy={isCanceling || undefined}
             >
-              <ButtonContent busy={isCanceling && !isAwaitingRunStop}>
+              <ButtonContent
+                busy={isStopButtonBusy(isCanceling, isAwaitingRunStop)}
+              >
                 <ComposerIcon name="stop" />
                 <span className="visually-hidden">Cancel</span>
               </ButtonContent>
