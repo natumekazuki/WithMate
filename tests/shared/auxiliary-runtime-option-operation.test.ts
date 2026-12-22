@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  runAuxiliaryApprovalModeChangeOperation,
   runAuxiliaryModelChangeOperation,
   runAuxiliaryReasoningEffortChangeOperation,
   runAuxiliarySandboxModeChangeOperation,
@@ -57,31 +56,6 @@ function makeAuxiliarySession(
     ...overrides,
   };
 }
-
-/** Auxiliary の承認変更が他の設定に波及しないよう、更新関数へ渡す差分を確認する。 */
-describe("runAuxiliaryApprovalModeChangeOperation", () => {
-  /** untrusted から never へ切り替えると、承認方針と更新時刻だけが変わる。 */
-  it("approval mode patch を active session updater に渡す", async () => {
-    const current = makeAuxiliarySession();
-    let updated: AuxiliarySession | null = null;
-
-    await runAuxiliaryApprovalModeChangeOperation({
-      approvalMode: "never",
-      /** 更新レシピを選択中の Auxiliary に適用し、永続化を通さず承認変更の結果を取得する。 */
-      updateActiveAuxiliarySession: async (recipe) => {
-        updated = recipe(current);
-      },
-      /** 承認を切り替えた時刻が更新後のレコードに使われるよう、時刻値を固定する。 */
-      createTimestampLabel: () => "updated",
-    });
-
-    assert.deepEqual(updated, {
-      ...current,
-      approvalMode: "never",
-      updatedAt: "updated",
-    });
-  });
-});
 
 /** Auxiliary の Sandbox 選択を、対象 Session への更新レシピとして確かめる。 */
 describe("runAuxiliarySandboxModeChangeOperation", () => {

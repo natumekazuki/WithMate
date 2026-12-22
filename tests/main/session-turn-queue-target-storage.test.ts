@@ -22,10 +22,8 @@ import {
   runWithRuntimeTurnAdmission,
 } from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
-import {
-  executionOperationResultSchemas,
-  executionWindowResultSchemas,
-} from "../../src-shared/session/session-execution-read.js";
+import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 import type { SessionTurnInput } from "../../src-shared/session/session-turn-state.js";
 import { projectProviderOutput } from "../../src-shared/session/provider-output.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";

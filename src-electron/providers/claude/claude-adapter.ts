@@ -69,6 +69,7 @@ import type { ModelCatalogProvider } from "../../../src-shared/settings/model-ca
 
 const require = createRequire(import.meta.url);
 const CANCEL_GRACE_MS = 2_000;
+const METADATA_QUERY_TIMEOUT_MS = 30_000;
 
 /** Claude SDK のクエリを開始し、メッセージと制御操作を受け取る関数の型。 */
 type ClaudeQuery = typeof query;
@@ -453,126 +454,30 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
     return composeProviderPrompt(input);
   }
 
-  /** ツール・フック・プロンプトを使わず SDK のモデル情報を問い合わせる。管理ポリシーで分離できない場合は開始しない。 */
-  async listModels(
-    input: ListProviderModelsInput,
-  ): Promise<ModelCatalogProvider> {
+  /** 管理設定と中断・期限を確認した上で空入力・ツールなしのメタデータ照会用 SDK を起動し、終了まで回収する。 */
+  private async runMetadataQuery<T>(
+    options: {
+      cwd: string;
+      signal?: AbortSignal;
+      managedSettingsError: string;
+      cleanupError?: string;
+      mapError?: (aborted: boolean) => Error;
+    },
+    run: (iterator: ReturnType<ClaudeQuery>, signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     const controller = new AbortController();
-    /** 手動中断または照会期限の到達を、モデル探索用 SDK のシグナルへ伝える。 */
+    /** 呼び出し元の中断または照会期限の到達を、メタデータ照会用 SDK のシグナルへ伝える。 */
     const abort = () => controller.abort();
-    input.signal?.addEventListener("abort", abort, { once: true });
-    if (input.signal?.aborted) abort();
-    const timer = setTimeout(abort, 30_000);
+    options.signal?.addEventListener("abort", abort, { once: true });
+    if (options.signal?.aborted) abort();
+    const timer = setTimeout(abort, METADATA_QUERY_TIMEOUT_MS);
     let iterator: ReturnType<ClaudeQuery> | undefined;
     let childExited: Promise<void> | undefined;
     let closeInput!: () => void;
     const inputClosed = new Promise<void>((resolve) => {
       closeInput = resolve;
     });
-    /** モデル照会中は接続を維持しつつ、ユーザーメッセージは一切送らない。 */
-    async function* emptyInput(): AsyncGenerator<SDKUserMessage> {
-      await inputClosed;
-    }
-    try {
-      controller.signal.throwIfAborted();
-      const settings = await signalRace(
-        this.inspectSettings({ cwd: input.workspacePath, settingSources: [] }),
-        controller.signal,
-      );
-      if (settings.sources.some((source) => source.source === "managed"))
-        throw new Error("Managed settings prevent metadata-only discovery");
-      controller.signal.throwIfAborted();
-      iterator = this.runQuery({
-        prompt: emptyInput(),
-        options: {
-          cwd: input.workspacePath,
-          pathToClaudeCodeExecutable: resolveClaudeBinaryPath(),
-          env: mergeDefinedProviderEnv(process.env, {}),
-          tools: [],
-          mcpServers: {},
-          strictMcpConfig: true,
-          settingSources: [],
-          settings: { disableAllHooks: true },
-          persistSession: false,
-          abortController: controller,
-          /** モデル探索の子プロセスを起動し、標準エラーを保存せず、終了を待てる状態にする。 */
-          spawnClaudeCodeProcess: (options) => {
-            const child = this.spawnProcess(options.command, options.args, {
-              cwd: options.cwd,
-              env: options.env,
-              signal: options.signal,
-              stdio: ["pipe", "pipe", "pipe"],
-              windowsHide: true,
-            });
-            child.stderr?.on("error", () => undefined);
-            child.stderr?.resume();
-            childExited = new Promise<void>((resolve) => {
-              child.once("close", () => resolve());
-              child.once("error", () => {
-                if (child.pid === undefined) resolve();
-              });
-            });
-            return child;
-          },
-        },
-      });
-      const metadata = await signalRace(
-        iterator.supportedModels(),
-        controller.signal,
-      );
-      const models = metadata.map((model) => ({
-        id: model.value,
-        label: model.displayName,
-        reasoningEfforts: model.supportsEffort
-          ? (model.supportedEffortLevels ?? [])
-          : [],
-        defaultReasoningEffort: "",
-      }));
-      return {
-        id: "claude",
-        label: "Claude",
-        models,
-        defaultModelId: models[0]?.id ?? "",
-        defaultReasoningEffort: "",
-      };
-    } catch {
-      throw new Error(
-        controller.signal.aborted
-          ? "Claude model discovery canceled"
-          : "Claude models could not be retrieved",
-      );
-    } finally {
-      clearTimeout(timer);
-      input.signal?.removeEventListener("abort", abort);
-      closeInput();
-      try {
-        iterator?.close();
-      } catch {
-        throw new Error("Claude model discovery process cleanup failed");
-      } finally {
-        controller.abort();
-        if (childExited) await childExited;
-      }
-    }
-  }
-
-  /** プロンプトを送らず Claude の利用枠と subscription_type を取得し、成功・中断・エラーのいずれでも起動した子の終了を確認する。 */
-  async getProviderQuotaTelemetry(
-    input: GetProviderQuotaTelemetryInput,
-  ): Promise<ProviderQuotaObservationResult | null> {
-    const controller = new AbortController();
-    /** 照会元の中断または期限の到達を、利用枠照会の SDK シグナルへ伝える。 */
-    const abort = () => controller.abort();
-    input.signal?.addEventListener("abort", abort, { once: true });
-    if (input.signal?.aborted) controller.abort();
-    const timer = setTimeout(abort, 30_000);
-    let iterator: ReturnType<ClaudeQuery> | null = null;
-    let childExited: Promise<void> | null = null;
-    let closeInput!: () => void;
-    const inputClosed = new Promise<void>((resolve) => {
-      closeInput = resolve;
-    });
-    /** 利用枠照会中は接続を開いたままにして、ユーザー入力は一切生成しない。 */
+    /** メタデータ照会中は接続を維持しつつ、ユーザー入力は一切生成しない。 */
     async function* emptyInput(): AsyncGenerator<SDKUserMessage> {
       await inputClosed;
     }
@@ -580,18 +485,16 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
       if (controller.signal.aborted) throw new Error("Canceled");
       // 管理ポリシーによって、プロンプトを渡す前でもフックや MCP が強制されることがある。
       const settings = await signalRace(
-        this.inspectSettings({ cwd: process.cwd(), settingSources: [] }),
+        this.inspectSettings({ cwd: options.cwd, settingSources: [] }),
         controller.signal,
       );
       if (settings.sources.some((source) => source.source === "managed"))
-        throw new Error(
-          "Claude quota retrieval is unavailable with managed settings",
-        );
+        throw new Error(options.managedSettingsError);
       if (controller.signal.aborted) throw new Error("Canceled");
       iterator = this.runQuery({
         prompt: emptyInput(),
         options: {
-          cwd: process.cwd(),
+          cwd: options.cwd,
           pathToClaudeCodeExecutable: resolveClaudeBinaryPath(),
           env: mergeDefinedProviderEnv(process.env, {}),
           tools: [],
@@ -601,15 +504,19 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
           settings: { disableAllHooks: true },
           persistSession: false,
           abortController: controller,
-          /** 利用枠照会の子プロセスを追跡し、開始前の失敗と実際の終了を後片付けで待てるようにする。 */
-          spawnClaudeCodeProcess: (options) => {
-            const child = this.spawnProcess(options.command, options.args, {
-              cwd: options.cwd,
-              env: options.env,
-              signal: options.signal,
-              stdio: ["pipe", "pipe", "pipe"],
-              windowsHide: true,
-            });
+          /** メタデータ照会の子プロセスを追跡し、標準エラーを捨てて開始前失敗と実終了を待てるようにする。 */
+          spawnClaudeCodeProcess: (spawnOptions) => {
+            const child = this.spawnProcess(
+              spawnOptions.command,
+              spawnOptions.args,
+              {
+                cwd: spawnOptions.cwd,
+                env: spawnOptions.env,
+                signal: spawnOptions.signal,
+                stdio: ["pipe", "pipe", "pipe"],
+                windowsHide: true,
+              },
+            );
             child.stderr?.on("error", () => undefined);
             child.stderr?.resume();
             childExited = new Promise<void>((resolve) => {
@@ -622,26 +529,89 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
           },
         },
       });
-      await signalRace(iterator.initializationResult(), controller.signal);
-      return projectClaudeQuotaObservation(
-        await signalRace(
-          iterator.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
-            skipBehaviors: true,
-          }),
-          controller.signal,
-        ),
-      );
+      return await run(iterator, controller.signal);
+    } catch (error) {
+      if (options.mapError) throw options.mapError(controller.signal.aborted);
+      throw error;
     } finally {
       clearTimeout(timer);
-      input.signal?.removeEventListener("abort", abort);
+      options.signal?.removeEventListener("abort", abort);
       closeInput();
       try {
         iterator?.close();
+      } catch (error) {
+        if (options.cleanupError) throw new Error(options.cleanupError);
+        throw error;
       } finally {
         controller.abort();
         if (childExited) await childExited;
       }
     }
+  }
+
+  /** ツール・フック・プロンプトを使わず SDK のモデル情報を問い合わせる。管理ポリシーで分離できない場合は開始しない。 */
+  async listModels(
+    input: ListProviderModelsInput,
+  ): Promise<ModelCatalogProvider> {
+    return this.runMetadataQuery(
+      {
+        cwd: input.workspacePath,
+        signal: input.signal,
+        managedSettingsError:
+          "Managed settings prevent metadata-only discovery",
+        cleanupError: "Claude model discovery process cleanup failed",
+        /** モデル探索中の失敗や中断を、生の詳細を伏せた公開エラーへ揃える。 */
+        mapError: (aborted) =>
+          new Error(
+            aborted
+              ? "Claude model discovery canceled"
+              : "Claude models could not be retrieved",
+          ),
+      },
+      async (iterator, signal) => {
+        const metadata = await signalRace(iterator.supportedModels(), signal);
+        const models = metadata.map((model) => ({
+          id: model.value,
+          label: model.displayName,
+          reasoningEfforts: model.supportsEffort
+            ? (model.supportedEffortLevels ?? [])
+            : [],
+          defaultReasoningEffort: "",
+        }));
+        return {
+          id: "claude",
+          label: "Claude",
+          models,
+          defaultModelId: models[0]?.id ?? "",
+          defaultReasoningEffort: "",
+        };
+      },
+    );
+  }
+
+  /** プロンプトを送らず Claude の利用枠と subscription_type を取得し、成功・中断・エラーのいずれでも起動した子の終了を確認する。 */
+  async getProviderQuotaTelemetry(
+    input: GetProviderQuotaTelemetryInput,
+  ): Promise<ProviderQuotaObservationResult | null> {
+    return this.runMetadataQuery(
+      {
+        cwd: process.cwd(),
+        signal: input.signal,
+        managedSettingsError:
+          "Claude quota retrieval is unavailable with managed settings",
+      },
+      async (iterator, signal) => {
+        await signalRace(iterator.initializationResult(), signal);
+        return projectClaudeQuotaObservation(
+          await signalRace(
+            iterator.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+              skipBehaviors: true,
+            }),
+            signal,
+          ),
+        );
+      },
+    );
   }
   /** 再利用するプロセスを保持していないため、特定 Session の無効化では追加の停止処理を行わない。 */
   async invalidateSessionThread(): Promise<void> {

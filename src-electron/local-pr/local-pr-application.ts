@@ -9,10 +9,13 @@ import {
   type LocalPrResult,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import {
+  checkLocalPrInput,
+  type CheckedInput,
+  type LocalPrOrigin,
+} from "./local-pr-input.js";
 import type { LocalPrCoreOperation } from "./local-pr-service.js";
 
-/** GUI と Agent で異なる許可済み操作集合を選ぶための呼び出し元。 */
-export type LocalPrOrigin = "gui" | "agent";
 /** 保存や画面移動の前に、呼び出し時の権限を確認する。 */
 type CheckCurrent = () => void | Promise<void>;
 
@@ -24,7 +27,7 @@ type ApplicationDependencies<Repository> = {
     actor: LocalPrActor,
     origin: LocalPrOrigin,
     operation: T,
-    input: LocalPrInput<T>,
+    input: CheckedInput<T> | LocalPrInput<T>,
     sessionTurnId?: string,
     assertCurrent?: CheckCurrent,
   ): Promise<LocalPrResult<T>>;
@@ -61,8 +64,7 @@ export class LocalPrApplication<Repository> {
         "PR_FORBIDDEN",
         "This operation is not available to the caller.",
       );
-    const parsed =
-      operations[operation as keyof typeof operations].safeParse(input);
+    const parsed = checkLocalPrInput(origin, operation, input);
     if (!parsed.success)
       return failure(
         "PR_INVALID_REQUEST",
@@ -76,7 +78,7 @@ export class LocalPrApplication<Repository> {
       return this.openRecordedSession(
         actor,
         operation,
-        parsed.data as LocalPrInput<"open_participant_session">,
+        parsed.data.value as LocalPrInput<"open_participant_session">,
         assertCurrent,
       ) as Promise<LocalPrResult<T>>;
     if (operation.endsWith("_comment_editor"))
@@ -87,7 +89,7 @@ export class LocalPrApplication<Repository> {
         actor,
         origin,
         "pr_get",
-        parsed.data as LocalPrInput<"pr_get">,
+        parsed.data as CheckedInput<"pr_get">,
       );
       if (!result.ok) {
         await assertCurrent();
@@ -136,7 +138,7 @@ export class LocalPrApplication<Repository> {
       actor,
       origin,
       operation as LocalPrCoreOperation,
-      parsed.data as LocalPrInput<LocalPrCoreOperation>,
+      parsed.data as CheckedInput<LocalPrCoreOperation>,
       sessionTurnId,
       assertCurrent,
     );

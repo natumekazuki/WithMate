@@ -10,10 +10,8 @@ import {
   TurnExecutionDetails,
   TurnInputReadBoundary,
 } from "../../src/chat/conversation/turn-input-details.js";
-import {
-  executionOperationResultSchemas,
-  executionWindowResultSchemas,
-} from "../../src-shared/session/session-execution-read.js";
+import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 import type {
   RetryFailedSessionTurnRequest,
   SessionTurnQueueReceipt,

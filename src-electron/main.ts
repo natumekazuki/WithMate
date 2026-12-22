@@ -383,7 +383,7 @@ import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
 import { registerMarkdownOpenLinkHandler } from "./ipc/markdown-open-link.js";
 import {
   openSavedSessionLink,
-  resolveSessionLinkDestination,
+  resolveSessionShareTitle,
 } from "./session/session-open-link.js";
 import {
   registerCoordinationShareMenuHandler,
@@ -1697,47 +1697,17 @@ async function readSessionShareTitle(
   const store = getSavedSessionLinkStore();
   if (!store) return null;
   const { owner, lookup } = store;
-  const destination = await resolveSessionLinkDestination(
-    lookup,
-    target.sessionId,
-  );
-  if (typeof destination === "string") return null;
-  const { auxiliary, managedSubagent } = destination;
-  if (
-    target.sessionKind === "main"
-      ? auxiliary || destination.mainIncarnationId !== target.incarnationId
-      : auxiliary?.incarnationId !== target.incarnationId ||
-        Boolean(managedSubagent) !== (target.sessionKind === "managed")
-  )
-    return null;
   const bridge = requireSessionWindowBridge();
-  /** 所有 Window は列の選択状態ではなく、保存済みの親とその世代で照合する。 */
-  const isSource = () =>
-    requireAuxWindowService().getHomeWindow() === window ||
-    (bridge.getWindow(destination.mainId) === window &&
-      bridge.getWindowIncarnation(window) === destination.mainIncarnationId);
-  if (!isSource()) return null;
-  const currentTitle =
-    target.sessionKind === "main"
-      ? await lookup
-          .readMain(target.sessionId)
-          .then((main) =>
-            main &&
-            matchesMonitorMarkdownLink(
-              main,
-              target.sessionId,
-              target.incarnationId,
-            )
-              ? main.taskTitle
-              : null,
-          )
-      : await lookup
-          .readAuxiliary(target.sessionId)
-          .then((child) =>
-            child?.createdAt === target.incarnationId ? child.title : null,
-          );
+  const title = await resolveSessionShareTitle(
+    lookup,
+    target,
+    (destination) =>
+      requireAuxWindowService().getHomeWindow() === window ||
+      (bridge.getWindow(destination.mainId) === window &&
+        bridge.getWindowIncarnation(window) === destination.mainIncarnationId),
+  );
   assertPersistentStoreOwnerIsActive(owner, "Session share menu");
-  return isSource() ? currentTitle : null;
+  return title;
 }
 
 /** DB 保守中は Home から保存済み PR を取得・表示できない。 */
@@ -1787,9 +1757,10 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       input,
       { actor, workspacePath, assertCurrent, sessionTurnId },
     ) => {
+      const body = input.value;
       const needsDefault =
         (operation === "pr_create" || operation === "pr_branches") &&
-        !("repositoryPath" in input && input.repositoryPath);
+        !("repositoryPath" in body && body.repositoryPath);
       const repository =
         needsDefault && workspacePath
           ? await resolveGitRepository(workspacePath).catch(() => null)

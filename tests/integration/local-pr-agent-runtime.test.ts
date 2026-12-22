@@ -34,7 +34,10 @@ import {
   type LocalPrData,
   type LocalPrInput,
 } from "../../src-shared/local-pr/local-pr-contract.js";
-import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
+import {
+  getSessionAgentRuntimeOperations,
+  SESSION_RUNTIME_OPERATION_PATHS,
+} from "../../src-shared/session/session-management-contract.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { fixtureSessionManagementScope } from "../main/fixtures/session-management-scope.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
@@ -215,7 +218,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       // アプリケーションと同様に送信されたアンカーを応答へ反映し、両クライアントが往復でアンカーを保持することを確認する。
       if (operation === "pr_comment") {
         const { anchor, version, body, replyTo } =
-          localPrAgentInput.pr_comment.parse(input);
+          localPrAgentInput.pr_comment.parse(input.value);
         value = {
           id: runId,
           version,
@@ -808,6 +811,54 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       })
     ).structuredContent as { ok: true; data: LocalPrData<"pr_get"> };
     assert.equal(mcpRead.data.markdownLink, markdownLink);
+    const history = { prId: idA, reviewMode: "history" };
+    // CLI・MCP のスキーマを通らない直接要求でも、GUI 専用のフィールドは Agent に開かない。
+    const directAgent = await service.route({
+      method: "POST",
+      path: SESSION_RUNTIME_OPERATION_PATHS.pr_get,
+      body: history,
+      transport: "cli",
+      bindingReference: projection.bindingReference,
+      turnCapability: turn.capability,
+    });
+    assert.partialDeepStrictEqual(directAgent, {
+      status: 400,
+      value: { ok: false, code: "SESSION_INVALID_REQUEST", effect: "none" },
+    });
+    const directApplication = await globalApp.execute(
+      null,
+      actor,
+      "agent",
+      "pr_get",
+      history,
+      () => {},
+    );
+    assert.ok(
+      !directApplication.ok && directApplication.code === "PR_INVALID_REQUEST",
+    );
+    const directService = await core.execute(
+      null,
+      actor,
+      "agent",
+      "pr_get",
+      history,
+    );
+    assert.deepEqual(directService, {
+      ok: false,
+      code: "INVALID_REQUEST",
+      message: "The Local PR request is invalid.",
+      effect: "none",
+    });
+    const guiHistory = await globalApp.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "pr_get",
+      history,
+      () => {},
+    );
+    assert.ok(guiHistory.ok);
+    assert.equal(guiHistory.data.id, idA);
     const repositoryId: string = firstPr.value.data.repositoryId;
     assert.notEqual(repositoryId, secondPr.data.repositoryId);
     for (const prId of [idA, secondPr.data.id]) {

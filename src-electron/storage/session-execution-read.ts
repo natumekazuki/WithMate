@@ -8,11 +8,9 @@ import type {
   ExecutionReadInput,
   SentInstructionBodyRequest,
   SentInstructionCardRequest,
-} from "../../src-shared/session/session-execution-read.js";
-import {
-  executionOperationRequestSchemas,
-  executionWindowRequestSchemas,
-} from "../../src-shared/session/session-execution-read.js";
+} from "../../src-shared/session/session-execution-window-contract.js";
+import { executionOperationRequestSchemas } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowRequestSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 import {
   sessionTargetSchema,
   sessionTargetMainId,

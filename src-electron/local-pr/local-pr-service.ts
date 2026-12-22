@@ -4,9 +4,7 @@ import type { LocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-rev
 import { isDeepStrictEqual } from "node:util";
 import {
   applyLocalPrReviews,
-  localPrAgentInput,
   localPrActorSchema,
-  localPrGuiInput,
   type LocalPrActor,
   type LocalPrComment,
   type LocalPrData,
@@ -68,6 +66,7 @@ import {
   validateLocalPrBranch,
   verifyLocalPrCommit,
 } from "./local-pr-git.js";
+import { checkLocalPrInput, type LocalPrOrigin } from "./local-pr-input.js";
 import {
   createLocalPrMergePredictor,
   mergeLocalPr,
@@ -126,8 +125,6 @@ type GitCoreRequest = Exclude<
       | LocalPrCiRequest["operation"];
   }
 >;
-/** 下書きや承認などの GUI 限定操作を区別するための要求元。 */
-type Origin = "agent" | "gui";
 /** 開いている PR の版・元コミット・先コミットをまとめて確認する承認入力。 */
 type ApprovalTuple = LocalPrInput<"approve">;
 /** 保存するコメントまたは返信の本文と、対象位置を指定する入力。 */
@@ -152,7 +149,7 @@ type Execution<Repository = GitRepository & RegisteredRepository> = {
   store: LocalPrStore;
   repository: Repository;
   actor: LocalPrActor;
-  origin: Origin;
+  origin: LocalPrOrigin;
   chatSource?: LocalPrChatSource;
   /** 保存効果を記録する Worker の世代が、操作開始時から変わっていないか確認する。 */
   assertOwner(): void;
@@ -273,7 +270,7 @@ const readOnly = new Set<LocalPrCoreOperation>([
 function detail(
   record: LocalPrRecord,
   currentTargetCommit: string | null,
-  origin: Origin,
+  origin: LocalPrOrigin,
   review?: LocalPrObservation["review"],
 ): LocalPrDetail {
   return {
@@ -495,7 +492,7 @@ export class LocalPrService {
   async execute<T extends LocalPrCoreOperation>(
     repository: GitRepository | null,
     actor: LocalPrActor,
-    origin: Origin,
+    origin: LocalPrOrigin,
     operation: T,
     input: unknown,
     sessionTurnId?: string,
@@ -513,11 +510,7 @@ export class LocalPrService {
           "This operation is available only in the Local PR window.",
         );
       }
-      const schema =
-        origin === "gui"
-          ? localPrGuiInput[operation]
-          : localPrAgentInput[operation as keyof typeof localPrAgentInput];
-      const parsed = schema.safeParse(input);
+      const parsed = checkLocalPrInput(origin, operation, input);
       const identity = localPrActorSchema.safeParse(actor);
       if (
         !parsed.success ||
@@ -555,7 +548,7 @@ export class LocalPrService {
           );
         if (origin === "agent") assertRuntimeTurnAdmission();
       };
-      const request = { operation, input: parsed.data } as CoreRequest;
+      const request = { operation, input: parsed.data.value } as CoreRequest;
       guard();
       if (
         request.operation === "pr_get" &&
@@ -971,7 +964,6 @@ export class LocalPrService {
             resolveAndPerform,
           )
         : resolveAndPerform());
-      // 上で共通入力スキーマを適用し、振り分ける共用体の各要素を対応する操作に結び付けている。
       return { ok: true, data: data as LocalPrData<T> };
     } catch (error) {
       // 公開結果では、想定内の拒否と、書き込み結果が不明な場合を区別する。
@@ -1080,7 +1072,7 @@ export class LocalPrService {
     store: LocalPrStore,
     repository: GitRepository | null,
     record: LocalPrRecord,
-    origin: Origin,
+    origin: LocalPrOrigin,
     reconcile?: ReconcileReview,
     includeMergeAvailability = false,
   ): Promise<LocalPrDetail> {

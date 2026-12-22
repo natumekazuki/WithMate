@@ -1,14 +1,14 @@
 import { conversationPeerKey } from "../../src-shared/session/conversation-threads.js";
-import { executionWindowRequestSchemas } from "../../src-shared/session/session-execution-read.js";
+import {
+  executionWindowRequestSchemas,
+  type SentInstructionBody,
+  type SentInstructionCard,
+} from "../../src-shared/session/session-execution-window-contract.js";
 import type {
   SentDelivery,
   SentInstruction,
   SentSteer,
 } from "../../src/chat/conversation/use-sent-deliveries.js";
-import type {
-  SentInstructionBody,
-  SentInstructionCard,
-} from "../../src-shared/session/session-execution-read.js";
 
 /** 本文と相談の詳細を除き、受付記録または Steer の一覧項目を作る。受付に相談がある場合、カードには相談 ID だけ残す。 */
 function cardOf(item: SentDelivery | SentSteer): SentInstructionCard {
