@@ -5974,6 +5974,8 @@ var auxiliarySessionTargetSchema = object({
 }).strict();
 /** MainとAuxiliaryを区別し、Auxiliaryには所属するMainの個体も要求する。 */
 var sessionTargetSchema = discriminatedUnion("kind", [mainSessionTargetSchema, auxiliarySessionTargetSchema]);
+/** null は初期フレームを選び、Main の指定は特定の直接の相手を選ぶ。ALL はスレッドではない。 */
+var mainConversationThreadSchema = mainSessionTargetSchema.nullable();
 // src-shared/session/session-command.ts
 /** 実行 ID は要求照合と保存先で同じ UUID を使う。 */
 var sessionCommandExecutionIdSchema = string().trim().toLowerCase().regex(SESSION_TURN_CLIENT_REQUEST_ID_PATTERN, "Expected a UUID.");
@@ -15789,30 +15791,6 @@ var coordinationRequestSchema = discriminatedUnion("operation", [
 		body: text
 	}).strict()
 ]);
-// src-shared/session/conversation-threads.ts
-var sequence = number().int().nonnegative();
-/** null は初期フレームを選び、Main の指定は特定の直接の相手を選ぶ。ALL はスレッドではない。 */
-var mainConversationThreadSchema = mainSessionTargetSchema.nullable();
-object({ target: sessionTargetSchema }).strict();
-object({
-	ok: literal(true),
-	initialMessageIndexes: array(sequence),
-	children: array(object({
-		target: sessionTargetSchema,
-		title: string(),
-		sessionRole: _enum(["task-coordinator", "executor"]).optional(),
-		character: object({
-			name: string(),
-			iconPath: string()
-		}).optional(),
-		isProcessing: boolean().optional(),
-		lastActivityAt: number().int().optional(),
-		hasUnreadResult: boolean().optional(),
-		messageIndexes: array(sequence),
-		inboundTurnIds: array(string()),
-		sentMessageIndexes: array(sequence)
-	}))
-});
 // src-shared/session/session-reply.ts
 var turnId$3 = string().regex(/^[1-9]\d*$/);
 /** 返信先を、保存メッセージの連番、または配送の受付UUIDのいずれかで指定する。 */
@@ -15907,14 +15885,6 @@ var collectedTurnInputSchema = queuedMessage.extend({
 		displayPath: string()
 	}))
 });
-// src-shared/session/session-role.ts
-/** 保存する Main の役割として認める値。Auxiliary と Subagent は Main の役割ではない。 */
-var SESSION_ROLE_VALUES = [
-	"standalone",
-	"overall-coordinator",
-	"task-coordinator",
-	"executor"
-];
 // src-shared/session-history/session-history-contract.ts
 var seq$1 = number().int().nonnegative();
 var offset = number().int().nonnegative().optional();
@@ -16036,13 +16006,10 @@ var reference = {
 	turnId: string().regex(/^[1-9]\d*$/).optional(),
 	messageSeq: number().int().nonnegative().optional()
 };
-var sentScope = {
+var sentRequest = object({
 	target: sessionTargetSchema,
 	messageSeqs: array(number().int().nonnegative()).max(180),
-	liveTurnIds: array(turnId$2).max(1).optional()
-};
-var sentRequest = object({
-	...sentScope,
+	liveTurnIds: array(turnId$2).max(1).optional(),
 	cursor: number().int().nonnegative().optional(),
 	limit: number().int().min(1).max(20).optional()
 }).strict();
@@ -16106,30 +16073,6 @@ var executionOperationRequestSchemas = {
 	list_execution_operations: exactReference(sessionHistoryOperationRequestSchemas.list_operations.omit({ seq: true }).shape),
 	get_execution_operation_detail: exactReference(sessionHistoryOperationRequestSchemas.get_operation_detail.omit({ seq: true }).shape)
 };
-var sentCardCursor = object({
-	sourceTurnId: turnId$2,
-	sequence: number().int().nonnegative()
-}).strict();
-var sentCardCursors = object({
-	receipts: sentCardCursor.nullable(),
-	steers: sentCardCursor.nullable()
-}).strict();
-var sentBodyReference = sentCardCursor.extend({ recipient: sessionTargetSchema });
-var sentBodyKey = union([sentBodyReference.extend({ receiptId: id$1 }), sentBodyReference.extend({ messageSeq: number().int().nonnegative() })]);
-var sentWindowRequestSchemas = {
-	list_sent_instruction_cards: object({
-		...sentScope,
-		cursors: sentCardCursors.optional()
-	}).strict(),
-	read_sent_instruction_bodies: object({
-		...sentScope,
-		cards: array(sentBodyKey).min(1).max(20)
-	}).strict()
-};
-({
-	...executionOperationRequestSchemas,
-	...sentWindowRequestSchemas
-}), executionOperationRequestSchemas.get_execution;
 var nullableId = string().nullable();
 var summary = object({
 	entry: object({
@@ -16507,61 +16450,6 @@ var executionOperationResultSchemas = {
 		totalRows: number()
 	}).passthrough()])
 };
-var windowSnapshot = displaySnapshot.extend({ sessionRole: _enum(SESSION_ROLE_VALUES).optional() }).optional();
-var windowSnapshots = {
-	actorSnapshot: windowSnapshot,
-	targetSnapshot: windowSnapshot
-};
-var windowOrigin = origin.extend(windowSnapshots);
-var windowSteerOrigin = steerOrigin.extend(windowSnapshots);
-var sentInstructionCard = union([executionOperationResultSchemas.list_sent_deliveries.shape.items.element.omit({
-	text: true,
-	coordination: true
-}).extend({
-	origin: windowOrigin,
-	coordination: coordinationDisplay.pick({ id: true }).optional(),
-	managedCall: literal(true).optional()
-}), executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({ text: true }).extend({ origin: windowSteerOrigin })]);
-var sentInstructionBody = object({
-	sequence: sentCardCursor.shape.sequence,
-	kind: _enum(["receipt", "steer"]),
-	text: string(),
-	consultation: string().optional()
-});
-({ ...executionOperationResultSchemas }), object({
-	...ok,
-	origin: union([windowOrigin, windowSteerOrigin]).nullable(),
-	managedCall: literal(true).optional(),
-	managedResultSenders: array(object({
-		childSessionId: id$1,
-		childIncarnationId: id$1,
-		name: string(),
-		iconPath: string(),
-		theme: object({
-			main: string(),
-			sub: string()
-		}).nullable()
-	})).optional(),
-	retrySource: retrySource.extend({ origin: windowOrigin }).nullable().optional(),
-	retryInputUnchanged: boolean().nullable(),
-	senderTheme: object({
-		main: string(),
-		sub: string()
-	}).nullable(),
-	coordination: coordinationDisplay.extend({ fileSessionId: id$1.optional() }).optional(),
-	receiptId: nullableId,
-	receiptState: nullableId,
-	turnId: nullableId,
-	turnState: nullableId,
-	isFixedStart: boolean()
-}), object({
-	...ok,
-	items: array(sentInstructionCard).max(200),
-	cursors: sentCardCursors
-}), object({
-	...ok,
-	items: array(sentInstructionBody).max(20)
-});
 /** Session MCP に表示する読取操作の説明。保存済み情報の参照方法、ページ送り、履歴の欠落時の扱いを伝える。 */
 var EXECUTION_OPERATION_DESCRIPTIONS = {
 	list_sent_steers: "Direct Steer inputs from recorded source Turns by message cursor, with text, recipient messageSeq and delivery state, not completion. For queued messages use list_sent_deliveries.",

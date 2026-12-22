@@ -15,7 +15,7 @@ import {
   SENT_INSTRUCTION_CARD_PAGE_SIZE,
   type SentInstructionCard,
   type SentInstructionCardRequest,
-} from "../../src-shared/session/session-execution-read.js";
+} from "../../src-shared/session/session-execution-window-contract.js";
 
 /** 読取所有者と Main の incarnation 付き対象を同一セッションから組み立てる。 */
 const context = (sessionId: string): TurnInputReadContext => ({

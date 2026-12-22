@@ -19,7 +19,7 @@ import type { ComposerAttachment } from "../../src-shared/session/runtime-state.
 import {
   executionWindowResultSchemas,
   type ExecutionReadInput,
-} from "../../src-shared/session/session-execution-read.js";
+} from "../../src-shared/session/session-execution-window-contract.js";
 import type {
   SessionTurnQueueCapturedInput,
   SessionTurnQueueOrigin,

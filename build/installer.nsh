@@ -36,28 +36,7 @@ graph_alias_done:
   ClearErrors
 !macroend
 
-; electron-builder は旧版の終了と配置を済ませてから customInstall を呼ぶ。
-!macro handoffAppDatabase PROFILE_PATH
-  System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", w "1")'
-  nsExec::ExecToStack '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --disable-warning=ExperimentalWarning "$INSTDIR\resources\withmate-db-handoff.mjs" "${PROFILE_PATH}"'
-  Pop $0
-  Pop $1
-  System::Call 'kernel32::SetEnvironmentVariableW(w "ELECTRON_RUN_AS_NODE", p 0)'
-  ${If} $0 != "0"
-    DetailPrint "$1"
-    MessageBox MB_OK|MB_ICONSTOP "WithMate could not transfer its database.$\r$\n$1" /SD IDOK
-    SetErrorLevel 1
-    Quit
-  ${EndIf}
-!macroend
-
 !macro customInstall
-  SetShellVarContext current
-  StrCpy $2 "$APPDATA\WithMate"
-  ${If} $installMode == "all"
-    SetShellVarContext all
-  ${EndIf}
-  !insertmacro handoffAppDatabase "$2"
   !insertmacro removeLegacyGraphAlias "${WITHMATE_LEGACY_GRAPH_ALIAS}"
   ; 通常は旧アンインストーラーが削除する。
   ; 登録済みの旧アンインストーラーが実行されず、このインストール先に残ったファイルを削除する。

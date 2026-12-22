@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  applyAuxiliarySessionApprovalModeChange,
   applyAuxiliarySessionCodexSandboxModeChange,
   applyAuxiliarySessionPatch,
   applyAuxiliarySessionComposerDraftPatch,
@@ -288,26 +287,6 @@ test("applyAuxiliarySessionRuntimeOptionsPatch は runtime option と updatedAt 
       ...session,
       approvalMode: "on-request",
       codexSandboxMode: "read-only",
-      updatedAt: "2026-01-02T00:00:00.000Z",
-    },
-  );
-});
-
-/** 承認モードだけの変更で他の実行設定を保持する。 */
-test("applyAuxiliarySessionApprovalModeChange は approval mode と updatedAt だけを更新する", () => {
-  const session = createAuxiliarySession({
-    approvalMode: "untrusted",
-  });
-
-  assert.deepEqual(
-    applyAuxiliarySessionApprovalModeChange(
-      session,
-      "on-request",
-      "2026-01-02T00:00:00.000Z",
-    ),
-    {
-      ...session,
-      approvalMode: "on-request",
       updatedAt: "2026-01-02T00:00:00.000Z",
     },
   );
