@@ -334,15 +334,8 @@ function Recreate-VisualCheckUserData {
   Write-Host "Copying userData to a staging directory..."
 
   $excludedFiles = @(
-    "withmate*.db",
-    "withmate*.db-wal",
-    "withmate*.db-shm",
-    "withmate.sqlite3",
-    "withmate.sqlite3-wal",
-    "withmate.sqlite3-shm",
-    "withmate.sqlite",
-    "withmate.sqlite-wal",
-    "withmate.sqlite-shm",
+    "withmate*.db*",
+    "withmate.sqlite*",
     "lockfile",
     "DevToolsActivePort",
     "SingletonCookie",
@@ -355,9 +348,9 @@ function Recreate-VisualCheckUserData {
     throw "Robocopy failed with exit code $copyExitCode. Partial data remains at $stagingPath"
   }
 
-  foreach ($databaseName in @('withmate.sqlite', 'withmate-v6.db')) {
-    $sourceDatabasePath = Join-Path $SourcePath $databaseName
-    if (!(Test-Path -LiteralPath $sourceDatabasePath -PathType Leaf)) { continue }
+  $databaseName = "withmate.sqlite"
+  $sourceDatabasePath = Join-Path $SourcePath $databaseName
+  if (Test-Path -LiteralPath $sourceDatabasePath -PathType Leaf) {
     Write-Host "Creating consistent SQLite snapshot: $databaseName"
     Backup-SqliteDatabase `
       -SourcePath $sourceDatabasePath `

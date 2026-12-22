@@ -10,17 +10,13 @@ import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-da
 import {
   APP_DATABASE_V6_FILENAME,
   APP_DATABASE_V6_SCHEMA_VERSION,
-  CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL,
-  CREATE_V6_SCHEMA_SQL,
-  CREATE_V6_SESSION_TURNS_TABLE_SQL,
   isValidV6Database,
-  LEGACY_V6_DATABASE_FILENAME,
   readV6DatabaseUserVersion,
 } from "../../src-electron/storage/database-schema-v6.js";
 
 /** V6データベースの初回作成、既存ファイルの再利用、失敗時の公開防止を検証する。 */
 describe("createOrVerifyV6FreshDatabase", () => {
-  /** 稼働名で初期化し、引継ぎ元の旧 V6 名では作成しない。 */
+  /** 稼働名で初期化し、版番号を設定する。 */
   it("userData 配下に稼働名で fresh V6 DB を作成する", async () => {
     const userDataPath = await mkdtemp(
       path.join(tmpdir(), "withmate-v6-bootstrap-"),
@@ -34,10 +30,6 @@ describe("createOrVerifyV6FreshDatabase", () => {
       assert.equal(
         readV6DatabaseUserVersion(v6Path),
         APP_DATABASE_V6_SCHEMA_VERSION,
-      );
-      assert.equal(
-        existsSync(path.join(userDataPath, LEGACY_V6_DATABASE_FILENAME)),
-        false,
       );
     } finally {
       await rm(userDataPath, { recursive: true, force: true });
@@ -61,77 +53,27 @@ describe("createOrVerifyV6FreshDatabase", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "既存のV6 foundation DBへ不足schemaを追加適用した後もvalid databaseとして再利用できる"
-  // oracle = { type = "contract", ref = "src-electron/app-database-v6-bootstrap.ts#createOrVerifyV6FreshDatabase" }
-  // fault = "不足schemaを補完せず既存DBをinvalid扱いする、または別のDB pathを返す"
-  // observable = "検証結果、database path、補完後のschema"
-  // observation_boundary = "public-boundary"
-  // scope = "createOrVerifyV6FreshDatabase"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 旧Auxiliary構成に不足するturnテーブルを追加し、既存パスのまま有効になることを確認する。 */
-  it("既存の旧 V6 foundation DB は additive ensure 後に valid として扱う", async () => {
-    const userDataPath = await mkdtemp(
-      path.join(tmpdir(), "withmate-v6-bootstrap-"),
-    );
+  /** 本体を失った未反映の更新や、版番号だけの不完全なDBを新規DBで上書きしない。 */
+  it("現用DBの孤立したWALと未初期化の既存ファイルを拒否する", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "withmate-incomplete-"));
     try {
-      const v6Path = path.join(userDataPath, APP_DATABASE_V6_FILENAME);
-      const db = new DatabaseSync(v6Path);
-      try {
-        db.exec("PRAGMA foreign_keys = ON;");
-        for (const statement of CREATE_V6_SCHEMA_SQL) {
-          if (statement === CREATE_V6_SESSION_TURNS_TABLE_SQL) {
-            continue;
-          }
-          if (statement === CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL) {
-            db.exec(`
-              CREATE TABLE IF NOT EXISTS auxiliary_sessions (
-                id TEXT PRIMARY KEY,
-                parent_session_id TEXT NOT NULL,
-                status TEXT NOT NULL CHECK (status IN ('active', 'closed')),
-                updated_at TEXT NOT NULL,
-                payload_json TEXT NOT NULL
-              );
-
-              CREATE INDEX IF NOT EXISTS idx_auxiliary_sessions_parent_updated
-                ON auxiliary_sessions(parent_session_id, updated_at DESC);
-            `);
-            continue;
-          }
-          db.exec(statement);
-        }
-      } finally {
-        db.close();
-      }
-
-      assert.equal(isValidV6Database(v6Path), false);
-      const verified = await createOrVerifyV6FreshDatabase(userDataPath);
-
-      assert.deepEqual(verified, { dbPath: v6Path, created: false });
-      assert.equal(isValidV6Database(v6Path), true);
-      const verifiedDb = new DatabaseSync(v6Path, { readOnly: true });
-      try {
-        const tables = new Set(
-          (
-            verifiedDb
-              .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
-              .all() as Array<{ name: string }>
-          ).map(({ name }) => name),
-        );
-        for (const tableName of ["session_turns_v6"]) {
-          assert.equal(
-            tables.has(tableName),
-            true,
-            `missing table: ${tableName}`,
-          );
-        }
-      } finally {
-        verifiedDb.close();
-      }
+      const file = path.join(root, APP_DATABASE_V6_FILENAME);
+      await writeFile(file + "-wal", "uncommitted");
+      await assert.rejects(createOrVerifyV6FreshDatabase(root), /sidecar/);
+      assert.deepEqual(await readdir(root), [
+        APP_DATABASE_V6_FILENAME + "-wal",
+      ]);
+      await rm(file + "-wal");
+      const db = new DatabaseSync(file);
+      db.exec(`PRAGMA user_version = ${APP_DATABASE_V6_SCHEMA_VERSION}`);
+      db.close();
+      await assert.rejects(
+        createOrVerifyV6FreshDatabase(root),
+        /does not match/,
+      );
+      assert.equal(isValidV6Database(file), false);
     } finally {
-      await rm(userDataPath, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
     }
   });
 
