@@ -119,13 +119,13 @@ export class SessionWindowRestoreService {
       return this.enqueue(async () => {
         if (!this.restoreSetKnown) return;
         if (!this.removeFromKnownRestoreSet(removedIds)) return;
-        await this.persistCurrentRestoreSnapshotBestEffort();
+        await this.persistCombinedSnapshotBestEffort();
       });
     }
     if (!this.recordExcludedSessionIds(removedIds)) {
       return Promise.resolve();
     }
-    return this.enqueue(() => this.persistCurrentRestoreSnapshotBestEffort());
+    return this.enqueue(() => this.persistCombinedSnapshotBestEffort());
   }
 
   /** 既存ウィンドウには触れず、未監視の候補だけを要約確認のうえで監視一覧へ復元する。対象別の失敗は後続を止めない。 */
@@ -192,7 +192,10 @@ export class SessionWindowRestoreService {
     }
 
     if (missingRemoved) {
-      void this.enqueue(() => this.persistCurrentRestoreSnapshotBestEffort());
+      const currentSessionIds = this.currentSessionIds;
+      void this.enqueue(() =>
+        this.persistCombinedSnapshotBestEffort(currentSessionIds),
+      );
     }
     if (openedSessionIds.length > 0) {
       this.notifyMonitorSessionsRestored(openedSessionIds);
@@ -275,10 +278,12 @@ export class SessionWindowRestoreService {
     );
   }
 
-  /** 現在の未復元候補と有効集合を合成して保存し、失敗時は診断通知へ渡す。 */
-  private async persistCurrentRestoreSnapshotBestEffort(): Promise<void> {
+  /** 現在の未復元候補と指定集合を合成して保存し、失敗時は診断通知へ渡す。 */
+  private async persistCombinedSnapshotBestEffort(
+    sessionIds: readonly string[] = this.currentSessionIds,
+  ): Promise<void> {
     try {
-      await this.persistCombinedSnapshot(this.currentSessionIds);
+      await this.persistCombinedSnapshot(sessionIds);
     } catch (error) {
       this.deps.onSnapshotPersistenceError?.(error);
     }
@@ -310,7 +315,7 @@ export class SessionWindowRestoreService {
   private async loadRestoreSet(notify: boolean): Promise<void> {
     const removedWhileUnloaded = await this.loadKnownRestoreSet(notify);
     if (removedWhileUnloaded) {
-      await this.persistCurrentRestoreSnapshotBestEffort();
+      await this.persistCombinedSnapshotBestEffort();
     }
   }
 }

@@ -2761,4 +2761,64 @@ describe("SessionWindowRestoreService", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  // @test-value v2
+  // kind = "invariant"
+  // claim = "missing 除去の保存は投入時点の現在集合を使い、先行保存待ち中に続いた Close・Open の書込順を逆転させない"
+  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
+  // fault = "missing 除去の保存がキュー実行時点の currentSessionIds を先読みし、後続の空保存で新しい状態を一度上書きする"
+  // observable = "先行保存解放後に storage.saveSnapshot へ渡された集合列"
+  // observation_boundary = "public-boundary"
+  // scope = "session-window-restore missing-removal write ordering"
+  // lifecycle = "permanent"
+  // @end-test-value
+  /** 先行保存の待機中に missing 除去・Close・Open が並んでも、投入順の集合列で保存する。 */
+  it("missing除去の保存は投入時点の現在集合を保ち後続の開閉順を逆転させない", async () => {
+    let releaseFirstSave!: () => void;
+    const firstSaveGate = new Promise<void>((resolve) => {
+      releaseFirstSave = resolve;
+    });
+    let firstSaveStarted!: () => void;
+    const onFirstSaveStarted = new Promise<void>((resolve) => {
+      firstSaveStarted = resolve;
+    });
+    const savedHistory: string[][] = [];
+    const service = new SessionWindowRestoreService({
+      storage: {
+        /** missing になる候補を1件だけ供給する。 */
+        async loadSnapshot() {
+          return ["missing-id"];
+        },
+        /** 最初の保存だけ保留し、後続の missing 除去・Close・Open の保存順を記録する。 */
+        async saveSnapshot(ids) {
+          savedHistory.push([...ids]);
+          if (savedHistory.length === 1) {
+            firstSaveStarted();
+            await firstSaveGate;
+          }
+        },
+      },
+      /** missing 除去経路だけを走らせる。 */
+      getSessionSummary: () => null,
+      /** 既存窓による除外は発生させない。 */
+      getSessionWindowRestoreStates: () => new Map(),
+      /** 復元対象がないため呼ばれない。 */
+      restoreMonitorSession: () => undefined,
+    });
+
+    await service.getSnapshot();
+    const openA = service.saveSnapshot(["a"]);
+    await onFirstSaveStarted;
+
+    const restored = await service.restoreSnapshot();
+    assert.deepEqual(restored.failures, [
+      { sessionId: "missing-id", reason: "missing" },
+    ]);
+    const closeA = service.saveSnapshot([]);
+    const openB = service.saveSnapshot(["b"]);
+
+    releaseFirstSave();
+    await Promise.all([openA, closeA, openB]);
+    assert.deepEqual(savedHistory, [["missing-id", "a"], ["a"], [], ["b"]]);
+  });
 });

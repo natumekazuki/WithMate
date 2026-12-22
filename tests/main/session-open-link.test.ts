@@ -166,16 +166,16 @@ test("saved Session links select the exact owning window and caller", async () =
 
 // @test-value v2
 // kind = "contract"
-// claim = "共有メニューの保存名解決は、Main・Auxiliary・管理子とも一度の読込で所有 Window・種別・世代・曖昧 ID を照合してタイトルを返す"
+// claim = "共有メニューの保存名解決は、Main では二重読込せず保存名を返し、Auxiliary・管理子では親照合後の最新保存名と曖昧 ID・種別・世代・所有 Window を検証する"
 // oracle = { type = "contract", ref = "src-electron/session/session-open-link.ts" }
-// fault = "解決後にタイトル取得のため同じ Session を再読込するか、曖昧 ID・種別違い・別世代・別 Window へタイトルを返す"
+// fault = "Main の保存名取得で同じ Session を再読込する、または Auxiliary の親照合待機中に変更された旧タイトルや不正な対象を返す"
 // observable = "readMain/readAuxiliary の呼出回数と resolveSessionShareTitle の返却タイトル"
 // observation_boundary = "public-boundary"
-// scope = "Session 共有メニューの保存名解決と一回読込・保護条件の維持"
+// scope = "Session 共有メニューの保存名解決と一回読込・待機後再確認・保護条件の維持"
 // lifecycle = "permanent"
 // @end-test-value
-/** 共有対象の保存名解決で二重読込せず、曖昧 ID や種別・世代・所有 Window の不一致を拒否する。 */
-test("resolveSessionShareTitle reuses the resolved saved Session without refetching its title", async () => {
+/** Main では二重読込せず、Auxiliary では親照合待機中のタイトル変更を検出し、不正な対象を拒否する。 */
+test("resolveSessionShareTitle avoids Main refetch while rechecking Auxiliary after parent lookup", async () => {
   const parent = {
     ...buildNewSession({
       taskTitle: "Parent Title",
@@ -204,13 +204,17 @@ test("resolveSessionShareTitle reuses the resolved saved Session without refetch
   };
   let collidingMain = false;
   let managed = false;
+  let onParentRead: (() => void | Promise<void>) | null = null;
   const mainReads: string[] = [];
   const auxiliaryReads: string[] = [];
   const lookup = {
     /** Main の読込回数を記録しながら保存済み個体を返す。 */
     readMain: async (id: string) => {
       mainReads.push(id);
-      if (id === parent.id) return { ...parent };
+      if (id === parent.id) {
+        await onParentRead?.();
+        return { ...parent };
+      }
       return null;
     },
     /** 初期化中 Main との ID 衝突を再現する。 */
@@ -242,23 +246,38 @@ test("resolveSessionShareTitle reuses the resolved saved Session without refetch
   assert.deepEqual(mainReads, [parent.id]);
   assert.deepEqual(auxiliaryReads, [parent.id]);
 
+  // 親の非同期照合を待っている間に Auxiliary のタイトルが変わった場合、変更後の保存名を返す。
+  let releaseParentRead!: () => void;
+  const parentReadGate = new Promise<void>((resolve) => {
+    releaseParentRead = resolve;
+  });
+  let parentReadStarted!: () => void;
+  const onParentReadStarted = new Promise<void>((resolve) => {
+    parentReadStarted = resolve;
+  });
+  onParentRead = async () => {
+    parentReadStarted();
+    await parentReadGate;
+  };
   mainReads.length = 0;
   auxiliaryReads.length = 0;
-  assert.equal(
-    await resolveSessionShareTitle(
-      lookup,
-      {
-        kind: "session",
-        sessionKind: "auxiliary",
-        sessionId: child.id,
-        incarnationId: "child-v1",
-      },
-      (destination) => destination.mainId === parent.id,
-    ),
-    "Child Title",
+  const resolvingRenamedChild = resolveSessionShareTitle(
+    lookup,
+    {
+      kind: "session",
+      sessionKind: "auxiliary",
+      sessionId: child.id,
+      incarnationId: "child-v1",
+    },
+    (destination) => destination.mainId === parent.id,
   );
+  await onParentReadStarted;
+  child.title = "Renamed Child Title";
+  releaseParentRead();
+  assert.equal(await resolvingRenamedChild, "Renamed Child Title");
   assert.deepEqual(mainReads, [child.id, parent.id]);
-  assert.deepEqual(auxiliaryReads, [child.id]);
+  assert.deepEqual(auxiliaryReads, [child.id, child.id]);
+  onParentRead = null;
 
   managed = true;
   child.title = "";
@@ -278,7 +297,7 @@ test("resolveSessionShareTitle reuses the resolved saved Session without refetch
     "",
   );
   assert.deepEqual(mainReads, [child.id, parent.id]);
-  assert.deepEqual(auxiliaryReads, [child.id]);
+  assert.deepEqual(auxiliaryReads, [child.id, child.id]);
 
   // 種別違い、別世代、所有 Window 不一致、曖昧 ID はいずれも拒否する。
   assert.equal(

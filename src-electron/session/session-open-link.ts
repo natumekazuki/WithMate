@@ -82,12 +82,12 @@ type SessionShareLinkLookup = Omit<
 const missing = "The linked Session could not be found.";
 const mismatch = "The linked Session does not match its saved owner.";
 
-/** 同じ ID の保存個体が一意な場合だけ、その世代・所有 Window・保存名を一度の読込で確定する。 */
+/** 同じ ID の保存個体が一意な場合だけ、その世代・所有 Window・Main 保存名を確定する。 */
 async function resolveSessionLink(
   lookup: SessionLinkLookup,
   sessionId: string,
 ): Promise<
-  { destination: SessionLinkDestination; title: string | null } | string
+  { destination: SessionLinkDestination; mainTitle: string | null } | string
 > {
   const [main, child] = await Promise.all([
     lookup.readMain(sessionId),
@@ -102,7 +102,7 @@ async function resolveSessionLink(
         mainId: main.id,
         mainIncarnationId: getSessionIncarnationId(main),
       },
-      title: typeof main.taskTitle === "string" ? main.taskTitle : null,
+      mainTitle: typeof main.taskTitle === "string" ? main.taskTitle : null,
     };
   }
   if (!child) return missing;
@@ -137,7 +137,7 @@ async function resolveSessionLink(
         ? { managedSubagent: { caller, childIncarnationId: child.createdAt } }
         : {}),
     },
-    title: typeof child.title === "string" ? child.title : null,
+    mainTitle: null,
   };
 }
 
@@ -150,7 +150,7 @@ export async function resolveSessionLinkDestination(
   return typeof resolved === "string" ? resolved : resolved.destination;
 }
 
-/** 共有メニューの表示・選択時に、所有 Window と保存世代を一度の読込で照合して保存名を返す。 */
+/** 共有メニューの表示・選択時に、所有 Window と保存世代を照合して保存名を返す。 */
 export async function resolveSessionShareTitle(
   lookup: SessionShareLinkLookup,
   target: SessionShareMenuTarget,
@@ -159,7 +159,7 @@ export async function resolveSessionShareTitle(
   if (!target.incarnationId) return null;
   const resolved = await resolveSessionLink(lookup, target.sessionId);
   if (typeof resolved === "string") return null;
-  const { destination, title } = resolved;
+  const { destination, mainTitle } = resolved;
   const { auxiliary, managedSubagent } = destination;
   if (
     target.sessionKind === "main"
@@ -171,7 +171,18 @@ export async function resolveSessionShareTitle(
         Boolean(managedSubagent) !== (target.sessionKind === "managed")
   )
     return null;
-  return isSource(destination) ? title : null;
+  if (!isSource(destination)) return null;
+  // Main は追加の非同期待機がないため初回読込の保存名をそのまま使い、
+  // Auxiliary / 管理子は親・呼出元の待機中に件名や世代が変わり得るため最後に再確認する。
+  if (target.sessionKind === "main") return mainTitle;
+  const latest = await lookup.readAuxiliary(target.sessionId);
+  return latest &&
+    latest.id === target.sessionId &&
+    latest.createdAt === target.incarnationId &&
+    latest.parentSessionId === destination.mainId &&
+    isSource(destination)
+    ? latest.title
+    : null;
 }
 
 /** 照合失敗は対象固有の案内にし、Window/ストレージの例外は公開しない。 */
