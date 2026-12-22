@@ -15,10 +15,6 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 
 import { CharacterStorage } from "../../src-electron/character/character-storage.js";
-import {
-  APP_DATABASE_V6_FILENAME,
-  ensureV6Schema,
-} from "../../src-electron/storage/database-schema-v6.js";
 import { UNKNOWN_CHARACTER_OWNER_ID } from "../../src-shared/character/character-owner.js";
 import {
   CHARACTER_DEFINITION_MAX_CHARACTERS,
@@ -50,7 +46,7 @@ async function createTempPaths(): Promise<{
     path.join(os.tmpdir(), "withmate-character-storage-"),
   );
   return {
-    dbPath: path.join(tmpDir, "withmate-v4.db"),
+    dbPath: path.join(tmpDir, "withmate.sqlite"),
     userDataPath: path.join(tmpDir, "user-data"),
     /** 試験が作成した一時ディレクトリを、ファイル解放の遅れを見込んで再試行付きで削除する。 */
     cleanup: async () => {
@@ -733,112 +729,6 @@ describe("CharacterStorage", () => {
         db.close();
       }
     } finally {
-      storage?.close();
-      await cleanup();
-    }
-  });
-
-  /** 旧既定フラグがあるDBを更新して開き直し、定義と明示指定による起動を維持する。 */
-  it("旧既定フラグを撤去したV6でCharacterStorageを開き直せる", async () => {
-    const { dbPath, userDataPath, cleanup } = await createTempPaths();
-    const v6Path = path.join(path.dirname(dbPath), APP_DATABASE_V6_FILENAME);
-    let storage: CharacterStorage | null = null;
-    let db: DatabaseSync | null = null;
-
-    try {
-      storage = new CharacterStorage(v6Path, userDataPath);
-      const mia = await storage.createCharacter({
-        name: "Mia",
-        definitionMarkdown: validDefinition("Mia"),
-      });
-      const noa = await storage.createCharacter({
-        name: "Noa",
-        definitionMarkdown: validDefinition("Noa"),
-      });
-
-      const updatedNoa = await storage.updateCharacterMetadata({
-        characterId: noa.id,
-        name: "Noa Prime",
-        description: "Updated",
-        iconFilePath: "assets/new  icon.png",
-        theme: { main: "#abcdef" },
-      });
-      const expectedIconPath = path.join(userDataPath, "assets/new  icon.png");
-      assert.equal(updatedNoa.name, "Noa Prime");
-      assert.equal(updatedNoa.description, "Updated");
-      assert.equal(updatedNoa.iconFilePath, expectedIconPath);
-      assert.equal(updatedNoa.theme.main, "#abcdef");
-
-      const nextDefinition = validDefinition("Noa Prime").replace(
-        "- Noa Prime",
-        "- Updated persona",
-      );
-      assert.match(
-        (
-          await storage.updateCharacterDefinition({
-            characterId: noa.id,
-            definitionMarkdown: nextDefinition,
-            notesMarkdown:
-              "# Character Notes\n\n## Revision Notes\n- updated\n",
-          })
-        ).definitionMarkdown,
-        /Updated persona/,
-      );
-
-      storage.close();
-      db = new DatabaseSync(v6Path);
-      db.exec(`
-        ALTER TABLE characters ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1));
-        CREATE UNIQUE INDEX idx_v6_characters_single_default ON characters(is_default) WHERE is_default = 1;
-        CREATE UNIQUE INDEX idx_characters_single_default ON characters(is_default) WHERE is_default = 1;
-      `);
-      db.prepare("UPDATE characters SET is_default = 1 WHERE id = ?").run(
-        mia.id,
-      );
-      ensureV6Schema(db);
-      db.prepare(
-        `INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision, model_id,
-        approval_mode, character_id, character_snapshot_json, created_at, updated_at, last_active_at)
-        VALUES ('main', 'Main', 'active', 'codex', 1, 'model', 'never', ?, '{}', 'now', 'now', 'now')`,
-      ).run(mia.id);
-      ensureV6Schema(db);
-      assert.equal(
-        db
-          .prepare("SELECT character_id FROM sessions_v6 WHERE id = 'main'")
-          .get()?.character_id,
-        mia.id,
-      );
-      assert.equal(
-        db
-          .prepare(
-            "SELECT name FROM pragma_table_info('characters') WHERE name = 'is_default'",
-          )
-          .get(),
-        undefined,
-      );
-      storage = new CharacterStorage(v6Path, userDataPath);
-
-      const yui = await storage.createCharacter({
-        name: "Yui",
-        definitionMarkdown: validDefinition("Yui"),
-      });
-      assert.equal(await storage.resolveLaunchCharacter({}), null);
-      assert.equal(
-        (await storage.resolveLaunchCharacter({ characterId: mia.id }))?.id,
-        mia.id,
-      );
-
-      assert.equal((await storage.archiveCharacter(mia.id)).state, "archived");
-      assert.equal(
-        await storage.resolveLaunchCharacter({ characterId: mia.id }),
-        null,
-      );
-      assert.deepEqual(
-        storage.listCharacters().map((character) => character.id),
-        [yui.id, noa.id],
-      );
-    } finally {
-      db?.close();
       storage?.close();
       await cleanup();
     }

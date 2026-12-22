@@ -15,7 +15,7 @@ import {
   type SessionSidePane,
 } from "../../src-shared/settings/session-side-pane.js";
 import { normalizeModelAvailability } from "../../src-shared/settings/model-availability.js";
-import { CREATE_V6_APP_SETTINGS_TABLE_SQL } from "../storage/database-schema-v6.js";
+import { CREATE_APP_SETTINGS_TABLE_SQL } from "../storage/database-schema.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import {
   selectionPolicySchema,
@@ -60,7 +60,7 @@ const MODEL_AVAILABILITY_KEY = "model_availability_json";
 const FORCE_TURN_AUTO_RUN_AND_FULL_ACCESS_KEY =
   "force_turn_auto_run_and_full_access";
 const SELECTION_POLICY_KEY = "session_selection_policy_json";
-/** V6 に格納する Worktree 方針行のキー。 */
+/** DB に格納する Worktree 方針行のキー。 */
 export const WORKTREE_POLICY_KEY = "worktree_policy_json";
 const OBSOLETE_MICROCOPY_SETTING_KEYS = [
   "user_microcopy_catalog_json",
@@ -88,7 +88,7 @@ export class AppSettingsStorage {
   /** 設定テーブルを準備し、廃止項目の整理と不足する既定値の補完を行う。 */
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
-    this.db.exec(CREATE_V6_APP_SETTINGS_TABLE_SQL);
+    this.db.exec(CREATE_APP_SETTINGS_TABLE_SQL);
     this.removeObsoleteMicrocopySettings();
     this.removeOpenCodeApiKey();
     this.ensureSessionSidePaneDefault();

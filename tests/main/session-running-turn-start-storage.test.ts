@@ -13,7 +13,7 @@ import {
   type MessageArtifact,
 } from "../../src-shared/session/session-state.js";
 import { SessionRunningTurnStartConflictError } from "../../src-electron/session/session-storage-errors.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
 /** DBファイルの一時的なロックに限って一時ディレクトリー削除を再試行し、回復しない失敗は伝播する。 */
 async function removeDirectoryWithRetry(
@@ -133,10 +133,10 @@ function insertCharacter(
 /** 開始保存で履歴と成果物や直前のタイトル・pinを壊さず、同じ開始の再試行による重複追記を競合で拒否する。 */
 it("running turn開始は既存内容と非所有metadataを保持し、retryを重複appendにしない", async () => {
   const tempDirectory = await mkdtemp(
-    path.join(os.tmpdir(), "withmate-session-running-start-v6-"),
+    path.join(os.tmpdir(), "withmate-session-running-start-"),
   );
-  const dbPath = path.join(tempDirectory, "withmate-v6.db");
-  const storage = new SessionStorageV6(dbPath);
+  const dbPath = path.join(tempDirectory, "withmate.sqlite");
+  const storage = new SessionStorage(dbPath);
 
   try {
     const artifact = createArtifact();
@@ -150,7 +150,7 @@ it("running turn開始は既存内容と非所有metadataを保持し、retryを
     const concurrentDb = new DatabaseSync(dbPath);
     try {
       concurrentDb
-        .prepare("UPDATE sessions_v6 SET title = ?, is_pinned = 1 WHERE id = ?")
+        .prepare("UPDATE sessions SET title = ?, is_pinned = 1 WHERE id = ?")
         .run("Concurrent title", initial.id);
     } finally {
       concurrentDb.close();
@@ -210,8 +210,8 @@ it("character-authoring runtime metadataだけをatomicにclearしてmessageとr
   const tempDirectory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-session-authoring-runtime-clear-"),
   );
-  const dbPath = path.join(tempDirectory, "withmate-v6.db");
-  const storage = new SessionStorageV6(dbPath);
+  const dbPath = path.join(tempDirectory, "withmate.sqlite");
+  const storage = new SessionStorage(dbPath);
 
   try {
     const oldSnapshot = createCharacterRuntimeSnapshot("Old");
@@ -231,7 +231,7 @@ it("character-authoring runtime metadataだけをatomicにclearしてmessageとr
     try {
       failureDb.exec(`
         CREATE TRIGGER fail_authoring_runtime_clear
-        BEFORE UPDATE OF character_snapshot_json, character_id, thread_id ON sessions_v6
+        BEFORE UPDATE OF character_snapshot_json, character_id, thread_id ON sessions
         WHEN OLD.id = 'authoring-runtime-clear'
         BEGIN SELECT RAISE(ABORT, 'authoring runtime clear failed'); END;
       `);
@@ -298,7 +298,7 @@ it("character-authoring runtime metadataだけをatomicにclearしてmessageとr
         .prepare(
           `
         SELECT character_id, character_snapshot_json, thread_id, runtime_policy_json
-        FROM sessions_v6
+        FROM sessions
         WHERE id = ?
       `,
         )
@@ -322,7 +322,7 @@ it("character-authoring runtime metadataだけをatomicにclearしてmessageとr
       const messageCount = inspectionDb
         .prepare(
           `
-        SELECT COUNT(*) AS count FROM session_messages_v6 WHERE session_id = ?
+        SELECT COUNT(*) AS count FROM session_messages WHERE session_id = ?
       `,
         )
         .get(initial.id) as { count: number };
@@ -341,8 +341,8 @@ it("character-authoringのrunning turn開始は最新snapshotと表示metadata�
   const tempDirectory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-session-running-authoring-"),
   );
-  const dbPath = path.join(tempDirectory, "withmate-v6.db");
-  const storage = new SessionStorageV6(dbPath);
+  const dbPath = path.join(tempDirectory, "withmate.sqlite");
+  const storage = new SessionStorage(dbPath);
 
   try {
     const oldSnapshot = createCharacterRuntimeSnapshot("Old");
@@ -368,7 +368,7 @@ it("character-authoringのrunning turn開始は最新snapshotと表示metadata�
     try {
       failureDb.exec(`
         CREATE TRIGGER fail_authoring_message
-        BEFORE INSERT ON session_messages_v6
+        BEFORE INSERT ON session_messages
         WHEN NEW.session_id = 'running-authoring' AND NEW.seq = 1
         BEGIN SELECT RAISE(ABORT, 'authoring message failed'); END;
       `);
@@ -444,8 +444,8 @@ it("character-authoringのsnapshotとthreadをuser messageとatomicにclearし�
   const tempDirectory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-session-running-clear-"),
   );
-  const dbPath = path.join(tempDirectory, "withmate-v6.db");
-  const storage = new SessionStorageV6(dbPath);
+  const dbPath = path.join(tempDirectory, "withmate.sqlite");
+  const storage = new SessionStorage(dbPath);
 
   try {
     const oldSnapshot = createCharacterRuntimeSnapshot("Old");
@@ -465,7 +465,7 @@ it("character-authoringのsnapshotとthreadをuser messageとatomicにclearし�
     try {
       failureDb.exec(`
         CREATE TRIGGER fail_authoring_clear_message
-        BEFORE INSERT ON session_messages_v6
+        BEFORE INSERT ON session_messages
         WHEN NEW.session_id = 'running-authoring-clear' AND NEW.seq = 1
         BEGIN SELECT RAISE(ABORT, 'authoring clear message failed'); END;
       `);
@@ -545,8 +545,8 @@ it("snapshot clearを含むrunning turn開始のsequence conflictはsnapshotとt
   const tempDirectory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-session-running-clear-conflict-"),
   );
-  const dbPath = path.join(tempDirectory, "withmate-v6.db");
-  const storage = new SessionStorageV6(dbPath);
+  const dbPath = path.join(tempDirectory, "withmate.sqlite");
+  const storage = new SessionStorage(dbPath);
 
   try {
     const oldSnapshot = createCharacterRuntimeSnapshot("Old");
@@ -593,8 +593,8 @@ it("snapshot入力のundefinedは保持し、通常Sessionは固定identityを�
   const tempDirectory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-session-running-snapshot-ownership-"),
   );
-  const dbPath = path.join(tempDirectory, "withmate-v6.db");
-  const storage = new SessionStorageV6(dbPath);
+  const dbPath = path.join(tempDirectory, "withmate.sqlite");
+  const storage = new SessionStorage(dbPath);
 
   try {
     const oldSnapshot = createCharacterRuntimeSnapshot("Old");
@@ -725,8 +725,8 @@ it("running turn開始はmetadataまたはmessage書き込み失敗時に全体�
     const tempDirectory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-session-running-" + failureTarget + "-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    const storage = new SessionStorageV6(dbPath);
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    const storage = new SessionStorage(dbPath);
 
     try {
       const sessionId = "running-start-" + failureTarget;
@@ -741,13 +741,13 @@ it("running turn開始はmetadataまたはmessage書き込み失敗時に全体�
           failureTarget === "metadata"
             ? [
                 "CREATE TRIGGER fail_running_metadata",
-                "BEFORE UPDATE ON sessions_v6",
+                "BEFORE UPDATE ON sessions",
                 "WHEN NEW.id = '" + sessionId + "' AND NEW.state = 'active'",
                 "BEGIN SELECT RAISE(ABORT, 'metadata failed'); END;",
               ].join("\n")
             : [
                 "CREATE TRIGGER fail_running_message",
-                "BEFORE INSERT ON session_messages_v6",
+                "BEFORE INSERT ON session_messages",
                 "WHEN NEW.session_id = '" + sessionId + "' AND NEW.seq = 1",
                 "BEGIN SELECT RAISE(ABORT, 'message failed'); END;",
               ].join("\n");
@@ -795,8 +795,8 @@ it("snapshot clearを含むrunning turn開始のmessage write件数はshortとlo
     const tempDirectory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-session-running-count-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    const storage = new SessionStorageV6(dbPath);
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    const storage = new SessionStorage(dbPath);
 
     try {
       const messages: Message[] = Array.from(
@@ -820,10 +820,10 @@ it("snapshot clearを含むrunning turn開始のmessage write件数はshortとlo
           [
             "CREATE TABLE running_start_write_metrics (inserted_messages INTEGER NOT NULL, deleted_messages INTEGER NOT NULL, updated_messages INTEGER NOT NULL, updated_sessions INTEGER NOT NULL);",
             "INSERT INTO running_start_write_metrics VALUES (0, 0, 0, 0);",
-            "CREATE TRIGGER count_running_message_insert AFTER INSERT ON session_messages_v6 BEGIN UPDATE running_start_write_metrics SET inserted_messages = inserted_messages + 1; END;",
-            "CREATE TRIGGER count_running_message_delete AFTER DELETE ON session_messages_v6 BEGIN UPDATE running_start_write_metrics SET deleted_messages = deleted_messages + 1; END;",
-            "CREATE TRIGGER count_running_message_update AFTER UPDATE ON session_messages_v6 BEGIN UPDATE running_start_write_metrics SET updated_messages = updated_messages + 1; END;",
-            "CREATE TRIGGER count_running_session_update AFTER UPDATE ON sessions_v6 BEGIN UPDATE running_start_write_metrics SET updated_sessions = updated_sessions + 1; END;",
+            "CREATE TRIGGER count_running_message_insert AFTER INSERT ON session_messages BEGIN UPDATE running_start_write_metrics SET inserted_messages = inserted_messages + 1; END;",
+            "CREATE TRIGGER count_running_message_delete AFTER DELETE ON session_messages BEGIN UPDATE running_start_write_metrics SET deleted_messages = deleted_messages + 1; END;",
+            "CREATE TRIGGER count_running_message_update AFTER UPDATE ON session_messages BEGIN UPDATE running_start_write_metrics SET updated_messages = updated_messages + 1; END;",
+            "CREATE TRIGGER count_running_session_update AFTER UPDATE ON sessions BEGIN UPDATE running_start_write_metrics SET updated_sessions = updated_sessions + 1; END;",
           ].join("\n"),
         );
 

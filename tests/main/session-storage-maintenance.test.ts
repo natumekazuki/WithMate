@@ -10,8 +10,8 @@ import {
   deleteOrphanedSessionFolders,
   maintainSessionStorage,
 } from "../../src-electron/session/session-storage-maintenance.js";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   SessionWindowBridge,
   type SessionWindowCloseEvent,
@@ -38,8 +38,8 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
   );
   /** Worker を閉じた後で今回作った一時データを片付ける。 */
   t.after(() => fs.rm(userDataPath, { recursive: true, force: true }));
-  const { dbPath } = await createOrVerifyV6FreshDatabase(userDataPath);
-  const bundle = createV6StorageWorkerBundle({
+  const { dbPath } = await createOrVerifyAppDatabase(userDataPath);
+  const bundle = createStorageWorkerBundle({
     dbPath,
     userDataPath,
     workerUrl: new URL(
@@ -733,8 +733,8 @@ test(
     );
     /** Worker を閉じた後で一時ディレクトリを片付ける。 */
     t.after(() => fs.rm(userDataPath, { recursive: true, force: true }));
-    const { dbPath } = await createOrVerifyV6FreshDatabase(userDataPath);
-    const bundle = createV6StorageWorkerBundle({
+    const { dbPath } = await createOrVerifyAppDatabase(userDataPath);
+    const bundle = createStorageWorkerBundle({
       dbPath,
       userDataPath,
       workerUrl: new URL(

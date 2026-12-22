@@ -7,9 +7,9 @@ import { test } from "node:test";
 
 import { UNKNOWN_CHARACTER_OWNER_ID } from "../../src-shared/character/character-owner.js";
 import type { SessionCharacterUsage } from "../../src-shared/session/session-state.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
-/** v6 の利用履歴に投入するセッション行の主要列と旧ポリシー JSON。 */
+/** 利用履歴に投入するセッション行の主要列と旧ポリシー JSON。 */
 type UsageRow = {
   id: string;
   characterId: string | null;
@@ -24,12 +24,12 @@ async function withUsageRows(
   check: (usage: SessionCharacterUsage[]) => void,
 ): Promise<void> {
   const directory = await mkdtemp(
-    path.join(os.tmpdir(), "withmate-character-usage-v6-"),
+    path.join(os.tmpdir(), "withmate-character-usage-"),
   );
-  const dbPath = path.join(directory, "withmate-v6.db");
-  let storage: SessionStorageV6 | null = null;
+  const dbPath = path.join(directory, "withmate.sqlite");
+  let storage: SessionStorage | null = null;
   try {
-    storage = new SessionStorageV6(dbPath);
+    storage = new SessionStorage(dbPath);
     const db = new DatabaseSync(dbPath);
     try {
       db.exec("PRAGMA foreign_keys = ON; BEGIN;");
@@ -38,7 +38,7 @@ async function withUsageRows(
         VALUES (?, ?, '', '')
       `);
       const insert = db.prepare(`
-        INSERT INTO sessions_v6 (
+        INSERT INTO sessions (
           id, title, state, session_kind, provider_id, catalog_revision, model_id,
           approval_mode, runtime_policy_json, character_id, character_snapshot_json,
           created_at, updated_at, last_active_at

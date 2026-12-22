@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { ConversationQueryCoordinator } from "../../src-electron/storage/conversation-query-coordinator.js";
 import type { ConversationQuerySnapshot } from "../../src-electron/storage/conversation-query.js";
 import {
@@ -20,7 +20,7 @@ async function fixture() {
     join(tmpdir(), "withmate-conversation-query-"),
   );
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     bundledModelCatalogPath: join(
       process.cwd(),
@@ -28,7 +28,7 @@ async function fixture() {
       "model-catalog.json",
     ),
   };
-  const bundle = createV6StorageWorkerBundle(options);
+  const bundle = createStorageWorkerBundle(options);
   await bundle.initialize();
   const session = await bundle.stores.session.insertSession({
     ...buildNewSession({
@@ -735,7 +735,7 @@ test("query stampは対象revisionとgenerationだけに従う", async () => {
       "invalidated",
     );
     await f.bundle.client.close();
-    const reopened = createV6StorageWorkerBundle(f.options);
+    const reopened = createStorageWorkerBundle(f.options);
     try {
       await reopened.initialize();
       assert.equal(
@@ -955,7 +955,7 @@ test(
     };
     const coordinator = new ConversationQueryCoordinator(
       "test-generation",
-      { session_messages_v6: reader, auxiliary_session_messages: reader },
+      { session_messages: reader, auxiliary_session_messages: reader },
       new URL(
         "./fixtures/conversation-obsolete-cpu-worker.ts",
         import.meta.url,
@@ -963,7 +963,7 @@ test(
     );
     try {
       const old = coordinator.request(
-        "session_messages_v6",
+        "session_messages",
         "main",
         {
           requestId: "old",
@@ -976,7 +976,7 @@ test(
       );
       await new Promise((resolve) => setTimeout(resolve, 750));
       const latest = coordinator.request(
-        "session_messages_v6",
+        "session_messages",
         "main",
         {
           requestId: "latest",
@@ -996,7 +996,7 @@ test(
           { messageIndex: 0, occurrenceIndex: 0 },
         ]);
       const active = coordinator.request(
-        "session_messages_v6",
+        "session_messages",
         "main",
         {
           requestId: "close",

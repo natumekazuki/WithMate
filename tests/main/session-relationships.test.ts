@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { assertChildSessionRole } from "../../src-shared/session/session-role.js";
 import {
@@ -22,7 +22,7 @@ it("保存snapshotの公開プロフィールをMainとAuxiliaryの探索へ渡�
     path.join(os.tmpdir(), "withmate-peer-profile-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const storage = new SessionStorageV6(dbPath);
+  const storage = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   const snapshot = {
     characterId: "azki",
@@ -196,7 +196,7 @@ it("persists relationships without granting a full-save Role mutation", async ()
     path.join(os.tmpdir(), "withmate-relationships-"),
   );
   const dbPath = path.join(directory, "sessions.db");
-  let storage = new SessionStorageV6(dbPath);
+  let storage = new SessionStorage(dbPath);
   try {
     const input = buildNewSession({
       id: "root",
@@ -237,7 +237,7 @@ it("persists relationships without granting a full-save Role mutation", async ()
       }),
     );
     storage.close();
-    storage = new SessionStorageV6(dbPath);
+    storage = new SessionStorage(dbPath);
     assert.deepEqual(
       [
         storage.getSession(child.id)?.rootSessionId,

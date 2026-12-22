@@ -11,11 +11,11 @@ import type {
 } from "../../src-shared/session/session-state.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { MainQueryService } from "../../src-electron/app/main-query-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { resolveV6FreshDatabasePath } from "../../src-electron/storage/database-schema-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { resolveAppDatabasePath } from "../../src-electron/storage/database-schema.js";
 import {
-  createV6StorageWorkerBundle,
-  type V6StorageWorkerBundle,
+  createStorageWorkerBundle,
+  type StorageWorkerBundle,
 } from "../../src-electron/storage/storage-worker-bundle.js";
 
 /** 一覧と詳細の射影を比較するため、実行設定・メッセージ・ストリームを持つセッションを組み立てる。 */
@@ -78,9 +78,9 @@ test("MainQueryService は session skills/custom agents と preview/terminal を
   const directory = mkdtempSync(
     path.join(os.tmpdir(), "withmate-main-query-exact-"),
   );
-  const dbPath = resolveV6FreshDatabasePath(directory);
-  const storage = new SessionStorageV6(dbPath);
-  let worker: V6StorageWorkerBundle | undefined;
+  const dbPath = resolveAppDatabasePath(directory);
+  const storage = new SessionStorage(dbPath);
+  let worker: StorageWorkerBundle | undefined;
   /** テスト終了後にワーカーを閉じ、閉鎖に失敗しても DB と一時フォルダーを処分する。 */
   t.after(async () => {
     try {
@@ -100,7 +100,7 @@ test("MainQueryService は session skills/custom agents と preview/terminal を
     input: {},
     targets: [{ id: "pending" }],
   });
-  worker = createV6StorageWorkerBundle({ dbPath, userDataPath: directory });
+  worker = createStorageWorkerBundle({ dbPath, userDataPath: directory });
   await worker.initialize();
   const { stores } = worker;
   let fullListRequests = 0;

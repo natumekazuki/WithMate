@@ -12,8 +12,8 @@ import {
   SessionScheduleRejectedError,
 } from "../../src-electron/session/session-schedule-errors.js";
 import { SessionScheduleService } from "../../src-electron/session/session-schedule-service.js";
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { StorageWorkerRemoteError } from "../../src-electron/storage/storage-worker-client.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import {
@@ -35,8 +35,8 @@ test(
   { timeout: 30_000 },
   async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "withmate-schedule-agent-"));
-    const bundle = createV6StorageWorkerBundle({
-      dbPath: join(directory, APP_DATABASE_V6_FILENAME),
+    const bundle = createStorageWorkerBundle({
+      dbPath: join(directory, APP_DATABASE_FILENAME),
       userDataPath: directory,
     });
     const { stores } = bundle;

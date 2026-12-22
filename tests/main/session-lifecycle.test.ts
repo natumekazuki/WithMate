@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import {
@@ -48,9 +48,9 @@ function input(id: string) {
   };
 }
 
-/** 実V6ストレージへ永続化しながら、公開用のSessionキャッシュを観測できるようにする。 */
+/** 実ストレージへ永続化しながら、公開用のSessionキャッシュを観測できるようにする。 */
 function lifecyclePersistence(
-  storage: SessionStorageV6,
+  storage: SessionStorage,
   catalog: ModelCatalogProvider,
   getAppSettings = createDefaultAppSettings,
 ) {
@@ -114,7 +114,7 @@ function lifecyclePersistence(
 
 /** 実ストレージと共通Coordinatorをつなぎ、障害点をケースごとに差し替えられるfacadeを作る。 */
 function lifecycleFacade(
-  storage: SessionStorageV6,
+  storage: SessionStorage,
   directory: string,
   harness: ReturnType<typeof lifecyclePersistence>,
   overrides: Partial<
@@ -136,7 +136,7 @@ function lifecycleFacade(
     resolveSessionLaunchSelection: async () => {
       throw new Error("The test does not use GUI launch defaults.");
     },
-    /** 同じV6データを使う永続化サービスを渡す。 */
+    /** 同じデータを使う永続化サービスを渡す。 */
     getSessionPersistenceService: () => harness.persistence,
     /** Turn実行を伴わないライフサイクル用のランタイム参照を置く。 */
     getSessionRuntimeService: () => ({}) as never,
@@ -180,7 +180,7 @@ function activeCharacter(id: string) {
   };
 }
 
-/** 親・起点・既存メンバーをV6に作成し、使用中の候補と抽選値を独立に制御できるようにする。 */
+/** 親・起点・既存メンバーをDBに作成し、使用中の候補と抽選値を独立に制御できるようにする。 */
 async function childCharacterFixture(
   t: TestContext,
   activeIds: string[],
@@ -192,7 +192,7 @@ async function childCharacterFixture(
     path.join(os.tmpdir(), "withmate-child-character-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const storage = new SessionStorageV6(dbPath);
+  const storage = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   /** 両ストレージを閉じてから、ケース専用の一時ディレクトリを片付ける。 */
   t.after(async () => {
@@ -258,7 +258,7 @@ async function childCharacterFixture(
   });
   const service = new AuxiliarySessionService({
     getParentSession: storage.getSession.bind(storage),
-    /** 子Mainと同じV6のCrew割当を使う。 */
+    /** 子Mainと同じDBのCrew割当を使う。 */
     getStorage: () => auxiliary,
     runProviderRuntimeOperationExclusive:
       coordinator.runExclusive.bind(coordinator),
@@ -436,7 +436,7 @@ it("recovers the same prepared creation and publishes only the complete pair", a
     path.join(os.tmpdir(), "withmate-lifecycle-"),
   );
   const dbPath = path.join(directory, "app.db");
-  let storage = new SessionStorageV6(dbPath);
+  let storage = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   try {
     storage.beginSessionLifecycleOperation({
@@ -452,7 +452,7 @@ it("recovers the same prepared creation and publishes only the complete pair", a
       storage.advanceSessionLifecycleOperation("create-1", "complete"),
     );
     storage.close();
-    storage = new SessionStorageV6(dbPath);
+    storage = new SessionStorage(dbPath);
     const operation = storage.beginSessionLifecycleOperation({
       operationId: "create-1",
       kind: "create",
@@ -508,7 +508,7 @@ it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", a
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-delete-lifecycle-"),
   );
-  const storage = new SessionStorageV6(path.join(directory, "app.db"));
+  const storage = new SessionStorage(path.join(directory, "app.db"));
   const owned = path.join(directory, "owned");
   await mkdir(owned);
   try {
@@ -576,7 +576,7 @@ it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", a
     const db = new DatabaseSync(path.join(directory, "app.db"));
     try {
       const updateInput = db.prepare(
-        "UPDATE session_lifecycle_operations_v6 SET input_json = ? WHERE operation_id = ?",
+        "UPDATE session_lifecycle_operations SET input_json = ? WHERE operation_id = ?",
       );
       // 削除レコードを復元した場合だけ失敗する入力で、起動が作成だけを読むことを確かめる。
       updateInput.run("not json", operation.operationId);
@@ -611,7 +611,7 @@ it("reprepares a rejected Crew deletion for the current children and owned Files
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-delete-retry-"),
   );
-  const storage = new SessionStorageV6(path.join(directory, "app.db"));
+  const storage = new SessionStorage(path.join(directory, "app.db"));
   const catalog: ModelCatalogProvider = {
     id: "codex",
     label: "Codex",
@@ -724,7 +724,7 @@ it("retries child creation without redrawing its Character or replacing requeste
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-create-child-"),
   );
-  const storage = new SessionStorageV6(path.join(directory, "app.db"));
+  const storage = new SessionStorage(path.join(directory, "app.db"));
   const auxiliary = new AuxiliarySessionStorage(path.join(directory, "app.db"));
   const setup = new DatabaseSync(path.join(directory, "app.db"));
   for (const id of ["azki", "sora"])
@@ -769,7 +769,7 @@ it("retries child creation without redrawing its Character or replacing requeste
     getStoredSession: storage.getSession.bind(storage),
     /** 作成再試行を既存実行によって拒否しない設定にする。 */
     isSessionRunInFlight: () => false,
-    /** 子の初回insertと後続更新を実V6にそのまま伝える。 */
+    /** 子の初回insertと後続更新を実ストレージにそのまま伝える。 */
     upsertStoredSession: (session, operation) =>
       operation === "create"
         ? storage.insertSession(session)
@@ -808,7 +808,7 @@ it("retries child creation without redrawing its Character or replacing requeste
     /** 親の参照をキャッシュ上のIDで解決する。 */
     getSession: (id) => cached.find((item) => item.id === id) ?? null,
     getStoredSessionSummaries: storage.listSessionSummaries.bind(storage),
-    /** 再試行を同じV6ストレージへ結び付ける。 */
+    /** 再試行を同じストレージへ結び付ける。 */
     getSessionStorageIdentity: () => storage,
     /** 子の作成手順を実Coordinatorの排他に通す。 */
     runProviderRuntimeOperationExclusive: (operation) =>
@@ -997,7 +997,7 @@ it("guards expiry and unresolved Coordination by the actual Crew conversation id
     path.join(os.tmpdir(), "withmate-crew-guards-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const storage = new SessionStorageV6(dbPath);
+  const storage = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   const db = new DatabaseSync(dbPath);
   const old = "2026-01-01T00:00:00.000Z";
@@ -1109,7 +1109,7 @@ it("protects unpublished saved and reserved Workspaces before deletion and clean
     const directory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-pending-workspace-"),
     );
-    const storage = new SessionStorageV6(path.join(directory, "app.db"));
+    const storage = new SessionStorage(path.join(directory, "app.db"));
     const folder = path.join(directory, "deleting-root");
     const workspace = path.join(folder, "project");
     await mkdir(workspace, { recursive: true });
@@ -1220,7 +1220,7 @@ it("revalidates pending child execution support without redrawing its prepared C
     path.join(os.tmpdir(), "withmate-child-revalidation-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const storage = new SessionStorageV6(dbPath);
+  const storage = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   try {
     const setup = new DatabaseSync(dbPath);
@@ -1358,7 +1358,7 @@ it("converges GUI and child creation across each staging publication crash bound
         path.join(os.tmpdir(), "withmate-publication-recovery-"),
       );
       const dbPath = path.join(directory, "app.db");
-      let storage = new SessionStorageV6(dbPath);
+      let storage = new SessionStorage(dbPath);
       const auxiliary = new AuxiliarySessionStorage(dbPath);
       try {
         const setup = new DatabaseSync(dbPath);
@@ -1520,7 +1520,7 @@ it("converges GUI and child creation across each staging publication crash bound
           );
         }
         storage.close();
-        storage = new SessionStorageV6(dbPath);
+        storage = new SessionStorage(dbPath);
         const recovered = await invoke(makeFacade());
         assert.equal(recovered.id, target);
         const complete = storage.getSessionLifecycleOperation(
@@ -1574,7 +1574,7 @@ it("gates unresolved coordinator creation on the resolved provider without gatin
     path.join(os.tmpdir(), "withmate-orchestration-creation-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const storage = new SessionStorageV6(dbPath);
+  const storage = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   try {
     const setup = new DatabaseSync(dbPath);

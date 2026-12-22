@@ -1,8 +1,6 @@
-import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   buildAuxiliaryPreview,
-  normalizeAuxiliarySession,
   type AuxiliarySession,
 } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { withMessageRunFailure } from "../../src-shared/session/message-run-failure.js";
@@ -46,8 +44,8 @@ const AUXILIARY_METADATA_COLUMNS = {
   instructions_json: `TEXT NOT NULL DEFAULT '""'`,
 };
 
-/** Auxiliaryのメタデータと順序付き会話を別テーブルに保存するV6のDDL。 */
-export const CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL = `
+/** Auxiliaryのメタデータと順序付き会話を別テーブルに保存するDDL。 */
+export const CREATE_AUXILIARY_SESSIONS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS auxiliary_sessions (
     id TEXT PRIMARY KEY,
     parent_session_id TEXT NOT NULL,
@@ -80,135 +78,6 @@ export const CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL = `
     updated_at TEXT NOT NULL
   );
 `;
-
-/** 旧Auxiliaryの会話・メタデータ・下書きを同じDBで現行形式に移す。呼び出し側のトランザクション内で実行する。 */
-export function ensureAuxiliarySessionSchema(db: DatabaseSync): void {
-  db.exec(CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL);
-  const columns = new Set(
-    db
-      .prepare("PRAGMA table_info(auxiliary_sessions)")
-      .all()
-      .map(({ name }) => String(name)),
-  );
-  if (!columns.has("created_at")) {
-    db.exec(
-      "ALTER TABLE auxiliary_sessions ADD COLUMN created_at TEXT NOT NULL DEFAULT ''",
-    );
-  }
-  db.exec(
-    "UPDATE auxiliary_sessions SET created_at = updated_at WHERE created_at IS NULL OR created_at = ''",
-  );
-  for (const [name, definition] of Object.entries(AUXILIARY_METADATA_COLUMNS)) {
-    if (!columns.has(name))
-      db.exec(
-        `ALTER TABLE auxiliary_sessions ADD COLUMN ${name} ${definition}`,
-      );
-  }
-  if (columns.has("run_state")) {
-    const schema = db
-      .prepare(
-        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'auxiliary_sessions'",
-      )
-      .get();
-    if (!String(schema?.sql).includes(AUXILIARY_RUN_STATE_CHECK)) {
-      // 旧版のpayload移行で追加された列だけがCHECKを持たない。子の履歴を保持するため親表は作り直さない。
-      db.exec(`
-        ALTER TABLE auxiliary_sessions RENAME COLUMN run_state TO previous_run_state;
-        ALTER TABLE auxiliary_sessions ADD COLUMN run_state ${AUXILIARY_METADATA_COLUMNS.run_state};
-        UPDATE auxiliary_sessions SET run_state = previous_run_state;
-        ALTER TABLE auxiliary_sessions DROP COLUMN previous_run_state;
-      `);
-    }
-  }
-  db.exec("DROP INDEX IF EXISTS idx_auxiliary_sessions_parent_created");
-  if (columns.has("payload_json")) migrateAuxiliaryPayloads(db, columns);
-  for (const name of [
-    "payload_json",
-    "summary_json",
-    "status",
-    "closed_at",
-    "allowed_additional_directories_json",
-    "withmate_reviewer_explicit",
-  ]) {
-    if (columns.has(name))
-      db.exec(`ALTER TABLE auxiliary_sessions DROP COLUMN ${name}`);
-  }
-}
-
-/** 補助会話を正規化し、既に独立して保存された下書きを上書きせずに引き継ぐ。 */
-function migrateAuxiliaryPayloads(
-  db: DatabaseSync,
-  columns: ReadonlySet<string>,
-): void {
-  const summaryExpression = columns.has("summary_json")
-    ? "summary_json"
-    : "'' AS summary_json";
-  const rows = db
-    .prepare(
-      `SELECT id, parent_session_id, created_at, updated_at, payload_json, ${summaryExpression} FROM auxiliary_sessions`,
-    )
-    .all() as Array<{
-    id: string;
-    parent_session_id: string;
-    created_at: string;
-    updated_at: string;
-    payload_json: string;
-    summary_json: string;
-  }>;
-  const hasDraft = db.prepare(
-    "SELECT 1 FROM auxiliary_session_drafts WHERE auxiliary_session_id = ?",
-  );
-  const insertDraft = db.prepare(`INSERT INTO auxiliary_session_drafts
-    (auxiliary_session_id, parent_session_id, incarnation, draft_text, updated_at) VALUES (?, ?, ?, ?, ?)`);
-  for (const row of rows) {
-    const raw = JSON.parse(row.payload_json) as Record<string, unknown>;
-    if (
-      !raw ||
-      typeof raw !== "object" ||
-      Array.isArray(raw) ||
-      !Array.isArray(raw.messages)
-    ) {
-      throw new Error(`Invalid Auxiliary migration payload: ${row.id}`);
-    }
-    const session = normalizeAuxiliarySession(raw);
-    if (
-      !session ||
-      session.id !== row.id ||
-      session.parentSessionId !== row.parent_session_id ||
-      session.messages.length !== raw.messages.length
-    ) {
-      throw new Error(`Invalid Auxiliary migration payload: ${row.id}`);
-    }
-    if (!hasDraft.get(row.id)) {
-      if ("composerDraft" in raw && typeof raw.composerDraft !== "string")
-        throw new Error(
-          `Auxiliary draft migration payload is invalid: ${row.id}`,
-        );
-      insertDraft.run(
-        row.id,
-        row.parent_session_id,
-        randomUUID(),
-        session.composerDraft,
-        row.updated_at,
-      );
-    }
-    const existingSummary = row.summary_json
-      ? (JSON.parse(row.summary_json) as { preview?: unknown })
-      : null;
-    const preview =
-      typeof existingSummary?.preview === "string"
-        ? existingSummary.preview
-        : buildAuxiliaryPreview(session.messages);
-    const migrated = {
-      ...session,
-      createdAt: session.createdAt || row.created_at,
-      updatedAt: session.updatedAt || row.updated_at,
-      preview,
-    };
-    writeAuxiliaryMetadata(db, migrated, true);
-    writeAuxiliaryMessages(db, migrated);
-  }
-}
 
 /** Copilot の選択を、公開済み版で保存された無効な親の Fast 継承値から区別する。 */
 export function storedAuxiliarySpeed(provider: string, speed: string): string {
@@ -273,7 +142,7 @@ export function writeAuxiliaryMessages(
     (
       db
         .prepare(
-          `SELECT ${conversationMessageColumns("auxiliary_session_messages", db)}, artifact_body FROM auxiliary_session_messages
+          `SELECT ${conversationMessageColumns("auxiliary_session_messages")}, artifact_body FROM auxiliary_session_messages
     WHERE auxiliary_session_id = ?`,
         )
         .all(session.id) as Array<{

@@ -7,15 +7,15 @@ import { DatabaseSync } from "node:sqlite";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
 /** 旧形式の親由来の定義を子に固定し、turn の開始保存で既存会話を壊さないことを確かめる。 */
 test("Auxiliary定義開始保存はlegacy snapshotを固定しdraftと会話identityを守る", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-definition-start-"),
   );
-  const dbPath = path.join(directory, "withmate-v6.db");
-  const parents = new SessionStorageV6(dbPath);
+  const dbPath = path.join(directory, "withmate.sqlite");
+  const parents = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   try {
     const snapshot = {

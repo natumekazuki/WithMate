@@ -6,7 +6,7 @@ import { it } from "node:test";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { normalizeAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { createSessionStorageCommandAdapter } from "../../src-electron/session/session-storage-command-adapter.js";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
@@ -31,7 +31,7 @@ it(
         const directory = await mkdtemp(
           path.join(os.tmpdir(), "withmate-delete-postcommit-"),
         );
-        const storage = new SessionStorageV6(path.join(directory, "app.db"));
+        const storage = new SessionStorage(path.join(directory, "app.db"));
         const release = deferred();
         try {
           /** 期間削除の対象を区別できるよう、指定した最終更新日時で会話を組み立てる。 */
@@ -239,7 +239,7 @@ it(
       path.join(os.tmpdir(), "withmate-delete-auxiliary-"),
     );
     const dbPath = path.join(directory, "app.db");
-    const storage = new SessionStorageV6(dbPath);
+    const storage = new SessionStorage(dbPath);
     const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const release = deferred();
     const commitEntered = deferred();

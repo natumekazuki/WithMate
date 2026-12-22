@@ -57,8 +57,8 @@ import { LocalPrOverviewService } from "../../src-electron/local-pr/local-pr-ove
 import { resolveGitRepository } from "../../src-electron/repository/git-repository.js";
 import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { excludeLocalPrReviewActor } from "../../src-electron/local-pr/local-pr-review.js";
 
 const actor = {
@@ -1062,7 +1062,7 @@ async function fixture(
   const root = path.join(folder, "repo");
   const source = path.join(folder, "source");
   await mkdir(root);
-  let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let worker: ReturnType<typeof createStorageWorkerBundle> | undefined;
   let activeService: LocalPrService | undefined;
   /** 一時リポジトリを削除する前に、実 SQLite を所有する Worker を閉じる。 */
   t.after(async () => {
@@ -1122,7 +1122,7 @@ async function fixture(
     completion: LocalPrCiCompletion;
     savedState: string | undefined;
   }> = [];
-  const dbPath = path.join(folder, APP_DATABASE_V6_FILENAME);
+  const dbPath = path.join(folder, APP_DATABASE_FILENAME);
   let overrideSave:
     | ((save: LocalPrStore["saveLocalPr"]) => LocalPrStore["saveLocalPr"])
     | undefined;
@@ -1253,7 +1253,7 @@ async function fixture(
   /** 同じ一時 DB を新しい Worker で開き、永続化を再起動越しに確認できるようにする。 */
   const restart = async () => {
     await worker?.client.close();
-    worker = createV6StorageWorkerBundle({ dbPath, userDataPath: folder });
+    worker = createStorageWorkerBundle({ dbPath, userDataPath: folder });
     await worker.initialize();
   };
   await restart();

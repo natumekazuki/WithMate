@@ -18,7 +18,7 @@ import { WITHMATE_MANAGED_MCP_TOKEN_HEADER } from "../../src-electron/providers/
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
 import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
 import {
@@ -33,8 +33,8 @@ import {
 /** 管理子の Crew 状態を別の呼出元から読めても、詳細・回答・停止・送信は引き続き拒否する。 */
 test("bundled CLI and managed MCP read only current Crew Subagent status", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-crew-subagents-"));
-  const dbPath = join(directory, "withmate-v6.db");
-  const storage = createV6StorageWorkerBundle({
+  const dbPath = join(directory, "withmate.sqlite");
+  const storage = createStorageWorkerBundle({
     dbPath,
     userDataPath: directory,
     workerUrl: new URL(

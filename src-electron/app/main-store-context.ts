@@ -4,7 +4,7 @@ import {
 } from "../../src-shared/session/session-state.js";
 import { CurrentExecutionSelections } from "../session/current-execution-selections.js";
 import type { AppDatabaseDiagnostics } from "../../src-shared/window/app-database-diagnostics-state.js";
-import type { V6StorageWorkerBundle } from "../storage/storage-worker-bundle.js";
+import type { StorageWorkerBundle } from "../storage/storage-worker-bundle.js";
 import type {
   SessionTurnStorageAccess,
   AuxiliarySessionStorageAccess,
@@ -25,7 +25,7 @@ export class MainStoreContext {
     sessionTurnStorage: SessionTurnStorageAccess | null;
     auxiliarySessionStorage: AuxiliarySessionStorageAccess | null;
     appSettingsStorage: PersistentStoreBundle["appSettingsStorage"] | null;
-    storageWorker: V6StorageWorkerBundle | null;
+    storageWorker: StorageWorkerBundle | null;
     dbPath: string;
     diagnostics: AppDatabaseDiagnostics | null;
     walTimer: ReturnType<typeof setInterval> | null;
@@ -133,7 +133,7 @@ export class MainStoreContext {
   /** 既存のタイマーを止めて定期処理を設定し、パス未設定時と直前の処理が実行中のときは更新を見送る。 */
   public startWalMaintenance(
     truncate: (
-      owner: V6StorageWorkerBundle | null,
+      owner: StorageWorkerBundle | null,
       dbPath: string,
     ) => Promise<void>,
     intervalMs: number,
@@ -161,7 +161,7 @@ export class MainStoreContext {
   }
   /** タイマーと所有者を無効にし、Worker を閉じてから参照を解除する。 */
   public async close(
-    lifecycleClose: (worker: V6StorageWorkerBundle | null) => Promise<void>,
+    lifecycleClose: (worker: StorageWorkerBundle | null) => Promise<void>,
   ): Promise<void> {
     this.state.owner = null;
     this.stopWalMaintenance();

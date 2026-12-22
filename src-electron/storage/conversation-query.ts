@@ -12,7 +12,7 @@ import {
 } from "../../src-shared/session/conversation-page.js";
 
 /** Main と Auxiliary の会話記録を区別する、読み取り先のテーブル名。 */
-export type MessageTable = "session_messages_v6" | "auxiliary_session_messages";
+export type MessageTable = "session_messages" | "auxiliary_session_messages";
 /** 会話内容の変化を検索・ナビゲーター側に通知する口。ID がなければテーブル全体を対象にする。 */
 export type ConversationMutationSink = (
   table: MessageTable,
@@ -36,25 +36,11 @@ export type ConversationQueryRow = {
 /** 一度の同期読み取りで取得する会話行数の上限。 */
 export const CONVERSATION_QUERY_BATCH_SIZE = 32;
 
-/** 保存本文と、対応する直近の失敗 Turn の要約を読む列式を返す。Turn テーブル初期化前の Auxiliary では本文の列式だけを返す。 */
-export function conversationMessageColumns(
-  table: MessageTable,
-  db: DatabaseSync,
-): string {
-  // Auxiliary の会話記録は、最小限の Turn データがまだ存在しないスキーマ初期化中にも読み取られる。
-  if (
-    table === "auxiliary_session_messages" &&
-    !db
-      .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_turns_v6'",
-      )
-      .get()
-  ) {
-    return "seq, role, body";
-  }
+/** 保存本文と、対応する直近の失敗 Turn の要約を読む列式を返す。 */
+export function conversationMessageColumns(table: MessageTable): string {
   const owner =
-    table === "session_messages_v6" ? "session_id" : "auxiliary_session_id";
-  return `seq, role, body, (SELECT error_summary FROM session_turns_v6 t
+    table === "session_messages" ? "session_id" : "auxiliary_session_id";
+  return `seq, role, body, (SELECT error_summary FROM session_turns t
     WHERE t.${owner} = ${table}.${owner} AND t.phase = 'failed'
       AND t.assistant_message_seq = ${table}.seq
     ORDER BY t.id DESC LIMIT 1) AS runFailure`;
@@ -71,7 +57,7 @@ export function readConversationQueryBatch(
 ): ConversationQueryRow[] {
   if (messageIndexes?.length === 0) return [];
   const owner =
-    table === "session_messages_v6" ? "session_id" : "auxiliary_session_id";
+    table === "session_messages" ? "session_id" : "auxiliary_session_id";
   const scope =
     messageIndexes === undefined
       ? ""
@@ -80,7 +66,7 @@ export function readConversationQueryBatch(
   let bytes = 0;
   for (const raw of db
     .prepare(
-      `SELECT ${conversationMessageColumns(table, db)} FROM ${table}
+      `SELECT ${conversationMessageColumns(table)} FROM ${table}
     WHERE ${owner} = ? AND seq > ?${scope} ORDER BY seq ASC LIMIT ${CONVERSATION_QUERY_BATCH_SIZE}`,
     )
     .iterate(id, afterSeq, ...(messageIndexes ?? []))) {
@@ -94,11 +80,11 @@ export function readConversationQueryBatch(
   if (includeInputOrigins) {
     const userRows = rows.filter((row) => row.role === "user");
     if (!userRows.length) return rows;
-    const main = table === "session_messages_v6";
+    const main = table === "session_messages";
     const identity = main
       ? (db
           .prepare(
-            "SELECT incarnation_id AS incarnation FROM sessions_v6 WHERE id = ?",
+            "SELECT incarnation_id AS incarnation FROM sessions WHERE id = ?",
           )
           .get(id) as { incarnation: string | null } | undefined)
       : (db
@@ -109,7 +95,7 @@ export function readConversationQueryBatch(
     const receipts = db
       .prepare(
         `SELECT user_message_seq AS seq, json_extract(COALESCE(dispatched_json, accepted_json), '$.origin') AS origin
-      FROM session_turn_queue_v6 WHERE ${owner} = ? ${main ? "AND auxiliary_session_id IS NULL" : ""}
+      FROM session_turn_queue WHERE ${owner} = ? ${main ? "AND auxiliary_session_id IS NULL" : ""}
         AND incarnation_id = ? AND user_message_seq IN (${userRows.map(() => "?").join(",")})
         ORDER BY user_message_seq, sequence`,
       )
@@ -135,17 +121,15 @@ export function readConversationQuerySnapshot(
   table: MessageTable,
   id: string,
 ): ConversationQuerySnapshot | null {
-  if (table === "session_messages_v6") {
+  if (table === "session_messages") {
     const row = db
-      .prepare(
-        `SELECT incarnation_id, provider_id FROM sessions_v6 WHERE id = ?`,
-      )
+      .prepare(`SELECT incarnation_id, provider_id FROM sessions WHERE id = ?`)
       .get(id) as { incarnation_id: string; provider_id: string } | undefined;
     if (!row) return null;
     const incarnationId = row.incarnation_id?.trim() || `legacy:${id}`;
     const count = db
       .prepare(
-        `SELECT COUNT(*) AS count FROM session_messages_v6 WHERE session_id = ?`,
+        `SELECT COUNT(*) AS count FROM session_messages WHERE session_id = ?`,
       )
       .get(id) as { count: number };
     return {
@@ -159,7 +143,7 @@ export function readConversationQuerySnapshot(
     .prepare(
       `SELECT a.created_at, a.provider_id, d.incarnation, a.parent_session_id, p.incarnation_id AS parent_incarnation
     FROM auxiliary_sessions a LEFT JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
-    JOIN sessions_v6 p ON p.id = a.parent_session_id WHERE a.id = ?`,
+    JOIN sessions p ON p.id = a.parent_session_id WHERE a.id = ?`,
     )
     .get(id) as
     | {
@@ -226,7 +210,7 @@ export function readConversationPage(
   request?: ConversationPageRequest,
 ): ConversationPage {
   const owner =
-    table === "session_messages_v6" ? "session_id" : "auxiliary_session_id";
+    table === "session_messages" ? "session_id" : "auxiliary_session_id";
   const totalCount = (
     db
       .prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE ${owner} = ?`)
@@ -257,13 +241,13 @@ export function readConversationPage(
       ? ((indexes.length
           ? db
               .prepare(
-                `SELECT ${conversationMessageColumns(table, db)} FROM ${table} WHERE ${owner} = ? AND seq IN (${indexes.map(() => "?").join(",")}) ORDER BY seq`,
+                `SELECT ${conversationMessageColumns(table)} FROM ${table} WHERE ${owner} = ? AND seq IN (${indexes.map(() => "?").join(",")}) ORDER BY seq`,
               )
               .all(sessionId, ...indexes)
           : []) as ConversationQueryRow[])
       : (db
           .prepare(
-            `SELECT ${conversationMessageColumns(table, db)} FROM ${table} WHERE ${owner} = ? AND seq >= ? ORDER BY seq ASC LIMIT ?`,
+            `SELECT ${conversationMessageColumns(table)} FROM ${table} WHERE ${owner} = ? AND seq >= ? ORDER BY seq ASC LIMIT ?`,
           )
           .all(
             sessionId,
@@ -275,17 +259,12 @@ export function readConversationPage(
     .map((row) => row.seq);
   // 来歴の別読取を待つ前に、古い履歴も保存済みの配送受付だけから回答と識別する。
   const answerIndexes = new Set(
-    userIndexes.length &&
-      db
-        .prepare(
-          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_turn_queue_v6'",
-        )
-        .get()
+    userIndexes.length
       ? (
           db
             .prepare(
-              `SELECT DISTINCT user_message_seq AS seq FROM session_turn_queue_v6
-          WHERE ${owner} = ? ${table === "session_messages_v6" ? "AND auxiliary_session_id IS NULL" : ""}
+              `SELECT DISTINCT user_message_seq AS seq FROM session_turn_queue
+          WHERE ${owner} = ? ${table === "session_messages" ? "AND auxiliary_session_id IS NULL" : ""}
             AND incarnation_id = ? AND user_message_seq IN (${userIndexes.map(() => "?").join(",")})
             AND json_extract(COALESCE(dispatched_json, captured_json), '$.coordination.operation') = 'answer'`,
             )

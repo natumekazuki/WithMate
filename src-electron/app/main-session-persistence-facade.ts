@@ -4,11 +4,11 @@ import type { SessionTurnTerminalCommit } from "../session/session-turn-terminal
 import type {
   SessionRuntimeMetadataPatchInput,
   SessionThreadPatchInput,
-} from "../session/session-storage-v6.js";
+} from "../session/session-storage.js";
 import type {
   SessionRuntimeMetadataPatchResult,
   SessionThreadPatchResult,
-} from "../session/session-storage-v6.js";
+} from "../session/session-storage.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import type {
   SetExecutionOptionsResult,

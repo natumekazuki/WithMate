@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
 import {
   buildNewSession,
@@ -51,9 +51,9 @@ import { readSessionMonitorPage } from "../../src-electron/session/session-monit
 /** 一つの一時データベースに実行・キュー・発言のストアを開き、検証後にすべて閉じる。 */
 async function fixture(
   action: (context: {
-    sessions: SessionStorageV6;
-    turns: SessionTurnStorageV6;
-    queue: SessionTurnQueueStorageV6;
+    sessions: SessionStorage;
+    turns: SessionTurnStorage;
+    queue: SessionTurnQueueStorage;
     read: SessionExecutionReadStorage;
     auxiliary: AuxiliarySessionStorage;
     directory: string;
@@ -61,9 +61,9 @@ async function fixture(
 ) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-execution-read-"));
   const db = join(directory, "app.db");
-  const sessions = new SessionStorageV6(db),
-    turns = new SessionTurnStorageV6(db),
-    queue = new SessionTurnQueueStorageV6(db),
+  const sessions = new SessionStorage(db),
+    turns = new SessionTurnStorage(db),
+    queue = new SessionTurnQueueStorage(db),
     read = new SessionExecutionReadStorage(db);
   const auxiliary = new AuxiliarySessionStorage(db);
   try {

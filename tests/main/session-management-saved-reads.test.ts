@@ -11,11 +11,11 @@ import {
   SessionManagementApplication,
   SessionManagementError,
 } from "../../src-electron/session/session-management-application.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { resolveV6FreshDatabasePath } from "../../src-electron/storage/database-schema-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { resolveAppDatabasePath } from "../../src-electron/storage/database-schema.js";
 import {
-  createV6StorageWorkerBundle,
-  type V6StorageWorkerBundle,
+  createStorageWorkerBundle,
+  type StorageWorkerBundle,
 } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   buildNewSession,
@@ -38,19 +38,19 @@ const mainTarget = (session: Session) => ({
   incarnationId: getSessionIncarnationId(session),
 });
 
-/** V6 の SQLite 保存先を分離し、直接読取りと Worker を経由する読取りを同じデータで試せるようにする。 */
+/** DB の SQLite 保存先を分離し、直接読取りと Worker を経由する読取りを同じデータで試せるようにする。 */
 function fixture(t: TestContext) {
   const dir = mkdtempSync(
     path.join(os.tmpdir(), "withmate-saved-session-reads-"),
   );
-  const dbPath = resolveV6FreshDatabasePath(dir);
-  const mains = new SessionStorageV6(dbPath);
+  const dbPath = resolveAppDatabasePath(dir);
+  const mains = new SessionStorage(dbPath);
   const auxiliaries = new AuxiliarySessionStorage(dbPath);
   const sql = new DatabaseSync(dbPath);
-  let worker: V6StorageWorkerBundle | undefined;
+  let worker: StorageWorkerBundle | undefined;
   /** fixture を書き込んだ DB を参照する Storage Worker を初期化する。 */
   async function startWorker() {
-    worker = createV6StorageWorkerBundle({ dbPath, userDataPath: dir });
+    worker = createStorageWorkerBundle({ dbPath, userDataPath: dir });
     await worker.initialize();
     return worker;
   }

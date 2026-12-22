@@ -7,12 +7,12 @@ import { it } from "node:test";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import type { ElicitationRecord } from "../../src-shared/session/runtime-state.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
 /** ブックマーク付き履歴と実行中の turn を含む一時 DB を用意し、検証後に閉じて除去する。 */
 async function withStore(
   run: (
-    storage: SessionStorageV6,
+    storage: SessionStorage,
     db: DatabaseSync,
     incarnationId: string,
   ) => void,
@@ -21,7 +21,7 @@ async function withStore(
     path.join(os.tmpdir(), "withmate-runtime-storage-"),
   );
   const dbPath = path.join(directory, "test.db");
-  const storage = new SessionStorageV6(dbPath);
+  const storage = new SessionStorage(dbPath);
   const db = new DatabaseSync(dbPath);
   try {
     const session = storage.insertSession({
@@ -42,7 +42,7 @@ async function withStore(
       runState: "running",
     });
     db.prepare(
-      `INSERT INTO session_turns_v6 (session_id, phase, provider_id, model_id,
+      `INSERT INTO session_turns (session_id, phase, provider_id, model_id,
       reasoning_effort, approval_mode, sandbox_mode, thread_id, error_summary, started_at, updated_at)
       VALUES ('session', 'running', 'codex', '', 'medium', 'never', '', '', '', 'now', 'now')`,
     ).run();
@@ -112,7 +112,7 @@ it("質問記録はterminal保存と表示pageを通して保持される", asyn
 it("metadataとidentityはnormalized indexを保存seqへ対応付ける", async () => {
   await withStore((storage, db, incarnationId) => {
     const insert = db.prepare(
-      "INSERT INTO session_messages_v6 (session_id, seq, role, body, created_at) VALUES ('session', ?, ?, ?, 'now')",
+      "INSERT INTO session_messages (session_id, seq, role, body, created_at) VALUES ('session', ?, ?, ?, 'now')",
     );
     insert.run(2, "tool", "not JSON");
     insert.run(4, "assistant", "plain legacy assistant");
@@ -219,7 +219,7 @@ it("steerとterminalは非所有データを保ち失敗をatomicに戻す", asy
     };
     const before = storage.getSession("session");
     db.exec(
-      "CREATE TRIGGER fail_terminal BEFORE UPDATE OF phase ON session_turns_v6 BEGIN SELECT RAISE(ABORT, 'terminal failure'); END",
+      "CREATE TRIGGER fail_terminal BEFORE UPDATE OF phase ON session_turns BEGIN SELECT RAISE(ABORT, 'terminal failure'); END",
     );
     assert.throws(
       () => storage.appendSessionTerminal(terminal),
@@ -236,7 +236,7 @@ it("steerとterminalは非所有データを保ち失敗をatomicに戻す", asy
       storage.getSession("session")?.messages.map((message) => message.text),
       ["start", "steer", "done"],
     );
-    const reopened = new SessionStorageV6(db.location()!);
+    const reopened = new SessionStorage(db.location()!);
     try {
       assert.deepEqual(
         reopened
@@ -249,7 +249,7 @@ it("steerとterminalは非所有データを保ち失敗をatomicに戻す", asy
     }
     assert.equal(
       (
-        db.prepare("SELECT phase FROM session_turns_v6 WHERE id = 1").get() as {
+        db.prepare("SELECT phase FROM session_turns WHERE id = 1").get() as {
           phase: string;
         }
       ).phase,
@@ -304,7 +304,7 @@ it("run checkpointはCASとread-onlyを保護する", async () => {
     assert.equal(storage.checkpointSessionRunMetadata(input), null);
     assert.deepEqual(storage.getSession("session"), after);
     db.prepare(
-      "UPDATE sessions_v6 SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', 'legacy_readonly') WHERE id = 'session'",
+      "UPDATE sessions SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', 'legacy_readonly') WHERE id = 'session'",
     ).run();
     const readonlyInput = {
       ...input,

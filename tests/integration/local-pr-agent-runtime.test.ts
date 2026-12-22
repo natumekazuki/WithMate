@@ -46,12 +46,12 @@ import {
   LocalPrService,
   type LocalPrChangeEvent,
 } from "../../src-electron/local-pr/local-pr-service.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   StorageWorkerGenerationError,
   StorageWorkerUnknownOutcomeError,
 } from "../../src-electron/storage/storage-worker-client.js";
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
 
 const bundledCli = fileURLToPath(
   new URL("../../resources/cli/withmate-session.mjs", import.meta.url),
@@ -188,7 +188,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
   let beforeEffect: (() => Promise<void>) | undefined;
   let globalApp: LocalPrApplication<GitRepository> | undefined;
   let globalCore: LocalPrService | undefined;
-  let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let worker: ReturnType<typeof createStorageWorkerBundle> | undefined;
   const localPr: LocalPrAgentRuntimeDeps = {
     /** 実通信から受け取った Session・Workspace・実行設定を照合し、適用直前の有効性を確認してから PR 応答を返す。 */
     async execute(operation, input, context) {
@@ -645,8 +645,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     const repoB = join(directory, "repo-b");
     const [{ head: headA, git: gitA }, { head: headB, git: gitB }] =
       await Promise.all([createRepository(repoA), createRepository(repoB)]);
-    worker = createV6StorageWorkerBundle({
-      dbPath: join(directory, APP_DATABASE_V6_FILENAME),
+    worker = createStorageWorkerBundle({
+      dbPath: join(directory, APP_DATABASE_FILENAME),
       userDataPath: directory,
     });
     await worker.initialize();

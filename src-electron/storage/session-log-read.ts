@@ -137,11 +137,11 @@ function readPage(
     if (!targets.length) continue;
     const main = kind === "main";
     const owner = main ? "session_id" : "auxiliary_session_id";
-    const table = main ? "session_messages_v6" : "auxiliary_session_messages";
+    const table = main ? "session_messages" : "auxiliary_session_messages";
     const messages = `FROM ${table} m JOIN ${kind} o ON m.${owner} = o.id`;
-    const turns = `FROM session_turns_v6 t JOIN ${kind} o ON t.${owner} = o.id
+    const turns = `FROM session_turns t JOIN ${kind} o ON t.${owner} = o.id
       ${thread ? "AND t.id IN (SELECT id FROM frame_turns)" : ""}`;
-    const receipts = `FROM session_turn_queue_v6 q JOIN ${kind} o
+    const receipts = `FROM session_turn_queue q JOIN ${kind} o
       ON q.${owner} = o.id AND q.incarnation_id = o.incarnation AND q.session_id = o.main_id
       ${main ? "AND q.auxiliary_session_id IS NULL" : ""}
       ${thread ? `AND ${threadReceipt}` : ""}`;
@@ -171,7 +171,7 @@ function readPage(
        frame_messages(seq) AS (SELECT value FROM frame, json_each(frame.json, '$.messages')),
        frame_links(seq) AS (SELECT value FROM frame, json_each(frame.json, '$.linkedMessages')),
        frame_turns(id) AS (
-         SELECT t.id FROM session_turns_v6 t JOIN main o ON o.id = t.session_id
+         SELECT t.id FROM session_turns t JOIN main o ON o.id = t.session_id
          WHERE t.auxiliary_session_id IS NULL AND (
            COALESCE(t.user_message_seq, t.assistant_message_seq) IN (SELECT seq FROM frame_links)
            OR (t.user_message_seq IS NULL AND CAST(t.id AS TEXT) IN (
@@ -260,7 +260,7 @@ function readItem(
   if (source === 0 || source === 5) {
     const q = db
       .prepare(
-        `SELECT id, state, turn_id, user_message_seq FROM session_turn_queue_v6
+        `SELECT id, state, turn_id, user_message_seq FROM session_turn_queue
          WHERE ${receiptWhere} AND sequence = ?`,
       )
       .get(...receiptParams, row_key) as {
@@ -273,7 +273,7 @@ function readItem(
       q.turn_id &&
       db
         .prepare(
-          `SELECT id FROM session_turns_v6 WHERE ${owner} = ? AND CAST(id AS TEXT) = ?`,
+          `SELECT id FROM session_turns WHERE ${owner} = ? AND CAST(id AS TEXT) = ?`,
         )
         .get(target.sessionId, q.turn_id);
     return {
@@ -290,7 +290,7 @@ function readItem(
   if (source === 1 || source === 4) {
     const t = db
       .prepare(
-        `SELECT phase, user_message_seq, assistant_message_seq FROM session_turns_v6 WHERE ${owner} = ? AND id = ?`,
+        `SELECT phase, user_message_seq, assistant_message_seq FROM session_turns WHERE ${owner} = ? AND id = ?`,
       )
       .get(target.sessionId, row_key) as {
       phase: string;
@@ -300,7 +300,7 @@ function readItem(
     const turnId = String(row_key);
     const receipt = db
       .prepare(
-        `SELECT id FROM session_turn_queue_v6 WHERE ${receiptWhere}
+        `SELECT id FROM session_turn_queue WHERE ${receiptWhere}
         AND turn_id = ? AND input_turn_id IS NULL ORDER BY sequence DESC LIMIT 1`,
       )
       .get(...receiptParams, turnId) as { id: string } | undefined;
@@ -315,7 +315,7 @@ function readItem(
       assistantMessageSeq: source === 4 ? t.assistant_message_seq : null,
     };
   }
-  const table = main ? "session_messages_v6" : "auxiliary_session_messages";
+  const table = main ? "session_messages" : "auxiliary_session_messages";
   const row =
     source === conversation
       ? (db
@@ -334,7 +334,7 @@ function readItem(
       : undefined;
   const turn = db
     .prepare(
-      `SELECT id, assistant_message_seq FROM session_turns_v6 WHERE ${owner} = ?
+      `SELECT id, assistant_message_seq FROM session_turns WHERE ${owner} = ?
       AND (user_message_seq = ? OR assistant_message_seq = ? OR id = ?)
       ORDER BY id DESC LIMIT 1`,
     )
@@ -345,7 +345,7 @@ function readItem(
       `SELECT id, user_message_seq,
       ${source === conversation ? `json_extract(${savedReceiptInput}, '$.origin')` : "NULL"} AS origin,
       ${source === conversation ? `json_extract(${savedReceiptInput}, '$.retrySource.origin.kind')` : "NULL"} AS retry_origin_kind
-      FROM session_turn_queue_v6 q WHERE ${receiptWhere}
+      FROM session_turn_queue q WHERE ${receiptWhere}
         AND (user_message_seq = ? OR (turn_id = ? AND input_turn_id IS NULL))
       ORDER BY (user_message_seq IS ?) DESC, sequence DESC LIMIT 1`,
     )

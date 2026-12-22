@@ -60,8 +60,8 @@ const receiptRead = {
   seq: "q.sequence",
   columns:
     "q.id AS receipt_id, q.sequence, q.state, q.session_id, q.auxiliary_session_id, q.incarnation_id, parent.incarnation_id AS main_incarnation_id, q.source_display_position, q.source_display_verified",
-  from: `session_turn_queue_v6 q
-    JOIN sessions_v6 parent ON parent.id=q.session_id
+  from: `session_turn_queue q
+    JOIN sessions parent ON parent.id=q.session_id
     LEFT JOIN auxiliary_sessions auxiliary ON auxiliary.id=q.auxiliary_session_id AND auxiliary.parent_session_id=parent.id
     LEFT JOIN managed_subagent_callers managed ON managed.child_session_id=auxiliary.id`,
   where: `json_extract(q.accepted_json, '$.origin.actorKind')=?
@@ -74,7 +74,7 @@ const steerRead = {
   turn: steerTurn,
   seq: "m.id",
   columns: "m.id AS sequence, m.seq, m.session_id, recipient.incarnation_id",
-  from: "session_messages_v6 m JOIN sessions_v6 recipient ON recipient.id=m.session_id",
+  from: "session_messages m JOIN sessions recipient ON recipient.id=m.session_id",
   where: `json_extract(m.body, '$.turnInput.origin.actorKind')=?
       AND json_extract(m.body, '$.turnInput.origin.actorSessionId')=?
       AND json_extract(m.body, '$.turnInput.origin.actorIncarnationId')=?

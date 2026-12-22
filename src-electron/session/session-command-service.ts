@@ -18,7 +18,7 @@ import {
   type spawnOwnedCommandProcess,
 } from "../providers/owned-process.js";
 import { StorageWorkerUnknownOutcomeError } from "../storage/storage-worker-client.js";
-import type { V6StorageWorkerBundle } from "../storage/storage-worker-bundle.js";
+import type { StorageWorkerBundle } from "../storage/storage-worker-bundle.js";
 import { SessionCommandRejectedError } from "./session-command-errors.js";
 import { runSessionCommand } from "./session-command-process.js";
 import type {
@@ -29,7 +29,7 @@ import type {
 
 /** 同じ DB 世代の FIFO、結果保存、通常 Turn への通知先。 */
 type CommandServiceDeps = {
-  store: V6StorageWorkerBundle["stores"]["command"];
+  store: StorageWorkerBundle["stores"]["command"];
   /** 受付時点の再開先設定を捕捉する。 */
   recipient(target: SessionTarget): Promise<SessionCommandRecipient>;
   /** 受付が完了するまで、同じ Crew のファイル保守を抑える。 */

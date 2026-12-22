@@ -90,7 +90,7 @@ import type {
   SessionRuntimeMetadataPatchResult,
   SessionThreadPatchInput,
   SessionThreadPatchResult,
-} from "./session-storage-v6.js";
+} from "./session-storage.js";
 import type {
   SessionMetadataResult,
   SessionSteerAppendInput,
@@ -256,7 +256,7 @@ export type SessionPersistenceServiceDeps = {
   /** 新しいライフサイクル操作を登録するか、同じ入力で開始済みの操作を返す。 */
   beginSessionLifecycleOperation?(
     input: Parameters<
-      import("./session-storage-v6.js").SessionStorageV6["beginSessionLifecycleOperation"]
+      import("./session-storage.js").SessionStorage["beginSessionLifecycleOperation"]
     >[0],
   ): Awaitable<SessionLifecycleOperation>;
   /** 操作IDに対応する進行段階と、渡された場合は管理対象リソースを保存する。 */

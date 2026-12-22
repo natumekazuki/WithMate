@@ -13,7 +13,7 @@ import {
 import { normalizeAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import { createSessionStorageCommandAdapter } from "../../src-electron/session/session-storage-command-adapter.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
 /** 同一IDの削除・再作成を比較できるよう、IDと更新時刻を指定したSessionを作る。 */
 function createSession(
@@ -39,12 +39,12 @@ function createSession(
 
 /** 一時SQLiteストアを用意して検証を実行し、終了時はDBを閉じて試験ディレクトリーを削除する。 */
 async function withStorage<T>(
-  run: (storage: SessionStorageV6, dbPath: string) => Promise<T>,
+  run: (storage: SessionStorage, dbPath: string) => Promise<T>,
 ): Promise<T> {
   const root = await mkdtemp(
     path.join(os.tmpdir(), "withmate-session-update-only-"),
   );
-  const storage = new SessionStorageV6(path.join(root, "app.db"));
+  const storage = new SessionStorage(path.join(root, "app.db"));
   try {
     return await run(storage, path.join(root, "app.db"));
   } finally {
@@ -55,7 +55,7 @@ async function withStorage<T>(
 
 /** 永続化の依存先を差し替え、更新拒否時にキャッシュと失効・配信記録が変化しないかを観測する。 */
 function createService(
-  storage: SessionStorageV6,
+  storage: SessionStorage,
   session: Session,
   updateStoredSession: (
     next: Session,
@@ -292,13 +292,11 @@ describe("Session update-only persistence", () => {
       const db = new DatabaseSync(dbPath);
       try {
         db.prepare(
-          `INSERT INTO session_turns_v6 (session_id, phase, started_at, updated_at)
+          `INSERT INTO session_turns (session_id, phase, started_at, updated_at)
           VALUES (?, 'running', ?, ?)`,
         ).run(first.id, first.updatedAt, first.updatedAt);
         const marker = db
-          .prepare(
-            "SELECT id, phase FROM session_turns_v6 WHERE session_id = ?",
-          )
+          .prepare("SELECT id, phase FROM session_turns WHERE session_id = ?")
           .get(first.id) as { id: number; phase: string };
         assert.notEqual(first.incarnationId, recreated.incarnationId);
         await assert.rejects(
@@ -325,9 +323,7 @@ describe("Session update-only persistence", () => {
         assert.deepEqual(storage.getSession(recreated.id), recreated);
         assert.deepEqual(
           db
-            .prepare(
-              "SELECT id, phase FROM session_turns_v6 WHERE session_id = ?",
-            )
+            .prepare("SELECT id, phase FROM session_turns WHERE session_id = ?")
             .get(first.id),
           marker,
         );
@@ -363,7 +359,7 @@ describe("Session update-only persistence", () => {
       try {
         db.prepare(
           `
-          INSERT INTO session_turns_v6 (
+          INSERT INTO session_turns (
             session_id, auxiliary_session_id, phase, assistant_message_seq,
             started_at, completed_at, updated_at
           ) VALUES (?, NULL, 'running', NULL, ?, NULL, ?)
@@ -372,7 +368,7 @@ describe("Session update-only persistence", () => {
         const turnId = Number(
           (
             db
-              .prepare("SELECT id FROM session_turns_v6 WHERE session_id = ?")
+              .prepare("SELECT id FROM session_turns WHERE session_id = ?")
               .get(session.id) as { id: number }
           ).id,
         );
@@ -404,13 +400,13 @@ describe("Session update-only persistence", () => {
         assert.equal(
           (
             db
-              .prepare("SELECT phase FROM session_turns_v6 WHERE id = ?")
+              .prepare("SELECT phase FROM session_turns WHERE id = ?")
               .get(turnId) as { phase: string }
           ).phase,
           "completed",
         );
         const markerBeforeMismatch = db
-          .prepare("SELECT * FROM session_turns_v6 WHERE id = ?")
+          .prepare("SELECT * FROM session_turns WHERE id = ?")
           .get(turnId);
         await assert.rejects(
           service.upsertTerminalSession(
@@ -420,7 +416,7 @@ describe("Session update-only persistence", () => {
           /terminal commit target mismatch/,
         );
         assert.deepEqual(
-          db.prepare("SELECT * FROM session_turns_v6 WHERE id = ?").get(turnId),
+          db.prepare("SELECT * FROM session_turns WHERE id = ?").get(turnId),
           markerBeforeMismatch,
         );
         assert.equal(storage.getSession(session.id)?.threadId, commit.threadId);
@@ -438,7 +434,7 @@ describe("Session update-only persistence", () => {
           (
             db
               .prepare(
-                "SELECT COUNT(*) AS count FROM session_turns_v6 WHERE id = ?",
+                "SELECT COUNT(*) AS count FROM session_turns WHERE id = ?",
               )
               .get(turnId) as { count: number }
           ).count,

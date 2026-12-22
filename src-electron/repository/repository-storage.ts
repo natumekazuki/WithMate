@@ -22,7 +22,7 @@ export type RepositoryStore = {
 
 /** 保存先の移動では ID を変えず、同じパスに二つの ID を割り当てない。 */
 export const CREATE_REPOSITORIES_SQL = `
-  CREATE TABLE repositories (
+  CREATE TABLE IF NOT EXISTS repositories (
     id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
     common_directory TEXT NOT NULL,
     path_key TEXT NOT NULL UNIQUE
@@ -89,7 +89,7 @@ export function registerRepository(
 export class RepositoryStorage {
   private readonly db: DatabaseSync;
 
-  /** 通常のストアと同じV6データベースを利用する。 */
+  /** 通常のストアと同じデータベースを利用する。 */
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
   }

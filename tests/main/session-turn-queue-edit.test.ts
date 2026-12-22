@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test, { mock } from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import {
@@ -26,9 +26,9 @@ import { executionOperationResultSchemas } from "../../src-shared/session/sessio
 /** 実SQLite上にキューとセッションを作り、サービスが使う非同期のストア窓口へ接続する。 */
 async function fixture(model?: string) {
   const temporary = await mkdtemp(join(os.tmpdir(), "withmate-queue-edit-"));
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
-  const queue = new SessionTurnQueueStorageV6(dbPath);
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
+  const queue = new SessionTurnQueueStorage(dbPath);
   const session = sessions.insertSession(
     buildNewSession({
       taskTitle: "Queue",
@@ -476,7 +476,7 @@ test("受付原文とclaim採用入力は編集・取消・再open後も取り�
       "interrupted",
       "provider reply unknown",
     );
-    const reopened = new SessionTurnQueueStorageV6(f.dbPath);
+    const reopened = new SessionTurnQueueStorage(f.dbPath);
     try {
       const saved = reopened.getReceipt(f.owner, receipt.requestId)!;
       assert.deepEqual(saved.accepted, sent);
@@ -488,7 +488,7 @@ test("受付原文とclaim採用入力は編集・取消・再open後も取り�
     const db = new DatabaseSync(f.dbPath);
     try {
       db.prepare(
-        "UPDATE session_turn_queue_v6 SET accepted_json = NULL, dispatched_json = NULL WHERE id = ?",
+        "UPDATE session_turn_queue SET accepted_json = NULL, dispatched_json = NULL WHERE id = ?",
       ).run(receipt.id);
     } finally {
       db.close();
@@ -740,7 +740,7 @@ test("編集失敗は停止を保持し取消と成功時だけ再開する", as
 /** ワーカー経由でも本文と添付を同じ受付に保存し、書込失敗や対象外の受付には部分変更を残さない。 */
 test("Worker queue編集は本文添付を同じreceiptへ原子的に保存する", async () => {
   const f = await fixture();
-  const bundle = createV6StorageWorkerBundle({
+  const bundle = createStorageWorkerBundle({
     dbPath: f.dbPath,
     userDataPath: f.temporary,
   });
@@ -775,7 +775,7 @@ test("Worker queue編集は本文添付を同じreceiptへ原子的に保存す�
       },
     });
     db.exec(
-      "CREATE TRIGGER reject_edit BEFORE UPDATE OF captured_json ON session_turn_queue_v6 BEGIN SELECT RAISE(ABORT, 'edit save failed'); END",
+      "CREATE TRIGGER reject_edit BEFORE UPDATE OF captured_json ON session_turn_queue BEGIN SELECT RAISE(ABORT, 'edit save failed'); END",
     );
     await assert.rejects(
       bundle.stores.queue.updateQueued(f.owner, receipt.id, {

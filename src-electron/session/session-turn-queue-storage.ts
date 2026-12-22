@@ -53,7 +53,7 @@ import type {
   SessionTurnQueueState,
   SessionTurnQueueReorderResult,
 } from "../../src-shared/session/session-turn-queue.js";
-import { ensureV6Schema } from "../storage/database-schema-v6.js";
+import { ensureDatabaseSchema } from "../storage/database-schema.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import {
   AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION,
@@ -95,7 +95,7 @@ import {
   readMainCoordinationFrame,
   readMainRetryFrame,
 } from "../storage/conversation-threads.js";
-import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "./session-storage-v6.js";
+import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "./session-storage.js";
 import { recordSessionScheduleSettlement } from "./session-schedule-schema-v9.js";
 import { acknowledgeBeforeScheduleRunStart } from "./session-run-error-state.js";
 
@@ -127,9 +127,9 @@ const sourceTurnPhaseSql = `(SELECT CASE WHEN t.phase = 'running' THEN
     CASE WHEN COALESCE(a.run_state, json_extract(s.runtime_policy_json, '$.runState')) = 'running'
       THEN 'running' ELSE 'unknown' END
   WHEN t.completed_at IS NOT NULL THEN t.phase ELSE 'unknown' END
-  FROM session_turns_v6 t
+  FROM session_turns t
   LEFT JOIN auxiliary_sessions a ON a.id = t.auxiliary_session_id
-  JOIN sessions_v6 s ON s.id = COALESCE(t.session_id, a.parent_session_id)
+  JOIN sessions s ON s.id = COALESCE(t.session_id, a.parent_session_id)
   WHERE t.id = json_extract(q.accepted_json, '$.origin.actorTurnId')
     AND json_extract(q.accepted_json, '$.origin.kind') = 'session'
     AND (
@@ -147,19 +147,19 @@ const eligibleDeliverySql = `(COALESCE(json_extract(q.accepted_json, '$.origin.d
 const turnContextQueueOwnerSql = `q.incarnation_id = :incarnationId AND
   ((:kind = 'main' AND q.auxiliary_session_id IS NULL AND q.session_id = :sessionId)
     OR (:kind = 'auxiliary' AND q.auxiliary_session_id = :sessionId))`;
-const queuedTurnContextSql = `FROM session_turn_queue_v6 q
+const queuedTurnContextSql = `FROM session_turn_queue q
   WHERE ${turnContextQueueOwnerSql} AND q.state = 'queued'`;
 const unresolvedTurnContextSql = `FROM coordination_records_v7 c
   WHERE c.initiator_session_id = :sessionId AND c.initiator_incarnation_id = :incarnationId AND c.initiator_kind = :kind
     AND c.state IN ('open', 'withdrawn')
     AND json_extract(c.payload_json, '$.answers[#-1].id') IS NOT NULL
     AND NOT EXISTS (
-      SELECT 1 FROM session_turn_queue_v6 q
+      SELECT 1 FROM session_turn_queue q
       WHERE q.id = json_extract(c.payload_json, '$.answers[#-1].receiptId')
         AND q.state = 'queued' AND ${turnContextQueueOwnerSql}
     )
     AND NOT EXISTS (
-      SELECT 1 FROM session_turn_queue_v6 q
+      SELECT 1 FROM session_turn_queue q
       WHERE q.turn_id = :turnId AND q.user_message_seq IS NOT NULL AND ${turnContextQueueOwnerSql}
         AND json_extract(q.dispatched_json, '$.coordination.answerId') = json_extract(c.payload_json, '$.answers[#-1].id')
     )`;
@@ -237,12 +237,12 @@ const unreturnedManagedResults = `
   SELECT caller.caller_json, a.id AS child_id, t.id AS turn_id, t.provider_id, t.phase,
     t.error_summary, t.completed_at AS finished_at,
     json_extract(m.body, '$.text') AS text, json_extract(m.body, '$.output') AS output,
-    (SELECT q.request_id FROM session_turn_queue_v6 q WHERE q.auxiliary_session_id = a.id
+    (SELECT q.request_id FROM session_turn_queue q WHERE q.auxiliary_session_id = a.id
       AND q.incarnation_id = a.created_at AND q.turn_id = CAST(t.id AS TEXT)
       AND q.input_turn_id IS NULL LIMIT 1) AS request_id
   FROM managed_subagent_callers caller
   JOIN auxiliary_sessions a ON a.id = caller.child_session_id
-  JOIN session_turns_v6 t ON t.auxiliary_session_id = a.id
+  JOIN session_turns t ON t.auxiliary_session_id = a.id
   LEFT JOIN auxiliary_session_messages m ON m.auxiliary_session_id = a.id AND m.seq = t.assistant_message_seq
   WHERE t.phase IN ('completed','failed','canceled') AND t.completed_at IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM managed_subagent_returns r WHERE r.child_turn_id = t.id)
@@ -250,11 +250,11 @@ const unreturnedManagedResults = `
   SELECT caller.caller_json, a.id, NULL, a.provider_id, q.state, q.reason, q.updated_at, NULL, NULL, q.request_id
   FROM managed_subagent_callers caller
   JOIN auxiliary_sessions a ON a.id = caller.child_session_id
-  JOIN session_turn_queue_v6 q ON q.auxiliary_session_id = a.id AND q.incarnation_id = a.created_at
+  JOIN session_turn_queue q ON q.auxiliary_session_id = a.id AND q.incarnation_id = a.created_at
   WHERE q.state IN ('failed','canceled') AND q.turn_id IS NULL AND q.input_turn_id IS NULL
     AND q.user_message_seq IS NULL
     AND NOT EXISTS (
-      SELECT 1 FROM session_turn_queue_v6 returned,
+      SELECT 1 FROM session_turn_queue returned,
         json_each(returned.accepted_json, '$.origin.subagentResults') source
       WHERE COALESCE(returned.auxiliary_session_id, returned.session_id) = json_extract(caller.caller_json, '$.sessionId')
         AND returned.incarnation_id = json_extract(caller.caller_json, '$.incarnationId')
@@ -265,16 +265,16 @@ const unreturnedManagedResults = `
     )`;
 
 /** 指定所有者の受付・取得・送出権・回復を SQLite のトランザクションで管理する。 */
-export class SessionTurnQueueStorageV6 {
+export class SessionTurnQueueStorage {
   private readonly db: DatabaseSync;
 
-  /** 既存接続を使うか指定パスを開く。新しく接続する場合は必要な V6 スキーマを準備する。 */
+  /** 既存接続を使うか指定パスを開く。新しく接続する場合は必要なスキーマを準備する。 */
   constructor(
     dbPath: string | DatabaseSync,
     private readonly onConversationChanged?: ConversationMutationSink,
   ) {
     this.db = typeof dbPath === "string" ? openAppDatabase(dbPath) : dbPath;
-    if (typeof dbPath === "string") ensureV6Schema(this.db);
+    if (typeof dbPath === "string") ensureDatabaseSchema(this.db);
   }
 
   /** キューの読み書きで使用していた SQLite 接続を閉じる。 */
@@ -331,7 +331,7 @@ export class SessionTurnQueueStorageV6 {
       .prepare(
         `
       SELECT session_role AS role, parent_session_id AS parentId
-      FROM sessions_v6 WHERE id=? AND incarnation_id=? AND session_kind='default'
+      FROM sessions WHERE id=? AND incarnation_id=? AND session_kind='default'
     `,
       )
       .get(mainId, mainIncarnation) as
@@ -361,10 +361,10 @@ export class SessionTurnQueueStorageV6 {
         .prepare(
           `
         SELECT DISTINCT parent.id AS sessionId, parent.incarnation_id AS incarnationId
-        FROM session_lifecycle_operations_v6 operation, json_each(operation.targets_json) target
-        JOIN sessions_v6 parent ON parent.id=json_extract(target.value, '$.parentSessionId')
+        FROM session_lifecycle_operations operation, json_each(operation.targets_json) target
+        JOIN sessions parent ON parent.id=json_extract(target.value, '$.parentSessionId')
           AND parent.incarnation_id=json_extract(target.value, '$.parentIncarnationId')
-        JOIN sessions_v6 child ON child.id=json_extract(target.value, '$.id')
+        JOIN sessions child ON child.id=json_extract(target.value, '$.id')
           AND child.incarnation_id=json_extract(target.value, '$.incarnationId')
         WHERE operation.kind='create' AND operation.phase='complete'
           AND child.id=? AND child.incarnation_id=? AND child.parent_session_id=parent.id
@@ -544,7 +544,7 @@ export class SessionTurnQueueStorageV6 {
     if (!existing) {
       const pending = this.db
         .prepare(
-          `SELECT 1 FROM session_turn_queue_v6
+          `SELECT 1 FROM session_turn_queue
            WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?
              AND state IN ('queued', 'starting', 'running')
              AND json_extract(accepted_json, '$.origin.kind') = 'command-check-in'
@@ -596,7 +596,7 @@ export class SessionTurnQueueStorageV6 {
   cancelPendingCommandCheckIns(executionId: string): void {
     this.db
       .prepare(
-        `UPDATE session_turn_queue_v6
+        `UPDATE session_turn_queue
          SET state = 'canceled',
              reason = COALESCE(reason, 'The command is no longer running.'),
              updated_at = ?
@@ -637,7 +637,7 @@ export class SessionTurnQueueStorageV6 {
       if (!asInput) {
         const unclaimed = this.db
           .prepare(
-            `SELECT id FROM session_turn_queue_v6
+            `SELECT id FROM session_turn_queue
         WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?
           AND state = 'queued' AND json_type(accepted_json, '$.origin.subagentResults') = 'array'`,
           )
@@ -759,7 +759,7 @@ export class SessionTurnQueueStorageV6 {
         if (!denied) return receipt;
         this.db
           .prepare(
-            `UPDATE session_turn_queue_v6 SET state = 'failed', reason = ? WHERE id = ?`,
+            `UPDATE session_turn_queue SET state = 'failed', reason = ? WHERE id = ?`,
           )
           .run(`Orchestration is off for ${denied}.`, receipt.id);
         return null;
@@ -782,7 +782,7 @@ export class SessionTurnQueueStorageV6 {
     this.db
       .prepare("DELETE FROM managed_subagent_returns WHERE receipt_id = ?")
       .run(id);
-    this.db.prepare("DELETE FROM session_turn_queue_v6 WHERE id = ?").run(id);
+    this.db.prepare("DELETE FROM session_turn_queue WHERE id = ?").run(id);
   }
 
   /** 受付を正規化し、同じ要求キーの再送は内容一致時だけ再利用する。新規受付と必要なドラフト消費・送出権取得をまとめて行う。 */
@@ -844,7 +844,7 @@ export class SessionTurnQueueStorageV6 {
             : target?.parent_session_id !== completionTarget.mainSessionId ||
               !this.db
                 .prepare(
-                  "SELECT 1 FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
+                  "SELECT 1 FROM sessions WHERE id = ? AND incarnation_id = ?",
                 )
                 .get(
                   completionTarget.mainSessionId,
@@ -913,7 +913,7 @@ export class SessionTurnQueueStorageV6 {
       }
       const existing = this.db
         .prepare(
-          "SELECT * FROM session_turn_queue_v6 WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ? AND request_id = ?",
+          "SELECT * FROM session_turn_queue WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ? AND request_id = ?",
         )
         .get(owner.sessionId, owner.incarnationId, requestId) as
         QueueRow | undefined;
@@ -997,7 +997,7 @@ export class SessionTurnQueueStorageV6 {
       }
       this.db
         .prepare(
-          `INSERT INTO session_turn_queue_v6
+          `INSERT INTO session_turn_queue
         (id, session_id, auxiliary_session_id, incarnation_id, request_id, state, captured_json, accepted_json, source_display_position, copilot_auxiliary_fast_explicit, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
         )
@@ -1020,7 +1020,7 @@ export class SessionTurnQueueStorageV6 {
         );
       this.db
         .prepare(
-          "UPDATE session_turn_queue_v6 SET queue_position = CASE WHEN ? THEN 0 ELSE sequence END WHERE id = ?",
+          "UPDATE session_turn_queue SET queue_position = CASE WHEN ? THEN 0 ELSE sequence END WHERE id = ?",
         )
         .run(isManagedSubagentDelivery(acceptance.origin) ? 1 : 0, id);
       const claimed = claim
@@ -1047,7 +1047,7 @@ export class SessionTurnQueueStorageV6 {
   ): void {
     this.db
       .prepare(
-        `UPDATE session_turn_queue_v6 SET source_display_verified = ?, source_display_position = CASE WHEN ? THEN source_display_position ELSE NULL END
+        `UPDATE session_turn_queue SET source_display_verified = ?, source_display_position = CASE WHEN ? THEN source_display_position ELSE NULL END
       WHERE id = ? AND json_extract(accepted_json, '$.origin.actorSessionId') = ?
         AND json_extract(accepted_json, '$.origin.actorIncarnationId') = ? AND json_extract(accepted_json, '$.origin.actorTurnId') = ?`,
       )
@@ -1078,7 +1078,7 @@ export class SessionTurnQueueStorageV6 {
   ): SessionTurnQueueReceipt | null {
     const row = this.db
       .prepare(
-        `SELECT * FROM session_turn_queue_v6
+        `SELECT * FROM session_turn_queue
         WHERE incarnation_id = :incarnationId AND request_id = :requestId
           AND (auxiliary_session_id = :sessionId
             OR (auxiliary_session_id IS NULL AND session_id = :sessionId))`,
@@ -1098,7 +1098,7 @@ export class SessionTurnQueueStorageV6 {
   ): QueueRow[] {
     return this.db
       .prepare(
-        `SELECT * FROM session_turn_queue_v6
+        `SELECT * FROM session_turn_queue
         WHERE session_id = ? AND auxiliary_session_id IS ? AND incarnation_id = ?
           AND state IN ('queued', 'starting', 'running', 'failed', 'interrupted')
         ORDER BY queue_position, sequence`,
@@ -1128,10 +1128,10 @@ export class SessionTurnQueueStorageV6 {
           const anchor = this.db
             .prepare(
               `
-            SELECT MIN(t.user_message_seq) AS seq FROM session_turns_v6 t
+            SELECT MIN(t.user_message_seq) AS seq FROM session_turns t
             WHERE t.${ownerColumn} = ?
               AND (t.started_at > ? OR (t.started_at = ? AND EXISTS (
-                SELECT 1 FROM session_turn_queue_v6 next
+                SELECT 1 FROM session_turn_queue next
                 WHERE next.${ownerColumn} = t.${ownerColumn}
                   AND next.incarnation_id = ? AND next.turn_id = CAST(t.id AS TEXT)
                   AND next.input_turn_id IS NULL AND next.sequence > ?
@@ -1259,7 +1259,7 @@ export class SessionTurnQueueStorageV6 {
       .prepare(
         actor.kind === "main"
           ? `SELECT s.title, ${MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS}
-             FROM sessions_v6 s WHERE s.id = ? AND s.incarnation_id = ?`
+             FROM sessions s WHERE s.id = ? AND s.incarnation_id = ?`
           : `SELECT a.title, ${AUXILIARY_PUBLIC_CHARACTER_NAME} AS character_name
              FROM auxiliary_sessions a WHERE a.id = ? AND a.created_at = ?`,
       )
@@ -1427,7 +1427,7 @@ export class SessionTurnQueueStorageV6 {
     return this.withOwner(owner, () => {
       const row = this.db
         .prepare(
-          "SELECT * FROM session_turn_queue_v6 WHERE id = ? AND COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?",
+          "SELECT * FROM session_turn_queue WHERE id = ? AND COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?",
         )
         .get(id, owner.sessionId, owner.incarnationId) as QueueRow | undefined;
       return row ? this.toReceipt(row) : null;
@@ -1453,7 +1453,7 @@ export class SessionTurnQueueStorageV6 {
     return this.withOwner(owner, () => {
       const rows = this.db
         .prepare(
-          `SELECT * FROM session_turn_queue_v6
+          `SELECT * FROM session_turn_queue
         WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ? AND sequence > ? ORDER BY sequence LIMIT ?`,
         )
         .all(
@@ -1478,8 +1478,8 @@ export class SessionTurnQueueStorageV6 {
       (
         this.db
           .prepare(
-            `SELECT DISTINCT COALESCE(q.auxiliary_session_id, q.session_id) AS session_id, q.incarnation_id FROM session_turn_queue_v6 q
-      JOIN sessions_v6 s ON s.id = q.session_id
+            `SELECT DISTINCT COALESCE(q.auxiliary_session_id, q.session_id) AS session_id, q.incarnation_id FROM session_turn_queue q
+      JOIN sessions s ON s.id = q.session_id
       LEFT JOIN auxiliary_sessions a ON a.id = q.auxiliary_session_id AND a.parent_session_id = s.id
       WHERE ((q.auxiliary_session_id IS NULL AND s.incarnation_id = q.incarnation_id)
         OR (a.created_at = q.incarnation_id))
@@ -1522,7 +1522,7 @@ export class SessionTurnQueueStorageV6 {
     if (
       this.db
         .prepare(
-          `SELECT 1 FROM session_turn_queue_v6 WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?
+          `SELECT 1 FROM session_turn_queue WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?
       AND state IN ('starting', 'running') LIMIT 1`,
         )
         .get(owner.sessionId, owner.incarnationId)
@@ -1530,7 +1530,7 @@ export class SessionTurnQueueStorageV6 {
       return null;
     const row = this.db
       .prepare(
-        `SELECT q.* FROM session_turn_queue_v6 q WHERE COALESCE(q.auxiliary_session_id, q.session_id) = ? AND q.incarnation_id = ?
+        `SELECT q.* FROM session_turn_queue q WHERE COALESCE(q.auxiliary_session_id, q.session_id) = ? AND q.incarnation_id = ?
       AND q.state = 'queued' AND ${eligibleDeliverySql}
       ${
         unreleasedSourceTurnIds.length
@@ -1566,7 +1566,7 @@ export class SessionTurnQueueStorageV6 {
     }
     this.db
       .prepare(
-        "UPDATE session_turn_queue_v6 SET state = 'starting', dispatched_json = ?, updated_at = ? WHERE id = ?",
+        "UPDATE session_turn_queue SET state = 'starting', dispatched_json = ?, updated_at = ? WHERE id = ?",
       )
       .run(capturedJson(captured), new Date().toISOString(), row.id);
     return this.required(owner, row.id);
@@ -1596,7 +1596,7 @@ export class SessionTurnQueueStorageV6 {
         throw new Error("Queue receipt is not starting a normal turn.");
       this.db
         .prepare(
-          "UPDATE session_turn_queue_v6 SET state = 'running', turn_id = ?, user_message_seq = ?, updated_at = ? WHERE id = ?",
+          "UPDATE session_turn_queue SET state = 'running', turn_id = ?, user_message_seq = ?, updated_at = ? WHERE id = ?",
         )
         .run(input.turnId, input.userMessageSeq, new Date().toISOString(), id);
       acknowledgeBeforeScheduleRunStart(this.db, "receipt_id", id);
@@ -1666,15 +1666,15 @@ export class SessionTurnQueueStorageV6 {
       }
       const turn = this.db
         .prepare(
-          `SELECT t.id, t.auxiliary_session_id FROM session_turns_v6 t WHERE t.phase = 'running'
+          `SELECT t.id, t.auxiliary_session_id FROM session_turns t WHERE t.phase = 'running'
         ${targetKind === "main" ? "AND t.auxiliary_session_id IS NULL" : targetKind === "auxiliary" ? "AND t.session_id IS NULL" : ""}
         AND ((t.session_id = ? AND t.auxiliary_session_id IS NULL AND EXISTS
-          (SELECT 1 FROM sessions_v6 s WHERE s.id = t.session_id AND s.incarnation_id = ?
+          (SELECT 1 FROM sessions s WHERE s.id = t.session_id AND s.incarnation_id = ?
             AND json_extract(s.runtime_policy_json, '$.runState') = 'running')
-          AND t.id = (SELECT MAX(id) FROM session_turns_v6 WHERE session_id = t.session_id))
+          AND t.id = (SELECT MAX(id) FROM session_turns WHERE session_id = t.session_id))
         OR (t.auxiliary_session_id = ? AND t.session_id IS NULL AND EXISTS
           (SELECT 1 FROM auxiliary_sessions a WHERE a.id = t.auxiliary_session_id AND a.created_at = ? AND a.run_state = 'running')
-          AND t.id = (SELECT MAX(id) FROM session_turns_v6 WHERE auxiliary_session_id = t.auxiliary_session_id)))`,
+          AND t.id = (SELECT MAX(id) FROM session_turns WHERE auxiliary_session_id = t.auxiliary_session_id)))`,
         )
         .get(
           owner.sessionId,
@@ -1720,7 +1720,7 @@ export class SessionTurnQueueStorageV6 {
           : dispatch;
       const result = this.db
         .prepare(
-          `UPDATE session_turn_queue_v6 SET state = 'starting', dispatched_json = ?, turn_id = ?, input_turn_id = ?, updated_at = ?
+          `UPDATE session_turn_queue SET state = 'starting', dispatched_json = ?, turn_id = ?, input_turn_id = ?, updated_at = ?
         WHERE id = ? AND state = 'queued'`,
         )
         .run(
@@ -1755,7 +1755,7 @@ export class SessionTurnQueueStorageV6 {
         throw new Error("The queued input cannot be restored.");
       this.db
         .prepare(
-          `UPDATE session_turn_queue_v6 SET state = 'queued', turn_id = NULL, input_turn_id = NULL, dispatched_json = NULL, updated_at = ? WHERE id = ?`,
+          `UPDATE session_turn_queue SET state = 'queued', turn_id = NULL, input_turn_id = NULL, dispatched_json = NULL, updated_at = ? WHERE id = ?`,
         )
         .run(new Date().toISOString(), id);
       return this.required(owner, id);
@@ -1786,7 +1786,7 @@ export class SessionTurnQueueStorageV6 {
       const now = new Date().toISOString();
       this.db
         .prepare(
-          "UPDATE session_turn_queue_v6 SET state = ?, reason = ?, updated_at = ? WHERE id = ?",
+          "UPDATE session_turn_queue SET state = ?, reason = ?, updated_at = ? WHERE id = ?",
         )
         .run(state, reason ?? null, now, id);
       const settled = this.required(owner, id);
@@ -1817,7 +1817,7 @@ export class SessionTurnQueueStorageV6 {
       const now = new Date().toISOString();
       this.db
         .prepare(
-          "UPDATE session_turn_queue_v6 SET state = 'canceled', updated_at = ? WHERE id = ?",
+          "UPDATE session_turn_queue SET state = 'canceled', updated_at = ? WHERE id = ?",
         )
         .run(now, id);
       const canceled = this.required(owner, id);
@@ -1872,7 +1872,7 @@ export class SessionTurnQueueStorageV6 {
       ).toISOString();
       this.db
         .prepare(
-          "UPDATE session_turn_queue_v6 SET captured_json = ?, updated_at = ? WHERE id = ? AND state = 'queued'",
+          "UPDATE session_turn_queue SET captured_json = ?, updated_at = ? WHERE id = ? AND state = 'queued'",
         )
         .run(capturedJson(captured), updatedAt, id);
       return this.required(owner, id);
@@ -1913,7 +1913,7 @@ export class SessionTurnQueueStorageV6 {
         return { outcome: "conflict", receipts };
       }
       const update = this.db.prepare(
-        "UPDATE session_turn_queue_v6 SET queue_position = ?, updated_at = ? WHERE id = ?",
+        "UPDATE session_turn_queue SET queue_position = ?, updated_at = ? WHERE id = ?",
       );
       const now = new Date().toISOString();
       queuedIds.forEach((id, index) =>
@@ -1937,7 +1937,7 @@ export class SessionTurnQueueStorageV6 {
     );
     if (result.changed)
       this.onConversationChanged?.(
-        result.auxiliary ? "auxiliary_session_messages" : "session_messages_v6",
+        result.auxiliary ? "auxiliary_session_messages" : "session_messages",
         target.sessionId,
       );
     return Number(result.changed);
@@ -1950,7 +1950,7 @@ export class SessionTurnQueueStorageV6 {
   ): SessionTurnQueueReceipt {
     const row = this.db
       .prepare(
-        "SELECT * FROM session_turn_queue_v6 WHERE id = ? AND COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?",
+        "SELECT * FROM session_turn_queue WHERE id = ? AND COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?",
       )
       .get(id, owner.sessionId, owner.incarnationId) as QueueRow | undefined;
     if (!row) throw new Error("Queue receipt not found or owner mismatch.");
@@ -1963,7 +1963,7 @@ export class SessionTurnQueueStorageV6 {
     if (receipt.accepted?.origin?.deliveryTiming === "after_source_turn") {
       const source = this.db
         .prepare(
-          `SELECT ${sourceTurnPhaseSql} AS phase FROM session_turn_queue_v6 q WHERE q.id = ?`,
+          `SELECT ${sourceTurnPhaseSql} AS phase FROM session_turn_queue q WHERE q.id = ?`,
         )
         .get(row.id) as {
         phase: SessionTurnQueueReceipt["sourceTurnPhase"] | null;
@@ -1980,9 +1980,7 @@ export class SessionTurnQueueStorageV6 {
   ): T {
     return this.transaction(() => {
       const main = this.db
-        .prepare(
-          "SELECT 1 FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
-        )
+        .prepare("SELECT 1 FROM sessions WHERE id = ? AND incarnation_id = ?")
         .get(owner.sessionId, owner.incarnationId);
       const auxiliary = this.db
         .prepare(
@@ -2027,7 +2025,7 @@ export function claimCollectedQueueInput(
 ): void {
   if (!input.collection) return;
   assertRuntimeTurnAdmission();
-  new SessionTurnQueueStorageV6(db).claimForInput(
+  new SessionTurnQueueStorage(db).claimForInput(
     owner,
     input.queueId,
     input.inputTurnId,

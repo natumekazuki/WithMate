@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import type { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import path from "node:path";
 import { it } from "node:test";
 import type {
+  Options,
   query,
   ResolvedSettings,
   SDKUserMessage,
@@ -414,6 +417,141 @@ it("Claude and OpenCode discovery sanitize metadata failures and close their own
   assert.equal(openCodeClosed, 1);
 });
 
+/** Claude のモデル探索で workspacePath を cwd に使い、起動前拒否と実行中の取消・期限・失敗で子プロセス終了まで回収することを確かめる。 */
+it("Claude discovery enforces pre-query gates, workspace cwd, deadline and child cleanup", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const workspacePath = path.resolve("claude-discovery-workspace");
+  for (const outcome of [
+    "managed",
+    "settings-failure",
+    "pre-canceled",
+  ] as const) {
+    let queryCalls = 0;
+    const inspectedCwds: string[] = [];
+    const controller = new AbortController();
+    if (outcome === "pre-canceled") controller.abort();
+    const adapter = new ClaudeAdapter({
+      query: (() => {
+        queryCalls++;
+        throw new Error("Unexpected query");
+      }) as unknown as typeof query,
+      /** 検査に渡された cwd を記録し、managed 設定または検査失敗を返す。 */
+      resolveSettings: async (options) => {
+        inspectedCwds.push(options?.cwd ?? "");
+        assert.deepEqual(options?.settingSources, []);
+        if (outcome === "settings-failure")
+          throw new Error("secret-settings-error");
+        return {
+          sources:
+            outcome === "managed" ? [{ source: "managed", settings: {} }] : [],
+          effective: {},
+          provenance: {},
+        } as ResolvedSettings;
+      },
+    });
+    await assert.rejects(
+      adapter.listModels({
+        ...input(),
+        workspacePath,
+        signal: controller.signal,
+      }),
+      {
+        message:
+          outcome === "pre-canceled"
+            ? "Claude model discovery canceled"
+            : "Claude models could not be retrieved",
+      },
+    );
+    assert.equal(queryCalls, 0);
+    assert.deepEqual(
+      inspectedCwds,
+      outcome === "pre-canceled" ? [] : [workspacePath],
+    );
+  }
+  for (const outcome of ["cancel", "deadline", "failure"] as const) {
+    const controller = new AbortController();
+    const child = Object.assign(new EventEmitter(), {
+      pid: 123,
+      stderr: {
+        /** 終了待ちを検証する間は stderr エラーを発生させない。 */
+        on() {},
+        /** stderr の読み捨て要求を受ける。 */
+        resume() {},
+      },
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let childClosed = false;
+    let closeCalls = 0;
+    const adapter = new ClaudeAdapter({
+      /** workspacePath に対する設定検査を正常通過させる。 */
+      resolveSettings: async (options) => {
+        assert.equal(options?.cwd, workspacePath);
+        assert.deepEqual(options?.settingSources, []);
+        return {
+          sources: [],
+          effective: {},
+          provenance: {},
+        } as ResolvedSettings;
+      },
+      spawnProcess: ((
+        _command: string,
+        _args: string[],
+        options: { windowsHide?: boolean },
+      ) => {
+        assert.equal(options?.windowsHide, true);
+        return child;
+      }) as unknown as typeof spawn,
+      query: (({ options }: { options: Options }) => {
+        assert.equal(options.cwd, workspacePath);
+        assert.deepEqual(options.mcpServers, {});
+        options.spawnClaudeCodeProcess!({
+          command: "claude",
+          args: [],
+          cwd: options.cwd ?? "",
+          env: process.env,
+          signal: options.abortController!.signal,
+        });
+        return {
+          /** モデル一覧待機へ到達したことを知らせ、ケースごとに失敗または保留を返す。 */
+          supportedModels: async () => {
+            entered();
+            if (outcome === "failure") throw new Error("secret-sdk-failure");
+            return new Promise<never>(() => undefined);
+          },
+          /** 終了要求を記録し、非同期に子プロセス終了を通知する。 */
+          close: () => {
+            closeCalls++;
+            setImmediate(() => {
+              childClosed = true;
+              child.emit("close");
+            });
+          },
+        };
+      }) as unknown as typeof query,
+    });
+    const request = adapter.listModels({
+      ...input(),
+      workspacePath,
+      signal: controller.signal,
+    });
+    const rejection = assert.rejects(request, {
+      message:
+        outcome === "failure"
+          ? "Claude models could not be retrieved"
+          : "Claude model discovery canceled",
+    });
+    await started;
+    if (outcome === "deadline") context.mock.timers.tick(30_000);
+    else if (outcome === "cancel") controller.abort();
+    await rejection;
+    assert.equal(closeCalls, 1);
+    assert.equal(childClosed, true);
+  }
+});
+
 /** 候補を得られても、探索で所有したプロセスの停止に失敗したときは成功を返さない。 */
 it("Model discovery rejects a catalog when owned process cleanup fails", async () => {
   const codex = new CodexAdapter(undefined, {
@@ -429,6 +567,56 @@ it("Model discovery rejects a catalog when owned process cleanup fails", async (
   await assert.rejects(codex.listModels(input()), {
     message: "Codex model discovery process cleanup failed",
   });
+  const claudeChild = Object.assign(new EventEmitter(), {
+    pid: 123,
+    stderr: {
+      /** 停止失敗時の後片付け検証中は stderr エラーを発生させない。 */
+      on() {},
+      /** stderr の読み捨て要求を受ける。 */
+      resume() {},
+    },
+  });
+  let claudeChildClosed = false;
+  let claudeAbortSignal: AbortSignal | undefined;
+  const claude = new ClaudeAdapter({
+    /** 設定検査を通過させ、close 失敗時の後片付けだけを検証する。 */
+    resolveSettings: async () =>
+      ({ sources: [], effective: {}, provenance: {} }) as ResolvedSettings,
+    spawnProcess: (() => claudeChild) as unknown as typeof spawn,
+    query: (({ options }: { options: Options }) => {
+      claudeAbortSignal = options.abortController?.signal;
+      options.spawnClaudeCodeProcess!({
+        command: "claude",
+        args: [],
+        cwd: options.cwd ?? "",
+        env: process.env,
+        signal: options.abortController!.signal,
+      });
+      return {
+        /** 候補取得自体は成功させる。 */
+        supportedModels: async () => [
+          {
+            value: "model",
+            displayName: "Model",
+            supportsEffort: false,
+          },
+        ],
+        /** close で生のエラーを投げつつ、非同期に子プロセス終了を通知する。 */
+        close: () => {
+          setImmediate(() => {
+            claudeChildClosed = true;
+            claudeChild.emit("close");
+          });
+          throw new Error("secret-token");
+        },
+      };
+    }) as unknown as typeof query,
+  });
+  await assert.rejects(claude.listModels(input()), {
+    message: "Claude model discovery process cleanup failed",
+  });
+  assert.equal(claudeAbortSignal?.aborted, true);
+  assert.equal(claudeChildClosed, true);
   const client = {
     model: {
       /** 利用できる OpenCode 候補を一件返す。 */ list: async () => ({

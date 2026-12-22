@@ -15,13 +15,13 @@ import {
   type Session,
 } from "../../src-shared/session/session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 
 /** 隔離 DB の保存履歴を、種類と時刻の混在、世代の境界、後から確定する結果を含めて読む。 */
 test("saved Crew logs page across real owners, sources and timestamp formats", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-log-read-"));
-  const dbPath = join(directory, "withmate-v6.db");
-  const worker = createV6StorageWorkerBundle({
+  const dbPath = join(directory, "withmate.sqlite");
+  const worker = createStorageWorkerBundle({
     dbPath,
     userDataPath: directory,
   });
@@ -172,7 +172,7 @@ test("saved Crew logs page across real owners, sources and timestamp formats", a
       db.prepare(
         "UPDATE auxiliary_session_messages SET created_at=? WHERE auxiliary_session_id=?",
       ).run(withOffset, managed.sessionId);
-      const addReceipt = db.prepare(`INSERT INTO session_turn_queue_v6
+      const addReceipt = db.prepare(`INSERT INTO session_turn_queue
         (id, session_id, incarnation_id, request_id, state, captured_json, user_message_seq, created_at, updated_at)
         VALUES (?, ?, ?, ?, 'failed', ?, ?, ?, ?)`);
       addReceipt.run(

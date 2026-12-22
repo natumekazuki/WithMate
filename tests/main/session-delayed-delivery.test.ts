@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   SessionTurnQueueService,
   type SessionTurnQueueServiceDeps,
@@ -27,7 +27,7 @@ import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "withmate-delayed-delivery-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     workerUrl: new URL(
       "../../src-electron/storage/storage-worker-entry.ts",
@@ -39,7 +39,7 @@ async function fixture() {
     ),
     workerOptions: { execArgv: ["--import", "tsx"] },
   };
-  let bundle = createV6StorageWorkerBundle(options);
+  let bundle = createStorageWorkerBundle(options);
   await bundle.initialize();
   /** 各要求にセッションの ID と現在の incarnation を組み合わせる。 */
   const owner = (session: Session) => ({
@@ -211,7 +211,7 @@ async function fixture() {
     /** 同一 DB の保存済み状態を、新たに起動する Worker から読み取れるようにする。 */
     async reopen() {
       await bundle.client.close();
-      bundle = createV6StorageWorkerBundle(options);
+      bundle = createStorageWorkerBundle(options);
       await bundle.initialize();
     },
     /** Worker が DB を閉じた後に一時領域を削除する。 */
@@ -693,7 +693,7 @@ test("起動回収が実在する元Turnを確定した場合にだけ遅延配�
     const dispatched: SessionTurnQueueReceipt[] = [];
     service = f.service(recipient, dispatched);
     db.exec(
-      "CREATE TRIGGER fail_recovery BEFORE UPDATE ON session_turns_v6 WHEN NEW.phase = 'failed' BEGIN SELECT RAISE(ABORT, 'recovery refused'); END",
+      "CREATE TRIGGER fail_recovery BEFORE UPDATE ON session_turns WHEN NEW.phase = 'failed' BEGIN SELECT RAISE(ABORT, 'recovery refused'); END",
     );
     await assert.rejects(service.start(), /recovery refused/);
     assert.equal(dispatched.length, 0);

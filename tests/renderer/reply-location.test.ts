@@ -8,9 +8,9 @@ import {
   locateReply,
   locateSentInstruction,
 } from "../../src/chat/conversation/reply-location.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
 import {
   buildNewSession,
@@ -28,9 +28,9 @@ import { executionWindowResultSchemas } from "../../src-shared/session/session-e
 test("legacy reply receipts locate only the exact outgoing card in its parent's projection", async () => {
   const dir = await mkdtemp(join(tmpdir(), "withmate-reply-location-"));
   const db = join(dir, "synthetic.db");
-  const sessions = new SessionStorageV6(db);
-  const turns = new SessionTurnStorageV6(db);
-  const queue = new SessionTurnQueueStorageV6(db);
+  const sessions = new SessionStorage(db);
+  const turns = new SessionTurnStorage(db);
+  const queue = new SessionTurnQueueStorage(db);
   const read = new SessionExecutionReadStorage(db);
   try {
     const seed = buildNewSession({

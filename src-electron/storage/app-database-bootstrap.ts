@@ -3,34 +3,36 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import {
-  APP_DATABASE_V6_FILENAME,
-  ensureV6Schema,
-  isValidV6Database,
-  resolveV6FreshDatabasePath,
-} from "./database-schema-v6.js";
+  APP_DATABASE_FILENAME,
+  PREVIOUS_DATABASE_SCHEMA_VERSION,
+  ensureDatabaseSchema,
+  readDatabaseUserVersion,
+  isValidAppDatabase,
+  resolveAppDatabasePath,
+} from "./database-schema.js";
 import {
   assertManagedDatabaseFile,
   openAppDatabase,
   replaceAppDatabaseContents,
 } from "./sqlite-connection.js";
 
-/** 確定した V6 DB のパスと、この呼び出しで新規作成したかどうかを示す。 */
-export type V6FreshDatabaseBootstrapResult = {
+/** 確定した DB のパスと、この呼び出しで新規作成したかどうかを示す。 */
+export type DatabaseBootstrapResult = {
   dbPath: string;
   created: boolean;
 };
 
 /** 一時 DB の作成時に、標準のスキーマに代えて適用する SQL を指定できる。 */
-type V6FreshDatabaseBootstrapOptions = {
+type DatabaseBootstrapOptions = {
   schemaSql?: readonly string[];
 };
 
 /** 既存の現用DBを検証する。新規作成時は一時 DB の検証後にだけ公開し、並行作成で確定した有効な DB は再利用する。 */
-export async function createOrVerifyV6FreshDatabase(
+export async function createOrVerifyAppDatabase(
   userDataPath: string,
-  options: V6FreshDatabaseBootstrapOptions = {},
-): Promise<V6FreshDatabaseBootstrapResult> {
-  const dbPath = resolveV6FreshDatabasePath(userDataPath);
+  options: DatabaseBootstrapOptions = {},
+): Promise<DatabaseBootstrapResult> {
+  const dbPath = resolveAppDatabasePath(userDataPath);
   const exists = lstatSync(dbPath, { throwIfNoEntry: false }) !== undefined;
   if (exists) assertManagedDatabaseFile(dbPath);
   for (const suffix of ["-wal", "-shm", "-journal"]) {
@@ -38,15 +40,22 @@ export async function createOrVerifyV6FreshDatabase(
     if (!lstatSync(sidecar, { throwIfNoEntry: false })) continue;
     if (!exists) {
       throw new Error(
-        `Database sidecar exists without ${APP_DATABASE_V6_FILENAME}. No database was initialized.`,
+        `Database sidecar exists without ${APP_DATABASE_FILENAME}. No database was initialized.`,
       );
     }
     assertManagedDatabaseFile(sidecar);
   }
   if (exists) {
-    if (!isValidV6Database(dbPath)) {
+    if (readDatabaseUserVersion(dbPath) === PREVIOUS_DATABASE_SCHEMA_VERSION) {
+      const db = openAppDatabase(dbPath);
+      try {
+        ensureDatabaseSchema(db);
+      } finally {
+        db.close();
+      }
+    } else if (!isValidAppDatabase(dbPath)) {
       throw new Error(
-        `${APP_DATABASE_V6_FILENAME} exists but does not match the V6 foundation schema.`,
+        `${APP_DATABASE_FILENAME} exists but does not match the current schema.`,
       );
     }
     return { dbPath, created: false };
@@ -54,9 +63,9 @@ export async function createOrVerifyV6FreshDatabase(
 
   mkdirSync(dirname(dbPath), { recursive: true });
   const tempDirectoryPath = await mkdtemp(
-    join(dirname(dbPath), ".withmate-v6-bootstrap-"),
+    join(dirname(dbPath), ".withmate-bootstrap-"),
   );
-  const tempDbPath = join(tempDirectoryPath, APP_DATABASE_V6_FILENAME);
+  const tempDbPath = join(tempDirectoryPath, APP_DATABASE_FILENAME);
 
   try {
     const db = openAppDatabase(tempDbPath);
@@ -68,7 +77,7 @@ export async function createOrVerifyV6FreshDatabase(
           db.exec(statement);
         }
       } else {
-        ensureV6Schema(db);
+        ensureDatabaseSchema(db);
       }
       db.exec("COMMIT;");
       committed = true;
@@ -86,9 +95,9 @@ export async function createOrVerifyV6FreshDatabase(
       db.close();
     }
 
-    if (!isValidV6Database(tempDbPath)) {
+    if (!isValidAppDatabase(tempDbPath)) {
       throw new Error(
-        `Failed to create a valid ${APP_DATABASE_V6_FILENAME} foundation database.`,
+        `Failed to create a valid ${APP_DATABASE_FILENAME} database.`,
       );
     }
 
@@ -101,7 +110,7 @@ export async function createOrVerifyV6FreshDatabase(
         error.code === "EEXIST"
       ) {
         assertManagedDatabaseFile(dbPath);
-        if (isValidV6Database(dbPath)) return { dbPath, created: false };
+        if (isValidAppDatabase(dbPath)) return { dbPath, created: false };
       }
       throw error;
     }
@@ -113,9 +122,9 @@ export async function createOrVerifyV6FreshDatabase(
 }
 
 /** 明示 Reset では検証済みの空スキーマを使い、現用ファイルを置き換えずに内容を更新する。 */
-export async function resetExistingV6Database(
+export async function resetExistingDatabase(
   userDataPath: string,
 ): Promise<void> {
-  const dbPath = resolveV6FreshDatabasePath(userDataPath);
-  await replaceAppDatabaseContents(dbPath, ensureV6Schema);
+  const dbPath = resolveAppDatabasePath(userDataPath);
+  await replaceAppDatabaseContents(dbPath, ensureDatabaseSchema);
 }

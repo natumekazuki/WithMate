@@ -5,15 +5,15 @@ import os from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import {
   SessionNotFoundError,
   SessionRunningTurnStartConflictError,
 } from "../../src-electron/session/session-storage-errors.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import {
   buildNewSession,
@@ -71,10 +71,10 @@ test("queued開始・終端はmessage・minimum turn・receiptを原子的に保
   const temporary = await mkdtemp(
     join(os.tmpdir(), "withmate-atomic-queue-start-"),
   );
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
-  const queue = new SessionTurnQueueStorageV6(dbPath);
-  const turns = new SessionTurnStorageV6(dbPath);
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
+  const queue = new SessionTurnQueueStorage(dbPath);
+  const turns = new SessionTurnStorage(dbPath);
   const db = new DatabaseSync(dbPath);
   try {
     const saved = sessions.insertSession({
@@ -202,8 +202,8 @@ test("queued開始・終端はmessage・minimum turn・receiptを原子的に保
     for (const target of ["turn", "receipt"] as const) {
       db.exec(
         target === "turn"
-          ? "CREATE TRIGGER fail_queue_start BEFORE INSERT ON session_turns_v6 BEGIN SELECT RAISE(ABORT, 'atomic start failed'); END"
-          : "CREATE TRIGGER fail_queue_start BEFORE UPDATE ON session_turn_queue_v6 WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'atomic start failed'); END",
+          ? "CREATE TRIGGER fail_queue_start BEFORE INSERT ON session_turns BEGIN SELECT RAISE(ABORT, 'atomic start failed'); END"
+          : "CREATE TRIGGER fail_queue_start BEFORE UPDATE ON session_turn_queue WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'atomic start failed'); END",
       );
       await assert.rejects(
         service.persistQueuedTurnStart(runtime, 2, receipt.id, turn),
@@ -296,7 +296,7 @@ test("queued開始・終端はmessage・minimum turn・receiptを原子的に保
       },
     };
     db.exec(
-      "CREATE TRIGGER fail_queue_terminal BEFORE UPDATE ON session_turn_queue_v6 WHEN NEW.state = 'completed' BEGIN SELECT RAISE(ABORT, 'atomic terminal failed'); END",
+      "CREATE TRIGGER fail_queue_terminal BEFORE UPDATE ON session_turn_queue WHEN NEW.state = 'completed' BEGIN SELECT RAISE(ABORT, 'atomic terminal failed'); END",
     );
     assert.throws(
       () => sessions.appendSessionTerminal(terminal),
@@ -327,7 +327,7 @@ test("queued開始・終端はmessage・minimum turn・receiptを原子的に保
       () => queue.settle(owner, receipt.id, "failed"),
       /not executing/,
     );
-    const reopened = new SessionTurnQueueStorageV6(dbPath);
+    const reopened = new SessionTurnQueueStorage(dbPath);
     try {
       assert.equal(reopened.recoverInterrupted(), 0);
       assert.deepEqual(
@@ -353,9 +353,9 @@ test("queued開始・終端はmessage・minimum turn・receiptを原子的に保
 /** 受付の内容と再送同一性を再起動後も保ち、開始不明の受付を再実行せず次の要求を処理できることを確認する。 */
 test("queue receiptはcapture・再送照合・FIFOと不明結果を永続化する", async () => {
   const temporary = await mkdtemp(join(os.tmpdir(), "withmate-turn-queue-"));
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
-  let queue = new SessionTurnQueueStorageV6(dbPath);
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
+  let queue = new SessionTurnQueueStorage(dbPath);
   try {
     const session = sessions.insertSession(newSession());
     const owner = {
@@ -372,7 +372,7 @@ test("queue receiptはcapture・再送照合・FIFOと不明結果を永続化�
     const third = queue.enqueue(owner, input("Third"));
     queue.cancelQueued(owner, third.id);
     queue.close();
-    queue = new SessionTurnQueueStorageV6(dbPath);
+    queue = new SessionTurnQueueStorage(dbPath);
     assert.deepEqual(
       queue.getReceipt(owner, original.request.clientRequestId)?.captured,
       original,
@@ -395,7 +395,7 @@ test("queue receiptはcapture・再送照合・FIFOと不明結果を永続化�
     assert.equal(queue.cancelQueued(owner, first.id).state, "starting");
     queue.markStarted(owner, first.id, { turnId: "turn-1", userMessageSeq: 0 });
     queue.close();
-    queue = new SessionTurnQueueStorageV6(dbPath);
+    queue = new SessionTurnQueueStorage(dbPath);
     assert.equal(queue.recoverInterrupted(), 1);
     const unresolved = queue.getReceipt(
       owner,
@@ -404,7 +404,7 @@ test("queue receiptはcapture・再送照合・FIFOと不明結果を永続化�
     assert.equal(unresolved?.state, "interrupted");
     assert.equal(unresolved?.releasedAt, null);
     queue.close();
-    queue = new SessionTurnQueueStorageV6(dbPath);
+    queue = new SessionTurnQueueStorage(dbPath);
     assert.deepEqual(
       queue.getReceipt(owner, original.request.clientRequestId),
       unresolved,
@@ -450,7 +450,7 @@ test("queue store は実Worker経路で受付とterminal再照会を保持する
     join(os.tmpdir(), "withmate-turn-queue-worker-"),
   );
   const options = {
-    dbPath: join(temporary, "withmate-v6.db"),
+    dbPath: join(temporary, "withmate.sqlite"),
     userDataPath: temporary,
     bundledModelCatalogPath: join(
       process.cwd(),
@@ -458,7 +458,7 @@ test("queue store は実Worker経路で受付とterminal再照会を保持する
       "model-catalog.json",
     ),
   };
-  let bundle = createV6StorageWorkerBundle(options);
+  let bundle = createStorageWorkerBundle(options);
   try {
     await bundle.initialize();
     const session = await bundle.stores.session.insertSession(newSession());
@@ -476,7 +476,7 @@ test("queue store は実Worker経路で受付とterminal再照会を保持する
     });
     await bundle.stores.queue.settle(owner, receipt.id, "canceled");
     await bundle.client.close();
-    bundle = createV6StorageWorkerBundle(options);
+    bundle = createStorageWorkerBundle(options);
     await bundle.initialize();
     const replay = await bundle.stores.queue.enqueue(owner, captured);
     assert.equal(replay.id, receipt.id);
@@ -498,10 +498,10 @@ test("queue store は実Worker経路で受付とterminal再照会を保持する
 /** 開始証拠と既存終端を照合して旧中断を回収し、確定できない証拠や保存済みの本文・結果を残すことを確かめる。 */
 test("起動回収は遺失・旧保留・確定成功を照合し、保存結果を書き潰さない", async () => {
   const temporary = await mkdtemp(join(os.tmpdir(), "withmate-turn-restart-"));
-  const dbPath = join(temporary, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
-  let queue = new SessionTurnQueueStorageV6(dbPath);
-  const turns = new SessionTurnStorageV6(dbPath);
+  const dbPath = join(temporary, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
+  let queue = new SessionTurnQueueStorage(dbPath);
+  const turns = new SessionTurnStorage(dbPath);
   const db = new DatabaseSync(dbPath);
   const sameWords =
     "The previous run may have been interrupted when the app quit. Send again if needed.";
@@ -593,18 +593,18 @@ test("起動回収は遺失・旧保留・確定成功を照合し、保存結�
       const markLegacy = (released: string | null) =>
         db
           .prepare(
-            "UPDATE session_turn_queue_v6 SET state='interrupted', released_at=? WHERE id=?",
+            "UPDATE session_turn_queue SET state='interrupted', released_at=? WHERE id=?",
           )
           .run(released, receipt.id);
       if (scenario === "held" || scenario === "released") {
         markLegacy(scenario === "held" ? null : time);
         db.prepare(
-          "UPDATE sessions_v6 SET runtime_policy_json=json_set(runtime_policy_json,'$.runState','interrupted','$.appStatus','idle') WHERE id=?",
+          "UPDATE sessions SET runtime_policy_json=json_set(runtime_policy_json,'$.runState','interrupted','$.appStatus','idle') WHERE id=?",
         ).run(session.id);
         const text =
           "Partial reply\n\nThe app stopped before this Turn finished.";
         db.prepare(
-          "INSERT INTO session_messages_v6(session_id,seq,role,body,artifact_body,created_at) VALUES (?,3,'assistant',?,?,?)",
+          "INSERT INTO session_messages(session_id,seq,role,body,artifact_body,created_at) VALUES (?,3,'assistant',?,?,?)",
         ).run(
           session.id,
           JSON.stringify({ role: "assistant", text, artifact: detail }),
@@ -612,20 +612,20 @@ test("起動回収は遺失・旧保留・確定成功を照合し、保存結�
           time,
         );
         db.prepare(
-          "UPDATE session_turns_v6 SET assistant_message_seq=3 WHERE id=?",
+          "UPDATE session_turns SET assistant_message_seq=3 WHERE id=?",
         ).run(turnId);
       } else if (scenario === "wrong-seq") {
         markLegacy(null);
         db.prepare(
-          "UPDATE session_turn_queue_v6 SET user_message_seq=0 WHERE id=?",
+          "UPDATE session_turn_queue SET user_message_seq=0 WHERE id=?",
         ).run(receipt.id);
       } else if (scenario === "old-incarnation") {
         markLegacy(null);
         db.prepare(
-          "UPDATE session_turn_queue_v6 SET incarnation_id='retired' WHERE id=?",
+          "UPDATE session_turn_queue SET incarnation_id='retired' WHERE id=?",
         ).run(receipt.id);
         db.prepare(
-          "UPDATE sessions_v6 SET runtime_policy_json=json_set(runtime_policy_json,'$.runState','idle','$.appStatus','idle') WHERE id=?",
+          "UPDATE sessions SET runtime_policy_json=json_set(runtime_policy_json,'$.runState','idle','$.appStatus','idle') WHERE id=?",
         ).run(session.id);
       } else if (scenario === "committed") {
         sessions.appendSessionTerminal({
@@ -656,7 +656,7 @@ test("起動回収は遺失・旧保留・確定成功を照合し、保存結�
         markLegacy(null); // 実際に保存された終端記録と、古い受付記録が併存する。
       }
       queue.close();
-      queue = new SessionTurnQueueStorageV6(dbPath);
+      queue = new SessionTurnQueueStorage(dbPath);
       if (scenario === "wrong-seq") {
         queue.recoverInterrupted({ ...owner, receiptId: receipt.id });
         assert.equal(sessions.getSession(session.id)?.runState, "error");
@@ -685,7 +685,7 @@ test("起動回収は遺失・旧保留・確定成功を照合し、保存結�
           assert.equal(
             (
               db
-                .prepare("SELECT state FROM session_turn_queue_v6 WHERE id=?")
+                .prepare("SELECT state FROM session_turn_queue WHERE id=?")
                 .get(receipt.id) as { state: string }
             ).state,
             "interrupted",

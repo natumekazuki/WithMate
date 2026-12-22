@@ -119,8 +119,8 @@ import { readSessionHtmlPreview } from "./files/session-html-preview-reader.js";
 import { createHtmlPreviewResources } from "./files/html-preview-resources.js";
 import type { SessionTurnRecord } from "../src-shared/session/session-turn-state.js";
 import {
-  createV6StorageWorkerBundle,
-  type V6StorageWorkerBundle,
+  createStorageWorkerBundle,
+  type StorageWorkerBundle,
 } from "./storage/storage-worker-bundle.js";
 import { createAppDatabaseBootstrapWorker } from "./storage/app-database-bootstrap-worker.js";
 import type {
@@ -777,7 +777,7 @@ const mainWindowRuntime = new MainWindowRuntime({
     const owner =
       requireActivePersistentStoreOwnerForFactory("Session restore");
     if (!owner.storageWorker)
-      throw new Error("Saved Session queries require V6 storage.");
+      throw new Error("Saved Session queries require SQLite storage.");
     const summary =
       await owner.storageWorker.stores.session.getReadySessionSummary(
         sessionId,
@@ -3130,9 +3130,9 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
       /** 永続世代ごとの Worker とストアの生成・破棄処理を組み立てる。 */
       createPersistentStoreLifecycleService: () =>
         new PersistentStoreLifecycleService({
-          /** Main のストレージ診断を受け取る V6 Worker バンドルを作る。 */
-          createV6StorageWorker: (input) =>
-            createV6StorageWorkerBundle({
+          /** Main のストレージ診断を受け取る Worker バンドルを作る。 */
+          createStorageWorker: (input) =>
+            createStorageWorkerBundle({
               ...input,
               diagnosticSink: logStorageOperationDiagnostic,
             }),
@@ -5362,9 +5362,9 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   ),
               },
               mate: {
-                /** V6 では旧 Mate プロフィールを読み込まない。 */
+                /** 現行版では旧 Mate プロフィールを読み込まない。 */
                 getMateState: () => "profile_unavailable",
-                /** V6 にはプロフィールの保存先がない。 */
+                /** 現行版にはプロフィールの保存先がない。 */
                 getMateProfile: () => null,
                 createMate: rejectUnavailableMateProfile,
                 updateMate: rejectUnavailableMateProfile,
@@ -5471,12 +5471,12 @@ function requireMainQueryService(): MainQueryService {
     mainQueryService = new MainQueryService({
       /** 読み取りサービスに現行ストアの Session 概要一覧を供給する。 */
       getSessionSummaries: () => requireSessionStorage().listSessionSummaries(),
-      /** V6 Worker から準備済み Session の概要を読み取り、応答前に世代の継続を確認する。 */
+      /** Worker から準備済み Session の概要を読み取り、応答前に世代の継続を確認する。 */
       getReadySessionSummary: async (sessionId) => {
         const owner =
           requireActivePersistentStoreOwnerForFactory("Session query");
         if (!owner.storageWorker)
-          throw new Error("Saved Session queries require V6 storage.");
+          throw new Error("Saved Session queries require SQLite storage.");
         const summary =
           await owner.storageWorker.stores.session.getReadySessionSummary(
             sessionId,
@@ -6174,7 +6174,7 @@ function requireManagedSkillDistributionService(): ManagedSkillDistributionServi
   return managedSkillDistributionService;
 }
 
-/** V6 がサポートしない旧 Mate への書き込みを拒否する。 */
+/** 現行版がサポートしない旧 Mate への書き込みを拒否する。 */
 async function rejectUnavailableMateProfile(): Promise<never> {
   throw new Error("Mate profile persistence is not available.");
 }
@@ -7516,11 +7516,13 @@ function requireSettingsCatalogService(): SettingsCatalogService {
       /** 設定操作の影響を調べるため、全 Auxiliary の保存情報を取得する。 */
       listAuxiliarySessions: () =>
         requireAuxiliarySessionStorage().listAllAuxiliarySessions(),
-      /** 通常 Session の資格情報に紐づくスレッド一覧を取得し、必要な V6 読み取り機能がなければ拒否する。 */
+      /** 通常 Session の資格情報に紐づくスレッド一覧を取得し、必要な読み取り機能がなければ拒否する。 */
       listSessionCredentialThreads: () => {
         const storage = requireSessionStorage();
         if (!storage.listSessionCredentialThreads)
-          throw new Error("Credential thread projection requires V6 storage.");
+          throw new Error(
+            "Credential thread projection requires SQLite storage.",
+          );
         return storage.listSessionCredentialThreads();
       },
       /** Auxiliary の資格情報に紐づくスレッドの投影を読み取る。 */

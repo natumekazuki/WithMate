@@ -7,7 +7,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { ComposerControllerRegistry } from "../../src/chat/composer-controller.js";
 import { useAuxiliaryDraftPersistence } from "../../src/chat/auxiliary/use-auxiliary-draft-persistence.js";
@@ -22,8 +22,8 @@ import type { WithMateWindowAuxiliaryApi } from "../../src-shared/ipc/withmate-w
 /** 新規 Auxiliary の下書きと会話の世代が異なっても、保存本文を実 Worker の待機列に一度だけ渡して消費する。 */
 test("新規Auxiliaryの初回draft保存からqueue受付まで成立する", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-fresh-auxiliary-"));
-  const bundle = createV6StorageWorkerBundle({
-    dbPath: join(directory, "withmate-v6.db"),
+  const bundle = createStorageWorkerBundle({
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
   });
   const dom = new JSDOM("<div id='root'></div>");

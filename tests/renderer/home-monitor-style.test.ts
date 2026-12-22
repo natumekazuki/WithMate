@@ -107,6 +107,10 @@ test("Home Characters は一覧をscroll ownerにするDOMとCSSを適用する"
       onCreateCharacter: noOp,
       onEditCharacter: noOp,
       onOpenSession: noOp,
+      schedules: {
+        selectedTarget: null,
+        onChangeSelectedTarget: noOp,
+      },
       onShowSessionMonitorContextMenu: noOp,
       localPrWindowOpen: {
         opening: false,

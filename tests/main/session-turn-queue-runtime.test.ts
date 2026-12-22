@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { createMainSessionRuntime } from "../../src-electron/app/main-session-runtime-assembly.js";
 import { MainSessionCommandFacade } from "../../src-electron/app/main-session-command-facade.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
@@ -62,8 +62,8 @@ test(
     const temporary = await mkdtemp(
       path.join(os.tmpdir(), "withmate-child-window-"),
     );
-    const bundle = createV6StorageWorkerBundle({
-      dbPath: path.join(temporary, "withmate-v6.db"),
+    const bundle = createStorageWorkerBundle({
+      dbPath: path.join(temporary, "withmate.sqlite"),
       userDataPath: temporary,
     });
     const saved = bundle.stores.session;
@@ -728,8 +728,8 @@ test("Main queued runtimeは実Worker保存でFIFO捕捉とthread継承を結合
   const temporary = await mkdtemp(
     path.join(os.tmpdir(), "withmate-queue-runtime-"),
   );
-  const bundle = createV6StorageWorkerBundle({
-    dbPath: path.join(temporary, "withmate-v6.db"),
+  const bundle = createStorageWorkerBundle({
+    dbPath: path.join(temporary, "withmate.sqlite"),
     userDataPath: temporary,
   });
   let queue: SessionTurnQueueService | undefined;

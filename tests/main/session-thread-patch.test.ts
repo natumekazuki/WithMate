@@ -12,7 +12,7 @@ import {
 } from "../../src-shared/session/session-state.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
 const FIRST_TIME = "2026-09-19T00:00:00.000Z";
 const SECOND_TIME = "2026-09-19T00:01:00.000Z";
@@ -82,9 +82,9 @@ async function withTempDb<T>(run: (dbPath: string) => Promise<T>): Promise<T> {
 }
 
 /** Mainのスレッドだけを更新し、別処理の本文や設定を保持して所有条件不一致を拒否する。 */
-test("SessionStorageV6 thread patchはowner条件を満たすとthreadだけ更新する", async () => {
+test("SessionStorage thread patchはowner条件を満たすとthreadだけ更新する", async () => {
   await withTempDb(async (dbPath) => {
-    const storage = new SessionStorageV6(dbPath);
+    const storage = new SessionStorage(dbPath);
     try {
       const first = storage.insertSession(createSession("main-1"));
       const input = {
@@ -172,7 +172,7 @@ test("SessionStorageV6 thread patchはowner条件を満たすとthreadだけ更�
 test("AuxiliarySessionStorage thread patchはmetadata更新を個別取得と一覧に反映する", async () => {
   await withTempDb(async (dbPath) => {
     const storage = new AuxiliarySessionStorage(dbPath);
-    const parentStorage = new SessionStorageV6(dbPath);
+    const parentStorage = new SessionStorage(dbPath);
     parentStorage.upsertSession(createSession("parent-1"));
     try {
       const stored = storage.upsertAuxiliarySession(createAuxiliary());
@@ -322,7 +322,7 @@ test("AuxiliarySessionStorage thread patchはmetadata更新を個別取得と一
 /** 保存後の応答待ちにキャッシュが更新・削除されても、スレッド投影で新しい本文や削除状態を巻き戻さない。 */
 test("SessionPersistenceService deferred thread patchはcacheを安全に投影する", async () => {
   await withTempDb(async (dbPath) => {
-    const storage = new SessionStorageV6(dbPath);
+    const storage = new SessionStorage(dbPath);
     try {
       const initial = storage.insertSession(createSession("service-main"));
       let cached = [initial];

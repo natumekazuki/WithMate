@@ -1,7 +1,7 @@
 import { StorageWorkerClient } from "./storage-worker-client.js";
 import type { StorageWorkerCommandHandlers } from "./storage-worker-dispatcher.js";
 import { inspectAppDatabase } from "./app-database-diagnostics.js";
-import { resetExistingV6Database } from "./app-database-v6-bootstrap.js";
+import { resetExistingDatabase } from "./app-database-bootstrap.js";
 import {
   prepareAppDatabase,
   type AppDatabaseBootstrapProgress,
@@ -61,7 +61,7 @@ function isAppDatabaseInspectRequest(
 /** 保存先の解決と診断を受け付け、検証済みの要求を各ストレージ処理に渡す。 */
 export function createStorageWorkerCommandHandlers(): StorageWorkerCommandHandlers {
   return {
-    /** V6 DB の準備を実行する。進捗は要求元へ転送する。 */
+    /** DB の準備を実行する。進捗は要求元へ転送する。 */
     [APP_DATABASE_RESOLVE_COMMAND]: async (
       payload,
       context,
@@ -89,7 +89,7 @@ export function createStorageWorkerCommandHandlers(): StorageWorkerCommandHandle
       if (typeof payload !== "string" || !payload) {
         throw new Error("App database reset request is invalid.");
       }
-      await resetExistingV6Database(payload);
+      await resetExistingDatabase(payload);
     },
   };
 }

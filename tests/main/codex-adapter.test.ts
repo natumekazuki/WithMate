@@ -51,7 +51,7 @@ import type {
   LiveElicitationRequest,
   LiveRunStep,
 } from "../../src-shared/session/runtime-state.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 /** Adapter の logger が受け取る診断レコード型を、実際のコンストラクター引数から取得する。 */
 type CodexLog = Parameters<
   NonNullable<ConstructorParameters<typeof CodexAdapter>[0]>
@@ -2645,7 +2645,7 @@ it("native activitiesをOperationsへ保存し未知itemだけを警告する", 
     );
     assert.equal(warnings[0].level, "warn");
     const dbPath = path.join(directory, "history.db");
-    let storage = new SessionStorageV6(dbPath);
+    let storage = new SessionStorage(dbPath);
     try {
       const session = {
         ...input.session,
@@ -2659,7 +2659,7 @@ it("native activitiesをOperationsへ保存し未知itemだけを警告する", 
       };
       storage.insertSession(session);
       storage.close();
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const restored = storage.getSession(session.id)!;
       assert.equal(restored.messages[0].text, "done");
       const artifact = storage.getSessionMessageArtifact(session.id, 0);

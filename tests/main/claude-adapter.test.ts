@@ -13,7 +13,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { ClaudeAdapter } from "../../src-electron/providers/claude/claude-adapter.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { createAuxiliaryRuntimeFixture } from "./fixtures/auxiliary-runtime.js";
 import {
   ProviderTurnError,
@@ -208,7 +208,7 @@ it("Claude only configures command isolation after an explicit sandbox selection
 it("Claude receives the destination speed for an Auxiliary created by Copilot Fast", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-claude-aux-speed-"));
   const dbPath = join(directory, "app.db");
-  const main = new SessionStorageV6(dbPath);
+  const main = new SessionStorage(dbPath);
   const auxiliaries = new AuxiliarySessionStorage(dbPath);
   try {
     const base = input();
@@ -331,8 +331,11 @@ it("retrieves Claude quota without a prompt and waits for child close", async ()
   let initialized = false;
   const adapter = new ClaudeAdapter({
     /** 利用枠の問い合わせを許可する、追加設定のない検査結果を返す。 */
-    resolveSettings: async () =>
-      ({ sources: [], effective: {}, provenance: {} }) as ResolvedSettings,
+    resolveSettings: async (options) => {
+      assert.equal(options?.cwd, process.cwd());
+      assert.deepEqual(options?.settingSources, []);
+      return { sources: [], effective: {}, provenance: {} } as ResolvedSettings;
+    },
     spawnProcess: ((
       _command: string,
       _args: string[],
@@ -348,6 +351,7 @@ it("retrieves Claude quota without a prompt and waits for child close", async ()
       prompt: AsyncIterable<unknown>;
       options: Options;
     }) => {
+      assert.equal(options.cwd, process.cwd());
       assert.deepEqual(options.tools, []);
       assert.deepEqual(options.mcpServers, {});
       assert.deepEqual(options.settingSources, []);
@@ -446,6 +450,7 @@ it("closes and awaits Claude quota child after cancellation, deadline or SDK fai
     "control-cancel",
     "deadline",
     "failure",
+    "cleanup-failure",
   ] as const) {
     const controller = new AbortController();
     const child = Object.assign(new EventEmitter(), {
@@ -463,6 +468,7 @@ it("closes and awaits Claude quota child after cancellation, deadline or SDK fai
     });
     let closed = false;
     let closeCalls = 0;
+    let abortSignal: AbortSignal | undefined;
     /** 取消や期限到達まで完了しない SDK 応答を作る。 */
     const pending = () => new Promise<never>(() => undefined);
     const adapter = new ClaudeAdapter({
@@ -471,6 +477,7 @@ it("closes and awaits Claude quota child after cancellation, deadline or SDK fai
         ({ sources: [], effective: {}, provenance: {} }) as ResolvedSettings,
       spawnProcess: (() => child) as unknown as typeof spawn,
       query: (({ options }: { options: Options }) => {
+        abortSignal = options.abortController?.signal;
         options.spawnClaudeCodeProcess!({
           command: "claude",
           args: [],
@@ -486,11 +493,19 @@ it("closes and awaits Claude quota child after cancellation, deadline or SDK fai
               return pending();
             }
           },
-          /** 利用枠の問い合わせ到達を通知し、ケースに応じて例外または無応答を返す。 */
+          /** 利用枠の問い合わせ到達を通知し、ケースに応じて例外・正常応答・無応答を返す。 */
           usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
             async () => {
               entered();
               if (outcome === "failure") throw new Error("SDK usage failed");
+              if (outcome === "cleanup-failure") {
+                return {
+                  rate_limits_available: true,
+                  rate_limits: {
+                    five_hour: { utilization: 10, resets_at: null },
+                  },
+                };
+              }
               return pending();
             },
           /** 終了要求を数え、後のイベントで子プロセスの終了を知らせる。 */
@@ -500,6 +515,8 @@ it("closes and awaits Claude quota child after cancellation, deadline or SDK fai
               closed = true;
               child.emit("close");
             });
+            if (outcome === "cleanup-failure")
+              throw new Error("SDK close failed");
           },
         };
       }) as unknown as typeof import("@anthropic-ai/claude-agent-sdk").query,
@@ -511,12 +528,18 @@ it("closes and awaits Claude quota child after cancellation, deadline or SDK fai
     });
     const rejection = assert.rejects(
       request,
-      outcome === "failure" ? /SDK usage failed/ : /Canceled/,
+      outcome === "failure"
+        ? /SDK usage failed/
+        : outcome === "cleanup-failure"
+          ? /SDK close failed/
+          : /Canceled/,
     );
     await started;
     if (outcome === "deadline") context.mock.timers.tick(30_000);
-    else if (outcome !== "failure") controller.abort();
+    else if (outcome !== "failure" && outcome !== "cleanup-failure")
+      controller.abort();
     await rejection;
+    assert.equal(abortSignal?.aborted, true);
     assert.equal(closeCalls, 1);
     assert.equal(closed, true);
   }

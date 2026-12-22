@@ -30,7 +30,7 @@ import {
   sessionOperationFailureSchema,
   type SessionOperation,
 } from "../../src-shared/session/session-management-contract.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import {
   sessionCommandRequestSchemas,
   type SessionCommandOperation,
@@ -40,8 +40,8 @@ import {
   type SessionScheduleAgentOperation,
 } from "../../src-shared/session/session-schedule-agent-operations.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { sessionLogResultSchema } from "../../src-shared/session/session-log-read.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
@@ -151,9 +151,9 @@ test("bundled CLI and MCP describe automatic Character assignment", async () => 
 test("bundled CLI and MCP read the same Main thread through the persisted runtime", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-thread-api-"));
   const dbPath = join(directory, "sessions.db");
-  const sessions = new SessionStorageV6(dbPath),
-    queue = new SessionTurnQueueStorageV6(dbPath);
-  const turns = new SessionTurnStorageV6(dbPath),
+  const sessions = new SessionStorage(dbPath),
+    queue = new SessionTurnQueueStorage(dbPath);
+  const turns = new SessionTurnStorage(dbPath),
     execution = new SessionExecutionReadStorage(dbPath),
     coordination = new CoordinationStorageV7(dbPath);
   const bindings = new AgentRuntimeBindingRegistry(),
@@ -2096,7 +2096,7 @@ test("directory management crosses persisted Session runtime, MCP and CLI", asyn
   await mkdir(extra);
   const retained = join(extra, "retained.txt");
   await writeFile(retained, "keep");
-  const storage = new SessionStorageV6(join(directory, "sessions.db"));
+  const storage = new SessionStorage(join(directory, "sessions.db"));
   /** 共通ワークスペースを使いつつ、親子と無関係な Session を別々に保存する。 */
   const create = (id: string, parentSessionId?: string) =>
     storage.insertSession(
@@ -2343,8 +2343,8 @@ test("directory management crosses persisted Session runtime, MCP and CLI", asyn
 /** 実保存された相談を CLI と MCP で同じ形で読み、Auxiliary の所属 Main を失わず、起票元自身の取得だけが回答を取得済みにすることを確認する。 */
 test("saved Coordination details cross the real application and both public schemas", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-coordination-api-"));
-  const dbPath = join(directory, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
+  const dbPath = join(directory, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
   const source = sessions.insertSession(
     buildNewSession({
       id: "main",
@@ -2364,13 +2364,13 @@ test("saved Coordination details cross the real application and both public sche
   const incarnationId = getSessionIncarnationId(source);
   const db = new DatabaseSync(dbPath);
   db.prepare(
-    "INSERT INTO session_turns_v6(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
+    "INSERT INTO session_turns(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
   ).run(source.id);
   db.prepare(
     "INSERT INTO auxiliary_sessions(id,parent_session_id,created_at,updated_at,character_id) VALUES ('aux',?,'aux-created','now','unknown')",
   ).run(source.id);
   db.prepare(
-    "INSERT INTO session_turns_v6(id,auxiliary_session_id,phase,started_at,updated_at) VALUES(2,'aux','completed','now','now')",
+    "INSERT INTO session_turns(id,auxiliary_session_id,phase,started_at,updated_at) VALUES(2,'aux','completed','now','now')",
   ).run();
   const store = new CoordinationStorageV7(dbPath);
   const bindings = new AgentRuntimeBindingRegistry();

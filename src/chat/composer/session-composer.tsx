@@ -27,6 +27,7 @@ import { ComposerAttachmentMenu } from "../../chat/composer-attachment-menu.js";
 import { AdditionalDirectoryPathControl } from "./additional-directory-path-control.js";
 import type { WorkspaceDirectoryValidationResult } from "../../../src-shared/window/workspace-directory-validation.js";
 import { ComposerIcon } from "./composer-icon.js";
+import { isStopButtonBusy } from "../session-stop-button-state.js";
 import { ReplyQuote } from "../conversation/reply-quote.js";
 import type { SessionReply } from "../../../src-shared/session/session-reply.js";
 import { ComposerErrorDetails } from "./composer-error-details.js";
@@ -717,7 +718,9 @@ export function SessionComposerExpanded({
                     disabled={isCanceling}
                     aria-busy={isCanceling || undefined}
                   >
-                    <ButtonContent busy={isCanceling && !isAwaitingRunStop}>
+                    <ButtonContent
+                      busy={isStopButtonBusy(isCanceling, isAwaitingRunStop)}
+                    >
                       <ComposerIcon name="stop" />
                       <span className="visually-hidden">Cancel</span>
                     </ButtonContent>

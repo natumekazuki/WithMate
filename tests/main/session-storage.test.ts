@@ -14,7 +14,7 @@ import {
   type MessageArtifact,
 } from "../../src-shared/session/session-state.js";
 import { resolveCharacterAuthoringRuntimeSessionForTurn } from "../../src-electron/character/character-authoring-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
 /** 一時 DB のディレクトリを削除し、Windows などで一時的に EBUSY となる場合だけ待機して指定回数まで試す。 */
 async function removeDirectoryWithRetry(
@@ -166,7 +166,7 @@ function insertSessionTurnRows(
   const db = new DatabaseSync(dbPath);
   try {
     const statement = db.prepare(`
-      INSERT INTO session_turns_v6 (
+      INSERT INTO session_turns (
         session_id,
         auxiliary_session_id,
         provider_id,
@@ -196,7 +196,7 @@ function listSessionTurnThreadIds(dbPath: string): string[] {
       .prepare(
         `
       SELECT thread_id AS threadId
-      FROM session_turns_v6
+      FROM session_turns
       ORDER BY thread_id ASC
     `,
       )
@@ -207,18 +207,16 @@ function listSessionTurnThreadIds(dbPath: string): string[] {
   }
 }
 
-/** V6 の構造化ストレージで、Session の投影、履歴と成果物の保持、所有者付き更新、削除連動を扱う。 */
-describe("SessionStorageV6", () => {
+/** DB の構造化ストレージで、Session の投影、履歴と成果物の保持、所有者付き更新、削除連動を扱う。 */
+describe("SessionStorage", () => {
   /** Claude の対応する承認モードと速度を checkpoint に保存し、読み直したときの Reviewer を含む実行設定を照合する。 */
   it("roundtrips Claude approval, speed and explicit sandbox through execution checkpoints", async () => {
     const tempDirectory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-claude-options-"),
     );
-    let storage: SessionStorageV6 | null = null;
+    let storage: SessionStorage | null = null;
     try {
-      storage = new SessionStorageV6(
-        path.join(tempDirectory, "withmate-v6.db"),
-      );
+      storage = new SessionStorage(path.join(tempDirectory, "withmate.sqlite"));
       const session = storage.insertSession(
         buildNewSession({
           taskTitle: "Claude options",
@@ -281,13 +279,13 @@ describe("SessionStorageV6", () => {
   /** メッセージテーブルを読めない状態にしても ID 指定で本文なしの summary が返り、存在しない ID は null になる。 */
   it("ID指定のsummary読取はmessage tableに依存しない", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-summary-v6-"),
+      path.join(os.tmpdir(), "withmate-session-summary-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const session = storage.insertSession({
         ...buildNewSession({
           taskTitle: "Summary only",
@@ -306,7 +304,7 @@ describe("SessionStorageV6", () => {
       const db = new DatabaseSync(dbPath);
       try {
         db.exec(
-          "ALTER TABLE session_messages_v6 RENAME TO inaccessible_session_messages_v6",
+          "ALTER TABLE session_messages RENAME TO inaccessible_session_messages",
         );
       } finally {
         db.close();
@@ -318,10 +316,7 @@ describe("SessionStorageV6", () => {
       assert.equal(summary?.workspacePath, "C:/workspace");
       assert.equal(summary ? "messages" in summary : true, false);
       assert.equal(storage.getSessionSummary("missing-session"), null);
-      assert.throws(
-        () => storage?.getSession(session.id),
-        /session_messages_v6/,
-      );
+      assert.throws(() => storage?.getSession(session.id), /session_messages/);
     } finally {
       storage?.close();
       await removeDirectoryWithRetry(tempDirectory);
@@ -329,15 +324,15 @@ describe("SessionStorageV6", () => {
   });
 
   /** runtime policy で明示保存した Reviewer と速度は再読込後も保持し、新規・未知 Reviewer を User として読む。 */
-  it("ReviewerをV6 runtime policyでroundtripし新規・未知値をUserとして読む", async () => {
+  it("Reviewerを runtime policyでroundtripし新規・未知値をUserとして読む", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-speed-v6-"),
+      path.join(os.tmpdir(), "withmate-session-speed-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const fastSession = storage.insertSession(
         buildNewSession({
           id: "fast-session",
@@ -374,11 +369,11 @@ describe("SessionStorageV6", () => {
 
       const db = new DatabaseSync(dbPath);
       db.prepare(
-        "UPDATE sessions_v6 SET runtime_policy_json = json_set(runtime_policy_json, '$.codexReviewer', 'unexpected') WHERE id = ?",
+        "UPDATE sessions SET runtime_policy_json = json_set(runtime_policy_json, '$.codexReviewer', 'unexpected') WHERE id = ?",
       ).run(legacySession.id);
       db.close();
 
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       assert.equal(storage.getSession(fastSession.id)?.codexSpeed, "fast");
       assert.equal(
         storage.getSession(legacySession.id)?.codexSpeed,
@@ -398,13 +393,13 @@ describe("SessionStorageV6", () => {
   /** pin の有効化・解除で日時や本文は更新せず、有効化を再読込しても維持し、存在しない Session の変更を拒む。 */
   it("pin stateだけを更新し、updatedAtと本文を維持して再読込できる", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const session = storage.insertSession({
         ...buildNewSession({
           id: "pin-session",
@@ -437,7 +432,7 @@ describe("SessionStorageV6", () => {
       assert.equal(storage.getSession(session.id)?.isPinned, true);
 
       storage.close();
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       assert.equal(storage.getSession(session.id)?.isPinned, true);
       assert.equal(storage.setSessionPinned(session.id, false).isPinned, false);
       assert.throws(
@@ -451,18 +446,18 @@ describe("SessionStorageV6", () => {
   });
 
   /** 一件に付けたブックマークを再度開いても保持し、他のメッセージへ波及させない。 */
-  it("message bookmark は V6 の再読込後も保持する", async () => {
+  it("message bookmark は DB の再読込後も保持する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-message-bookmark-v6-"),
+      path.join(os.tmpdir(), "withmate-session-message-bookmark-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const session = storage.insertSession({
         ...buildNewSession({
-          id: "bookmark-session-v6",
+          id: "bookmark-session",
           taskTitle: "Bookmark session",
           workspaceLabel: "workspace",
           workspacePath: "C:/workspace",
@@ -484,7 +479,7 @@ describe("SessionStorageV6", () => {
         true,
       );
       storage.close();
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       assert.equal(
         storage.getSession(session.id)?.messages[0]?.isBookmarked,
         true,
@@ -502,10 +497,10 @@ describe("SessionStorageV6", () => {
   /** タイトル・実行設定・ブックマークを独立に更新して履歴を維持し、同 ID を再作成した後は旧 incarnation で上書きできない。 */
   it("個別metadata更新は履歴とincarnation境界を保持する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-narrow-v6-"),
+      path.join(os.tmpdir(), "withmate-session-narrow-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    const storage = new SessionStorageV6(dbPath);
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    const storage = new SessionStorage(dbPath);
     try {
       const session = storage.insertSession({
         ...buildNewSession({
@@ -589,13 +584,13 @@ describe("SessionStorageV6", () => {
   /** 同時刻をまたぐ限定ページの重複、文字通りの検索、開いた項目の軽量投影、pin と Character 利用順をそれぞれ照合する。 */
   it("summary page は keyset境界、検索、pinned/open projection、Character usageをboundedに扱う", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const baseInput = {
         workspaceLabel: "Workspace Label",
         workspacePath: "C:/workspace",
@@ -765,10 +760,10 @@ describe("SessionStorageV6", () => {
   /** 部分一致検索は保存済み表示名でページ分割と pin 絞り込みができ、現行カタログ名や不一致 snapshot の名前は検索対象にならない。 */
   it("summary検索は保存済みMain Characterの表示名で部分一致し、catalog名に追従しない", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-character-search-v6-"),
+      path.join(os.tmpdir(), "withmate-character-search-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    const storage = new SessionStorageV6(dbPath);
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    const storage = new SessionStorage(dbPath);
     try {
       insertCharacterRows(dbPath, ["muse"]);
       for (const [id, character, snapshot, updatedAt] of [
@@ -805,7 +800,7 @@ describe("SessionStorageV6", () => {
           "UPDATE characters SET name = 'Catalog Rename' WHERE id = 'muse'",
         ).run();
         db.prepare(
-          "UPDATE sessions_v6 SET character_snapshot_json = ? WHERE id = 'mismatch'",
+          "UPDATE sessions SET character_snapshot_json = ? WHERE id = 'mismatch'",
         ).run(
           JSON.stringify(
             createCharacterRuntimeSnapshot("other", "Saved Muse%_\\"),
@@ -868,13 +863,13 @@ describe("SessionStorageV6", () => {
   /** snapshot なしの Authoring Session を再読込しても対象 ID は残り、その ID を使う実行時の修復で正しい snapshot を再生成できる。 */
   it("snapshot を作れない Character authoring Session も修復対象 ID を round-trip する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const session = buildNewSession({
         id: "repair-muse",
         taskTitle: "Muse の character.md 改善",
@@ -892,7 +887,7 @@ describe("SessionStorageV6", () => {
 
       storage.insertSession(session);
       storage.close();
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
 
       const reloaded = storage.getSession(session.id);
       assert.ok(reloaded);
@@ -925,13 +920,13 @@ describe("SessionStorageV6", () => {
   /** 通常 Session も snapshot が null のまま再読込でき、表示名とは別の安定した Character ID を維持する。 */
   it("snapshot を作れない通常 Session も stable Character ID を round-trip する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const session = buildNewSession({
         id: "default-invalid-muse",
         taskTitle: "Muse session",
@@ -948,7 +943,7 @@ describe("SessionStorageV6", () => {
 
       storage.insertSession(session);
       storage.close();
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
 
       const reloaded = storage.getSession(session.id);
       assert.ok(reloaded);
@@ -965,13 +960,13 @@ describe("SessionStorageV6", () => {
   /** 空白付き owner は trim して読み、owner がない行では表示名や snapshot から補わず未知 owner と空 thread にする。 */
   it("legacy row の owner を trim し、欠損時は表示名や snapshot から推測しない", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       insertCharacterRows(dbPath, ["muse"]);
       const sessions = [
         buildNewSession({
@@ -1029,7 +1024,7 @@ describe("SessionStorageV6", () => {
 
       const db = new DatabaseSync(dbPath);
       const updateOwner = db.prepare(`
-        UPDATE sessions_v6
+        UPDATE sessions
         SET character_id = NULL,
             runtime_policy_json = ?
         WHERE id = ?
@@ -1055,7 +1050,7 @@ describe("SessionStorageV6", () => {
       );
       db.close();
 
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       assert.equal(
         storage.getSession("whitespace-runtime-owner")?.characterId,
         "muse",
@@ -1080,13 +1075,13 @@ describe("SessionStorageV6", () => {
   /** 廃止済みフィールドと snapshot があっても、欠けた relational owner を補わず snapshot を無効とする。 */
   it("obsolete field や snapshot を欠損した Character owner の fallback に使わない", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       insertCharacterRows(dbPath, ["muse"]);
       const session = buildNewSession({
         id: "obsolete-authoring-owner",
@@ -1112,7 +1107,7 @@ describe("SessionStorageV6", () => {
       const db = new DatabaseSync(dbPath);
       db.prepare(
         `
-        UPDATE sessions_v6
+        UPDATE sessions
         SET character_id = NULL,
             runtime_policy_json = ?
         WHERE id = ?
@@ -1126,7 +1121,7 @@ describe("SessionStorageV6", () => {
       );
       db.close();
 
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const reloaded = storage.getSession(session.id);
       assert.ok(reloaded);
       assert.equal(reloaded.characterId, UNKNOWN_CHARACTER_OWNER_ID);
@@ -1140,13 +1135,13 @@ describe("SessionStorageV6", () => {
   /** Session の Character ID と snapshot の owner が異なる入力は insert で拒み、DB に行を作らない。 */
   it("Character ID と runtime snapshot owner が異なる Session は保存しない", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       insertCharacterRows(dbPath, ["muse", "other"]);
       const mismatched = {
         ...buildNewSession({
@@ -1186,13 +1181,13 @@ describe("SessionStorageV6", () => {
   /** 保存済み snapshot の owner が relational owner と異なるときは、後者を維持して snapshot と thread を空にし、修復も誤った thread を再利用しない。 */
   it("既存 row の runtime snapshot owner が不一致なら relational owner を維持して snapshot と thread を無効化する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       insertCharacterRows(dbPath, ["muse", "other"]);
       const sessions = (["default", "character-authoring"] as const).map(
         (sessionKind) => ({
@@ -1222,7 +1217,7 @@ describe("SessionStorageV6", () => {
 
       const db = new DatabaseSync(dbPath);
       const replaceSnapshot = db.prepare(`
-        UPDATE sessions_v6
+        UPDATE sessions
         SET character_snapshot_json = ?
         WHERE id = ?
       `);
@@ -1234,7 +1229,7 @@ describe("SessionStorageV6", () => {
       );
       db.close();
 
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const summaries = new Map(
         storage.listSessionSummaries().map((summary) => [summary.id, summary]),
       );
@@ -1269,7 +1264,7 @@ describe("SessionStorageV6", () => {
 
       reloaded.forEach((session) => storage?.upsertSession(session!));
       storage.close();
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       sessions.forEach((session) =>
         assert.equal(storage?.getSession(session.id)?.threadId, ""),
       );
@@ -1282,13 +1277,13 @@ describe("SessionStorageV6", () => {
   /** 旧式の表記で保存された Codex も同じ Provider として扱い、他の Provider を除く最新一件から実行設定を読める。 */
   it("getLatestSessionSummaryForProvider は legacy provider 表記を正規化して最新一件だけを返す", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       /** Provider・Model・ID の異なる Session を組み立て、最新一件が別 Provider にすり替わらないか確認する。 */
       const createSession = (id: string, provider: string, model: string) =>
         buildNewSession({
@@ -1321,19 +1316,19 @@ describe("SessionStorageV6", () => {
       });
 
       const db = new DatabaseSync(dbPath);
-      db.prepare("UPDATE sessions_v6 SET last_active_at = ? WHERE id = ?").run(
+      db.prepare("UPDATE sessions SET last_active_at = ? WHERE id = ?").run(
         100,
         "codex-old",
       );
-      db.prepare("UPDATE sessions_v6 SET last_active_at = ? WHERE id = ?").run(
+      db.prepare("UPDATE sessions SET last_active_at = ? WHERE id = ?").run(
         300,
         "copilot-newest",
       );
       db.prepare(
-        "UPDATE sessions_v6 SET provider_id = ?, last_active_at = ? WHERE id = ?",
+        "UPDATE sessions SET provider_id = ?, last_active_at = ? WHERE id = ?",
       ).run("\tcodex\t", 200, "codex-before");
       db.prepare(
-        "UPDATE sessions_v6 SET provider_id = ?, last_active_at = ? WHERE id = ?",
+        "UPDATE sessions SET provider_id = ?, last_active_at = ? WHERE id = ?",
       ).run("\nCodex\u00a0", 200, "codex-latest");
       db.close();
 
@@ -1355,15 +1350,15 @@ describe("SessionStorageV6", () => {
   /** 別接続が同じ ID を作成しようとしたら拒否し、先に保存したタイトルと workspace を上書きしない。 */
   it("insertSession は別 connection からの同一 ID create を拒否して既存 Session を保持する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let firstStorage: SessionStorageV6 | null = null;
-    let secondStorage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let firstStorage: SessionStorage | null = null;
+    let secondStorage: SessionStorage | null = null;
 
     try {
-      firstStorage = new SessionStorageV6(dbPath);
-      secondStorage = new SessionStorageV6(dbPath);
+      firstStorage = new SessionStorage(dbPath);
+      secondStorage = new SessionStorage(dbPath);
       const original = buildNewSession({
         id: "collision-session",
         taskTitle: "first",
@@ -1399,58 +1394,16 @@ describe("SessionStorageV6", () => {
     }
   });
 
-  /** 既存 DB の message テーブルに artifact_body がない状態で開き、constructor が列を補うことを SQL で確かめる。 */
-  it("既存の artifact_body なし schema は constructor で補完する", async () => {
-    const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
-    );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
-
-    try {
-      const db = new DatabaseSync(dbPath);
-      db.exec(`
-        CREATE TABLE session_messages_v6 (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          session_id TEXT NOT NULL,
-          seq INTEGER NOT NULL,
-          role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'tool', 'system')),
-          body TEXT NOT NULL,
-          created_at TEXT NOT NULL,
-          UNIQUE (session_id, seq),
-          UNIQUE (id, session_id)
-        );
-      `);
-      db.close();
-
-      storage = new SessionStorageV6(dbPath);
-      storage.close();
-      storage = null;
-
-      const reopenedDb = new DatabaseSync(dbPath);
-      const columns = (
-        reopenedDb
-          .prepare("PRAGMA table_info(session_messages_v6)")
-          .all() as Array<{ name: string }>
-      ).map((column) => column.name);
-      reopenedDb.close();
-      assert.equal(columns.includes("artifact_body"), true);
-    } finally {
-      storage?.close();
-      await removeDirectoryWithRetry(tempDirectory);
-    }
-  });
-
   /** 通常の Session 読取には重い差分や操作詳細を載せず、成果物の遅延取得で両方を復元し、検査結果はどちらにも保持する。 */
   it("getSession は artifact summary を返し、detail は getSessionMessageArtifact で遅延取得する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const artifact = createArtifact();
       const session = storage.upsertSession({
         ...buildNewSession({
@@ -1500,13 +1453,13 @@ describe("SessionStorageV6", () => {
   /** cutoff より古い ID だけを拾ってまとめて消し、cutoff と同じ日時の Session は維持する。 */
   it("last_active_at が cutoff より前の session id を列挙し、複数削除できる", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const baseInput = {
         workspaceLabel: "workspace",
         workspacePath: "C:/workspace",
@@ -1557,13 +1510,13 @@ describe("SessionStorageV6", () => {
   /** 親を置換や削除で取り除く経路でも、その親の Auxiliary 行だけを消し、存続中の親の子は保護する。 */
   it("親 Session の削除経路で auxiliary_sessions を cleanup する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const baseInput = {
         workspaceLabel: "workspace",
         workspacePath: "C:/workspace",
@@ -1615,15 +1568,15 @@ describe("SessionStorageV6", () => {
   });
 
   /** Main と Auxiliary を消した場合に対応する turn 行が残らず、対象外の thread は後続削除まで維持される。 */
-  it("Session / Auxiliary 削除経路で session_turns_v6 payload を cleanup する", async () => {
+  it("Session / Auxiliary 削除経路で session_turns payload を cleanup する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const baseInput = {
         workspaceLabel: "workspace",
         workspacePath: "C:/workspace",
@@ -1696,15 +1649,15 @@ describe("SessionStorageV6", () => {
   /** artifact_body が NULL の旧行は本文から詳細を復元し、明示的な破損列は隠さず、成果物や行自体がなければ null を返す。 */
   it("artifact_body がない既存 row でも getSessionMessageArtifact は body から復元する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
-    let reopened: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
+    let reopened: SessionStorage | null = null;
 
     try {
       const artifact = createArtifact();
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const session = storage.upsertSession({
         ...buildNewSession({
           taskTitle: "legacy artifact detail",
@@ -1724,14 +1677,14 @@ describe("SessionStorageV6", () => {
 
       const db = new DatabaseSync(dbPath);
       db.prepare(
-        "UPDATE session_messages_v6 SET body = ?, artifact_body = NULL WHERE session_id = ? AND seq = 0",
+        "UPDATE session_messages SET body = ?, artifact_body = NULL WHERE session_id = ? AND seq = 0",
       ).run(
         JSON.stringify({ role: "assistant", text: "done", artifact }),
         session.id,
       );
       db.close();
 
-      reopened = new SessionStorageV6(dbPath);
+      reopened = new SessionStorage(dbPath);
       const loadedArtifact = reopened.getSessionMessageArtifact(session.id, 0);
       assert.equal(
         loadedArtifact?.operationTimeline?.[0]?.details,
@@ -1744,7 +1697,7 @@ describe("SessionStorageV6", () => {
       const corruptDb = new DatabaseSync(dbPath);
       try {
         const update = corruptDb.prepare(
-          "UPDATE session_messages_v6 SET artifact_body = ? WHERE session_id = ? AND seq = 0",
+          "UPDATE session_messages SET artifact_body = ? WHERE session_id = ? AND seq = 0",
         );
         for (const value of ["broken-json", "null", "[]", "42", '"text"', ""]) {
           update.run(value, session.id);
@@ -1760,7 +1713,7 @@ describe("SessionStorageV6", () => {
         );
         corruptDb
           .prepare(
-            "UPDATE session_messages_v6 SET body = ?, artifact_body = NULL WHERE session_id = ? AND seq = 0",
+            "UPDATE session_messages SET body = ?, artifact_body = NULL WHERE session_id = ? AND seq = 0",
           )
           .run(
             JSON.stringify({ role: "assistant", text: "without artifact" }),
@@ -1781,13 +1734,13 @@ describe("SessionStorageV6", () => {
   /** 通常読込から得た概要だけを再保存しても、元の artifact_body に保存された操作詳細と差分を引き続き取得できる。 */
   it("summary artifact を再保存しても既存 artifact_body の detail を保持する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const artifact = createArtifact();
       const session = storage.upsertSession({
         ...buildNewSession({
@@ -1836,13 +1789,13 @@ describe("SessionStorageV6", () => {
   /** 概要が同じでも全文の差分・操作詳細を明示更新した場合は、新しい詳細が古い artifact_body によって失われない。 */
   it("summary が同じ full artifact 更新は既存 artifact_body で上書きしない", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-storage-v6-"),
+      path.join(os.tmpdir(), "withmate-session-storage-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    let storage: SessionStorageV6 | null = null;
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    let storage: SessionStorage | null = null;
 
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const artifact = createArtifact();
       const session = storage.upsertSession({
         ...buildNewSession({
@@ -1899,10 +1852,10 @@ describe("SessionStorageV6", () => {
   /** 終了時の append は既存二行をそのまま残して時刻付きの一行だけを足し、既存 bookmark と成果物の詳細を保持する。 */
   it("terminal appendで既存message行とbookmark・artifact detailを保持する", async () => {
     const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-session-terminal-diff-v6-"),
+      path.join(os.tmpdir(), "withmate-session-terminal-diff-"),
     );
-    const dbPath = path.join(tempDirectory, "withmate-v6.db");
-    const storage = new SessionStorageV6(dbPath);
+    const dbPath = path.join(tempDirectory, "withmate.sqlite");
+    const storage = new SessionStorage(dbPath);
     try {
       const initial = storage.insertSession({
         ...buildNewSession({
@@ -1939,7 +1892,7 @@ describe("SessionStorageV6", () => {
           .prepare(
             `
           SELECT id, seq, role, body, artifact_body, created_at
-          FROM session_messages_v6 WHERE session_id = ? ORDER BY seq
+          FROM session_messages WHERE session_id = ? ORDER BY seq
         `,
           )
           .all(initial.id);
@@ -1947,7 +1900,7 @@ describe("SessionStorageV6", () => {
           db
             .prepare(
               `
-          INSERT INTO session_turns_v6 (session_id, phase, started_at, updated_at)
+          INSERT INTO session_turns (session_id, phase, started_at, updated_at)
           VALUES (?, 'running', ?, ?)
         `,
             )
@@ -1982,7 +1935,7 @@ describe("SessionStorageV6", () => {
           .prepare(
             `
           SELECT id, seq, role, body, artifact_body, created_at
-          FROM session_messages_v6 WHERE session_id = ? ORDER BY seq
+          FROM session_messages WHERE session_id = ? ORDER BY seq
         `,
           )
           .all(initial.id);
@@ -2013,7 +1966,7 @@ describe("SessionStorageV6", () => {
       path.join(os.tmpdir(), "withmate-main-running-bookmark-"),
     );
     const dbPath = path.join(directory, "app.db");
-    const storage = new SessionStorageV6(dbPath);
+    const storage = new SessionStorage(dbPath);
     try {
       const initial = storage.insertSession({
         ...buildNewSession({
@@ -2054,7 +2007,7 @@ describe("SessionStorageV6", () => {
           db
             .prepare(
               `
-          INSERT INTO session_turns_v6 (session_id, phase, started_at, updated_at)
+          INSERT INTO session_turns (session_id, phase, started_at, updated_at)
           VALUES (?, 'running', ?, ?)
         `,
             )
@@ -2105,9 +2058,9 @@ describe("SessionStorageV6", () => {
       path.join(os.tmpdir(), "withmate-session-runtime-metadata-cas-"),
     );
     const dbPath = path.join(tempDirectory, "withmate.db");
-    let storage: SessionStorageV6 | null = null;
+    let storage: SessionStorage | null = null;
     try {
-      storage = new SessionStorageV6(dbPath);
+      storage = new SessionStorage(dbPath);
       const session = storage.insertSession({
         ...buildNewSession({
           id: "runtime-cas-session",

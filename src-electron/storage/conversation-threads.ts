@@ -10,7 +10,7 @@ import { mainSessionTargetSchema } from "../../src-shared/session/session-target
 import { sessionReplySchema } from "../../src-shared/session/session-reply.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
-import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "../session/session-storage-v6.js";
+import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "../session/session-storage.js";
 
 /** Main 会話の所属を照合するときに使う Session 識別子。 */
 type MainTarget = Extract<SessionTarget, { kind: "main" }>;
@@ -66,8 +66,8 @@ function readMainStartFrame(
 ): MainTarget | null {
   const start = db
     .prepare(
-      `SELECT q.user_message_seq AS seq FROM session_turn_queue_v6 q
-    JOIN session_turns_v6 t ON t.id=CAST(q.turn_id AS INTEGER) AND q.turn_id=CAST(t.id AS TEXT)
+      `SELECT q.user_message_seq AS seq FROM session_turn_queue q
+    JOIN session_turns t ON t.id=CAST(q.turn_id AS INTEGER) AND q.turn_id=CAST(t.id AS TEXT)
       AND t.session_id=q.session_id AND t.auxiliary_session_id IS NULL AND t.user_message_seq=q.user_message_seq
     WHERE q.id=? AND q.session_id=? AND q.incarnation_id=? AND q.auxiliary_session_id IS NULL
       AND q.turn_id=? AND q.input_turn_id IS NULL${retry ? " AND q.state='failed' AND t.phase='failed'" : ""}`,
@@ -120,7 +120,7 @@ export function readMainRetryFrame(
       .prepare(
         `
       SELECT COALESCE(dispatched_json, captured_json) AS input
-      FROM session_turn_queue_v6
+      FROM session_turn_queue
       WHERE id=? AND session_id=? AND incarnation_id=? AND auxiliary_session_id IS NULL
         AND turn_id IS NULL AND input_turn_id IS NULL AND user_message_seq IS NULL
         AND state IN ('failed','interrupted')`,
@@ -173,7 +173,7 @@ export function readConversationThreads(
   const childRows = db
     .prepare(
       `SELECT s.id, s.incarnation_id, s.title, s.session_role, ${MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS}
-    FROM sessions_v6 s JOIN sessions_v6 parent ON parent.id = s.parent_session_id
+    FROM sessions s JOIN sessions parent ON parent.id = s.parent_session_id
     WHERE parent.id = ? AND s.created_by_session_id = parent.id
       AND s.root_session_id = COALESCE(NULLIF(TRIM(parent.root_session_id), ''), parent.id)
       AND s.session_kind = 'default' AND s.session_role IN ('task-coordinator', 'executor')
@@ -216,7 +216,7 @@ export function readConversationThreads(
   );
   const savedRows = db
     .prepare(
-      "SELECT seq, created_at FROM session_messages_v6 WHERE session_id = ? ORDER BY seq",
+      "SELECT seq, created_at FROM session_messages WHERE session_id = ? ORDER BY seq",
     )
     .all(source.sessionId) as { seq: number; created_at: string }[];
   const savedMessages = savedRows.map(({ seq }) => seq);
@@ -243,7 +243,7 @@ export function readConversationThreads(
     (
       db
         .prepare(
-          "SELECT id, phase, user_message_seq, assistant_message_seq FROM session_turns_v6 WHERE session_id = ? AND auxiliary_session_id IS NULL",
+          "SELECT id, phase, user_message_seq, assistant_message_seq FROM session_turns WHERE session_id = ? AND auxiliary_session_id IS NULL",
         )
         .all(source.sessionId) as Turn[]
     ).map((turn) => [String(turn.id), turn]),
@@ -277,7 +277,7 @@ export function readConversationThreads(
     .prepare(
       `SELECT turn_id, input_turn_id, user_message_seq, created_at,
       json_extract(COALESCE(dispatched_json, accepted_json), '$.origin') AS origin
-    FROM session_turn_queue_v6 WHERE session_id=? AND auxiliary_session_id IS NULL AND incarnation_id=? AND origin IS NOT NULL`,
+    FROM session_turn_queue WHERE session_id=? AND auxiliary_session_id IS NULL AND incarnation_id=? AND origin IS NOT NULL`,
     )
     .iterate(source.sessionId, source.incarnationId) as Iterable<Inbound>;
   for (const row of inbound) {
@@ -332,21 +332,21 @@ export function readConversationThreads(
       m.body -> '$.replyTo' AS reply,
       (json_extract(q.accepted_json, '$.coordination.id') IS NOT NULL OR json_extract(q.accepted_json, '$.retrySource.turnId') IS NOT NULL) AS inherited,
       origin_turn.user_message_seq AS origin_start_seq
-    FROM session_turn_queue_v6 q
-    JOIN session_messages_v6 m ON m.session_id=q.session_id AND m.seq=q.user_message_seq AND m.role='user'
+    FROM session_turn_queue q
+    JOIN session_messages m ON m.session_id=q.session_id AND m.seq=q.user_message_seq AND m.role='user'
     LEFT JOIN coordination_records_v7 c ON c.id=json_extract(q.accepted_json, '$.coordination.id')
       AND json_extract(q.accepted_json, '$.coordination.operation')='answer'
       AND json_extract(q.accepted_json, '$.coordination.targetKind')='main'
       AND json_extract(q.accepted_json, '$.coordination.actor.kind')='user'
       AND c.initiator_kind='main' AND c.initiator_session_id=q.session_id AND c.initiator_incarnation_id=q.incarnation_id
-    LEFT JOIN session_turn_queue_v6 origin_receipt
+    LEFT JOIN session_turn_queue origin_receipt
       ON origin_receipt.id=COALESCE(json_extract(c.payload_json, '$.originReceiptId'), json_extract(q.accepted_json, '$.retrySource.receiptId'))
       AND origin_receipt.session_id=q.session_id AND origin_receipt.incarnation_id=q.incarnation_id
       AND origin_receipt.auxiliary_session_id IS NULL AND origin_receipt.input_turn_id IS NULL
       AND origin_receipt.turn_id=COALESCE(json_extract(c.payload_json, '$.initiatorTurnId'), json_extract(q.accepted_json, '$.retrySource.turnId'))
       AND (q.input_turn_id IS NULL OR origin_receipt.turn_id=q.turn_id
         OR q.input_turn_id='${collectedInputQueueId("")}' || q.turn_id)
-    LEFT JOIN session_turns_v6 origin_turn ON origin_turn.id=CAST(origin_receipt.turn_id AS INTEGER)
+    LEFT JOIN session_turns origin_turn ON origin_turn.id=CAST(origin_receipt.turn_id AS INTEGER)
       AND origin_receipt.turn_id=CAST(origin_turn.id AS TEXT) AND origin_turn.session_id=q.session_id
       AND origin_turn.auxiliary_session_id IS NULL AND origin_turn.user_message_seq=origin_receipt.user_message_seq
       AND (c.id IS NOT NULL OR (q.input_turn_id IS NULL AND origin_receipt.state='failed' AND origin_turn.phase='failed'
@@ -361,7 +361,7 @@ export function readConversationThreads(
         OR json_extract(q.accepted_json, '$.coordination.operation')='answer' OR json_extract(q.accepted_json, '$.retrySource') IS NOT NULL)
     UNION ALL
     SELECT json_extract(body, '$.turnInput.turnId'), 1, seq, created_at, NULL, NULL, 0, NULL
-    FROM session_messages_v6 WHERE session_id=? AND role='user'
+    FROM session_messages WHERE session_id=? AND role='user'
       AND json_extract(body, '$.turnInput.turnId') IS NOT NULL AND json_extract(body, '$.turnInput.queueId') IS NULL
       AND json_extract(body, '$.turnInput.origin') IS NULL AND json_extract(body, '$.turnInput.questionRequestId') IS NULL
     ORDER BY user_message_seq`,
@@ -381,7 +381,7 @@ export function readConversationThreads(
     origin_start_seq: number | null;
   }>;
   const readAssistant = db.prepare(
-    "SELECT 1 FROM session_messages_v6 WHERE session_id=? AND seq=? AND role='assistant'",
+    "SELECT 1 FROM session_messages WHERE session_id=? AND seq=? AND role='assistant'",
   );
   for (const row of gui) {
     const turn = row.turn_id && turns.get(row.turn_id);
@@ -448,7 +448,7 @@ export function readConversationThreads(
   const outbound = db
     .prepare(
       `SELECT session_id, incarnation_id, created_at, json_extract(accepted_json, '$.origin') AS origin
-    FROM session_turn_queue_v6
+    FROM session_turn_queue
     WHERE auxiliary_session_id IS NULL AND json_extract(accepted_json, '$.origin.kind')='session'
       AND json_extract(accepted_json, '$.origin.actorKind')='main'
       AND json_extract(accepted_json, '$.origin.actorSessionId')=?
@@ -471,7 +471,7 @@ export function readConversationThreads(
   const steer = db
     .prepare(
       `SELECT session_id, created_at, json_extract(body, '$.turnInput.origin') AS origin
-    FROM session_messages_v6 WHERE role='user' AND json_extract(body, '$.turnInput.queueId') IS NULL
+    FROM session_messages WHERE role='user' AND json_extract(body, '$.turnInput.queueId') IS NULL
       AND json_extract(body, '$.turnInput.origin.kind')='session'
       AND json_extract(body, '$.turnInput.origin.operation')='steer'
       AND json_extract(body, '$.turnInput.origin.actorKind')='main'

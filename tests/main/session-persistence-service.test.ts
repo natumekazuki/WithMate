@@ -23,7 +23,7 @@ import type {
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import { CurrentExecutionSelections } from "../../src-electron/session/current-execution-selections.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { createSessionPersistenceAssembly } from "../../src-electron/session/session-persistence-assembly.js";
 
 /** 保存前後の差分だけを上書きできるよう、既定の作業場所と Character を持つ Session を組み立てる。 */
@@ -395,7 +395,7 @@ describe("SessionPersistenceService", () => {
         "owner",
       ] as const) {
         const dbPath = path.join(directory, `${fault}.db`);
-        const storage = new SessionStorageV6(dbPath);
+        const storage = new SessionStorage(dbPath);
         try {
           const session = storage.insertSession(
             createSession({
@@ -408,7 +408,7 @@ describe("SessionPersistenceService", () => {
             const db = new DatabaseSync(dbPath);
             try {
               db.exec(
-                "CREATE TRIGGER reject_title BEFORE UPDATE OF title ON sessions_v6 BEGIN SELECT RAISE(ABORT, 'title write rejected'); END;",
+                "CREATE TRIGGER reject_title BEFORE UPDATE OF title ON sessions BEGIN SELECT RAISE(ABORT, 'title write rejected'); END;",
               );
             } finally {
               db.close();

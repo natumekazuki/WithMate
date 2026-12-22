@@ -18,12 +18,12 @@ export function assertNormalSessionTarget(
     target.kind === "main"
       ? db
           .prepare(
-            "SELECT session_kind FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
+            "SELECT session_kind FROM sessions WHERE id = ? AND incarnation_id = ?",
           )
           .get(mainId, target.incarnationId)
       : db
           .prepare(
-            `SELECT s.session_kind FROM auxiliary_sessions a JOIN sessions_v6 s ON s.id = a.parent_session_id
+            `SELECT s.session_kind FROM auxiliary_sessions a JOIN sessions s ON s.id = a.parent_session_id
           WHERE a.id = ? AND a.created_at = ? AND s.id = ? AND s.incarnation_id = ?`,
           )
           .get(
@@ -59,7 +59,7 @@ export function ownsSavedSessionTurn(
   return Boolean(
     db
       .prepare(
-        `SELECT 1 FROM session_turns_v6
+        `SELECT 1 FROM session_turns
     WHERE id = ? AND ${
       target.kind === "main"
         ? "session_id = ? AND auxiliary_session_id IS NULL"

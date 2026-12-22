@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { CoordinationStorageV7 } from "../../src-electron/coordination/coordination-storage-v7.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
@@ -21,8 +21,8 @@ import { executionOperationResultSchemas } from "../../src-shared/session/sessio
 test("issued Coordination reads preserve receipt-less Main and Auxiliary source membership", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-issued-read-"));
   const dbPath = join(directory, "test.db");
-  const sessions = new SessionStorageV6(dbPath),
-    turns = new SessionTurnStorageV6(dbPath),
+  const sessions = new SessionStorage(dbPath),
+    turns = new SessionTurnStorage(dbPath),
     auxiliary = new AuxiliarySessionStorage(dbPath);
   const store = new CoordinationStorageV7(dbPath),
     read = new SessionExecutionReadStorage(dbPath);

@@ -40,7 +40,7 @@ describe("CharacterWorkspaceOperationCoordinator", () => {
       }
     }
     const storage = new PausedRefreshStorage(
-      path.join(temporaryRoot, "withmate-v4.db"),
+      path.join(temporaryRoot, "withmate.sqlite"),
       temporaryRoot,
     );
     try {

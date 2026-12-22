@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
 import { createAppDatabaseBootstrapWorker } from "../../src-electron/storage/app-database-bootstrap-worker.js";
 import { markMainThreadAsNonStorageOwner } from "../../src-electron/storage/sqlite-connection.js";
 
-/** Main を SQLite 非所有者に設定しても、実 Worker が V6 の初期化と進捗を返し、同じ DB を有効かつ互換と診断できる。 */
+/** Main を SQLite 非所有者に設定しても、実 Worker が DB の初期化と進捗を返し、同じ DB を有効かつ互換と診断できる。 */
 test("app database bootstrap worker は resolve と diagnostics のcommandを実Workerで処理する", async () => {
   markMainThreadAsNonStorageOwner();
   const userDataPath = await mkdtemp(
@@ -21,7 +21,7 @@ test("app database bootstrap worker は resolve と diagnostics のcommandを実
       { userDataPath, userDataPathOverrideApplied: false },
       (progress) => progressTitles.push(progress.title),
     );
-    assert.equal(path.basename(resolved.dbPath), APP_DATABASE_V6_FILENAME);
+    assert.equal(path.basename(resolved.dbPath), APP_DATABASE_FILENAME);
     assert.ok(progressTitles.length > 0);
 
     const diagnostics = await worker.inspect({

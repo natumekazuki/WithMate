@@ -5,21 +5,21 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
 import {
-  SessionTurnStorageV6,
+  SessionTurnStorage,
   deleteSessionTurnsForTargets,
-} from "../../src-electron/session/session-turn-storage-v6.js";
+} from "../../src-electron/session/session-turn-storage.js";
 import type { SessionTurnInput } from "../../src-shared/session/session-turn-state.js";
 
 /** 最新の実行中ターンを直接の所有者別に取得し、完了結果の再確定や他の所有者による更新を拒否することを確認する。 */
 test("最小turnは直接owner・最新running・一度だけのterminal確定を維持する", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-turn-storage-"));
   try {
-    const { dbPath } = await createOrVerifyV6FreshDatabase(directory);
+    const { dbPath } = await createOrVerifyAppDatabase(directory);
     const db = new DatabaseSync(dbPath);
     try {
-      db.exec(`INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision, model_id,
+      db.exec(`INSERT INTO sessions (id, title, state, provider_id, catalog_revision, model_id,
         reasoning_effort, approval_mode, character_snapshot_json, created_at, updated_at, last_active_at)
         VALUES ('main', 'Main', 'active', 'codex', 1, 'model', 'medium', 'untrusted', '{}', '2026-10-01', '2026-10-01', '2026-10-01');
         INSERT INTO auxiliary_sessions (id, parent_session_id, created_at, updated_at)
@@ -27,7 +27,7 @@ test("最小turnは直接owner・最新running・一度だけのterminal確定�
     } finally {
       db.close();
     }
-    const storage = new SessionTurnStorageV6(dbPath);
+    const storage = new SessionTurnStorage(dbPath);
     const input: SessionTurnInput = {
       sessionId: "main",
       createdAt: "2026-10-01T00:00:00.000Z",
