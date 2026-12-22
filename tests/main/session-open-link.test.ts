@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { openSavedSessionLink } from "../../src-electron/session/session-open-link.js";
+import {
+  openSavedSessionLink,
+  resolveSessionShareTitle,
+} from "../../src-electron/session/session-open-link.js";
 import { resolveRelatedMain } from "../../src-electron/session/session-relationship-resolver.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
@@ -81,6 +84,13 @@ test("saved Session links select the exact owning window and caller", async () =
       },
     );
   assert.deepEqual(await open(parent.id), { status: "opened" });
+  assert.deepEqual(
+    await open(parent.id, () => {
+      parent.taskTitle = "Renamed While Waiting";
+    }),
+    { status: "opened" },
+  );
+  parent.taskTitle = "Parent";
   assert.deepEqual(await open(child.id), { status: "opened" });
   assert.deepEqual(await open("missing"), {
     status: "failed",
@@ -134,6 +144,7 @@ test("saved Session links select the exact owning window and caller", async () =
   assert.equal((await open(child.id)).status, "failed");
   assert.deepEqual(opened, [
     { mainId: parent.id, mainIncarnationId: "parent-v1" },
+    { mainId: parent.id, mainIncarnationId: "parent-v1" },
     {
       mainId: parent.id,
       mainIncarnationId: "parent-v1",
@@ -151,4 +162,176 @@ test("saved Session links select the exact owning window and caller", async () =
       managedSubagent: { caller, childIncarnationId: "child-v2" },
     },
   ]);
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "共有メニューの保存名解決は、Main・Auxiliary・管理子とも一度の読込で所有 Window・種別・世代・曖昧 ID を照合してタイトルを返す"
+// oracle = { type = "contract", ref = "src-electron/session/session-open-link.ts" }
+// fault = "解決後にタイトル取得のため同じ Session を再読込するか、曖昧 ID・種別違い・別世代・別 Window へタイトルを返す"
+// observable = "readMain/readAuxiliary の呼出回数と resolveSessionShareTitle の返却タイトル"
+// observation_boundary = "public-boundary"
+// scope = "Session 共有メニューの保存名解決と一回読込・保護条件の維持"
+// lifecycle = "permanent"
+// @end-test-value
+/** 共有対象の保存名解決で二重読込せず、曖昧 ID や種別・世代・所有 Window の不一致を拒否する。 */
+test("resolveSessionShareTitle reuses the resolved saved Session without refetching its title", async () => {
+  const parent = {
+    ...buildNewSession({
+      taskTitle: "Parent Title",
+      workspaceLabel: "Fixture",
+      workspacePath: "C:/fixture",
+      branch: "main",
+      characterId: "fixture",
+      character: "Fixture",
+      characterIconPath: "",
+      characterThemeColors: { main: "#123456", sub: "#345678" },
+      approvalMode: "never",
+    }),
+    id: "parent",
+    incarnationId: "parent-v1",
+  };
+  const caller: SessionTarget = {
+    kind: "main",
+    sessionId: parent.id,
+    incarnationId: "parent-v1",
+  };
+  const child = {
+    id: "child",
+    parentSessionId: parent.id,
+    createdAt: "child-v1",
+    title: "Child Title",
+  };
+  let collidingMain = false;
+  let managed = false;
+  const mainReads: string[] = [];
+  const auxiliaryReads: string[] = [];
+  const lookup = {
+    /** Main の読込回数を記録しながら保存済み個体を返す。 */
+    readMain: async (id: string) => {
+      mainReads.push(id);
+      if (id === parent.id) return { ...parent };
+      return null;
+    },
+    /** 初期化中 Main との ID 衝突を再現する。 */
+    hasSavedMain: async (id: string) => id === child.id && collidingMain,
+    /** Auxiliary の読込回数を記録しながら保存済みメタデータを返す。 */
+    readAuxiliary: async (id: string) => {
+      auxiliaryReads.push(id);
+      return id === child.id ? { ...child } : null;
+    },
+    /** 通常 Aux と管理子を切り替える。 */
+    readManagedCaller: async () => (managed ? caller : null),
+    /** 管理子の実呼出元を返す。 */
+    readCaller: async () => resolveRelatedMain(parent),
+  };
+
+  assert.equal(
+    await resolveSessionShareTitle(
+      lookup,
+      {
+        kind: "session",
+        sessionKind: "main",
+        sessionId: parent.id,
+        incarnationId: "parent-v1",
+      },
+      (destination) => destination.mainId === parent.id,
+    ),
+    "Parent Title",
+  );
+  assert.deepEqual(mainReads, [parent.id]);
+  assert.deepEqual(auxiliaryReads, [parent.id]);
+
+  mainReads.length = 0;
+  auxiliaryReads.length = 0;
+  assert.equal(
+    await resolveSessionShareTitle(
+      lookup,
+      {
+        kind: "session",
+        sessionKind: "auxiliary",
+        sessionId: child.id,
+        incarnationId: "child-v1",
+      },
+      (destination) => destination.mainId === parent.id,
+    ),
+    "Child Title",
+  );
+  assert.deepEqual(mainReads, [child.id, parent.id]);
+  assert.deepEqual(auxiliaryReads, [child.id]);
+
+  managed = true;
+  child.title = "";
+  mainReads.length = 0;
+  auxiliaryReads.length = 0;
+  assert.equal(
+    await resolveSessionShareTitle(
+      lookup,
+      {
+        kind: "session",
+        sessionKind: "managed",
+        sessionId: child.id,
+        incarnationId: "child-v1",
+      },
+      (destination) => destination.mainId === parent.id,
+    ),
+    "",
+  );
+  assert.deepEqual(mainReads, [child.id, parent.id]);
+  assert.deepEqual(auxiliaryReads, [child.id]);
+
+  // 種別違い、別世代、所有 Window 不一致、曖昧 ID はいずれも拒否する。
+  assert.equal(
+    await resolveSessionShareTitle(
+      lookup,
+      {
+        kind: "session",
+        sessionKind: "auxiliary",
+        sessionId: child.id,
+        incarnationId: "child-v1",
+      },
+      () => true,
+    ),
+    null,
+  );
+  assert.equal(
+    await resolveSessionShareTitle(
+      lookup,
+      {
+        kind: "session",
+        sessionKind: "managed",
+        sessionId: child.id,
+        incarnationId: "child-v2",
+      },
+      () => true,
+    ),
+    null,
+  );
+  assert.equal(
+    await resolveSessionShareTitle(
+      lookup,
+      {
+        kind: "session",
+        sessionKind: "managed",
+        sessionId: child.id,
+        incarnationId: "child-v1",
+      },
+      () => false,
+    ),
+    null,
+  );
+  collidingMain = true;
+  assert.equal(
+    await resolveSessionShareTitle(
+      lookup,
+      {
+        kind: "session",
+        sessionKind: "managed",
+        sessionId: child.id,
+        incarnationId: "child-v1",
+      },
+      () => true,
+    ),
+    null,
+  );
 });
