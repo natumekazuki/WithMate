@@ -24,7 +24,7 @@ import {
   SessionTurnQueuePreflightRejectedError,
 } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import {
@@ -78,7 +78,7 @@ const connection: AgentRuntimeConnection = {
 async function fixture(provider = "codex", childProvider = provider) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-enqueue-settings-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     workerUrl: new URL(
       "../../src-electron/storage/storage-worker-entry.ts",
@@ -90,7 +90,7 @@ async function fixture(provider = "codex", childProvider = provider) {
     ),
     workerOptions: { execArgv: ["--import", "tsx"] },
   };
-  let bundle = createV6StorageWorkerBundle(options);
+  let bundle = createStorageWorkerBundle(options);
   await bundle.initialize();
   /** 親の有無に応じて Crew のルートまたは実行担当の子を DB に保存する。 */
   const create = (id: string, parentSessionId?: string) =>
@@ -725,7 +725,7 @@ async function fixture(provider = "codex", childProvider = provider) {
     async reopen() {
       await service.close();
       await bundle.client.close();
-      bundle = createV6StorageWorkerBundle(options);
+      bundle = createStorageWorkerBundle(options);
       await bundle.initialize();
       startQueue();
     },

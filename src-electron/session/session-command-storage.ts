@@ -42,7 +42,7 @@ import {
 } from "./normal-session-target-storage.js";
 import { SessionCommandRejectedError } from "./session-command-errors.js";
 import { readActiveSessionCommands } from "./session-command-schema.js";
-import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
+import { SessionTurnQueueStorage } from "./session-turn-queue-storage.js";
 import { skipOverlappedCommandOccurrences } from "./session-schedule-schema-v9.js";
 import {
   acknowledgeBeforeScheduleRunStart,
@@ -415,12 +415,12 @@ export class SessionCommandStorage {
         SELECT CAST(t.id AS TEXT) AS turnId,
           t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq,
           c.execution_id AS executionId, json_extract(c.result_json, '$.command') AS command
-        FROM session_turns_v6 t
+        FROM session_turns t
         ${
           auxiliary
             ? `JOIN auxiliary_sessions a ON a.id = t.auxiliary_session_id
-               JOIN sessions_v6 m ON m.id = a.parent_session_id`
-            : "JOIN sessions_v6 m ON m.id = t.session_id"
+               JOIN sessions m ON m.id = a.parent_session_id`
+            : "JOIN sessions m ON m.id = t.session_id"
         }
         JOIN session_commands c ON c.main_id = m.id
           AND json_extract(c.result_json, '$.source.turnId') = CAST(t.id AS TEXT)
@@ -568,7 +568,7 @@ export class SessionCommandStorage {
       assertRuntimeTurnAdmission();
       this.save(result);
       if (result.state === "stopping") {
-        new SessionTurnQueueStorageV6(this.db).cancelPendingCommandCheckIns(
+        new SessionTurnQueueStorage(this.db).cancelPendingCommandCheckIns(
           executionId,
         );
       }
@@ -614,7 +614,7 @@ export class SessionCommandStorage {
          UPDATE session_schedule_runs_v9 SET error_acknowledged = 1
          WHERE command_rejected = 1 AND error_acknowledged = 0;`,
       );
-      const queue = new SessionTurnQueueStorageV6(this.db);
+      const queue = new SessionTurnQueueStorage(this.db);
       for (const row of this.db
         .prepare(
           "SELECT * FROM session_commands WHERE state IN ('running','stopping')",
@@ -713,7 +713,7 @@ export class SessionCommandStorage {
       result.error = stopped ? null : outcome.error;
       result.finishedAt = new Date().toISOString();
       this.save(result);
-      new SessionTurnQueueStorageV6(this.db).cancelPendingCommandCheckIns(
+      new SessionTurnQueueStorage(this.db).cancelPendingCommandCheckIns(
         executionId,
       );
       if (outcome.state !== "unknown")
@@ -756,7 +756,7 @@ export class SessionCommandStorage {
       const row = this.row(executionId);
       if (!row?.resume_pending || row.publish_pending) return null;
       const result = this.result(row);
-      const queue = new SessionTurnQueueStorageV6(this.db);
+      const queue = new SessionTurnQueueStorage(this.db);
       try {
         if (row.receipt_id) {
           this.assertTarget(result.target);
@@ -820,7 +820,7 @@ export class SessionCommandStorage {
         .update(`command-check-in:${executionId}:${sequence}`)
         .digest("hex");
       const key = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-8${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
-      const queue = new SessionTurnQueueStorageV6(this.db);
+      const queue = new SessionTurnQueueStorage(this.db);
       try {
         this.assertTarget(result.target);
         const receipt = queue.enqueueCommandCheckIn(
@@ -849,7 +849,7 @@ export class SessionCommandStorage {
   /** 実シェルの終了観測直後に、ログ保存完了を待たず未開始の定期確認だけを通常キューから失効させる。 */
   cancelPendingCheckIns(executionId: string): void {
     this.transaction(() => {
-      new SessionTurnQueueStorageV6(this.db).cancelPendingCommandCheckIns(
+      new SessionTurnQueueStorage(this.db).cancelPendingCommandCheckIns(
         executionId,
       );
     });
@@ -884,7 +884,7 @@ export class SessionCommandStorage {
     if (
       this.db
         .prepare(
-          `SELECT 1 FROM session_lifecycle_operations_v6 op, json_each(op.targets_json) t
+          `SELECT 1 FROM session_lifecycle_operations op, json_each(op.targets_json) t
       WHERE op.kind = 'delete' AND op.phase <> 'complete' AND json_extract(t.value, '$.id') = ?
       AND json_extract(t.value, '$.incarnationId') = ? LIMIT 1`,
         )

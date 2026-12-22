@@ -8,7 +8,7 @@ import {
   type Message,
 } from "../../src-shared/session/session-state.js";
 import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
@@ -32,7 +32,7 @@ test("会話pageは全履歴seqを維持しfull保存へ流れない", async () 
     path.join(os.tmpdir(), "withmate-conversation-page-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const main = new SessionStorageV6(dbPath);
+  const main = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   try {
     const messages: Message[] = Array.from({ length: 135 }, (_, index) => ({
@@ -129,7 +129,7 @@ test("paged Renderer metadata更新はfull履歴とBookmarkを保持する", asy
     path.join(os.tmpdir(), "withmate-paged-service-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const main = new SessionStorageV6(dbPath);
+  const main = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   try {
     const session = main.insertSession({

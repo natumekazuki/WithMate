@@ -13,7 +13,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { ClaudeAdapter } from "../../src-electron/providers/claude/claude-adapter.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { createAuxiliaryRuntimeFixture } from "./fixtures/auxiliary-runtime.js";
 import {
   ProviderTurnError,
@@ -220,7 +220,7 @@ it("Claude only configures command isolation after an explicit sandbox selection
 it("Claude receives the destination speed for an Auxiliary created by Copilot Fast", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-claude-aux-speed-"));
   const dbPath = join(directory, "app.db");
-  const main = new SessionStorageV6(dbPath);
+  const main = new SessionStorage(dbPath);
   const auxiliaries = new AuxiliarySessionStorage(dbPath);
   try {
     const base = input();

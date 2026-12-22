@@ -3,7 +3,7 @@ import type { CreateSessionInput } from "../../src-shared/session/session-state.
 
 /** 作成操作が完了していない Session を通常の取得対象から除外する SQL 条件を組み立てる。 */
 export function readySessionClause(idExpression: string): string {
-  return `NOT EXISTS (SELECT 1 FROM session_lifecycle_operations_v6 operation, json_each(operation.targets_json) target
+  return `NOT EXISTS (SELECT 1 FROM session_lifecycle_operations operation, json_each(operation.targets_json) target
     WHERE operation.kind = 'create' AND operation.phase <> 'complete' AND json_extract(target.value, '$.id') = ${idExpression})`;
 }
 
@@ -65,7 +65,7 @@ export function assertSessionLifecycleReady(
 ): void {
   const pending = db
     .prepare(
-      `SELECT 1 FROM session_lifecycle_operations_v6 operation, json_each(operation.targets_json) target
+      `SELECT 1 FROM session_lifecycle_operations operation, json_each(operation.targets_json) target
     WHERE operation.kind = 'create' AND operation.phase <> 'complete' AND json_extract(target.value, '$.id') = ? LIMIT 1`,
     )
     .get(sessionId);
@@ -80,7 +80,7 @@ export function readSessionLifecycleOperation(
 ): SessionLifecycleOperation | null {
   const row = db
     .prepare(
-      "SELECT * FROM session_lifecycle_operations_v6 WHERE operation_id = ?",
+      "SELECT * FROM session_lifecycle_operations WHERE operation_id = ?",
     )
     .get(operationId) as
     | {
@@ -138,7 +138,7 @@ export function beginSessionLifecycleOperation(
   }
   const now = new Date().toISOString();
   db.prepare(
-    `INSERT INTO session_lifecycle_operations_v6(operation_id,kind,input_json,targets_json,resources_json,phase,created_at,updated_at)
+    `INSERT INTO session_lifecycle_operations(operation_id,kind,input_json,targets_json,resources_json,phase,created_at,updated_at)
     VALUES(?,?,?,?,?,'preparing',?,?)`,
   ).run(
     input.operationId,

@@ -6,8 +6,8 @@ import path from "node:path";
 import { describe, it, mock } from "node:test";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import {
@@ -1386,7 +1386,7 @@ it("orchestration off preserves direct Standalone and Auxiliary Turns without ch
     path.join(tmpdir(), "withmate-off-auxiliary-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const mainStorage = new SessionStorageV6(dbPath);
+  const mainStorage = new SessionStorage(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   const settings = normalizeAppSettings({
     codingProviderSettings: {
@@ -1484,7 +1484,7 @@ it("keeps the saved managed Subagent role across Turns without a provider bindin
     path.join(tmpdir(), "withmate-runtime-role-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const mains = new SessionStorageV6(dbPath);
+  const mains = new SessionStorage(dbPath);
   const auxiliaries = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = mains.insertSession(
@@ -1702,8 +1702,8 @@ it("受付照会から再開した子の終了後に保存済みの報告を親�
   const directory = await mkdtemp(
     path.join(tmpdir(), "withmate-parent-report-"),
   );
-  const bundle = createV6StorageWorkerBundle({
-    dbPath: path.join(directory, "withmate-v6.db"),
+  const bundle = createStorageWorkerBundle({
+    dbPath: path.join(directory, "withmate.sqlite"),
     userDataPath: directory,
   });
   const {

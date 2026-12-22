@@ -1,6 +1,6 @@
+import { ensureDatabaseSchema } from "../storage/database-schema.js";
 import type { DatabaseSync } from "node:sqlite";
 import {
-  ensureAuxiliarySessionSchema,
   storedAuxiliarySpeed,
   writeAuxiliaryMetadata,
   writeAuxiliaryMessages,
@@ -32,8 +32,8 @@ import { assertCommandCheckInStillRunning } from "../session/session-command-sch
 import { acknowledgeBeforeScheduleRunStart } from "../session/session-run-error-state.js";
 import {
   claimCollectedQueueInput,
-  SessionTurnQueueStorageV6,
-} from "../session/session-turn-queue-storage-v6.js";
+  SessionTurnQueueStorage,
+} from "../session/session-turn-queue-storage.js";
 import { recordSessionScheduleSettlement } from "../session/session-schedule-schema-v9.js";
 import {
   sessionTargetMainId,
@@ -55,10 +55,7 @@ import type { MainSessionTarget } from "../../src-shared/session/session-target.
 import type { CrewCharacterUsage } from "../session/crew-character-selection.js";
 import { DEFAULT_CODEX_SPEED } from "../../src-shared/settings/codex-speed.js";
 import { DEFAULT_CODEX_REVIEWER } from "../../src-shared/settings/codex-reviewer.js";
-import {
-  CREATE_MANAGED_SUBAGENT_CALLERS_SQL,
-  readManagedSubagentCaller,
-} from "./managed-subagent-caller.js";
+import { readManagedSubagentCaller } from "./managed-subagent-caller.js";
 import {
   QueuedInputPreDispatchError,
   QueuedTurnPreStartCanceledError,
@@ -94,7 +91,7 @@ import {
   type SessionTurnTerminalCommit,
 } from "../session/session-turn-terminal-commit.js";
 import type { ProviderRuntimeMetadataPatch } from "../providers/provider-runtime-metadata-patch.js";
-import { insertSessionTurn } from "../session/session-turn-storage-v6.js";
+import { insertSessionTurn } from "../session/session-turn-storage.js";
 import type {
   SessionTurnInput,
   SessionTurnRecord,
@@ -311,7 +308,7 @@ export class AuxiliarySessionStorage {
   ) {
     this.db = openAppDatabase(dbPath);
     try {
-      this.initializeSchema();
+      ensureDatabaseSchema(this.db);
     } catch (error) {
       this.db.close();
       this.db = null;
@@ -344,7 +341,7 @@ export class AuxiliarySessionStorage {
       if (!existing) return null;
       const child = this.getAuxiliarySessionSummary(existing.child_session_id);
       if (!child) throw new Error("Managed Subagent is unavailable.");
-      const receipt = new SessionTurnQueueStorageV6(db).readStoredReceipt(
+      const receipt = new SessionTurnQueueStorage(db).readStoredReceipt(
         { sessionId: child.id, incarnationId: child.createdAt },
         request.requestId,
       );
@@ -393,9 +390,7 @@ export class AuxiliarySessionStorage {
             ? caller.incarnationId
             : caller.mainIncarnationId;
         const main = db
-          .prepare(
-            "SELECT 1 FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
-          )
+          .prepare("SELECT 1 FROM sessions WHERE id = ? AND incarnation_id = ?")
           .get(mainId, mainIncarnation);
         const auxiliary =
           caller.kind === "main" ||
@@ -444,7 +439,7 @@ export class AuxiliarySessionStorage {
         );
         const child = this.getAuxiliarySessionSummary(session.id);
         if (!child) throw new Error("Managed Subagent is unavailable.");
-        const receipt = new SessionTurnQueueStorageV6(db).enqueue(
+        const receipt = new SessionTurnQueueStorage(db).enqueue(
           { sessionId: child.id, incarnationId: child.createdAt },
           {
             ...initial,
@@ -596,7 +591,7 @@ export class AuxiliarySessionStorage {
         .prepare(
           `SELECT ${AUXILIARY_SUMMARY_COLUMNS}, m.caller_json
         FROM auxiliary_sessions a JOIN managed_subagent_callers m ON m.child_session_id = a.id
-        JOIN sessions_v6 AS owner ON owner.id = a.parent_session_id
+        JOIN sessions AS owner ON owner.id = a.parent_session_id
           AND owner.incarnation_id = CASE json_extract(m.caller_json, '$.kind')
             WHEN 'main' THEN json_extract(m.caller_json, '$.incarnationId')
             WHEN 'auxiliary' THEN json_extract(m.caller_json, '$.mainIncarnationId')
@@ -813,7 +808,7 @@ export class AuxiliarySessionStorage {
         if (input.queuedTurn) {
           const row = db
             .prepare(
-              `SELECT state, reason, dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
+              `SELECT state, reason, dispatched_json AS captured_json FROM session_turn_queue WHERE id = ?
           AND session_id = ? AND auxiliary_session_id = ? AND incarnation_id = ? AND input_turn_id IS NULL AND dispatched_json IS NOT NULL`,
             )
             .get(
@@ -883,7 +878,7 @@ export class AuxiliarySessionStorage {
           );
           const result = db
             .prepare(
-              `UPDATE session_turn_queue_v6 SET state = 'running', turn_id = ?, user_message_seq = ?, updated_at = ?
+              `UPDATE session_turn_queue SET state = 'running', turn_id = ?, user_message_seq = ?, updated_at = ?
           WHERE id = ? AND state = 'starting' AND input_turn_id IS NULL`,
             )
             .run(
@@ -945,8 +940,8 @@ export class AuxiliarySessionStorage {
           !input.userMessage.text.trim() ||
           !db
             .prepare(
-              `SELECT id FROM session_turns_v6 WHERE id = ? AND session_id IS NULL
-          AND auxiliary_session_id = ? AND phase = 'running' AND id = (SELECT MAX(id) FROM session_turns_v6 WHERE auxiliary_session_id = ?)`,
+              `SELECT id FROM session_turns WHERE id = ? AND session_id IS NULL
+          AND auxiliary_session_id = ? AND phase = 'running' AND id = (SELECT MAX(id) FROM session_turns WHERE auxiliary_session_id = ?)`,
             )
             .get(input.turnId, current.id, current.id)
         )
@@ -961,7 +956,7 @@ export class AuxiliarySessionStorage {
           );
           const receipt = db
             .prepare(
-              `SELECT dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
+              `SELECT dispatched_json AS captured_json FROM session_turn_queue WHERE id = ?
           AND session_id = ? AND auxiliary_session_id = ? AND incarnation_id = ?
           AND state = 'starting' AND input_turn_id = ? AND user_message_seq IS NULL AND turn_id = ? AND dispatched_json IS NOT NULL`,
             )
@@ -1014,7 +1009,7 @@ export class AuxiliarySessionStorage {
         if (input.queuedInput) {
           const result = db
             .prepare(
-              `UPDATE session_turn_queue_v6 SET state = 'completed', turn_id = ?, user_message_seq = ?, updated_at = ?
+              `UPDATE session_turn_queue SET state = 'completed', turn_id = ?, user_message_seq = ?, updated_at = ?
           WHERE id = ? AND state = 'starting' AND input_turn_id = ?`,
             )
             .run(
@@ -1147,10 +1142,10 @@ export class AuxiliarySessionStorage {
         writeSessionTurnTerminalCommit(db, commit, "auxiliary");
         const settledReceipt = db
           .prepare(
-            `UPDATE session_turn_queue_v6 SET state = ?, reason = ?, updated_at = ?
+            `UPDATE session_turn_queue SET state = ?, reason = ?, updated_at = ?
         WHERE auxiliary_session_id = ? AND session_id = ? AND incarnation_id = ? AND turn_id = ?
           AND state = 'running' AND input_turn_id IS NULL
-          AND user_message_seq = (SELECT user_message_seq FROM session_turns_v6 WHERE id = ? AND auxiliary_session_id = ?)
+          AND user_message_seq = (SELECT user_message_seq FROM session_turns WHERE id = ? AND auxiliary_session_id = ?)
         RETURNING id, json_extract(accepted_json, '$.origin.kind') AS origin_kind`,
           )
           .get(
@@ -1180,7 +1175,7 @@ export class AuxiliarySessionStorage {
           !settledReceipt &&
           db
             .prepare(
-              `SELECT 1 FROM session_turn_queue_v6
+              `SELECT 1 FROM session_turn_queue
         WHERE auxiliary_session_id = ? AND incarnation_id = ? AND turn_id = ? AND state = 'running' AND input_turn_id IS NULL`,
             )
             .get(current.id, current.createdAt, String(commit.turnId))
@@ -1725,28 +1720,9 @@ export class AuxiliarySessionStorage {
             input.expectedSession.createdAt,
           ) as AuxiliarySessionRow | undefined;
         const current = row ? readAuxiliarySession(db, row) : null;
-        const parentTables = db
-          .prepare(
-            `
-          SELECT name FROM sqlite_master
-          WHERE type = 'table' AND name IN ('sessions_v6', 'sessions')
-        `,
-          )
-          .all() as Array<{ name: string }>;
-        const hasV6ParentTable = parentTables.some(
-          ({ name }) => name === "sessions_v6",
-        );
-        const parent = parentTables
-          .filter(
-            ({ name }) =>
-              name !== (hasV6ParentTable ? "sessions" : "sessions_v6"),
-          )
-          .some(({ name }) => {
-            const row = db
-              .prepare(`SELECT 1 AS present FROM ${name} WHERE id = ? LIMIT 1`)
-              .get(input.expectedSession.parentSessionId);
-            return Boolean(row);
-          });
+        const parent = db
+          .prepare("SELECT 1 FROM sessions WHERE id = ?")
+          .get(input.expectedSession.parentSessionId);
         const expected = normalizeAuxiliarySession(input.expectedSession);
         const draftRow = db
           .prepare(
@@ -1978,23 +1954,6 @@ export class AuxiliarySessionStorage {
       removed.forEach(({ id }) =>
         this.onConversationChanged("auxiliary_session_messages", id),
       );
-    });
-  }
-
-  /** Auxiliary 単体のストアでも、同じスキーマ更新を一括で適用する。 */
-  private initializeSchema(): void {
-    this.withDb((db) => {
-      db.exec("BEGIN IMMEDIATE TRANSACTION");
-      try {
-        ensureAuxiliarySessionSchema(db);
-        db.exec(CREATE_MANAGED_SUBAGENT_CALLERS_SQL);
-        if (db.prepare("PRAGMA foreign_key_check").all().length)
-          throw new Error("Auxiliary migration foreign key check failed.");
-        db.exec("COMMIT");
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
     });
   }
 
@@ -2329,7 +2288,7 @@ function readAuxiliarySession(
   if (!session) return null;
   const messages = db
     .prepare(
-      `SELECT ${conversationMessageColumns("auxiliary_session_messages", db)} FROM auxiliary_session_messages
+      `SELECT ${conversationMessageColumns("auxiliary_session_messages")} FROM auxiliary_session_messages
     WHERE auxiliary_session_id = ? ORDER BY seq ASC`,
     )
     .all(row.id) as ConversationQueryRow[];
@@ -2477,13 +2436,13 @@ export function consumeAuxiliaryDraftInTransaction(
   return { outcome: "consumed", ack: toDraftAck(next) };
 }
 
-/** V6 に保存された親のアクセス方式を調べ、存在しないか読み取り専用の場合は更新を認めない。 */
+/** DB に保存された親のアクセス方式を調べ、存在しないか読み取り専用の場合は更新を認めない。 */
 export function hasWritableAuxiliaryParent(
   db: DatabaseSync,
   parentSessionId: string,
 ): boolean {
   const row = db
-    .prepare(`SELECT runtime_policy_json FROM sessions_v6 WHERE id = ? LIMIT 1`)
+    .prepare(`SELECT runtime_policy_json FROM sessions WHERE id = ? LIMIT 1`)
     .get(parentSessionId) as { runtime_policy_json: string } | undefined;
   if (!row) return false;
   let policy: { accessMode?: unknown; sourceSchemaVersion?: unknown } = {};

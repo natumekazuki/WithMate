@@ -27,7 +27,7 @@ import {
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { ProviderRuntimeOperationCoordinator } from "../../src-electron/providers/provider-runtime-operation-coordinator.js";
 import { openAuxiliaryCreationStorage } from "./fixtures/auxiliary-runtime.js";
 
@@ -210,7 +210,7 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-claude-approval-"),
   );
-  const sessionStorage = new SessionStorageV6(path.join(directory, "app.db"));
+  const sessionStorage = new SessionStorage(path.join(directory, "app.db"));
   const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
   let main = parent({ characterRuntimeSnapshot: null });
   const snapshot = catalog();
@@ -405,7 +405,7 @@ test("Auxiliary Characterは同じ親の保存済み使用状況を優先し枯�
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-character-usage-"),
   );
-  const sessionStorage = new SessionStorageV6(path.join(directory, "app.db"));
+  const sessionStorage = new SessionStorage(path.join(directory, "app.db"));
   const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
   const main = parent({ characterRuntimeSnapshot: null });
   let currentParent = parent({
@@ -603,7 +603,7 @@ test("CrewのAuxiliaryと管理Subagentは別枝で競合を避け、枯渇時�
     path.join(os.tmpdir(), "withmate-crew-characters-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const mains = new SessionStorageV6(dbPath);
+  const mains = new SessionStorage(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -2413,7 +2413,7 @@ test("Auxiliary軽量変更は全履歴を読まずcheckpoint失敗後も現在�
     path.join(os.tmpdir(), "withmate-auxiliary-narrow-mutation-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const sessionStorage = new SessionStorageV6(dbPath);
+  const sessionStorage = new SessionStorage(dbPath);
   sessionStorage.upsertSession(
     parent({ characterId: "", characterRuntimeSnapshot: null }),
   );

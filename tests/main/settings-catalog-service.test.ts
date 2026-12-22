@@ -12,7 +12,7 @@ import {
 } from "../../src-shared/settings/provider-settings-state.js";
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import { getSessionIncarnationId } from "../../src-shared/session/session-state.js";
-import type { SessionThreadPatchInput } from "../../src-electron/session/session-storage-v6.js";
+import type { SessionThreadPatchInput } from "../../src-electron/session/session-storage.js";
 import type { AuxiliarySessionThreadPatchInput } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { AppSettingsStorage } from "../../src-electron/app/app-settings-storage.js";
 import { SettingsCatalogService as SettingsCatalogServiceImpl } from "../../src-electron/settings/settings-catalog-service.js";

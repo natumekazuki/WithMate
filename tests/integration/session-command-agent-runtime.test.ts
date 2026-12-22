@@ -38,7 +38,7 @@ import { openAppDatabase } from "../../src-electron/storage/sqlite-connection.js
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { createSessionManagementScopeReader } from "../../src-electron/session/session-management-runtime-service.js";
 import { projectQueuedTurnContext } from "../../src-electron/session/session-turn-context-projection.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { StorageWorkerUnknownOutcomeError } from "../../src-electron/storage/storage-worker-client.js";
 import {
   sessionCommandResultSchema,
@@ -54,7 +54,6 @@ import { SessionRuntimeService } from "../../src-electron/session/session-runtim
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
-import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import {
@@ -99,7 +98,7 @@ function replaceAuxiliaryIncarnation(
   directory: string,
   auxiliaryId: string,
 ): void {
-  const db = openAppDatabase(join(directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(directory, "withmate.sqlite"));
   try {
     db.prepare("UPDATE auxiliary_sessions SET created_at = ? WHERE id = ?").run(
       "2026-11-29T06:00:00.000Z",
@@ -184,24 +183,24 @@ async function setup(
       sequence: number,
       forward: () => ReturnType<
         ReturnType<
-          typeof createV6StorageWorkerBundle
+          typeof createStorageWorkerBundle
         >["stores"]["command"]["deliverCheckIn"]
       >,
     ) => ReturnType<
       ReturnType<
-        typeof createV6StorageWorkerBundle
+        typeof createStorageWorkerBundle
       >["stores"]["command"]["deliverCheckIn"]
     >;
     onCancelPendingCheckIns?: (
       executionId: string,
       forward: () => ReturnType<
         ReturnType<
-          typeof createV6StorageWorkerBundle
+          typeof createStorageWorkerBundle
         >["stores"]["command"]["cancelPendingCheckIns"]
       >,
     ) => ReturnType<
       ReturnType<
-        typeof createV6StorageWorkerBundle
+        typeof createStorageWorkerBundle
       >["stores"]["command"]["cancelPendingCheckIns"]
     >;
   },
@@ -209,8 +208,8 @@ async function setup(
   const directory = await mkdtemp(join(tmpdir(), "withmate-command-"));
   /** 同じ SQLite を新しい storage generation で開き直す。 */
   const open = () =>
-    createV6StorageWorkerBundle({
-      dbPath: join(directory, "withmate-v6.db"),
+    createStorageWorkerBundle({
+      dbPath: join(directory, "withmate.sqlite"),
       userDataPath: directory,
     });
   let bundle = open();
@@ -1668,9 +1667,9 @@ test("command discovery pages and ranks the exact owner through MCP and bundled 
   await accept(task.auxTarget, "echo needle old parent");
   const stale = await task.begin(task.auxTarget);
   const mainIncarnation = randomUUID();
-  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
   try {
-    db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
+    db.prepare("UPDATE sessions SET incarnation_id = ? WHERE id = ?").run(
       mainIncarnation,
       task.target.sessionId,
     );
@@ -1827,10 +1826,10 @@ test("Home only counts newly rejected command notifications, not failed Turns", 
   }
   const [rejected, started, queued] = ids;
   // 受付時は書き込み可能だった宛先が、完了通知の前に読み取り専用になった。
-  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
   try {
     const changeAccess = db.prepare(
-      "UPDATE sessions_v6 SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', ?) WHERE id = ?",
+      "UPDATE sessions SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', ?) WHERE id = ?",
     );
     changeAccess.run("legacy_readonly", target.sessionId);
     assert.equal(await store.deliverNotification(rejected), null);
@@ -1955,9 +1954,9 @@ test("Home keeps historical Auxiliary result and logs without counting its error
     ),
     [current.executionId],
   );
-  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
   try {
-    db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
+    db.prepare("UPDATE sessions SET incarnation_id = ? WHERE id = ?").run(
       randomUUID(),
       task.target.sessionId,
     );
@@ -2639,10 +2638,10 @@ test("command result files never expose a transition rejected at SQLite commit",
     recipient: task.recipient,
   });
   const id = accepted.executionId;
-  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
   try {
     db.exec(`
-      CREATE TABLE fixture_commit_guard (missing_owner TEXT REFERENCES sessions_v6(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TABLE fixture_commit_guard (missing_owner TEXT REFERENCES sessions(id) DEFERRABLE INITIALLY DEFERRED);
       CREATE TRIGGER fixture_reject_command_commit AFTER UPDATE OF state ON session_commands
       WHEN NEW.state IN ('canceled','completed') BEGIN
         INSERT INTO fixture_commit_guard VALUES ('missing-fixture-owner');
@@ -2690,7 +2689,7 @@ test(
     const task = await setup(t);
     const main = await task.begin(task.target);
     const store = task.store().command;
-    const dbPath = join(task.directory, "withmate-v6.db");
+    const dbPath = join(task.directory, "withmate.sqlite");
     const started = join(task.directory, "old-command-started");
     const run = await store.accept({
       executionId: randomUUID(),
@@ -2959,89 +2958,70 @@ test(
   },
 );
 
-for (const legacy of [false, true]) {
-  /** 実行行のない拒否は、再起動時の予約定義ではなく拒否された試行の種類で扱う。 */
-  test(`restart clears only rejected command attempts (${legacy ? "legacy paused schedules" : "changed inputs"})`, async (t) => {
-    const task = await setup(t);
-    const { schedule } = task.store();
-    const actor = { kind: "user" } as const;
-    const at = "2030-01-01T00:01:00.000Z";
-    const command = {
-      command: shellResult(0),
-      cwd: task.directory,
-      resume: "both",
-      checkInMinutes: 5,
-    } as const;
-    const turn = { userMessage: "Ordinary Turn" };
-    const commandId = randomUUID();
-    const turnId = randomUUID();
-    for (const id of [commandId, turnId]) {
-      await schedule.create(
-        actor,
-        {
-          id,
-          target: task.target,
-          trigger: { kind: "cron", expression: "* * * * *" },
-          input: id === commandId ? command : turn,
-        },
-        "2030-01-01T00:00:00.000Z",
-      );
-    }
-    const executionId = randomUUID();
-    await mkdir(
-      join(
-        task.directory,
-        "session-files",
-        task.target.sessionId,
-        "commands",
-        executionId,
-      ),
-      { recursive: true },
+/** 実行行のない拒否は、再起動時の予約定義ではなく拒否された試行の種類で扱う。 */
+test("restart clears only rejected command attempts after changing inputs", async (t) => {
+  const task = await setup(t);
+  const { schedule } = task.store();
+  const actor = { kind: "user" } as const;
+  const at = "2030-01-01T00:01:00.000Z";
+  const command = {
+    command: shellResult(0),
+    cwd: task.directory,
+    resume: "both",
+    checkInMinutes: 5,
+  } as const;
+  const turn = { userMessage: "Ordinary Turn" };
+  const commandId = randomUUID();
+  const turnId = randomUUID();
+  for (const id of [commandId, turnId]) {
+    await schedule.create(
+      actor,
+      {
+        id,
+        target: task.target,
+        trigger: { kind: "cron", expression: "* * * * *" },
+        input: id === commandId ? command : turn,
+      },
+      "2030-01-01T00:00:00.000Z",
     );
-    for (const run of (await schedule.listDue(at)).due) {
-      if (run.command)
-        await schedule.fire(
-          run,
-          { executionId, recipient: task.recipient },
-          at,
-        );
-      else await schedule.reject(run, "Invalid Turn input", at);
-      const saved = legacy
-        ? await schedule.get(actor, { id: run.scheduleId })
-        : await schedule.update(
-            actor,
-            {
-              id: run.scheduleId,
-              input: run.command ? turn : command,
-            },
-            at,
-          );
-      assert.equal(saved.unconfirmedRun?.status, "rejected");
-      assert.equal(saved.unconfirmedRun.executionId, undefined);
-    }
-    if (legacy) {
-      // 隔離した DB から発火時の種別だけを除いて、旧版の履歴を再現する。
-      const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
-      try {
-        db.exec(
-          "ALTER TABLE session_schedule_runs_v9 DROP COLUMN command_rejected",
-        );
-      } finally {
-        db.close();
-      }
-    }
-    await task.reopen();
-    await task.start();
-    const after = task.store().schedule;
-    const rejected = await after.get(actor, { id: commandId });
-    assert.match(rejected.latestRun?.reason ?? "", /initial command result/);
-    assert.equal(rejected.unconfirmedRun, undefined);
-    assert.equal(
-      (await after.get(actor, { id: turnId })).unconfirmedRun?.status,
-      "rejected",
+  }
+  const executionId = randomUUID();
+  await mkdir(
+    join(
+      task.directory,
+      "session-files",
+      task.target.sessionId,
+      "commands",
+      executionId,
+    ),
+    { recursive: true },
+  );
+  for (const run of (await schedule.listDue(at)).due) {
+    if (run.command)
+      await schedule.fire(run, { executionId, recipient: task.recipient }, at);
+    else await schedule.reject(run, "Invalid Turn input", at);
+    const saved = await schedule.update(
+      actor,
+      {
+        id: run.scheduleId,
+        input: run.command ? turn : command,
+      },
+      at,
     );
-  });
-}
+    assert.equal(saved.unconfirmedRun?.status, "rejected");
+    assert.equal(saved.unconfirmedRun.executionId, undefined);
+  }
+  await task.reopen();
+  await task.start();
+  const after = task.store().schedule;
+  const rejected = await after.get(actor, { id: commandId });
+  assert.match(rejected.latestRun?.reason ?? "", /initial command result/);
+  assert.equal(rejected.unconfirmedRun, undefined);
+  assert.equal(
+    (await after.get(actor, { id: turnId })).unconfirmedRun?.status,
+    "rejected",
+  );
+});
 
 /** 既に投入済みの単発を変えず、更新した期限を別の実行として FIFO へ入れる。 */
 test("rescheduling a one-shot command preserves both queued executions", async (t) => {
@@ -3339,7 +3319,7 @@ test(
     const failedNow = "2030-01-01T00:07:00.000Z";
     const [due] = (await task.store().schedule.listDue(failedNow)).due;
     assert.ok(due);
-    const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+    const db = openAppDatabase(join(task.directory, "withmate.sqlite"));
     try {
       db.exec(
         "CREATE TRIGGER fixture_fail_schedule BEFORE INSERT ON session_schedule_runs_v9 BEGIN SELECT RAISE(ABORT, 'fixture failure'); END",
@@ -3383,7 +3363,7 @@ test(
 
     const revoked = randomUUID();
     const storage = new SessionCommandStorage(
-      join(task.directory, "withmate-v6.db"),
+      join(task.directory, "withmate.sqlite"),
       task.directory,
     );
     let checks = 0;
@@ -4265,221 +4245,6 @@ test(
       .store()
       .queue.getReceiptById(task.target, delivered.receipt.id);
     assert.equal(recoveredCheckIn?.state, "canceled");
-  },
-);
-
-/** 旧形式（checkInMinutes なし）の未終端コマンド予約と未実行待機行に固定 30 分を適用し、終端済み履歴には捏造しないことを検証する。 */
-test(
-  "legacy v10.0.0-preview.0 command schedules and waiting rows migrate to 30 min while terminal history stays untouched",
-  { timeout: 30000 },
-  async (t) => {
-    const clock = createVirtualClock();
-    const task = await setup(t, { commandClock: clock });
-    const main = await task.begin(task.target);
-    const dbPath = join(task.directory, "withmate-v6.db");
-
-    // 1. まず新形式で完了済み・待機中・予約の土台を作り、SQLite 上で旧形式（checkInMinutes 削除）へ戻す。
-    const terminalId = randomUUID();
-    const waitingId = randomUUID();
-    const activeScheduleId = randomUUID();
-    const pausedScheduleId = randomUUID();
-    const canceledScheduleId = randomUUID();
-    const gate = join(task.directory, "legacy-gate");
-    const script = join(task.directory, "legacy-hold.cjs");
-    await writeFile(
-      script,
-      'const fs = require("node:fs"); const gate = process.argv[2]; console.log("legacy-running"); const timer = setInterval(() => { if (fs.existsSync(gate)) { clearInterval(timer); process.exit(0); } }, 20);',
-    );
-    const legacyHold = `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate}"`;
-
-    const terminal = await task.store().command.accept({
-      executionId: terminalId,
-      target: task.target,
-      source: { target: task.target, turnId: main.turnId },
-      input: {
-        command: shellResult(0),
-        cwd: task.directory,
-        resume: "failure",
-        checkInMinutes: 15,
-      },
-      recipient: task.recipient,
-    });
-    await task.store().command.claim();
-    await task.store().command.finish(terminalId, {
-      state: "completed",
-      exitCode: 0,
-      error: null,
-    });
-    const waiting = await task.store().command.accept({
-      executionId: waitingId,
-      target: task.target,
-      source: { target: task.target, turnId: main.turnId },
-      input: {
-        command: legacyHold,
-        cwd: task.directory,
-        resume: "failure",
-        checkInMinutes: 15,
-      },
-      recipient: task.recipient,
-    });
-    for (const [id, trigger, pauseAfter, cancelAfter] of [
-      [
-        activeScheduleId,
-        { kind: "once" as const, at: "2030-01-01T00:05:00.000Z" },
-        false,
-        false,
-      ],
-      [
-        pausedScheduleId,
-        { kind: "cron" as const, expression: "0 * * * *" },
-        true,
-        false,
-      ],
-      [
-        canceledScheduleId,
-        { kind: "cron" as const, expression: "0 * * * *" },
-        false,
-        true,
-      ],
-    ] as const) {
-      await task.store().schedule.create(
-        { kind: "user" },
-        {
-          id,
-          target: task.target,
-          trigger,
-          input: {
-            command: shellResult(0),
-            cwd: task.directory,
-            resume: "failure",
-            checkInMinutes: 15,
-          },
-        },
-        "2030-01-01T00:00:00.000Z",
-      );
-      if (pauseAfter) {
-        await task
-          .store()
-          .schedule.pause({ kind: "user" }, { id }, "2030-01-01T00:00:01.000Z");
-      }
-      if (cancelAfter) {
-        await task
-          .store()
-          .schedule.cancel(
-            { kind: "user" },
-            { id },
-            "2030-01-01T00:00:01.000Z",
-          );
-      }
-    }
-
-    // DB と result.json から checkInMinutes を取り除き、v10.0.0-preview.0 の保存状態を再現する。
-    await task.reopen();
-    const db = openAppDatabase(dbPath);
-    try {
-      db.exec(
-        "UPDATE session_commands SET result_json = json_remove(result_json, '$.checkInMinutes')",
-      );
-      db.exec(
-        "UPDATE session_schedules_v9 SET definition_json = json_remove(definition_json, '$.input.checkInMinutes')",
-      );
-      ensureV6Schema(db);
-    } finally {
-      db.close();
-    }
-    await task.reopen();
-    await task.start();
-
-    // 終端済み履歴には 30 分を捏造せずそのまま読める。
-    const terminalAfter = await main.get(terminalId);
-    assert.equal(terminalAfter.state, "completed");
-    assert.equal(terminalAfter.checkInMinutes, undefined);
-    assert.equal(terminal.executionId, terminalAfter.executionId);
-
-    // canceled な旧コマンド予約にも 30 分を捏造せず読める。
-    const canceledSchedule =
-      sessionScheduleAgentSuccessSchemas.schedule_get.parse(
-        await main.mcp("schedule_get", { id: canceledScheduleId }),
-      ).result;
-    assert.equal(
-      "command" in canceledSchedule.input
-        ? canceledSchedule.input.checkInMinutes
-        : "unexpected",
-      undefined,
-    );
-
-    // active / paused な旧コマンド予約は固定 30 分へ移行され、resume・発火も通常通り動作する。
-    const activeSchedule =
-      sessionScheduleAgentSuccessSchemas.schedule_get.parse(
-        await main.mcp("schedule_get", { id: activeScheduleId }),
-      ).result;
-    assert.equal(
-      "command" in activeSchedule.input
-        ? activeSchedule.input.checkInMinutes
-        : undefined,
-      30,
-    );
-    const pausedSchedule =
-      sessionScheduleAgentSuccessSchemas.schedule_get.parse(
-        await main.mcp("schedule_get", { id: pausedScheduleId }),
-      ).result;
-    assert.equal(
-      "command" in pausedSchedule.input
-        ? pausedSchedule.input.checkInMinutes
-        : undefined,
-      30,
-    );
-    const resumed = sessionScheduleAgentSuccessSchemas.schedule_resume.parse(
-      await main.mcp("schedule_resume", { id: pausedScheduleId }),
-    ).result;
-    assert.equal(resumed.state, "active");
-
-    // 未実行待機行は固定 30 分へ移行されて起動し、result.json にも 30 が反映され、+30m で通知が出る。
-    await until(async () => {
-      const value = await main.get(waitingId);
-      return (await readFile(value.stdoutPath, "utf8")).includes(
-        "legacy-running",
-      )
-        ? value
-        : undefined;
-    });
-    assert.equal((await main.get(waitingId)).checkInMinutes, 30);
-    assert.equal(
-      JSON.parse(await readFile(waiting.resultPath, "utf8")).checkInMinutes,
-      30,
-    );
-    await until(async () => clock.pendingCount() === 1 || undefined);
-    await clock.advance(29 * 60_000 + 59_000);
-    assert.equal(task.notified.length, 0);
-    await clock.advance(1_000);
-    await until(async () => task.notified.length === 1 || undefined);
-    assert.equal(
-      task.notified[0]?.captured.origin?.commandCheckIn?.checkInMinutes,
-      30,
-    );
-    assert.equal(
-      task.notified[0]?.captured.origin?.commandCheckIn?.elapsedMinutes,
-      30,
-    );
-    await writeFile(gate, "");
-    await until(
-      async () =>
-        (await main.get(waitingId)).state === "completed" || undefined,
-    );
-
-    // 移行済み active 単発予約も通常発火し、checkInMinutes: 30 の実行として完了する。
-    await task.evalSchedules("2030-01-01T00:05:00.000Z");
-    const runs = sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
-      await main.cli("schedule_list_runs", { id: activeScheduleId }),
-    ).result.items;
-    assert.equal(runs.length, 1);
-    const firedId = runs[0]!.executionId!;
-    const firedResult = await until(async () => {
-      const value = await main.get(firedId);
-      return value.finishedAt ? value : undefined;
-    });
-    assert.equal(firedResult.state, "completed");
-    assert.equal(firedResult.checkInMinutes, 30);
   },
 );
 
@@ -5732,7 +5497,7 @@ test(
           if (isAux) assert.ok(auxMeta);
 
           const lockDb = openAppDatabase(
-            join(task.directory, "withmate-v6.db"),
+            join(task.directory, "withmate.sqlite"),
           );
           let lockHeld = false;
           let blocker: Promise<unknown> | undefined;
@@ -5802,7 +5567,7 @@ test(
               .get(executionId) as { state: string } | undefined;
             const queueRow = lockDb
               .prepare(
-                "SELECT state, turn_id FROM session_turn_queue_v6 WHERE id = ?",
+                "SELECT state, turn_id FROM session_turn_queue WHERE id = ?",
               )
               .get(checkInReceipt.id) as
               { state: string; turn_id: string | null } | undefined;

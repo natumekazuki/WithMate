@@ -6,8 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { excludeLocalPrReviewActor } from "../../src-electron/local-pr/local-pr-review.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
@@ -861,7 +860,7 @@ test("managed results precede ordinary input without resending to the same live 
           assert.deepEqual(await queue.listManagedReturnCallers(), [caller]);
           if (restart) {
             await bundle.client.close();
-            bundle = createV6StorageWorkerBundle(f.options);
+            bundle = createStorageWorkerBundle(f.options);
             runtime = service();
             await runtime.start();
           } else {
@@ -1140,12 +1139,12 @@ test("canceling or recovering a managed child wakes its idle caller", async () =
 
 // @test-value v2
 // kind = "contract"
-// claim = "Main/Auxの待機順変更は捕捉内容と受付履歴を保持して永続化し、列競合と書込失敗では部分変更せず、移行後も保存順でclaimする"
+// claim = "Main/Auxの待機順変更は捕捉内容と受付履歴を保持して永続化し、列競合と書込失敗では部分変更せず、再起動後も保存順でclaimする"
 // oracle = { type = "contract", ref = "GitHub Issue #912: Main/Aux未開始だけの順変更と列競合時非適用" }
-// fault = "sequenceやcaptureを書き換える、stale列を上書きする、position更新を部分commitする、または再open/旧schema更新で順序を失う"
+// fault = "sequenceやcaptureを書き換える、stale列を上書きする、position更新を部分commitする、または再openで順序を失う"
 // observable = "Worker再open後のreceipt全field、履歴cursor、競合outcome、rollback後の順、claim ID列"
 // observation_boundary = "public-boundary"
-// scope = "実V6 Worker queue保存・Main/Aux owner・schema追加・順変更transaction"
+// scope = "実Worker queue保存・Main/Aux owner・順変更transaction"
 // lifecycle = "permanent"
 // impact = "指示内容の破壊、取消や開始済み指示の復活、意図しない順の実行を防ぐ"
 // distinction = "既存FIFO testは並べ替えやposition更新途中のrollbackを通らない。2 ownerを同じ小規模DBで確認する"
@@ -1154,7 +1153,7 @@ test("canceling or recovering a managed child wakes its idle caller", async () =
 test("Main/Auxの順変更は原子的に保存し競合と履歴を保持する", async () => {
   const f = await fixture();
   const db = new DatabaseSync(f.options.dbPath);
-  let reopened: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let reopened: ReturnType<typeof createStorageWorkerBundle> | undefined;
   try {
     const aux = await f.bundle.stores.auxiliary.upsertAuxiliarySession({
       ...f.session,
@@ -1221,7 +1220,7 @@ test("Main/Auxの順変更は原子的に保存し競合と履歴を保持する
         ),
         /incarnation mismatch/,
       );
-      db.exec(`CREATE TRIGGER fail_reorder BEFORE UPDATE OF queue_position ON session_turn_queue_v6
+      db.exec(`CREATE TRIGGER fail_reorder BEFORE UPDATE OF queue_position ON session_turn_queue
         WHEN OLD.id = '${ids[1]}' BEGIN SELECT RAISE(ABORT, 'reorder failed'); END`);
       await assert.rejects(
         f.bundle.stores.queue.reorderQueued(owner, ids, [...ids].reverse()),
@@ -1282,7 +1281,7 @@ test("Main/Auxの順変更は原子的に保存し競合と履歴を保持する
       "draft",
     );
     await f.bundle.client.close();
-    reopened = createV6StorageWorkerBundle(f.options);
+    reopened = createStorageWorkerBundle(f.options);
     await reopened.initialize();
     for (const snapshot of snapshots) {
       assert.deepEqual(
@@ -1352,23 +1351,6 @@ test("Main/Auxの順変更は原子的に保存し競合と履歴を保持する
       assert.equal(
         (await reopened.stores.queue.claimNext(snapshot.owner))?.id,
         snapshot.ids[0],
-      );
-    }
-    await reopened.client.close();
-    reopened = undefined;
-    db.exec("ALTER TABLE session_turn_queue_v6 DROP COLUMN queue_position");
-    reopened = createV6StorageWorkerBundle(f.options);
-    await reopened.initialize();
-    for (const snapshot of snapshots) {
-      const receipts: SessionTurnQueueReceipt[] = (
-        await reopened.stores.queue.listReceipts(snapshot.owner)
-      ).receipts;
-      assert.ok(
-        receipts.every((receipt) => receipt.queuePosition === receipt.sequence),
-      );
-      assert.deepEqual(
-        receipts.slice(0, 3).map((receipt) => receipt.captured),
-        [...snapshot.receipts].reverse().map((receipt) => receipt.captured),
       );
     }
   } finally {
@@ -1470,11 +1452,11 @@ test("serviceは順変更の返信不明を再送せず保存順をdispatchす�
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "withmate-queue-target-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     bundledModelCatalogPath: join(process.cwd(), "public/model-catalog.json"),
   };
-  const bundle = createV6StorageWorkerBundle(options);
+  const bundle = createStorageWorkerBundle(options);
   await bundle.initialize();
   const session = await bundle.stores.session.insertSession(
     buildNewSession({
@@ -1640,7 +1622,7 @@ test("Local PR review notices require exact saved recipients and preserve accept
     try {
       const insertCreate = lifecycle.prepare(
         `
-        INSERT INTO session_lifecycle_operations_v6(operation_id,kind,input_json,targets_json,phase,created_at,updated_at)
+        INSERT INTO session_lifecycle_operations(operation_id,kind,input_json,targets_json,phase,created_at,updated_at)
         VALUES(?,'create','{}',?,'complete',?,?)
       `,
       );
@@ -1861,7 +1843,7 @@ test("Local PR review notices require exact saved recipients and preserve accept
     const recreate = new DatabaseSync(f.options.dbPath);
     try {
       recreate
-        .prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?")
+        .prepare("UPDATE sessions SET incarnation_id = ? WHERE id = ?")
         .run(recreatedTask.incarnationId, task.id);
     } finally {
       recreate.close();
@@ -2225,7 +2207,7 @@ test("system notices support Steer and collection without becoming editable", as
 test("直接Steerの送信前記録と配送状態はMain/Auxで既存messageに残る", async () => {
   const f = await fixture();
   const db = new DatabaseSync(f.options.dbPath);
-  let reopened: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let reopened: ReturnType<typeof createStorageWorkerBundle> | undefined;
   const expected: Array<{ id: string; auxiliary: boolean; turnId: string }> =
     [];
   try {
@@ -2315,7 +2297,7 @@ test("直接Steerの送信前記録と配送状態はMain/Auxで既存messageに
           updatedAt: "settled",
         };
         if (state === "confirmed") {
-          db.exec(`CREATE TRIGGER fail_direct_settle BEFORE UPDATE OF body ON ${auxiliary ? "auxiliary_session_messages" : "session_messages_v6"}
+          db.exec(`CREATE TRIGGER fail_direct_settle BEFORE UPDATE OF body ON ${auxiliary ? "auxiliary_session_messages" : "session_messages"}
             BEGIN SELECT RAISE(ABORT, 'direct settle failed'); END`);
           if (auxiliary)
             await assert.rejects(
@@ -2373,7 +2355,7 @@ test("直接Steerの送信前記録と配送状態はMain/Auxで既存messageに
       expected.push({ id, auxiliary, turnId: String(turnId) });
     }
     await f.bundle.client.close();
-    reopened = createV6StorageWorkerBundle(f.options);
+    reopened = createStorageWorkerBundle(f.options);
     await reopened.initialize();
     for (const target of expected) {
       const saved: { messages: Message[] } | null = target.auxiliary
@@ -2637,7 +2619,7 @@ test("Main/AuxでTurn終端後の未確定Steerはunknownとして再読でき�
       }
       if (restart) {
         await f.bundle.client.close();
-        reader = createV6StorageWorkerBundle(f.options);
+        reader = createStorageWorkerBundle(f.options);
         await reader.initialize();
         assert.equal(await reader.stores.queue.recoverInterrupted(), 2);
         assert.equal(await reader.stores.queue.recoverInterrupted(), 0);
@@ -2811,7 +2793,7 @@ test("Aux retry受付は現在draftを保持し通常composer受付だけがdraf
 test("Main queued inputはWorkerで原子的にappendし不明結果でcurrent turnを変えない", async () => {
   const f = await fixture();
   const db = new DatabaseSync(f.options.dbPath);
-  let reopened: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let reopened: ReturnType<typeof createStorageWorkerBundle> | undefined;
   try {
     const owner = {
       sessionId: f.session.id,
@@ -2876,7 +2858,7 @@ test("Main queued inputはWorkerで原子的にappendし不明結果でcurrent t
       queuedInput: { queueId: queued.id, inputTurnId: providerTurnId },
     };
     db.exec(
-      "CREATE TRIGGER fail_input BEFORE UPDATE ON session_turn_queue_v6 WHEN NEW.state = 'completed' BEGIN SELECT RAISE(ABORT, 'input failed'); END",
+      "CREATE TRIGGER fail_input BEFORE UPDATE ON session_turn_queue WHEN NEW.state = 'completed' BEGIN SELECT RAISE(ABORT, 'input failed'); END",
     );
     await assert.rejects(
       f.bundle.stores.session.appendSessionSteer(append),
@@ -2948,7 +2930,7 @@ test("Main queued inputはWorkerで原子的にappendし不明結果でcurrent t
       f.captured("next"),
     );
     await f.bundle.client.close();
-    reopened = createV6StorageWorkerBundle(f.options);
+    reopened = createStorageWorkerBundle(f.options);
     await reopened.initialize();
     assert.equal(await reopened.stores.queue.recoverInterrupted(), 1);
     assert.equal(
@@ -2989,7 +2971,7 @@ test("Main queued inputはWorkerで原子的にappendし不明結果でcurrent t
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliary受付はdraft消費・受付・即時claimを一つの保存境界に含めtarget別にdedup、開始/入力/終端を既存履歴に保存し起動回収は該当Auxの未終端だけをFailedにする"
-// oracle = { type = "contract", ref = "src-electron/session/session-turn-queue-storage-v6.ts; docs/design/session-run-lifecycle.md#persistence-expectations" }
+// oracle = { type = "contract", ref = "src-electron/session/session-turn-queue-storage.ts; docs/design/session-run-lifecycle.md#persistence-expectations" }
 // fault = "別Auxにrequestが衝突、stale draftやclaim失敗でdraftを消費、receiptと履歴が別commit、providerとSQLite turn IDを同一視、または起動回収で終端済み別Auxを変更する"
 // observable = "Worker draft text/revision、receipt id/state、Aux message count/text、turn id/phase、再open後owner一覧"
 // observation_boundary = "public-boundary"
@@ -3002,7 +2984,7 @@ test("Main queued inputはWorkerで原子的にappendし不明結果でcurrent t
 test("Aux queueはdraft CASとtarget別dedupとatomic履歴をWorker再open後も保つ", async () => {
   const f = await fixture();
   const db = new DatabaseSync(f.options.dbPath);
-  let reopened: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let reopened: ReturnType<typeof createStorageWorkerBundle> | undefined;
   try {
     const aux = await f.bundle.stores.auxiliary.upsertAuxiliarySession({
       ...f.session,
@@ -3051,7 +3033,7 @@ test("Aux queueはdraft CASとtarget別dedupとatomic履歴をWorker再open後�
       " queued\n",
     );
     db.exec(
-      "CREATE TRIGGER fail_claim BEFORE UPDATE ON session_turn_queue_v6 WHEN NEW.state = 'starting' BEGIN SELECT RAISE(ABORT, 'claim failed'); END",
+      "CREATE TRIGGER fail_claim BEFORE UPDATE ON session_turn_queue WHEN NEW.state = 'starting' BEGIN SELECT RAISE(ABORT, 'claim failed'); END",
     );
     await assert.rejects(
       f.bundle.stores.queue.admit(owner, captured, claim),
@@ -3117,7 +3099,7 @@ test("Aux queueはdraft CASとtarget別dedupとatomic履歴をWorker再open後�
       queuedTurn: { queueId: receipt.id, turn: f.turn(aux.id) },
     };
     db.exec(
-      "CREATE TRIGGER fail_start BEFORE UPDATE ON session_turn_queue_v6 WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'start failed'); END",
+      "CREATE TRIGGER fail_start BEFORE UPDATE ON session_turn_queue WHEN NEW.state = 'running' BEGIN SELECT RAISE(ABORT, 'start failed'); END",
     );
     await assert.rejects(
       f.bundle.stores.auxiliary.appendAuxiliaryRunningTurnStart(start),
@@ -3202,7 +3184,7 @@ test("Aux queueはdraft CASとtarget別dedupとatomic履歴をWorker再open後�
       },
     };
     db.exec(
-      "CREATE TRIGGER fail_terminal BEFORE UPDATE ON session_turn_queue_v6 WHEN NEW.state = 'completed' BEGIN SELECT RAISE(ABORT, 'terminal failed'); END",
+      "CREATE TRIGGER fail_terminal BEFORE UPDATE ON session_turn_queue WHEN NEW.state = 'completed' BEGIN SELECT RAISE(ABORT, 'terminal failed'); END",
     );
     await assert.rejects(
       f.bundle.stores.auxiliary.appendAuxiliaryTerminal(terminal),
@@ -3237,7 +3219,7 @@ test("Aux queueはdraft CASとtarget別dedupとatomic履歴をWorker再open後�
       });
     assert.ok(aux2Start?.queuedTurn);
     await f.bundle.client.close();
-    reopened = createV6StorageWorkerBundle(f.options);
+    reopened = createStorageWorkerBundle(f.options);
     await reopened.initialize();
     assert.equal(await reopened.stores.queue.recoverInterrupted(), 1);
     const owner2 = { sessionId: aux2.id, incarnationId: aux2.createdAt };
@@ -3269,7 +3251,7 @@ test("Aux queueはdraft CASとtarget別dedupとatomic履歴をWorker再open後�
     await reopened.stores.session.deleteSession(f.session.id);
     assert.equal(
       (
-        db.prepare("SELECT COUNT(*) AS n FROM session_turn_queue_v6").get() as {
+        db.prepare("SELECT COUNT(*) AS n FROM session_turn_queue").get() as {
           n: number;
         }
       ).n,
@@ -3278,87 +3260,6 @@ test("Aux queueはdraft CASとtarget別dedupとatomic履歴をWorker再open後�
   } finally {
     db.close();
     await reopened?.client.close();
-    await f.dispose();
-  }
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "既存Main queue schema更新はreceipt全列と受付順を維持し、過去原文・採用入力をNULLで保持し、次の受付sequenceを進める"
-// oracle = { type = "contract", ref = "Issue #801: existing durable Main queue receipts survive additive target schema migration" }
-// fault = "table再構成で既存receiptやsequenceを失いcaptured requestまたはterminal状態を変更する"
-// observable = "migration前後のSQLite全receipt列と次のsequence"
-// observation_boundary = "public-boundary"
-// scope = "ensureV6Schemaの旧Main queue table移行"
-// lifecycle = "permanent"
-// impact = "既存受付の喪失と二重実行を防ぐ"
-// distinction = "fresh schema testは既存tableのinline UNIQUE変更と全行保存を検証しない"
-// @end-test-value
-/** 旧Mainキューの行と受付順を保ち、過去の未知項目には値を補わず次の受付番号を進める。 */
-test("旧Main queue schema移行はreceiptと受付順を保持する", async () => {
-  const f = await fixture();
-  const db = new DatabaseSync(f.options.dbPath);
-  try {
-    await f.bundle.client.close();
-    db.exec(`DROP TABLE session_turn_queue_v6;
-      CREATE TABLE session_turn_queue_v6 (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-        session_id TEXT NOT NULL, incarnation_id TEXT NOT NULL, request_id TEXT NOT NULL, state TEXT NOT NULL,
-        captured_json TEXT NOT NULL, turn_id TEXT, user_message_seq INTEGER, reason TEXT, released_at TEXT,
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(session_id, incarnation_id, request_id),
-        FOREIGN KEY(session_id) REFERENCES sessions_v6(id) ON DELETE CASCADE);`);
-    db.prepare(
-      `INSERT INTO session_turn_queue_v6 VALUES (42, 'receipt', ?, ?, 'request', 'interrupted', ?, '5', 3, 'unknown', 'released', 'created', 'updated')`,
-    ).run(
-      f.session.id,
-      f.session.incarnationId!,
-      JSON.stringify(f.captured("keep")),
-    );
-    db.prepare(
-      `INSERT INTO session_turn_queue_v6 VALUES (80, 'deleted', ?, ?, 'deleted', 'completed', '{}', NULL, NULL, NULL, NULL, 'created', 'updated')`,
-    ).run(f.session.id, f.session.incarnationId!);
-    db.exec("DELETE FROM session_turn_queue_v6 WHERE id = 'deleted'");
-    const before = db.prepare("SELECT * FROM session_turn_queue_v6").get();
-    ensureV6Schema(db);
-    const after = db
-      .prepare("SELECT * FROM session_turn_queue_v6")
-      .get() as Record<string, unknown>;
-    const {
-      auxiliary_session_id,
-      input_turn_id,
-      queue_position,
-      accepted_json,
-      dispatched_json,
-      copilot_auxiliary_fast_explicit,
-      source_display_position,
-      source_display_verified,
-      ...retained
-    } = after;
-    assert.deepEqual(retained, { ...before });
-    assert.equal(queue_position, 42);
-    assert.equal(auxiliary_session_id, null);
-    assert.equal(input_turn_id, null);
-    assert.equal(accepted_json, null);
-    assert.equal(dispatched_json, null);
-    assert.equal(copilot_auxiliary_fast_explicit, 0);
-    assert.equal(source_display_position, null);
-    assert.equal(source_display_verified, 0);
-    ensureV6Schema(db);
-    db.prepare(
-      `INSERT INTO session_turn_queue_v6 (id,session_id,incarnation_id,request_id,state,captured_json,created_at,updated_at)
-      VALUES ('next',?,?, 'next', 'queued', '{}', 'now','now')`,
-    ).run(f.session.id, f.session.incarnationId!);
-    assert.equal(
-      (
-        db
-          .prepare(
-            "SELECT sequence FROM session_turn_queue_v6 WHERE id = 'next'",
-          )
-          .get() as { sequence: number }
-      ).sequence,
-      81,
-    );
-  } finally {
-    db.close();
     await f.dispose();
   }
 });

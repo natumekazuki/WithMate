@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
 
 // @test-value v2
 // kind = "contract"
@@ -24,11 +24,11 @@ import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-st
 test("Auxiliary runtime commandは履歴を保持しowner CASとterminal transactionを維持する", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-aux-runtime-"));
   try {
-    const { dbPath } = await createOrVerifyV6FreshDatabase(directory);
+    const { dbPath } = await createOrVerifyAppDatabase(directory);
     const storage = new AuxiliarySessionStorage(dbPath);
     const db = new DatabaseSync(dbPath);
     try {
-      db.exec(`INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision, model_id,
+      db.exec(`INSERT INTO sessions (id, title, state, provider_id, catalog_revision, model_id,
         reasoning_effort, approval_mode, character_snapshot_json, created_at, updated_at, last_active_at)
         VALUES ('main', '', 'active', 'codex', 1, '', 'medium', 'untrusted', '{}', 'created', 'before', 'before');
         INSERT INTO auxiliary_sessions (id, parent_session_id, created_at, updated_at)
@@ -37,7 +37,7 @@ test("Auxiliary runtime commandは履歴を保持しowner CASとterminal transac
         VALUES ('aux', 0, 'assistant', '{"role":"assistant","text":"old","isBookmarked":true}', '{"private":"unchanged"}', 'before');
         INSERT INTO auxiliary_session_drafts (auxiliary_session_id, parent_session_id, incarnation, durable_revision, draft_text, updated_at)
         VALUES ('aux', 'main', 'draft-owner', 5, 'new draft', 'before');`);
-      const turns = new SessionTurnStorageV6(dbPath);
+      const turns = new SessionTurnStorage(dbPath);
       try {
         const owner = {
           auxiliarySessionId: "aux",
@@ -244,12 +244,12 @@ test("Auxiliaryの失敗と取消はSession継続threadとturn実行threadを別
     join(tmpdir(), "withmate-aux-terminal-thread-"),
   );
   try {
-    const { dbPath } = await createOrVerifyV6FreshDatabase(directory);
+    const { dbPath } = await createOrVerifyAppDatabase(directory);
     const storage = new AuxiliarySessionStorage(dbPath);
-    const turns = new SessionTurnStorageV6(dbPath);
+    const turns = new SessionTurnStorage(dbPath);
     const db = new DatabaseSync(dbPath);
     try {
-      db.exec(`INSERT INTO sessions_v6 (id, title, state, provider_id, catalog_revision, model_id,
+      db.exec(`INSERT INTO sessions (id, title, state, provider_id, catalog_revision, model_id,
         reasoning_effort, approval_mode, character_snapshot_json, created_at, updated_at, last_active_at)
         VALUES ('main', '', 'active', 'codex', 1, '', 'medium', 'untrusted', '{}', 'created', 'before', 'before');`);
       for (const phase of ["failed", "canceled"] as const) {

@@ -33,8 +33,8 @@ import {
   SessionTurnQueueService,
   type SessionTurnQueueServiceDeps,
 } from "../../src-electron/session/session-turn-queue-service.js";
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   StorageWorkerRemoteError,
   StorageWorkerUnknownOutcomeError,
@@ -64,8 +64,8 @@ const user = { kind: "user" } as const;
 /** 実 SQLite Worker、通常キュー、受付前検証、予約サービスを、時刻と障害を操作できる形で組み立てる。 */
 async function fixture(t: TestContext, start: string) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-schedule-"));
-  const dbPath = join(directory, APP_DATABASE_V6_FILENAME);
-  const bundle = createV6StorageWorkerBundle({
+  const dbPath = join(directory, APP_DATABASE_FILENAME);
+  const bundle = createStorageWorkerBundle({
     dbPath,
     userDataPath: directory,
     workerUrl: new URL(
@@ -925,7 +925,7 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
   const db = new DatabaseSync(f.dbPath);
   try {
     db.prepare(
-      "INSERT INTO session_messages_v6(session_id, seq, role, body, created_at) VALUES(?, ?, 'user', ?, ?)",
+      "INSERT INTO session_messages(session_id, seq, role, body, created_at) VALUES(?, ?, 'user', ?, ?)",
     ).run(
       f.main.id,
       syntheticUserSeq,
@@ -1173,7 +1173,7 @@ test("予約は所属Mainの世代まで照合し、拒否と結果不明・特�
   const db = new DatabaseSync(f.dbPath);
   try {
     db.prepare(
-      "INSERT INTO session_turns_v6(id,auxiliary_session_id,phase,started_at,updated_at) VALUES(901,?,'completed','now','now')",
+      "INSERT INTO session_turns(id,auxiliary_session_id,phase,started_at,updated_at) VALUES(901,?,'completed','now','now')",
     ).run(auxiliary.id);
   } finally {
     db.close();
@@ -1294,7 +1294,7 @@ test("予約は所属Mainの世代まで照合し、拒否と結果不明・特�
   const replaceDb = new DatabaseSync(f.dbPath);
   try {
     replaceDb
-      .prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?")
+      .prepare("UPDATE sessions SET incarnation_id = ? WHERE id = ?")
       .run("replaced-generation", f.main.id);
   } finally {
     replaceDb.close();
@@ -1377,7 +1377,7 @@ test("手動実行の受付中に予約対象が失効したら新規の試行�
   f.setValidateProviderHook(() => {
     const db = new DatabaseSync(f.dbPath);
     try {
-      db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
+      db.prepare("UPDATE sessions SET incarnation_id = ? WHERE id = ?").run(
         "replaced-during-validation",
         f.main.id,
       );

@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 
 // @test-value v2
 // kind = "invariant"
@@ -26,8 +26,8 @@ test("Auxiliary定義開始保存はlegacy snapshotを固定しdraftと会話ide
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-definition-start-"),
   );
-  const dbPath = path.join(directory, "withmate-v6.db");
-  const parents = new SessionStorageV6(dbPath);
+  const dbPath = path.join(directory, "withmate.sqlite");
+  const parents = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   try {
     const snapshot = {

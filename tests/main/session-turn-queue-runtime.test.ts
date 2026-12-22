@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { createMainSessionRuntime } from "../../src-electron/app/main-session-runtime-assembly.js";
 import { MainSessionCommandFacade } from "../../src-electron/app/main-session-command-facade.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
@@ -72,8 +72,8 @@ test(
     const temporary = await mkdtemp(
       path.join(os.tmpdir(), "withmate-child-window-"),
     );
-    const bundle = createV6StorageWorkerBundle({
-      dbPath: path.join(temporary, "withmate-v6.db"),
+    const bundle = createStorageWorkerBundle({
+      dbPath: path.join(temporary, "withmate.sqlite"),
       userDataPath: temporary,
     });
     const saved = bundle.stores.session;
@@ -736,11 +736,11 @@ test(
 // @test-value v2
 // kind = "contract"
 // claim = "初回受付で実行枠を同時確保し、後続の固定入力・Provider thread・会話枠を保持する。Turnの権限固定は開始時の設定を使う。終端返信喪失は正本を保持し、開始保存の返信不明は稼働中に実guard解放後だけ照合して後続を進める"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue; src-electron/session/session-turn-queue-storage-v6.ts#SessionTurnQueueStorageV6; docs/design/prompt-composition.md#metadataと必要時取得" }
+// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue; src-electron/session/session-turn-queue-storage.ts#SessionTurnQueueStorage; docs/design/prompt-composition.md#metadataと必要時取得" }
 // fault = "即時開始の受付を先にqueuedでcommitまたは通知する、同時送信も開始する、受付後に入力や表示所属が変わる、権限固定が待機中のTurnに反映されない、または不明実行を自動再送する"
 // observable = "Worker commit直後と受付通知からの一覧、ACK、保存receipt、Provider入力に含む会話枠と呼出順、公開履歴seq、実guard解除前後の実WorkerのTurn状態・thread・終端"
 // observation_boundary = "public-boundary"
-// scope = "MainSessionRuntimeAssembly + QueueFacade/Service + SessionPersistenceService + V6StorageWorkerBundle"
+// scope = "MainSessionRuntimeAssembly + QueueFacade/Service + SessionPersistenceService + StorageWorkerBundle"
 // lifecycle = "permanent"
 // impact = "受付した指示が異なる設定/pathで実行される、同じ会話が重複実行される、receiptと履歴が乖離することを防ぐ"
 // distinction = "個別fake port testではMain owner guard・async Worker proxy・partial persistenceの実結合を検証できない"
@@ -750,8 +750,8 @@ test("Main queued runtimeは実Worker保存でFIFO捕捉とthread継承を結合
   const temporary = await mkdtemp(
     path.join(os.tmpdir(), "withmate-queue-runtime-"),
   );
-  const bundle = createV6StorageWorkerBundle({
-    dbPath: path.join(temporary, "withmate-v6.db"),
+  const bundle = createStorageWorkerBundle({
+    dbPath: path.join(temporary, "withmate.sqlite"),
     userDataPath: temporary,
   });
   let queue: SessionTurnQueueService | undefined;

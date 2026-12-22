@@ -1,12 +1,12 @@
 import { AuxiliarySessionService } from "../../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../../src-electron/session/session-storage.js";
 
-/** 親をテスト側で与える作成テストでも、Crew の照会には本番と同じ V6 スキーマを使う。 */
+/** 親をテスト側で与える作成テストでも、Crew の照会には本番と同じスキーマを使う。 */
 export function openAuxiliaryCreationStorage(
   dbPath: string,
 ): AuxiliarySessionStorage {
-  new SessionStorageV6(dbPath).close();
+  new SessionStorage(dbPath).close();
   return new AuxiliarySessionStorage(dbPath);
 }
 

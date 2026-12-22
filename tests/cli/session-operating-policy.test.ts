@@ -17,7 +17,7 @@ import { SessionManagementApplication } from "../../src-electron/session/session
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
 import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
@@ -79,7 +79,7 @@ const exec = promisify(execFile);
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "withmate-policy-"));
   const options = {
-    dbPath: join(directory, "withmate-v6.db"),
+    dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
     workerUrl: new URL(
       "../../src-electron/storage/storage-worker-entry.ts",
@@ -91,7 +91,7 @@ async function fixture() {
     ),
     workerOptions: { execArgv: ["--import", "tsx"] },
   };
-  let bundle = createV6StorageWorkerBundle(options);
+  let bundle = createStorageWorkerBundle(options);
   await bundle.initialize();
   const quotas = new Map<string, ProviderQuotaTelemetry>();
   const bindings = new AgentRuntimeBindingRegistry(),
@@ -289,7 +289,7 @@ async function fixture() {
     /** 同じ DB の Worker を開き直し、設定がプロセス内だけの値でないことを検証できるようにする。 */
     async reopen() {
       await bundle.client.close();
-      bundle = createV6StorageWorkerBundle(options);
+      bundle = createStorageWorkerBundle(options);
       await bundle.initialize();
     },
     /** 作成済みの各接続と Worker を閉じてから、一時データを削除する。 */

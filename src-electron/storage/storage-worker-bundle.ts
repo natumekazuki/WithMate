@@ -4,8 +4,8 @@ import {
 } from "../auxiliary/auxiliary-session-storage.js";
 import type { WorkerOptions } from "node:worker_threads";
 import { existsSync } from "node:fs";
-import { SessionTurnStorageV6 } from "../session/session-turn-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../session/session-turn-queue-storage-v6.js";
+import { SessionTurnStorage } from "../session/session-turn-storage.js";
+import { SessionTurnQueueStorage } from "../session/session-turn-queue-storage.js";
 import { SessionExecutionReadStorage } from "./session-execution-read.js";
 import { CoordinationStorageV7 } from "../coordination/coordination-storage-v7.js";
 import { SessionScheduleStorage } from "../session/session-schedule-storage.js";
@@ -30,10 +30,10 @@ import { CharacterStorage } from "../character/character-storage.js";
 import { AppSettingsStorage } from "../app/app-settings-storage.js";
 import { ModelCatalogStorage } from "../settings/model-catalog-storage.js";
 import { PromptTemplateStorage } from "../prompt-templates/prompt-template-storage.js";
-import { SessionStorageV6 } from "../session/session-storage-v6.js";
+import { SessionStorage } from "../session/session-storage.js";
 import { SessionInstructionsStorage } from "../session/session-instructions-storage.js";
 import { sessionSummariesToSessions } from "../session/session-summary-adapter.js";
-import { ensureV6Schema, isValidV6Database } from "./database-schema-v6.js";
+import { ensureDatabaseSchema, isValidAppDatabase } from "./database-schema.js";
 import {
   assertManagedDatabaseFile,
   openAppDatabase,
@@ -417,7 +417,6 @@ const MUTATIONS = new Set([
   "setSelectionPolicy",
   "setWorktreeRoot",
   "setWorktreeRepository",
-  "initializeSchema",
   "recoverMateProfileFilesFromActiveRevision",
   "updateMateGrowthApplyIntervalMinutes",
   "updateMateGrowthSettings",
@@ -456,30 +455,30 @@ const SCHEDULE_READS = new Set([
 let instances: StorageInstances | null = null;
 let conversationQueries: ConversationQueryCoordinator | null = null;
 
-/** V6 スキーマを準備・検証し、Worker が所有するストアと許可するコマンドを構成する。 */
+/** スキーマを準備・検証し、Worker が所有するストアと許可するコマンドを構成する。 */
 function createStoreHandlers(data: StorageWorkerEntryData) {
   if (!data.dbPath || !data.userDataPath) {
-    throw new Error("V6 storage worker requires dbPath and userDataPath.");
+    throw new Error("SQLite storage worker requires dbPath and userDataPath.");
   }
   const dbPath = data.dbPath;
   if (existsSync(dbPath)) assertManagedDatabaseFile(dbPath);
   const schemaDb = openAppDatabase(dbPath);
   try {
-    ensureV6Schema(schemaDb);
+    ensureDatabaseSchema(schemaDb);
   } finally {
     schemaDb.close();
   }
-  if (!isValidV6Database(dbPath)) {
-    throw new Error("V6 storage worker database schema validation failed.");
+  if (!isValidAppDatabase(dbPath)) {
+    throw new Error("SQLite storage worker database schema validation failed.");
   }
   /** 会話の保存内容が変わった際に、該当する検索状態を無効化する。 */
   const changed: import("./conversation-query.js").ConversationMutationSink = (
     table,
     id,
   ) => conversationQueries?.invalidate(table, id);
-  const session = new SessionStorageV6(data.dbPath, changed);
-  const turn = new SessionTurnStorageV6(data.dbPath);
-  const queue = new SessionTurnQueueStorageV6(data.dbPath, changed);
+  const session = new SessionStorage(data.dbPath, changed);
+  const turn = new SessionTurnStorage(data.dbPath);
+  const queue = new SessionTurnQueueStorage(data.dbPath, changed);
   const execution = new SessionExecutionReadStorage(data.dbPath);
   const instructions = new SessionInstructionsStorage(data.dbPath);
   const coordination = new CoordinationStorageV7(data.dbPath);
@@ -490,7 +489,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   const providerQuotaHistory = new ProviderQuotaHistoryStorage(data.dbPath);
   const auxiliary = new AuxiliarySessionStorage(data.dbPath, changed);
   conversationQueries = new ConversationQueryCoordinator(data.generationId, {
-    session_messages_v6: session,
+    session_messages: session,
     auxiliary_session_messages: auxiliary,
   });
   const queries = conversationQueries;
@@ -540,7 +539,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
         throw new TypeError("Conversation query command is invalid.");
       return queries.request(
         input.store === "session"
-          ? "session_messages_v6"
+          ? "session_messages"
           : "auxiliary_session_messages",
         input.args[0],
         input.args[1] as
@@ -648,7 +647,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   };
 }
 
-/** Worker エントリーからの呼び出しで V6 ストアとコマンドハンドラーを準備する。 */
+/** Worker エントリーからの呼び出しでストアとコマンドハンドラーを準備する。 */
 export async function createStorageWorkerCommandHandlers(
   data: StorageWorkerEntryData,
 ) {
@@ -670,15 +669,15 @@ export async function stopStorageConversationQueries(): Promise<void> {
   conversationQueries = null;
 }
 
-/** V6 データベース用の Worker を起動し、親から各ストアを呼び出すプロキシを作る。 */
-export function createV6StorageWorkerBundle(options: {
+/** データベース用の Worker を起動し、親から各ストアを呼び出すプロキシを作る。 */
+export function createStorageWorkerBundle(options: {
   dbPath: string;
   userDataPath: string;
   workerUrl?: URL | string;
   handlerModule?: URL | string;
   workerOptions?: Omit<WorkerOptions, "workerData">;
   diagnosticSink?: StorageOperationDiagnosticSink;
-}): V6StorageWorkerBundle {
+}): StorageWorkerBundle {
   const sourceTypeScript = import.meta.url.endsWith(".ts");
   const workerUrl =
     options.workerUrl ??
@@ -802,7 +801,7 @@ export function createV6StorageWorkerBundle(options: {
         },
       ),
     ]),
-  ) as V6StorageWorkerBundle["stores"];
+  ) as StorageWorkerBundle["stores"];
   return {
     client,
     stores,
@@ -821,8 +820,8 @@ export function createV6StorageWorkerBundle(options: {
   };
 }
 
-/** 親側が使う V6 Worker の接続、保守操作、ストアプロキシをまとめた境界。 */
-export type V6StorageWorkerBundle = {
+/** 親側が使う Worker の接続、保守操作、ストアプロキシをまとめた境界。 */
+export type StorageWorkerBundle = {
   client: StorageWorkerClient;
   /** 起動後の Worker から、カタログとセッションの初期情報を取得する。 */
   initialize(): Promise<unknown>;
@@ -839,13 +838,13 @@ export type V6StorageWorkerBundle = {
     instructions: Pick<AsyncStore<SessionInstructionsStorage>, "get" | "set">;
     session: AsyncStore<
       Omit<
-        SessionStorageV6,
+        SessionStorage,
         "getConversationQuerySnapshot" | "readConversationQueryBatch"
       >
     > &
       ConversationQueryStore;
-    turn: AsyncStore<SessionTurnStorageV6>;
-    queue: AsyncStore<SessionTurnQueueStorageV6>;
+    turn: AsyncStore<SessionTurnStorage>;
+    queue: AsyncStore<SessionTurnQueueStorage>;
     auxiliary: AsyncStore<
       Omit<
         AuxiliarySessionStorageType,

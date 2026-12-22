@@ -12,8 +12,8 @@ import {
   StorageWorkerRemoteError,
   StorageWorkerUnknownOutcomeError,
 } from "../../src-electron/storage/storage-worker-client.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
 import { PersistentStoreLifecycleService } from "../../src-electron/storage/persistent-store-lifecycle-service.js";
 import type { AuxiliarySessionStorageAccess } from "../../src-electron/storage/persistent-store-lifecycle-service.js";
 import {
@@ -86,23 +86,23 @@ function createFixtureWorkerUrl(): URL {
 // fault = "turn commandをallowlistへ組み込まないか、旧clientから新DBへ保存する"
 // observable = "保存turn、旧generationの拒否とreopen後のphase"
 // observation_boundary = "public-boundary"
-// scope = "実V6 storage Worker bundleのturn commandとgeneration境界"
+// scope = "実SQLite storage Worker bundleのturn commandとgeneration境界"
 // lifecycle = "permanent"
 // impact = "MainとWorkerの契約不整合や旧ownerの遅延書込みによるturn結果変更を防ぐ"
 // distinction = "storage直接testはWorker allowlist・structured clone・client generation境界を通らない"
 // @end-test-value
 /** 実 Worker でターンを保存・取得し、閉じた世代の変更が再オープン後のデータに届かないことを確認する。 */
-test("V6 storage workerは最小turnとgeneration境界を維持する", async () => {
+test("SQLite storage workerは最小turnとgeneration境界を維持する", async () => {
   const userDataPath = await mkdtemp(
     join(
       process.env.TEMP ?? process.cwd(),
       "withmate-storage-worker-progress-",
     ),
   );
-  let bundle: ReturnType<typeof createV6StorageWorkerBundle> | null = null;
+  let bundle: ReturnType<typeof createStorageWorkerBundle> | null = null;
   try {
     await mkdir(join(userDataPath, "characters"), { recursive: true });
-    const bootstrap = await createOrVerifyV6FreshDatabase(userDataPath);
+    const bootstrap = await createOrVerifyAppDatabase(userDataPath);
     const options = {
       dbPath: bootstrap.dbPath,
       userDataPath,
@@ -116,7 +116,7 @@ test("V6 storage workerは最小turnとgeneration境界を維持する", async (
       ),
       workerOptions: { execArgv: ["--import", "tsx"] },
     };
-    bundle = createV6StorageWorkerBundle(options);
+    bundle = createStorageWorkerBundle(options);
     await bundle.initialize();
     const session = buildNewSession({
       id: "worker-progress",
@@ -148,7 +148,7 @@ test("V6 storage workerは最小turnとgeneration境界を維持する", async (
     );
     const oldTurn = bundle.stores.turn;
     await bundle.client.close();
-    bundle = createV6StorageWorkerBundle(options);
+    bundle = createStorageWorkerBundle(options);
     await bundle.initialize();
     await assert.rejects(
       oldTurn.updateSessionTurn(created.id, { ...created, phase: "failed" }),
@@ -269,7 +269,7 @@ test("storage worker client rejects sent mutations after worker exit", async () 
 // @end-test-value
 /** 条件付きの Auxiliary 保存が開始後の Worker 終了で結果不明として扱われることを確認する。 */
 test("auxiliary conditional save reports an unknown write outcome after worker exit", async () => {
-  const bundle = createV6StorageWorkerBundle({
+  const bundle = createStorageWorkerBundle({
     dbPath: "unused.db",
     userDataPath: ".",
     workerUrl: createFixtureWorkerUrl(),
@@ -312,7 +312,7 @@ test("Local PR review writes report an unknown outcome after worker exit", async
     "saveLocalPrObservation",
     "enqueueLocalPrReview",
   ] as const) {
-    const bundle = createV6StorageWorkerBundle({
+    const bundle = createStorageWorkerBundle({
       dbPath: "unused.db",
       userDataPath: ".",
       workerUrl: createFixtureWorkerUrl(),
@@ -747,26 +747,26 @@ test(
 
 // @test-value v2
 // kind = "contract"
-// claim = "V6 storage worker は実DBを所有し、typed store commandを通して初期catalogとSessionを返す"
+// claim = "SQLite storage worker は実DBを所有し、typed store commandを通して初期catalogとSessionを返す"
 // oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "V6 storageをMainで同期生成するか、Worker初期化後にcatalog/session取得ができずbundleが不完全になる"
+// fault = "SQLite storageをMainで同期生成するか、Worker初期化後にcatalog/session取得ができずbundleが不完全になる"
 // observable = "bundle.initializeのactiveModelCatalogとstores.session.listSessionsの戻り値"
 // observation_boundary = "public-boundary"
-// scope = "v6-storage-worker-bundle"
+// scope = "storage-worker-bundle"
 // lifecycle = "permanent"
-// impact = "V6の同期SQLite所有権をWorkerへ移す際に、既存DBの初期化と限定store APIを維持する"
-// distinction = "transport単体testでは確認できない実V6 schemaと全store生成の接続を確認する"
+// impact = "DBの同期SQLite所有権をWorkerへ移す際に、既存DBの初期化と限定store APIを維持する"
+// distinction = "transport単体testでは確認できない実current schemaと全store生成の接続を確認する"
 // @end-test-value
-/** 一時データベースで V6 Worker を初期化し、ストアを利用できることを確認する。 */
-test("V6 storage worker bundle initializes against a temporary database", async () => {
+/** 一時データベースで Worker を初期化し、ストアを利用できることを確認する。 */
+test("SQLite storage worker bundle initializes against a temporary database", async () => {
   const userDataPath = await mkdtemp(
     join(process.env.TEMP ?? process.cwd(), "withmate-storage-worker-"),
   );
-  let bundle: ReturnType<typeof createV6StorageWorkerBundle> | null = null;
+  let bundle: ReturnType<typeof createStorageWorkerBundle> | null = null;
   try {
     await mkdir(join(userDataPath, "characters"), { recursive: true });
-    const bootstrap = await createOrVerifyV6FreshDatabase(userDataPath);
-    bundle = createV6StorageWorkerBundle({
+    const bootstrap = await createOrVerifyAppDatabase(userDataPath);
+    bundle = createStorageWorkerBundle({
       dbPath: bootstrap.dbPath,
       userDataPath,
       workerUrl: new URL(
@@ -793,7 +793,7 @@ test("V6 storage worker bundle initializes against a temporary database", async 
     await bundle.client.close();
     bundle = null;
 
-    const reopened = createV6StorageWorkerBundle({
+    const reopened = createStorageWorkerBundle({
       dbPath: bootstrap.dbPath,
       userDataPath,
       workerUrl: new URL(
@@ -822,24 +822,24 @@ test("V6 storage worker bundle initializes against a temporary database", async 
 
 // @test-value v2
 // kind = "contract"
-// claim = "実V6 Storage Worker経由のAuxiliary draftは独立read/save/consumeとfull read合成を維持する"
+// claim = "実 Storage Worker経由のAuxiliary draftは独立read/save/consumeとfull read合成を維持する"
 // oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "V6実DBでdraft tableが初期化されない、旧revisionが上書きする、consume後のfull readが独立draftを反映しない"
+// fault = "実DBでdraft tableが初期化されない、旧revisionが上書きする、consume後のfull readが独立draftを反映しない"
 // observable = "Worker bundleのdraft結果、revision、full Auxiliary readのcomposerDraft"
 // observation_boundary = "public-boundary"
-// scope = "v6-worker-auxiliary-draft"
+// scope = "worker-auxiliary-draft"
 // lifecycle = "permanent"
 // @end-test-value
-/** 実際の V6 親に属する Auxiliary で、下書きを保存してから消費できることを確認する。 */
-test("V6 storage worker bundle は実V6 parentでAuxiliary draftを保存・consumeする", async () => {
+/** 実際の親に属する Auxiliary で、下書きを保存してから消費できることを確認する。 */
+test("SQLite storage worker bundle は実際の親でAuxiliary draftを保存・consumeする", async () => {
   const userDataPath = await mkdtemp(
     join(process.env.TEMP ?? process.cwd(), "withmate-storage-worker-draft-"),
   );
-  let bundle: ReturnType<typeof createV6StorageWorkerBundle> | null = null;
+  let bundle: ReturnType<typeof createStorageWorkerBundle> | null = null;
   try {
     await mkdir(join(userDataPath, "characters"), { recursive: true });
-    const bootstrap = await createOrVerifyV6FreshDatabase(userDataPath);
-    bundle = createV6StorageWorkerBundle({
+    const bootstrap = await createOrVerifyAppDatabase(userDataPath);
+    bundle = createStorageWorkerBundle({
       dbPath: bootstrap.dbPath,
       userDataPath,
       workerUrl: new URL(
@@ -969,11 +969,11 @@ test("Auxiliary Composer送信は実Storage Worker越しにdraftをconsume・復
       "withmate-storage-worker-aux-send-",
     ),
   );
-  let bundle: ReturnType<typeof createV6StorageWorkerBundle> | null = null;
+  let bundle: ReturnType<typeof createStorageWorkerBundle> | null = null;
   try {
     await mkdir(join(userDataPath, "characters"), { recursive: true });
-    const bootstrap = await createOrVerifyV6FreshDatabase(userDataPath);
-    bundle = createV6StorageWorkerBundle({
+    const bootstrap = await createOrVerifyAppDatabase(userDataPath);
+    bundle = createStorageWorkerBundle({
       dbPath: bootstrap.dbPath,
       userDataPath,
       workerUrl: new URL(
@@ -1162,9 +1162,9 @@ test("Auxiliary Composer送信は実Storage Worker越しにdraftをconsume・復
 
 // @test-value v2
 // kind = "contract"
-// claim = "PersistentStoreLifecycleService のV6 initialize/close/reopenは実Worker bundleを所有する"
+// claim = "PersistentStoreLifecycleService の initialize/close/reopenは実Worker bundleを所有する"
 // oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "V6 lifecycleがMain同期storageを生成するか、close後にWorkerを閉じず再open時にDB接続が競合する"
+// fault = " lifecycleがMain同期storageを生成するか、close後にWorkerを閉じず再open時にDB接続が競合する"
 // observable = "bundle.storageWorkerの存在、Worker経由のSession読み取り、close後の旧store拒否と再initialize"
 // observation_boundary = "public-boundary"
 // scope = "persistent-store-worker-lifecycle"
@@ -1173,7 +1173,7 @@ test("Auxiliary Composer送信は実Storage Worker越しにdraftをconsume・復
 // distinction = "bundle単体では確認できないPersistentStoreLifecycleServiceとの実接続を確認する"
 // @end-test-value
 /** 永続ストアを閉じた後は旧 Worker を使用できず、同じ DB の再オープンでは新しい Worker を使う。 */
-test("V6 persistent store lifecycle uses the storage worker across close and reopen", async () => {
+test("persistent store lifecycle uses the storage worker across close and reopen", async () => {
   const userDataPath = await mkdtemp(
     join(process.env.TEMP ?? process.cwd(), "withmate-storage-lifecycle-"),
   );
@@ -1181,7 +1181,7 @@ test("V6 persistent store lifecycle uses the storage worker across close and reo
   let first: Awaited<ReturnType<typeof service.initialize>> | null = null;
   let dbPath: string | null = null;
   try {
-    const bootstrap = await createOrVerifyV6FreshDatabase(userDataPath);
+    const bootstrap = await createOrVerifyAppDatabase(userDataPath);
     dbPath = bootstrap.dbPath;
     first = await service.initialize(bootstrap.dbPath, userDataPath);
     assert.ok(first.storageWorker);

@@ -6,7 +6,7 @@ import { it } from "node:test";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { normalizeAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { createSessionStorageCommandAdapter } from "../../src-electron/session/session-storage-command-adapter.js";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
@@ -28,7 +28,7 @@ function deferred() {
 // fault = "provider待機またはcloseSessionWindow／broadcastSessionsの同期例外が別削除を止める、binding失効や子の後処理を省く、後処理が新ownerのruntimeを無効化する、または失敗を隠す"
 // observable = "barrier解放前の別削除結果と未settled状態、SQLite行・cache・binding失効・window close・broadcast、runtime detach先、再作成行の不変、削除結果または全失敗を含むAggregateError"
 // observation_boundary = "public-boundary"
-// scope = "SessionPersistenceServiceと実V6 DBによる削除commitとprovider後処理の境界"
+// scope = "SessionPersistenceServiceと実DBによる削除commitとprovider後処理の境界"
 // lifecycle = "permanent"
 // impact = "遅いprovider処理が無関係な操作を停止させ、削除済みSessionの権限や表示を残す"
 // distinction = "storage単体や型検査では観測できない待機中の別操作の進行と、失敗後の確定済みデータを実DBで確認する"
@@ -43,7 +43,7 @@ it(
         const directory = await mkdtemp(
           path.join(os.tmpdir(), "withmate-delete-postcommit-"),
         );
-        const storage = new SessionStorageV6(path.join(directory, "app.db"));
+        const storage = new SessionStorage(path.join(directory, "app.db"));
         const release = deferred();
         try {
           /** 期間削除の対象を区別できるよう、指定した最終更新日時で会話を組み立てる。 */
@@ -249,7 +249,7 @@ it(
 // fault = "Auxiliary commitの親読取後await中に親削除が完了し、削除済み親のchildが後から保存される"
 // observable = "commit保留中の削除判定未開始、解放後の削除結果のchild ID、SQLiteの親子行不在"
 // observation_boundary = "public-boundary"
-// scope = "実AuxiliarySessionServiceとSessionPersistenceServiceの共有provider排他・V6 DB"
+// scope = "実AuxiliarySessionServiceとSessionPersistenceServiceの共有provider排他・DB"
 // lifecycle = "permanent"
 // impact = "削除済み会話のactive Auxiliaryが残り、削除時のbinding失効対象から外れる"
 // distinction = "単独storage testや型検査では検出できない親readとchild INSERT間の非同期競合を実serviceとbarrierで検証する"
@@ -263,7 +263,7 @@ it(
       path.join(os.tmpdir(), "withmate-delete-auxiliary-"),
     );
     const dbPath = path.join(directory, "app.db");
-    const storage = new SessionStorageV6(dbPath);
+    const storage = new SessionStorage(dbPath);
     const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const release = deferred();
     const commitEntered = deferred();

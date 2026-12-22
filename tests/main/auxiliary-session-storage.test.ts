@@ -34,8 +34,8 @@ import {
   appendSessionFilesDirectoryForSessionId,
   resolveSessionFilesDirectory,
 } from "../../src-electron/files/session-files.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
 import { CurrentExecutionSelections } from "../../src-electron/session/current-execution-selections.js";
 import { AuxiliaryDraftPersistenceOwner } from "../../src/chat/auxiliary-draft-persistence-owner.js";
 import { projectConversationBatch } from "../../src-electron/storage/conversation-projection-worker.js";
@@ -59,7 +59,7 @@ test("MainとAuxiliaryは失敗理由を本文と分離して再読する", asyn
     path.join(os.tmpdir(), "withmate-failure-history-"),
   );
   const dbPath = path.join(directory, "app.db");
-  let main = new SessionStorageV6(dbPath);
+  let main = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   const reason = "Model capacity reached.";
   const notice = `The run failed.\n${reason}`;
@@ -96,17 +96,17 @@ test("MainとAuxiliaryは失敗理由を本文と分離して再読する", asyn
         for (const seq of [1, 2, 3, 5]) {
           // `seq` 5 は完了済み Turn に属し、`seq` 6 には終端状態を示す記録がない。
           db.prepare(
-            `INSERT INTO session_turns_v6 (${owner}, phase, assistant_message_seq, error_summary, started_at, updated_at)
+            `INSERT INTO session_turns (${owner}, phase, assistant_message_seq, error_summary, started_at, updated_at)
             VALUES (?, ?, ?, ?, 'now', 'now')`,
           ).run(id, seq === 5 ? "completed" : "failed", seq, reason);
         }
       }
       db.prepare(
-        `INSERT INTO session_turns_v6 (session_id, phase, assistant_message_seq, error_summary, started_at, updated_at)
+        `INSERT INTO session_turns (session_id, phase, assistant_message_seq, error_summary, started_at, updated_at)
         VALUES ('session-1', 'failed', 6, ?, 'now', 'now')`,
       ).run(reason);
       main.close();
-      main = new SessionStorageV6(dbPath);
+      main = new SessionStorage(dbPath);
       for (const [id, store, full] of [
         ["session-1", main, main.getSession("session-1")!],
         [
@@ -151,7 +151,7 @@ test("MainとAuxiliaryは失敗理由を本文と分離して再読する", asyn
       }
       const stored = db
         .prepare(
-          "SELECT body FROM session_messages_v6 WHERE session_id = 'session-1' AND seq = 1",
+          "SELECT body FROM session_messages WHERE session_id = 'session-1' AND seq = 1",
         )
         .get() as { body: string };
       assert.equal(JSON.parse(stored.body).text, messages[1].text);
@@ -183,7 +183,7 @@ test("旧形式の失敗履歴は全文保存で最新Bookmarkを巻き戻さな
     path.join(os.tmpdir(), "withmate-failure-bookmark-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const main = new SessionStorageV6(dbPath);
+  const main = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
   const db = new DatabaseSync(dbPath);
   const reason = "Model capacity reached.";
@@ -224,7 +224,7 @@ test("旧形式の失敗履歴は全文保存で最新Bookmarkを巻き戻さな
         ["auxiliary_session_id", child.id],
       ]) {
         db.prepare(
-          `INSERT INTO session_turns_v6 (${owner}, phase, assistant_message_seq,
+          `INSERT INTO session_turns (${owner}, phase, assistant_message_seq,
           error_summary, started_at, updated_at) VALUES (?, 'failed', 0, ?, 'now', 'now')`,
         ).run(id, reason);
       }
@@ -368,16 +368,6 @@ class AuxiliarySessionService extends AuxiliarySessionServiceImpl {
   }
 }
 
-/** 旧スキーマの確認で読み取る SQLite の列名。 */
-type SqliteColumnInfoRow = {
-  name: string;
-};
-
-/** 旧索引の除去と現行索引の保持を確認するための SQLite の索引名。 */
-type SqliteIndexListRow = {
-  name: string;
-};
-
 /** プロバイダーごとのモデルと推論設定の既定値を検証するためのカタログを作る。 */
 function buildTestModelCatalogSnapshot(): ModelCatalogSnapshot {
   return {
@@ -451,7 +441,7 @@ test("Copilot Auxiliary distinguishes selected speed and sandbox from old values
     path.join(os.tmpdir(), "withmate-copilot-aux-speed-"),
   );
   const dbPath = path.join(directory, "test.db");
-  const main = new SessionStorageV6(dbPath);
+  const main = new SessionStorage(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = buildNewSession({
@@ -559,7 +549,7 @@ test("Auxiliary draft storage はCAS保存と送信consumeを分離する", asyn
     path.join(os.tmpdir(), "withmate-auxiliary-draft-cas-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   parentStorage.upsertSession(
     buildNewSession({
       id: "session-1",
@@ -654,7 +644,7 @@ test("Auxiliary draft はread-only親と不整合ownerを更新しない", async
     path.join(os.tmpdir(), "withmate-auxiliary-draft-boundary-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   const parent = buildNewSession({
     id: "session-1",
@@ -676,7 +666,7 @@ test("Auxiliary draft はread-only親と不整合ownerを更新しない", async
   const db = new DatabaseSync(dbPath);
   try {
     db.prepare(
-      "UPDATE sessions_v6 SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', 'legacy_readonly') WHERE id = ?",
+      "UPDATE sessions SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', 'legacy_readonly') WHERE id = ?",
     ).run(parent.id);
     assert.equal(
       storage.saveAuxiliaryDraft({
@@ -699,7 +689,7 @@ test("Auxiliary draft はread-only親と不整合ownerを更新しない", async
       "rejected",
     );
     db.prepare(
-      "UPDATE sessions_v6 SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', 'active') WHERE id = ?",
+      "UPDATE sessions SET runtime_policy_json = json_set(runtime_policy_json, '$.accessMode', 'active') WHERE id = ?",
     ).run(parent.id);
     db.prepare(
       "UPDATE auxiliary_session_drafts SET parent_session_id = 'other-parent' WHERE auxiliary_session_id = ?",
@@ -752,7 +742,7 @@ test("Auxiliary draft recency は旧full保存後も一覧と最新会話選択�
     path.join(os.tmpdir(), "withmate-auxiliary-draft-recency-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   try {
     parentStorage.upsertSession(
@@ -828,7 +818,7 @@ test("Auxiliary turn draft operation は失敗時復元と後続save保全を行
     path.join(os.tmpdir(), "withmate-auxiliary-turn-draft-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   parentStorage.upsertSession(
     buildNewSession({
@@ -946,9 +936,9 @@ test("Auxiliaryの確定本文は保存後に親へ通知し通知失敗でも�
     path.join(os.tmpdir(), "withmate-auxiliary-runtime-notify-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
-  const turns = new SessionTurnStorageV6(dbPath);
+  const turns = new SessionTurnStorage(dbPath);
   const parent = buildNewSession({
     id: "session-1",
     taskTitle: "parent",
@@ -1072,9 +1062,9 @@ test("Auxiliary terminal保存はmarker故障で本文をrollbackし送信draft�
     path.join(os.tmpdir(), "withmate-auxiliary-terminal-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
-  const turnStorage = new SessionTurnStorageV6(dbPath);
+  const turnStorage = new SessionTurnStorage(dbPath);
   const faultDb = new DatabaseSync(dbPath);
   const parent = buildNewSession({
     id: "session-1",
@@ -1110,7 +1100,7 @@ test("Auxiliary terminal保存はmarker故障で本文をrollbackし送信draft�
         0,
       );
       if (injectFault)
-        faultDb.exec(`CREATE TRIGGER reject_aux_terminal BEFORE UPDATE ON session_turns_v6
+        faultDb.exec(`CREATE TRIGGER reject_aux_terminal BEFORE UPDATE ON session_turns
         WHEN NEW.phase <> 'running' AND NEW.auxiliary_session_id = 'aux-failure'
         BEGIN SELECT RAISE(ABORT, 'injected terminal marker failure'); END`);
       let terminalSaves = 0;
@@ -1235,7 +1225,7 @@ test("Auxiliary実行中inputはMainの許可とdurable revisionを検証し失�
     path.join(os.tmpdir(), "withmate-auxiliary-steer-draft-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   const parent = parentStorage.upsertSession(
     buildNewSession({
@@ -1341,7 +1331,7 @@ test("Auxiliary ACK待ち中の編集は受付停止後も成功・拒否の現�
     path.join(os.tmpdir(), "withmate-auxiliary-ack-draft-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   const parent = parentStorage.upsertSession(
     buildNewSession({
@@ -1479,7 +1469,7 @@ test("Auxiliary送信の終了待ちは実SQLiteのconsumeと復元保存まで�
     path.join(os.tmpdir(), "withmate-auxiliary-send-settlement-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   let auxiliaryStorage: AuxiliarySessionStorage | null =
     new AuxiliarySessionStorage(dbPath);
   const parent = buildNewSession({
@@ -1750,98 +1740,6 @@ test("Auxiliary送信の終了待ちは実SQLiteのconsumeと復元保存まで�
 });
 
 // @test-value v2
-// kind = "contract"
-// claim = "旧Auxiliary schemaの初期化はcreated_at列を補完し、現行の最終使用順indexだけを保持する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md:5" }
-// fault = "created_atなしの既存tableを初期化できないか、旧作成順indexを残して最終使用順indexを欠落させる"
-// observable = "auxiliary_sessionsのcolumnsとindex names"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-session-schema-upgrade"
-// lifecycle = "permanent"
-// @end-test-value
-/** created_at がない旧テーブルを開き、列の補完と最終使用順の索引への切替を確認する。 */
-test("AuxiliarySessionStorage は created_at なしの旧 auxiliary_sessions を初期化できる", async () => {
-  const tempDirectory = await mkdtemp(
-    path.join(os.tmpdir(), "withmate-auxiliary-legacy-schema-"),
-  );
-  const dbPath = path.join(tempDirectory, "withmate.db");
-  let legacyDb: DatabaseSync | null = null;
-  let auxiliaryStorage: AuxiliarySessionStorage | null = null;
-
-  try {
-    legacyDb = new DatabaseSync(dbPath);
-    legacyDb.exec(`
-      CREATE TABLE auxiliary_sessions (
-        id TEXT PRIMARY KEY,
-        parent_session_id TEXT NOT NULL,
-        status TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        payload_json TEXT NOT NULL
-      );
-    `);
-    legacyDb.close();
-    legacyDb = null;
-
-    auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
-    auxiliaryStorage.close();
-    auxiliaryStorage = null;
-
-    let db = new DatabaseSync(dbPath);
-    try {
-      const columns = (
-        db
-          .prepare("PRAGMA table_info(auxiliary_sessions)")
-          .all() as SqliteColumnInfoRow[]
-      ).map((column) => column.name);
-      assert.equal(columns.includes("created_at"), true);
-
-      const indexes = (
-        db
-          .prepare("PRAGMA index_list(auxiliary_sessions)")
-          .all() as SqliteIndexListRow[]
-      ).map((row) => row.name);
-      assert.equal(
-        indexes.includes("idx_auxiliary_sessions_parent_updated"),
-        true,
-      );
-      db.exec(`
-        CREATE INDEX idx_auxiliary_sessions_parent_created
-          ON auxiliary_sessions(parent_session_id, created_at ASC)
-      `);
-    } finally {
-      db.close();
-    }
-
-    auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
-    auxiliaryStorage.close();
-    auxiliaryStorage = null;
-
-    db = new DatabaseSync(dbPath);
-    try {
-      const indexes = (
-        db
-          .prepare("PRAGMA index_list(auxiliary_sessions)")
-          .all() as SqliteIndexListRow[]
-      ).map((row) => row.name);
-      assert.equal(
-        indexes.includes("idx_auxiliary_sessions_parent_updated"),
-        true,
-      );
-      assert.equal(
-        indexes.includes("idx_auxiliary_sessions_parent_created"),
-        false,
-      );
-    } finally {
-      db.close();
-    }
-  } finally {
-    legacyDb?.close();
-    auxiliaryStorage?.close();
-    await removeDirectoryWithRetry(tempDirectory);
-  }
-});
-
-// @test-value v2
 // kind = "invariant"
 // claim = "Auxiliary一覧は保存済み軽量summaryからiconとpreviewを返し、transcriptとCharacter定義を返さない"
 // oracle = { type = "contract", ref = "issue-710-lightweight-auxiliary-summary" }
@@ -2043,11 +1941,11 @@ test("AuxiliarySessionService は親の作業 context と未指定 runtime optio
     path.join(os.tmpdir(), "withmate-auxiliary-session-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorageV6 | null = null;
+  let sessionStorage: SessionStorage | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorageV6(dbPath);
+    sessionStorage = new SessionStorage(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -2497,7 +2395,7 @@ test("AuxiliarySessionService はMain除外とsnapshot失敗時の既存状態�
     path.join(os.tmpdir(), "withmate-auxiliary-character-selection-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  const sessionStorage = new SessionStorageV6(dbPath);
+  const sessionStorage = new SessionStorage(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = {
@@ -2639,7 +2537,7 @@ test("Auxiliary作成と親削除は同じcoordinatorでorphanを作らない", 
     path.join(os.tmpdir(), "withmate-auxiliary-parent-race-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  const sessionStorage = new SessionStorageV6(dbPath);
+  const sessionStorage = new SessionStorage(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = {
@@ -2752,7 +2650,7 @@ test("Auxiliary Reviewerは親から継承した後に独立して保存する",
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
-  let sessionStorage: SessionStorageV6 | null = null;
+  let sessionStorage: SessionStorage | null = null;
 
   try {
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
@@ -2773,7 +2671,7 @@ test("Auxiliary Reviewerは親から継承した後に独立して保存する",
       }),
       provider: "codex",
     };
-    sessionStorage = new SessionStorageV6(dbPath);
+    sessionStorage = new SessionStorage(dbPath);
     sessionStorage.upsertSession(parent);
     const service = new AuxiliarySessionService({
       /** 継承元となる指定の親だけを返す。 */
@@ -2846,7 +2744,7 @@ test("Auxiliary更新は保存済みApprovalがneverの間Reviewerを保持す�
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
-  let sessionStorage: SessionStorageV6 | null = null;
+  let sessionStorage: SessionStorage | null = null;
 
   try {
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
@@ -2866,7 +2764,7 @@ test("Auxiliary更新は保存済みApprovalがneverの間Reviewerを保持す�
       }),
       provider: "codex",
     };
-    sessionStorage = new SessionStorageV6(dbPath);
+    sessionStorage = new SessionStorage(dbPath);
     sessionStorage.upsertSession(parent);
     const service = new AuxiliarySessionService({
       /** 作成時の Reviewer の継承元として指定の親を返す。 */
@@ -3026,11 +2924,11 @@ test("AuxiliarySessionService は通常起動と同じ選択済み runtime optio
     path.join(os.tmpdir(), "withmate-auxiliary-model-selection-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorageV6 | null = null;
+  let sessionStorage: SessionStorage | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorageV6(dbPath);
+    sessionStorage = new SessionStorage(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -3102,11 +3000,11 @@ test("AuxiliarySessionService は latest-session 準備時のmodel/depthを現�
     path.join(os.tmpdir(), "withmate-auxiliary-latest-selection-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorageV6 | null = null;
+  let sessionStorage: SessionStorage | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorageV6(dbPath);
+    sessionStorage = new SessionStorage(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -3220,11 +3118,11 @@ test("AuxiliarySessionService は latest-session の取得失敗と runtime opti
     path.join(os.tmpdir(), "withmate-auxiliary-latest-failure-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorageV6 | null = null;
+  let sessionStorage: SessionStorage | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorageV6(dbPath);
+    sessionStorage = new SessionStorage(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -3299,11 +3197,11 @@ test("AuxiliarySessionService は現行 enum 外の runtime option を拒否し�
     path.join(os.tmpdir(), "withmate-auxiliary-runtime-option-fallback-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorageV6 | null = null;
+  let sessionStorage: SessionStorage | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorageV6(dbPath);
+    sessionStorage = new SessionStorage(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parentTemplate = {
       ...buildNewSession({
@@ -3412,11 +3310,11 @@ test("AuxiliarySessionService は選択値なしなら指定 Provider と同じ�
     path.join(os.tmpdir(), "withmate-auxiliary-provider-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  let sessionStorage: SessionStorageV6 | null = null;
+  let sessionStorage: SessionStorage | null = null;
   let auxiliaryStorage: AuxiliarySessionStorage | null = null;
 
   try {
-    sessionStorage = new SessionStorageV6(dbPath);
+    sessionStorage = new SessionStorage(dbPath);
     auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
     const parent = {
       ...buildNewSession({
@@ -3504,223 +3402,6 @@ test("Auxiliary runtime session は parent の session files directory を追加
 
 // @test-value v2
 // kind = "contract"
-// claim = "既存リリースのAuxiliary payloadは不正行がある間atomicに留まり、修復後に会話とdraftを別保存単位へ移行する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
-// fault = "移行途中で一部の行やdraftを確定し、または旧会話・thread・request identityを失う"
-// observable = "失敗時の旧payloadと行数、再試行後のsession/draft/messageとschema列"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-storage-migration"
-// lifecycle = "permanent"
-// impact = "既存利用者の会話や未送信入力が失われる"
-// distinction = "通常の保存再読込テストでは旧schemaと失敗後の再試行を通らない"
-// @end-test-value
-/** 不正な旧データがある間は移行全体が巻き戻り、修復後は開閉済みの会話・メッセージ・下書きが分離して保存されることを確かめる。 */
-test("Auxiliary draft migration はactive/closedを移行しmalformed payloadをrollbackする", async () => {
-  const directory = await mkdtemp(
-    path.join(os.tmpdir(), "withmate-auxiliary-draft-migration-"),
-  );
-  const dbPath = path.join(directory, "app.db");
-  const active = buildAuxiliarySession({
-    id: "aux-migrate-active",
-    parentSessionId: "parent-migrate",
-    composerDraft: "active draft",
-    threadId: "thread-123",
-    clientRequestId: "request-123",
-    messages: [
-      { role: "user", text: "question", isBookmarked: true },
-      { role: "assistant", text: "answer" },
-    ],
-    updatedAt: "2026-09-19T01:00:00.000Z",
-  });
-  const closed = buildAuxiliarySession({
-    id: "aux-migrate-closed",
-    parentSessionId: "parent-migrate",
-    composerDraft: "closed draft",
-    updatedAt: "2026-09-19T02:00:00.000Z",
-    threadId: "closed-thread",
-    model: "gpt-5.4",
-    customAgentName: "reviewer",
-    messages: [
-      { role: "user", text: "retained question", isBookmarked: true },
-      { role: "assistant", text: "retained answer" },
-    ],
-  });
-  const raw = new DatabaseSync(dbPath);
-  try {
-    raw.exec(`CREATE TABLE auxiliary_sessions (
-      id TEXT PRIMARY KEY, parent_session_id TEXT NOT NULL,
-      status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      payload_json TEXT NOT NULL, summary_json TEXT NOT NULL DEFAULT ''
-    )`);
-    raw.exec(`CREATE TABLE session_turns_v6 (
-      id INTEGER PRIMARY KEY, auxiliary_session_id TEXT,
-      phase TEXT NOT NULL DEFAULT 'completed', assistant_message_seq INTEGER, error_summary TEXT NOT NULL DEFAULT '',
-      FOREIGN KEY (auxiliary_session_id) REFERENCES auxiliary_sessions(id) ON DELETE CASCADE
-    )`);
-    const insert = raw.prepare(`INSERT INTO auxiliary_sessions
-      (id, parent_session_id, status, created_at, updated_at, payload_json)
-      VALUES (?, ?, ?, ?, ?, ?)`);
-    insert.run(
-      active.id,
-      active.parentSessionId,
-      "active",
-      active.createdAt,
-      active.updatedAt,
-      JSON.stringify(active),
-    );
-    insert.run(
-      closed.id,
-      closed.parentSessionId,
-      "closed",
-      closed.createdAt,
-      closed.updatedAt,
-      JSON.stringify({ ...closed, composerDraft: 42 }),
-    );
-    raw
-      .prepare(
-        "INSERT INTO session_turns_v6 (id, auxiliary_session_id) VALUES (1, ?)",
-      )
-      .run(active.id);
-  } finally {
-    raw.close();
-  }
-  try {
-    assert.throws(
-      () => new AuxiliarySessionStorage(dbPath),
-      /Auxiliary draft migration payload is invalid/,
-    );
-    const rollback = new DatabaseSync(dbPath);
-    try {
-      assert.equal(
-        (
-          rollback
-            .prepare("SELECT COUNT(*) AS count FROM auxiliary_sessions")
-            .get() as { count: number }
-        ).count,
-        2,
-      );
-      assert.equal(
-        rollback
-          .prepare(
-            "SELECT name FROM sqlite_schema WHERE name = 'auxiliary_session_drafts'",
-          )
-          .get(),
-        undefined,
-      );
-      const row = rollback
-        .prepare("SELECT payload_json FROM auxiliary_sessions WHERE id = ?")
-        .get(active.id) as { payload_json: string };
-      assert.equal(JSON.parse(row.payload_json).composerDraft, "active draft");
-      rollback
-        .prepare("UPDATE auxiliary_sessions SET payload_json = ? WHERE id = ?")
-        .run(JSON.stringify(closed), closed.id);
-    } finally {
-      rollback.close();
-    }
-    const storage = new AuxiliarySessionStorage(dbPath);
-    try {
-      const restored = storage.getAuxiliarySession(active.id);
-      assert.equal(restored?.threadId, active.threadId);
-      assert.equal(restored?.clientRequestId, active.clientRequestId);
-      assert.equal(restored?.composerDraft, active.composerDraft);
-      assert.deepEqual(
-        restored?.messages.map(({ role, text, isBookmarked }) => ({
-          role,
-          text,
-          isBookmarked,
-        })),
-        active.messages.map(({ role, text, isBookmarked }) => ({
-          role,
-          text,
-          isBookmarked,
-        })),
-      );
-      assert.equal(
-        storage.getAuxiliarySession(closed.id)?.composerDraft,
-        closed.composerDraft,
-      );
-      const savedConversations = [active.id, closed.id].map((id) =>
-        storage.getAuxiliarySession(id),
-      );
-      const savedDrafts = [active.id, closed.id].map((id) =>
-        storage.getAuxiliaryDraft(id),
-      );
-      const verify = new DatabaseSync(dbPath);
-      try {
-        const columns = (
-          verify
-            .prepare("PRAGMA table_info(auxiliary_sessions)")
-            .all() as Array<{ name: string }>
-        ).map(({ name }) => name);
-        assert.equal(columns.includes("payload_json"), false);
-        assert.equal(columns.includes("summary_json"), false);
-        assert.equal(
-          (
-            verify
-              .prepare(
-                "SELECT COUNT(*) AS count FROM auxiliary_session_messages WHERE auxiliary_session_id = ?",
-              )
-              .get(active.id) as { count: number }
-          ).count,
-          2,
-        );
-        assert.equal(
-          (
-            verify
-              .prepare(
-                "SELECT auxiliary_session_id FROM session_turns_v6 WHERE id = 1",
-              )
-              .get() as { auxiliary_session_id: string }
-          ).auxiliary_session_id,
-          active.id,
-        );
-        // リリース済みの正規化スキーマでも、ライフサイクル用の列はペイロードと分けて保存する。
-        verify.exec(`ALTER TABLE auxiliary_sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'active'
-          CHECK (status IN ('active', 'closed'));
-          ALTER TABLE auxiliary_sessions ADD COLUMN closed_at TEXT NOT NULL DEFAULT '';`);
-        verify
-          .prepare(
-            "UPDATE auxiliary_sessions SET status = 'closed', closed_at = ? WHERE id = ?",
-          )
-          .run("2026-09-19T03:00:00.000Z", closed.id);
-      } finally {
-        verify.close();
-      }
-      const reopened = new AuxiliarySessionStorage(dbPath);
-      try {
-        assert.deepEqual(
-          [active.id, closed.id].map((id) => reopened.getAuxiliarySession(id)),
-          savedConversations,
-        );
-        assert.deepEqual(
-          [active.id, closed.id].map((id) => reopened.getAuxiliaryDraft(id)),
-          savedDrafts,
-        );
-        assert.equal(reopened.listRunningAuxiliarySessions().length, 0);
-        const afterMigration = new DatabaseSync(dbPath);
-        try {
-          assert.equal(
-            afterMigration
-              .prepare("SELECT COUNT(*) AS count FROM session_turns_v6")
-              .get()?.count,
-            1,
-          );
-        } finally {
-          afterMigration.close();
-        }
-      } finally {
-        reopened.close();
-      }
-    } finally {
-      storage.close();
-    }
-  } finally {
-    await removeDirectoryWithRetry(directory);
-  }
-});
-
-// @test-value v2
-// kind = "contract"
 // claim = "実行中Auxiliaryの次送信用設定は旧captureを変更せずcheckpoint失敗でも保持され、metadata保存は本文・threadを維持しread-only親の選択を拒否する"
 // oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "running選択を拒否するか旧captureを変えるかcheckpoint失敗で選択を戻すかmetadata保存でthread/本文を変えるかread-only親を受理する"
@@ -3737,7 +3418,7 @@ test("AuxiliarySessionService はcheckpoint失敗後のmetadata保存でthread�
     path.join(os.tmpdir(), "withmate-auxiliary-checkpoint-"),
   );
   const dbPath = path.join(tempDirectory, "withmate.db");
-  const sessionStorage = new SessionStorageV6(dbPath);
+  const sessionStorage = new SessionStorage(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = {
@@ -3876,7 +3557,7 @@ test("Auxiliary実行中Bookmarkは古いruntime snapshotの保存で巻き戻�
     path.join(os.tmpdir(), "withmate-auxiliary-running-bookmark-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = parentStorage.insertSession(
@@ -4068,7 +3749,7 @@ test("Auxiliary runtime metadata CAS は payload の本文と draft を保持し
 
 // @test-value v2
 // kind = "invariant"
-// claim = "V6の親SessionのdeleteはAuxiliaryと独立draftを同時に除去する"
+// claim = "DBの親SessionのdeleteはAuxiliaryと独立draftを同時に除去する"
 // oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "親削除でAuxiliary本文だけを消し、独立draft rowを孤児として残す"
 // observable = "親削除後のAuxiliary readとdraft read"
@@ -4076,13 +3757,13 @@ test("Auxiliary runtime metadata CAS は payload の本文と draft を保持し
 // scope = "auxiliary-draft-parent-delete"
 // lifecycle = "permanent"
 // @end-test-value
-/** V6 の親セッション削除で補助セッション本体と独立した下書きの両方が消えることを確かめる。 */
-test("V6親削除はAuxiliary draft rowも除去する", async () => {
+/** DB の親セッション削除で補助セッション本体と独立した下書きの両方が消えることを確かめる。 */
+test("親削除はAuxiliary draft rowも除去する", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-parent-delete-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = buildNewSession({
@@ -4137,7 +3818,7 @@ test("Auxiliaryの削除後更新は行を復活させず現存行のmetadata更
   );
   const dbPath = path.join(directory, "withmate.db");
   const storage = new AuxiliarySessionStorage(dbPath);
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   try {
     const session = buildAuxiliarySession({
       id: "aux-existing-row-cas",
@@ -4172,7 +3853,7 @@ test("Auxiliaryの削除後更新は行を復活させず現存行のmetadata更
     const rawDb = new DatabaseSync(dbPath);
     try {
       rawDb
-        .prepare("DELETE FROM sessions_v6 WHERE id = ?")
+        .prepare("DELETE FROM sessions WHERE id = ?")
         .run(session.parentSessionId);
     } finally {
       rawDb.close();
@@ -4278,7 +3959,7 @@ test("Auxiliary serviceはcaptured ownerへ更新し親削除後の更新を拒�
   );
   const dbPath = path.join(directory, "withmate.db");
   const storage = new AuxiliarySessionStorage(dbPath);
-  const parentStorage = new SessionStorageV6(dbPath);
+  const parentStorage = new SessionStorage(dbPath);
   try {
     const session = buildAuxiliarySession({
       id: "aux-service-owner-barrier",
@@ -4332,7 +4013,7 @@ test("Auxiliary serviceはcaptured ownerへ更新し親削除後の更新を拒�
       path.join(directory, "replacement.db"),
     );
     activeStorage = replacementStorage;
-    const replacementParentStorage = new SessionStorageV6(
+    const replacementParentStorage = new SessionStorage(
       path.join(directory, "replacement.db"),
     );
     try {

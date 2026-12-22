@@ -61,8 +61,8 @@ import {
 } from "../../src-electron/providers/provider-agent-runtime-binding.js";
 import { SessionApprovalService } from "../../src-electron/session/session-approval-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { createAuxiliaryRuntimeFixture } from "./fixtures/auxiliary-runtime.js";
 import {
   FakeCopilotSdk,
@@ -145,15 +145,15 @@ it("Copilot Auto speed honors discovery and checks the native routing acknowledg
   assert.deepEqual(sent, ["fast", null]);
 });
 
-/** preview.0 と同じ予約行を再開すると Standard、新規の明示選択では Fast が native に渡る。 */
+/** 移行済みの予約行を再開すると Standard、新規の明示選択では Fast が native に渡る。 */
 it("Copilot dispatches a preview.0 Auxiliary Auto reservation at Standard without changing the acceptance", async () => {
   const directory = await mkdtemp(
     path.join(tmpdir(), "withmate-copilot-queue-"),
   );
-  const dbPath = path.join(directory, "withmate-v6.db");
-  const main = new SessionStorageV6(dbPath);
+  const dbPath = path.join(directory, "withmate.sqlite");
+  const main = new SessionStorage(dbPath);
   const auxiliaries = new AuxiliarySessionStorage(dbPath);
-  let queue = new SessionTurnQueueStorageV6(dbPath);
+  let queue = new SessionTurnQueueStorage(dbPath);
   const db = new DatabaseSync(dbPath);
   try {
     const base = createRunSessionInput({
@@ -236,15 +236,15 @@ it("Copilot dispatches a preview.0 Auxiliary Auto reservation at Standard withou
         attachments: [],
       });
       if (legacy) {
-        // preview.0 は親の Fast を補助会話と受付に保存したが、明示選択の印を持たなかった。
+        // 移行済み行は親の Fast を補助会話と受付に保存したが、明示選択の印が0になっている。
         queue.close();
         db.prepare(
           "UPDATE auxiliary_sessions SET codex_speed = 'fast' WHERE id = ?",
         ).run(auxiliary.id);
         db.exec(
-          "ALTER TABLE session_turn_queue_v6 DROP COLUMN copilot_auxiliary_fast_explicit",
+          "UPDATE session_turn_queue SET copilot_auxiliary_fast_explicit = 0",
         );
-        queue = new SessionTurnQueueStorageV6(dbPath);
+        queue = new SessionTurnQueueStorage(dbPath);
       }
       const claimed = queue.claimNext(owner);
       assert.ok(claimed?.dispatched);

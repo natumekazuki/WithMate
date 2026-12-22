@@ -19,7 +19,7 @@ function ownerRow(target: SessionInstructionsTarget): {
   // Main と Auxiliary は、同じ Session Window を共有していても別のテーブルを使う。
   if (target.kind === "main") {
     return {
-      table: "sessions_v6",
+      table: "sessions",
       where: "id = ? AND incarnation_id = ?",
       params: [target.sessionId, target.incarnationId],
     };
@@ -27,7 +27,7 @@ function ownerRow(target: SessionInstructionsTarget): {
   return {
     table: "auxiliary_sessions",
     where:
-      "id = ? AND created_at = ? AND parent_session_id = ? AND EXISTS (SELECT 1 FROM sessions_v6 WHERE id = auxiliary_sessions.parent_session_id AND incarnation_id = ?)",
+      "id = ? AND created_at = ? AND parent_session_id = ? AND EXISTS (SELECT 1 FROM sessions WHERE id = auxiliary_sessions.parent_session_id AND incarnation_id = ?)",
     params: [
       target.sessionId,
       target.incarnationId,

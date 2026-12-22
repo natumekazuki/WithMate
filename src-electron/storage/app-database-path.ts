@@ -1,4 +1,4 @@
-import { createOrVerifyV6FreshDatabase } from "./app-database-v6-bootstrap.js";
+import { createOrVerifyAppDatabase } from "./app-database-bootstrap.js";
 
 /** DB の準備中に表示する進捗。 */
 export type AppDatabaseBootstrapProgress = {
@@ -12,5 +12,5 @@ export async function prepareAppDatabase(
   onProgress?: (progress: AppDatabaseBootstrapProgress) => void,
 ): Promise<string> {
   onProgress?.({ title: "Checking saved data" });
-  return (await createOrVerifyV6FreshDatabase(userDataPath)).dbPath;
+  return (await createOrVerifyAppDatabase(userDataPath)).dbPath;
 }

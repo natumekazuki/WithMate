@@ -18,7 +18,7 @@ import type {
 import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
 import type { RunProviderRuntimeOperationExclusive } from "../providers/provider-runtime-operation-coordinator.js";
-import type { SessionThreadPatchInput } from "../session/session-storage-v6.js";
+import type { SessionThreadPatchInput } from "../session/session-storage.js";
 import type { AuxiliarySessionThreadPatchInput } from "../auxiliary/auxiliary-session-storage.js";
 import {
   isChatLayoutPreferenceUpdate,

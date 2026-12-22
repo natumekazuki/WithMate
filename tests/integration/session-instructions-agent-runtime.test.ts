@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { AgentRuntimeApiHandle } from "../../src-electron/platform/agent-runtime/runtime-api.js";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
@@ -19,8 +19,8 @@ test("bundled CLI and managed HTTP MCP only read and replace their bound Session
   const directory = await mkdtemp(
     join(tmpdir(), "withmate-instructions-transport-"),
   );
-  const bundle = createV6StorageWorkerBundle({
-    dbPath: join(directory, APP_DATABASE_V6_FILENAME),
+  const bundle = createStorageWorkerBundle({
+    dbPath: join(directory, APP_DATABASE_FILENAME),
     userDataPath: directory,
   });
   let runningApi: AgentRuntimeApiHandle | undefined;
@@ -103,8 +103,8 @@ test("bundled CLI and managed HTTP MCP only read and replace their bound Session
       await beforeWrite?.();
       if (afterQueuedWrite) {
         // 新しい Worker は、メインスレッドが ready イベントを処理するまで要求を送出できない。
-        const delayed = createV6StorageWorkerBundle({
-          dbPath: join(directory, APP_DATABASE_V6_FILENAME),
+        const delayed = createStorageWorkerBundle({
+          dbPath: join(directory, APP_DATABASE_FILENAME),
           userDataPath: directory,
         });
         try {

@@ -13,7 +13,7 @@ export const CREATE_MANAGED_SUBAGENT_CALLERS_SQL = `
     UNIQUE (caller_json, request_id)
   );
   CREATE TABLE IF NOT EXISTS managed_subagent_returns (
-    child_turn_id INTEGER PRIMARY KEY REFERENCES session_turns_v6(id) ON DELETE CASCADE,
+    child_turn_id INTEGER PRIMARY KEY REFERENCES session_turns(id) ON DELETE CASCADE,
     receipt_id TEXT NOT NULL
   );
 `;

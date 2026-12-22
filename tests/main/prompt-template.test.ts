@@ -36,7 +36,7 @@ describe("PromptTemplateStorage", () => {
   /** 作成した本文をDBの再オープン後に読み出せて、同じIDを更新・削除すると一覧から消える。 */
   it("作成・再読込・更新・削除を永続化する", () => {
     const directory = mkdtempSync(join(tmpdir(), "withmate-prompt-templates-"));
-    const dbPath = join(directory, "withmate-v6.db");
+    const dbPath = join(directory, "withmate.sqlite");
     try {
       const storage = new PromptTemplateStorage(dbPath);
       const created = storage.createPromptTemplate({
@@ -76,7 +76,7 @@ describe("PromptTemplateStorage", () => {
   /** 大文字小文字のみ異なる名前の作成と未知IDの更新・削除を拒否し、既存の1件を残す。 */
   it("大文字小文字だけ異なる重複名と存在しないIDの変更を拒否する", () => {
     const directory = mkdtempSync(join(tmpdir(), "withmate-prompt-templates-"));
-    const dbPath = join(directory, "withmate-v6.db");
+    const dbPath = join(directory, "withmate.sqlite");
     let storage: PromptTemplateStorage | null = null;
     try {
       storage = new PromptTemplateStorage(dbPath);
