@@ -4,7 +4,7 @@ import { conversationPeerKey } from "../../../src-shared/session/conversation-th
 import type {
   SentInstructionCard,
   SentInstructionCardRequest,
-} from "../../../src-shared/session/session-execution-read.js";
+} from "../../../src-shared/session/session-execution-window-contract.js";
 import type { SessionExecutionReadResult } from "../../../src-shared/session/session-execution-window-contract.js";
 import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import type { TurnInputReadContext } from "./turn-input-details.js";

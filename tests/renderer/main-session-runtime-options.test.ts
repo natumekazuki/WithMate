@@ -9,14 +9,13 @@ import {
   type Session,
 } from "../../src-shared/session/session-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
-import type { ConfirmedReviewerChange } from "../../src-shared/session/session-mutation-contract.js";
 
 // @test-value v2
 // kind = "contract"
-// claim = "実行中Mainの設定変更は次送信用に渡り、Claudeの確認済みApproval／Reviewer変更は一括送信し、read-onlyとnever時の通常Reviewer変更を拒否する"
+// claim = "実行中Mainでも次送信用の設定を変更でき、読み取り専用、非対応、同一選択では保存しない"
 // oracle = { type = "contract", ref = "src/chat/runtime/main-session-mutation-operations.ts" }
-// fault = "runningを理由に次設定を拒否するか元Sessionを編集するかread-only/Reviewer禁止を迂回する"
-// observable = "persist結果の設定fieldと確認情報、元capture、禁止操作の戻り値とpersist件数"
+// fault = "実行中の選択を拒否する、元Sessionを書き換える、非対応の自動審査を受け付ける"
+// observable = "保存した実行設定、変更前の捕捉値、拒否時の戻り値と保存件数"
 // observation_boundary = "public-boundary"
 // scope = "main runtime option running selection"
 // lifecycle = "permanent"
@@ -51,7 +50,7 @@ test("実行中Mainは次送信用の対応設定を編集できる", async () =
     expected: string;
   }> = [
     {
-      option: { kind: "approval-mode", value: "never" },
+      option: { kind: "approval-choice", value: "auto-run" },
       field: "approvalMode",
       expected: "never",
     },
@@ -66,7 +65,7 @@ test("実行中Mainは次送信用の対応設定を編集できる", async () =
       expected: "fast",
     },
     {
-      option: { kind: "codex-reviewer", value: "auto-review" },
+      option: { kind: "approval-choice", value: "auto-review" },
       field: "codexReviewer",
       expected: "auto-review",
     },
@@ -139,60 +138,31 @@ test("実行中Mainは次送信用の対応設定を編集できる", async () =
   assert.equal(
     await runMainRuntimeOptionOperation({
       ...input,
-      session: { ...session, approvalMode: "never" },
-      option: { kind: "codex-reviewer", value: "auto-review" },
+      session: { ...session, provider: "copilot" },
+      option: { kind: "approval-choice", value: "auto-review" },
     }),
     null,
   );
   assert.deepEqual(captureSessionExecutionOptions(session), captured);
-  assert.equal(
-    (
-      await runMainRuntimeOptionOperation({
-        ...input,
-        session: { ...session, provider: "claude", approvalMode: "on-request" },
-        option: { kind: "codex-reviewer", value: "auto-review" },
-      })
-    )?.codexReviewer,
-    "auto-review",
-  );
-  assert.equal(writes, 8);
-  const combined: unknown[] = [];
-  const confirmed = { previousApprovalMode: "never" as const };
   const claude = {
     ...session,
     provider: "claude",
-    approvalMode: "never" as const,
     codexReviewer: "auto-review" as const,
   };
-  const update = {
-    ...input,
-    session: claude,
-    /** ApprovalとReviewerが確認情報とともに一回の保存へ渡ることを観測する。 */
-    persist: async (next: Session, confirmation?: ConfirmedReviewerChange) => {
-      combined.push([next.approvalMode, next.codexReviewer, confirmation]);
-      return next;
-    },
-  };
-  await runMainRuntimeOptionOperation({
-    ...update,
-    option: {
-      kind: "approval-mode",
-      value: "plan",
-      confirmedReviewerChange: confirmed,
-    },
-  });
-  assert.deepEqual(combined, [["plan", "user", confirmed]]);
   assert.equal(
     await runMainRuntimeOptionOperation({
-      ...update,
-      session: { ...claude, approvalMode: "on-request" },
-      option: {
-        kind: "approval-mode",
-        value: "plan",
-        confirmedReviewerChange: confirmed,
-      },
+      ...input,
+      session: claude,
+      option: { kind: "approval-choice", value: "auto-review" },
     }),
     null,
   );
-  assert.equal(combined.length, 1);
+  const autoRun = await runMainRuntimeOptionOperation({
+    ...input,
+    session: claude,
+    option: { kind: "approval-choice", value: "auto-run" },
+  });
+  assert.equal(autoRun?.approvalMode, "never");
+  assert.equal(autoRun?.codexReviewer, "auto-review");
+  assert.equal(writes, 8);
 });

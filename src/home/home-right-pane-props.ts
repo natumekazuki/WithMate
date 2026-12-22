@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
-import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { HomeRightPaneProps } from "./HomeRightPane.js";
 import type { HomeHeaderProps } from "./HomeHeader.js";
 import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
@@ -28,8 +27,6 @@ type HomeRightPaneHandlers = {
   onCreateCharacter: () => void;
   onEditCharacter: (characterId: string) => void;
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
-  onScheduleViewInteraction?: () => void;
-  onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
     sessionId: string,
@@ -46,10 +43,7 @@ export type HomeRightPanePropsInput = {
   providerQuota?: ReactNode;
   monitorControls?: HomeRightPaneProps["monitorControls"];
   rightPaneView: HomeRightPaneProps["rightPaneView"];
-  scheduleTargetFilter?: SessionTarget | null;
-  scheduleNavigationToken?: number;
-  scheduleLink?: HomeRightPaneProps["scheduleLink"];
-  scheduleExecutionId?: string;
+  schedules: HomeRightPaneProps["schedules"];
   approvalMonitorEntries: HomeMonitorEntry[];
   runningMonitorEntries: HomeMonitorEntry[];
   nonRunningMonitorEntries: HomeMonitorEntry[];
@@ -83,10 +77,7 @@ export function buildHomeRightPaneProps({
   providerQuota,
   monitorControls,
   rightPaneView,
-  scheduleTargetFilter,
-  scheduleNavigationToken,
-  scheduleLink,
-  scheduleExecutionId,
+  schedules,
   approvalMonitorEntries,
   runningMonitorEntries,
   nonRunningMonitorEntries,
@@ -122,10 +113,7 @@ export function buildHomeRightPaneProps({
     providerQuota,
     monitorControls,
     rightPaneView,
-    scheduleTargetFilter,
-    scheduleNavigationToken,
-    scheduleLink,
-    scheduleExecutionId,
+    schedules,
     approvalMonitorEntries,
     runningMonitorEntries,
     nonRunningMonitorEntries,
@@ -149,8 +137,6 @@ export function buildHomeRightPaneProps({
     onCreateCharacter: handlers.onCreateCharacter,
     onEditCharacter: handlers.onEditCharacter,
     onOpenSession: handlers.onOpenSession,
-    onScheduleViewInteraction: handlers.onScheduleViewInteraction,
-    onChangeScheduleTargetFilter: handlers.onChangeScheduleTargetFilter,
     onShowSessionMonitorContextMenu: handlers.onShowSessionMonitorContextMenu,
     sessionWindowRestoreIds,
     sessionWindowRestorePending,

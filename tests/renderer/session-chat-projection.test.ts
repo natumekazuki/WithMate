@@ -1189,23 +1189,15 @@ test("composer featureは共通Approvalの選択を対象会話へ配送する",
     const auxiliaryCalls: unknown[] = [];
     auxiliary.operations.runtimeOptions.auxiliary.update = async (
       recipe,
-      confirmation,
       choice,
     ) => {
       const next = recipe(auxiliarySession);
-      auxiliaryCalls.push([
-        next.approvalMode,
-        next.codexReviewer,
-        confirmation,
-        choice,
-      ]);
+      auxiliaryCalls.push([next.approvalMode, next.codexReviewer, choice]);
     };
     const auxiliarySurface = feature.buildSurface(auxiliary).composer;
     auxiliarySurface.onChangeApprovalMode("user");
     await act(async () => await Promise.resolve());
-    assert.deepEqual(auxiliaryCalls, [
-      ["on-request", "auto-review", undefined, "user"],
-    ]);
+    assert.deepEqual(auxiliaryCalls, [["on-request", "auto-review", "user"]]);
     assert.equal(mainCalls.length, 1);
 
     mainSurface.onChangeCodexSandboxMode("danger-full-access");
