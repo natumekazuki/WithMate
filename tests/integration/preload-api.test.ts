@@ -1412,7 +1412,7 @@ test("createWithMateWindowApi はAuxiliary selection eventを検証してunwrap�
 });
 
 /**
- * Auxiliary を開く通知では親と対象の両 ID を正規化し、不正な入力を転送しない。画面の再購読までに届く遷移を取りこぼさないよう、購読解除後も IPC リスナーは残す。
+ * Auxiliary を開く通知では親と対象の両 ID を正規化し、不正な入力を転送しない。購読者がいない間に届いた最新の遷移一件を再購読時に渡すため、IPC リスナーは残す。
  */
 test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwrapする", () => {
   const { ipcRenderer, listeners } = createIpcRendererStub();

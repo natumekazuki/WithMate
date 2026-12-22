@@ -192,7 +192,7 @@ test("query cancellation fences stale responses and retries invalidation", async
 
 /**
  * 未完了のページ読み込みを最大三件に抑え、解放後に最新位置へ追いつくことを確かめる。
- * 同じ発行元から三件の要求が未完了の間、バックエンドは次の要求を取り消す。
+ * 同じクエリで処理中と待機中のページが計三件に達すると、バックエンドは別のページへの要求を取り消す。
  */
 test("rapid ordinal changes respect the pending page budget", async () =>
   withDom(async (element) => {
