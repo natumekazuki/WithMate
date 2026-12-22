@@ -26,7 +26,7 @@ import { executionOperationResultSchemas } from "../../src-shared/session/sessio
 /** 実SQLite上にキューとセッションを作り、サービスが使う非同期のストア窓口へ接続する。 */
 async function fixture(model?: string) {
   const temporary = await mkdtemp(join(os.tmpdir(), "withmate-queue-edit-"));
-  const dbPath = join(temporary, "withmate-v6.db");
+  const dbPath = join(temporary, "withmate.sqlite");
   const sessions = new SessionStorageV6(dbPath);
   const queue = new SessionTurnQueueStorageV6(dbPath);
   const session = sessions.insertSession(

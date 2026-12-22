@@ -486,7 +486,7 @@ test("queue store は実Worker経路で受付とterminal再照会を保持する
     join(os.tmpdir(), "withmate-turn-queue-worker-"),
   );
   const options = {
-    dbPath: join(temporary, "withmate-v6.db"),
+    dbPath: join(temporary, "withmate.sqlite"),
     userDataPath: temporary,
     bundledModelCatalogPath: join(
       process.cwd(),

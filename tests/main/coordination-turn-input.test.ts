@@ -383,7 +383,7 @@ function latch() {
 /** 調整記録とターンのキューを一時 V6 データベースに置き、同じ保存境界で検証できるようにする。 */
 async function openFixture() {
   const directory = await mkdtemp(join(tmpdir(), "coordination-turn-input-"));
-  const filename = join(directory, "withmate-v6.db");
+  const filename = join(directory, "withmate.sqlite");
   const sessions = new SessionStorageV6(filename),
     queue = new SessionTurnQueueStorageV6(filename),
     coordination = new CoordinationStorageV7(filename);

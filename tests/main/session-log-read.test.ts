@@ -32,7 +32,7 @@ import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-
 /** 隔離 DB の保存履歴を、種類と時刻の混在、世代の境界、後から確定する結果を含めて読む。 */
 test("saved Crew logs page across real owners, sources and timestamp formats", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-log-read-"));
-  const dbPath = join(directory, "withmate-v6.db");
+  const dbPath = join(directory, "withmate.sqlite");
   const worker = createV6StorageWorkerBundle({
     dbPath,
     userDataPath: directory,

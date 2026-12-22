@@ -73,7 +73,7 @@ test(
       path.join(os.tmpdir(), "withmate-child-window-"),
     );
     const bundle = createV6StorageWorkerBundle({
-      dbPath: path.join(temporary, "withmate-v6.db"),
+      dbPath: path.join(temporary, "withmate.sqlite"),
       userDataPath: temporary,
     });
     const saved = bundle.stores.session;
@@ -751,7 +751,7 @@ test("Main queued runtimeは実Worker保存でFIFO捕捉とthread継承を結合
     path.join(os.tmpdir(), "withmate-queue-runtime-"),
   );
   const bundle = createV6StorageWorkerBundle({
-    dbPath: path.join(temporary, "withmate-v6.db"),
+    dbPath: path.join(temporary, "withmate.sqlite"),
     userDataPath: temporary,
   });
   let queue: SessionTurnQueueService | undefined;

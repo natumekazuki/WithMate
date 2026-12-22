@@ -1116,7 +1116,7 @@ test("Coordination Worker restart and failed notification preserve accepted answ
     join(os.tmpdir(), "withmate-coordination-worker-"),
   );
   const options = {
-    dbPath: join(temporary, "withmate-v6.db"),
+    dbPath: join(temporary, "withmate.sqlite"),
     userDataPath: temporary,
     bundledModelCatalogPath: join(
       process.cwd(),
