@@ -102,24 +102,6 @@ export async function buildWithMateSessionCli(
   });
 }
 
-/** NSIS が Electron の Node モードで呼ぶ、ASAR 外の DB 引継ぎスクリプトを生成する。 */
-export async function buildWindowsDatabaseHandoff(): Promise<string> {
-  return buildManagedCli({
-    entryPath: path.join(
-      repositoryRootPath,
-      "src-electron",
-      "storage",
-      "app-database-handoff-entry.ts",
-    ),
-    outputDirectoryPath: path.join(
-      repositoryRootPath,
-      "dist-electron",
-      "installer",
-    ),
-    outputFileName: "withmate-db-handoff.mjs",
-  });
-}
-
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
