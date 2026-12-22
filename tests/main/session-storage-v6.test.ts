@@ -1555,6 +1555,7 @@ describe("SessionStorageV6", () => {
           role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'tool', 'system')),
           body TEXT NOT NULL,
           created_at TEXT NOT NULL,
+          FOREIGN KEY (session_id) REFERENCES sessions_v6(id) ON DELETE CASCADE,
           UNIQUE (session_id, seq),
           UNIQUE (id, session_id)
         );
