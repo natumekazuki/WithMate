@@ -24,9 +24,9 @@ import {
 import { projectProviderOutput } from "../../src-shared/session/provider-output.js";
 import {
   executionOperationResultSchemas,
-  executionWindowResultSchemas,
   type ExecutionReadOperation,
 } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import type { RetryFailedSessionTurnRequest } from "../../src-shared/session/session-turn-queue.js";
