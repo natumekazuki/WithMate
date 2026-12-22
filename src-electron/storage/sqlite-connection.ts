@@ -95,26 +95,31 @@ export async function replaceAppDatabaseContents(
 ): Promise<void> {
   assertManagedDatabaseFile(dbPath);
   const current = openAppDatabaseReadOnly(dbPath);
-  let pageSize: number;
   try {
     const row = current.prepare("PRAGMA page_size").get();
     if (typeof row?.page_size !== "number")
       throw new Error("Cannot determine the current database page size.");
-    pageSize = row.page_size;
+    const snapshot = new DatabaseSync(":memory:");
+    try {
+      // WAL の稼働DBを置換する際は、SQLite がコピー元と先に同じページサイズを要求する。
+      snapshot.exec(
+        `PRAGMA page_size = ${row.page_size}; PRAGMA foreign_keys = ON;`,
+      );
+      prepare(snapshot);
+      // Node.js 22 の backup はファイルパスのみ受け付ける。Windows ではコピー完了まで既存ファイルを開いたままにする。
+      if (process.versions.node.startsWith("22.")) {
+        assertManagedDatabaseFile(dbPath);
+        await backup(snapshot, dbPath);
+      } else {
+        const existing = pathToFileURL(dbPath);
+        existing.searchParams.set("mode", "rw");
+        await backup(snapshot, existing);
+      }
+    } finally {
+      snapshot.close();
+    }
   } finally {
     current.close();
-  }
-
-  const existing = pathToFileURL(dbPath);
-  existing.searchParams.set("mode", "rw");
-  const snapshot = new DatabaseSync(":memory:");
-  try {
-    // WAL の稼働DBを置換する際は、SQLite がコピー元と先に同じページサイズを要求する。
-    snapshot.exec(`PRAGMA page_size = ${pageSize}; PRAGMA foreign_keys = ON;`);
-    prepare(snapshot);
-    await backup(snapshot, existing);
-  } finally {
-    snapshot.close();
   }
 }
 
