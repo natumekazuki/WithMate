@@ -1,15 +1,15 @@
 import { z } from "zod";
 import {
-  mainSessionTargetSchema,
+  conversationPeerKey,
   sessionTargetSchema,
   type MainSessionTarget,
   type SessionTarget,
 } from "./session-target.js";
 import type { SessionReply } from "./session-reply.js";
 
+export { conversationPeerKey };
+
 const sequence = z.number().int().nonnegative();
-/** null は初期フレームを選び、Main の指定は特定の直接の相手を選ぶ。ALL はスレッドではない。 */
-export const mainConversationThreadSchema = mainSessionTargetSchema.nullable();
 /** スレッドの照会対象を、履歴を所有するSessionの個体で指定する。 */
 export const conversationThreadsRequestSchema = z
   .object({ target: sessionTargetSchema })
@@ -42,21 +42,6 @@ export type ConversationThreads = Omit<
 >;
 /** ある相手との保存メッセージ位置、受信Turn、送信位置と表示情報。 */
 export type ConversationThread = ConversationThreads["children"][number];
-
-/** Sessionと所属Mainの個体も区別できるよう、種別ごとの識別情報を配列で直列化する。 */
-export function conversationPeerKey(target: SessionTarget): string {
-  return JSON.stringify(
-    target.kind === "main"
-      ? [target.kind, target.sessionId, target.incarnationId]
-      : [
-          target.kind,
-          target.sessionId,
-          target.incarnationId,
-          target.mainSessionId,
-          target.mainIncarnationId,
-        ],
-  );
-}
 
 /** 送信カードのオーバーレイではなく、保存済みメッセージのフレームを解決する。undefined はここに表示されないことを示す。 */
 export function savedReplyConversationFrame(

@@ -9,7 +9,7 @@ import {
   SENT_INSTRUCTION_CARD_PAGE_SIZE,
   type SentInstructionBodyRequest,
   type SentInstructionCardRequest,
-} from "../../src-shared/session/session-execution-read.js";
+} from "../../src-shared/session/session-execution-window-contract.js";
 import { normalizeMessage } from "../../src-shared/session/session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
