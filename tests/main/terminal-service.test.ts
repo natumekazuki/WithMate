@@ -70,18 +70,6 @@ describe("resolveTerminalShell", () => {
     SystemRoot: "C:\\Windows",
   };
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "WindowsはPATH順の7、標準配置7、5系の順に選び、空・相対PATHは探索せず、全候補不在なら拒否する"
-  // oracle = { type = "contract", ref = "Issue #779 受け入れ条件; docs/design/desktop-ui.md Terminal" }
-  // fault = "PATH順や7優先を逆転する、標準配置を見落とす、cwdや現在ドライブに依存する候補を選ぶ、候補不在でも成功する"
-  // observable = "候補の存在条件を変えたresolveTerminalShellのfile、shellName、windowsPtyと不在時の拒否"
-  // observation_boundary = "component-behavior"
-  // scope = "Windows embedded terminal shell selection"
-  // lifecycle = "permanent"
-  // impact = "導入済み7を使えない、意図しないcwdの実行ファイルを起動する、起動失敗を隠す"
-  // distinction = "実機一台では共存・標準配置のみ・5系のみ・不在を同時に維持できず、少数のI/O stubで決定論的に確認する"
-  // @end-test-value
   /** 7系はPATHから標準配置の順に探し、どちらにもなければ5系を選び、全候補不在はエラーにする。 */
   it("selects PATH PowerShell 7, standard PowerShell 7, then Windows PowerShell", async () => {
     const candidates = [first, second, standard, legacy];
@@ -116,17 +104,10 @@ describe("resolveTerminalShell", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "7の探索はSystemRootに依存せず、drive付き・UNCの完全修飾pathを使い、未設定・相対・root-relativeの標準rootを探索せず、存在しない親directoryは次候補へ進む"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal" }
-  // fault = "5系のroot不足で7も起動不能にする、完全修飾UNCを拒否する、cwdや現在ドライブに依存するrootから選ぶ、ENOTDIRで探索を停止する"
-  // observable = "最小環境・相対root・ENOTDIR条件で返るfileまたは候補不在の拒否"
-  // observation_boundary = "component-behavior"
-  // scope = "Windows shell search environment"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 相対やroot-relativeの標準ルートを無視し、完全修飾パスだけを使い、存在しない親ディレクトリーでは探索を続ける。 */
+  /**
+   * 相対やroot-relativeの標準ルートを無視し、完全修飾パスだけを使い、存在しない親ディレクトリーでは探索を続ける。
+   * Windows ではドライブを省いたルート相対パスも絶対パスと判定されるが、指す先は現在のドライブに依存する。
+   */
   it("searches only fully qualified roots and continues past missing directories", async () => {
     for (const directory of ["D:\\tools", "\\\\server\\share\\tools"]) {
       assert.equal(
@@ -167,16 +148,6 @@ describe("resolveTerminalShell", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "探索中のアクセス拒否は未導入扱いにせず呼び出し元へ同じ失敗を返す"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal" }
-  // fault = "存在確認の例外をすべて無視して別の7または5系を選択する"
-  // observable = "resolveTerminalShellの拒否理由と失敗後の候補探索がないこと"
-  // observation_boundary = "component-behavior"
-  // scope = "Windows shell discovery errors"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** アクセス拒否は未導入に置き換えず、その候補で停止して同じエラーを返す。 */
   it("propagates access errors instead of downgrading the shell", async () => {
     const denied = Object.assign(new Error("access denied"), {
@@ -313,18 +284,6 @@ function setup(confirmClose?: () => Promise<boolean>) {
 
 /** 端末の起動・操作・終了について、所有者、確認待機、障害、出力流量制御の契約を検証する。 */
 describe("TerminalService", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "検出済みPowerShell 7のspawn失敗はcreateの拒否となり、5系へ再試行せず、Failed端末を確認なしで閉じられる"
-  // oracle = { type = "contract", ref = "Issue #779 変更内容・受け入れ条件" }
-  // fault = "起動失敗を未導入とみなして別shellへ再試行するか、生存端末として残す"
-  // observable = "create拒否の理由、選択されたspawn fileと回数、live数、close結果"
-  // observation_boundary = "component-behavior"
-  // scope = "terminal shell selection to spawn failure"
-  // lifecycle = "permanent"
-  // impact = "本来の起動エラーが隠れ、利用者が期待しないshellで作業する"
-  // distinction = "既存のシェル不在testは選択後のspawn拒否と再試行を観測しない。実process不要の低コストな境界test"
-  // @end-test-value
   /** 検出したPowerShell 7の起動に失敗したら5系へ再試行せず、失敗端末の閉じ処理に確認も要求しない。 */
   it("reports a selected PowerShell 7 startup failure without retrying", async () => {
     const { window } = setup();
@@ -368,18 +327,6 @@ describe("TerminalService", () => {
     assert.equal(await service.close("owner", TERMINAL_ID), true);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Window終了の確認対象はそのownerの起動中・実行中・判別不能の端末だけで、入力待ちと終了済みは含めない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal" }
-  // fault = "生存端末を一律集計して入力待ちでも警告するか、他Windowの端末を集計するか、起動中の端末を見落とす"
-  // observable = "spawn前後・activity変化・自然終了前後のowner別確認対象数と生存数"
-  // observation_boundary = "component-behavior"
-  // scope = "Terminal Session Window close confirmation policy"
-  // lifecycle = "permanent"
-  // impact = "Session Window終了で不要な確認が続く、または作業が確認なしで終了する"
-  // distinction = "個別closeのtestは複数owner向けWindow集計を通らず、型検査でもactivity別集計を保証できない"
-  // @end-test-value
   /** 起動中・実行中・不明の端末だけを所有Windowの確認対象として数え、入力待ちと自然終了は除外する。 */
   it("counts only the owning Window's terminals requiring confirmation", async () => {
     const { service, pty, window, other } = setup();
@@ -405,18 +352,6 @@ describe("TerminalService", () => {
     assert.equal(service.countLive(window), 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "入力待ちと確認できたPTYだけ確認を省略し、実行中・判別不能では取消によって保持する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal" }
-  // fault = "シェル生存だけで全端末へ警告するか、判別不能を安全とみなして終了する"
-  // observable = "close戻り値、確認回数、PTY kill件数、live数"
-  // observation_boundary = "component-behavior"
-  // scope = "Terminal close activity policy"
-  // lifecycle = "permanent"
-  // impact = "不要な警告の常態化または利用者の実行中作業の消失"
-  // distinction = "型検査は状態別の確認判断を保証せず、3状態の小さな実行で分岐を直接検証する"
-  // @end-test-value
   /** idleと判定できるPTYだけ確認を省き、稼働中・不明の場合には確認の取消で端末を残す。 */
   it("only skips confirmation for a known idle shell", async () => {
     for (const activity of ["idle", "busy", "unknown"] as const) {
@@ -439,18 +374,6 @@ describe("TerminalService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "同じ端末の非同期確認を共有し、確認待ちでもPTYイベントを配送して取消後も入力できる"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal" }
-  // fault = "確認中にイベントを保留するか、重複closeで別の確認を開くか、取消でPTYを停止する"
-  // observable = "確認回数、未解決close中のdata event、取消戻り値、PTY入力とkill件数"
-  // observation_boundary = "component-behavior"
-  // scope = "Terminal asynchronous close cancellation"
-  // lifecycle = "permanent"
-  // impact = "終了確認中に端末出力が止まるか、取消しても作業を失う"
-  // distinction = "実ダイアログの応答性は実機で別途確認し、この低コストtestはserviceの保留と取消を決定論的に検証する"
-  // @end-test-value
   /** 同じ端末の複数のcloseは確認を共有し、確認待ちの出力と取消後の入力を止めない。 */
   it("shares a pending confirmation while continuing terminal events and preserves cancellation", async () => {
     let answer!: (close: boolean) => void;
@@ -481,18 +404,6 @@ describe("TerminalService", () => {
     assert.equal(service.countLive(window), 1);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "確認中に解放された端末の遅延承認は同じIDで再作成された端末を終了しない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal" }
-  // fault = "確認完了時に古いentryではなくIDだけで現端末をkillする"
-  // observable = "解放と遅延承認前後のkill件数、再作成後のlive数と入力"
-  // observation_boundary = "component-behavior"
-  // scope = "Terminal close identity race"
-  // lifecycle = "permanent"
-  // impact = "別の新しい端末の作業を誤って終了する"
-  // distinction = "通常の取消testと型検査はawaitを跨ぐ端末identityを保証しない"
-  // @end-test-value
   /** 確認中に解放した端末の遅延承認で、同じIDの作り直した端末を終了しない。 */
   it("does not release a replacement terminal after an old confirmation resolves", async () => {
     let answer!: (close: boolean) => void;
@@ -523,16 +434,6 @@ describe("TerminalService", () => {
     assert.deepEqual(pty.writes, ["replacement"]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "非同期確認中の自然終了は終了結果を配送し、承認時に終了済みPTYを再killしない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal" }
-  // fault = "await前のPTYを保持して自然終了後にもkillするかexit eventを配送しない"
-  // observable = "確認中のexit event、close戻り値とPTY kill件数"
-  // observation_boundary = "component-behavior"
-  // scope = "Terminal close natural exit race"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 確認の待機中にも自然終了イベントを送り、その後の承認では終了済みPTYを再killしない。 */
   it("handles natural exit while a confirmation is pending", async () => {
     let answer!: (close: boolean) => void;
@@ -557,17 +458,10 @@ describe("TerminalService", () => {
     assert.equal(pty.kills, 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "通常fitの大きな寸法はcreateとresizeでPTYへ渡り、native整数範囲外の寸法は生存PTYを保持して拒否する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal" }
-  // fault = "500列・300行で正常なfitを拒否するか、不正寸法をPTYへ渡す"
-  // observable = "spawn寸法、PTY resize列、拒否後のlive数と入力"
-  // observation_boundary = "component-behavior"
-  // scope = "terminal-service geometry"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 大きい正常寸法はspawn・resizeへ渡し、範囲外の数値は操作だけ拒否して既存PTYを残す。 */
+  /**
+   * 大きい正常寸法はspawn・resizeへ渡し、範囲外の数値は操作だけ拒否して既存PTYを残す。
+   * 寸法の上限は、Windows 版の node-pty が使う符号付き SHORT に合わせている。
+   */
   it("accepts large fitted dimensions and rejects invalid native coordinates without ending the PTY", async () => {
     const { service, pty, window, spawns } = setup();
     await service.create("owner", {
@@ -611,16 +505,6 @@ describe("TerminalService", () => {
     assert.deepEqual(rejected.spawns, []);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "IPCの操作拒否はoperation-errorで通知し生存PTYを維持し、PTY障害はerror通知とlive除外を行う"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal" }
-  // fault = "resize検証の拒否をPTY障害としてrendererへ通知する"
-  // observable = "登録済みIPC handlerが送るevent種別、後続resizeと入力、host障害後のlive数"
-  // observation_boundary = "public-boundary"
-  // scope = "terminal IPC operation failure"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 不正なIPC操作はoperation-errorに留めて後続入力を許し、PTYホスト障害はerrorとして端末を生存数から除く。 */
   it("distinguishes rejected IPC operations from fatal PTY errors", async () => {
     const { service, pty, window } = setup();
@@ -669,18 +553,6 @@ describe("TerminalService", () => {
     assert.equal(service.countLive(window), 0);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "端末を作成したSession Window以外から入力・resize・終了を実行できない"
-  // oracle = { type = "contract", ref = "Issue #740 権限・エラーの境界" }
-  // fault = "terminal IDだけを照合し、IPC senderのWindow所有を照合しない"
-  // observable = "他Windowからの操作の拒否と元のPTYの入力・resize・kill件数"
-  // observation_boundary = "component-behavior"
-  // scope = "terminal-service"
-  // lifecycle = "permanent"
-  // impact = "別Windowのrendererがユーザーのシェルへ入力・終了できる"
-  // distinction = "型検査はIPC senderの実行時所有関係を保証しない"
-  // @end-test-value
   /** 他のSession Windowからは入力、resize、close、releaseを実行できず、所有者のPTYに副作用がない。 */
   it("binds every operation to the sender's Session Window", async () => {
     const { service, pty } = setup();
@@ -698,18 +570,6 @@ describe("TerminalService", () => {
     assert.equal(pty.kills, 0);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "生存中PTYのClose取消は保持し、renderer破棄は確認なしでPTYを終了する"
-  // oracle = { type = "contract", ref = "Issue #740 生存期間と終了" }
-  // fault = "確認取消時にPTYをkillするかrenderer破棄後にPTYを残す"
-  // observable = "Close戻り値とPTY kill件数、残る端末数"
-  // observation_boundary = "component-behavior"
-  // scope = "terminal-service"
-  // lifecycle = "permanent"
-  // impact = "利用者作業の意図しない停止または孤立したシェルの存続"
-  // distinction = "型検査と通常のWindow close testはPTY所有物の解放を観測しない"
-  // @end-test-value
   /** 生存中PTYのcloseを取り消せば保持されるが、レンダラーの破棄では確認を介さず解放される。 */
   it("keeps a cancelled close and releases the PTY when its renderer is destroyed", async () => {
     const { service, pty, window } = setup();
@@ -727,18 +587,6 @@ describe("TerminalService", () => {
     assert.equal(pty.kills, 1);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "現行watermark設定では未処理出力100000文字未満で停止せず、到達時に一度だけ停止し、ackで20000文字以下になるまで再開しない"
-  // oracle = { type = "contract", ref = "Issue #740 再描画・出力・リサイズ（流量制御要求）; src-electron/terminal/terminal-service.ts OUTPUT_HIGH_WATER / OUTPUT_LOW_WATER（現行watermark設定）" }
-  // fault = "任意出力でpauseするか任意ackでresumeするか、上下限の等号を誤るか、停止・再開を重複する"
-  // observable = "未処理量99999・100000・100001でのpause件数と20001・20000・19999でのresume件数、全data event"
-  // observation_boundary = "component-behavior"
-  // scope = "terminal-service"
-  // lifecycle = "permanent"
-  // impact = "大量出力でmainのメモリ・応答性が悪化するか端末が詰まる"
-  // distinction = "buildと型検査は実際の出力流量制御を確認しない"
-  // @end-test-value
   /** 出力が上限へ達したとき1回だけ停止し、確認済み出力により下限まで減ったときだけ再開する。 */
   it("pauses and resumes only at the output watermarks", async () => {
     const { service, pty, window } = setup();
@@ -779,18 +627,6 @@ describe("TerminalService", () => {
     assert.equal(pty.resumes, 2);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "起動中タブを解放した後でspawnが完了してもPTYを直ちに終了する"
-  // oracle = { type = "contract", ref = "Issue #740 生存期間と終了" }
-  // fault = "非同期spawnの完了後に解放済みのTerminalを実行中として残す"
-  // observable = "遅延spawnしたPTYのkill件数とWindowの生存端末数"
-  // observation_boundary = "component-behavior"
-  // scope = "terminal-service"
-  // lifecycle = "permanent"
-  // impact = "タブを閉じた後に孤立したシェルが残る"
-  // distinction = "通常のclose testではcreate完了前の競合を再現しない"
-  // @end-test-value
   /** 起動待ちのタブを解放した後に届いたPTYをすぐ終了し、作成要求を取消として扱う。 */
   it("kills a PTY spawned after its starting tab is released", async () => {
     const { window, pty } = setup();
@@ -829,18 +665,6 @@ describe("TerminalService", () => {
     assert.equal(service.countLive(window), 0);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "シェル解決失敗後のFailedタブは追加確認なしで閉じられる"
-  // oracle = { type = "contract", ref = "Issue #740 タブバーはTerminal領域の内部" }
-  // fault = "create失敗で内部owner記録を消し、Failedタブのcloseが拒否される"
-  // observable = "シェル解決によるcreate失敗と後続closeの戻り値"
-  // observation_boundary = "component-behavior"
-  // scope = "terminal-service"
-  // lifecycle = "permanent"
-  // impact = "操作不能なFailedタブがWindow内に残る"
-  // distinction = "型検査は失敗後の端末状態遷移を保証しない"
-  // @end-test-value
   /** シェルが見つからず作成に失敗したタブは、追加確認なしに閉じられる。 */
   it("lets a failed tab close without confirmation", async () => {
     const { window } = setup();
@@ -872,18 +696,6 @@ describe("TerminalService", () => {
     assert.equal(await service.close("owner", TERMINAL_ID), true);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "PTYの異常通知を該当terminal ID付きerror eventへ変換し、生存端末数から除外する"
-  // oracle = { type = "contract", ref = "Issue #740 タブバーはTerminal領域の内部" }
-  // fault = "端末hostの異常をExitedとして扱うかFailed通知なしで放置する"
-  // observable = "owner Windowへ送られたerror eventと端末のlive数"
-  // observation_boundary = "component-behavior"
-  // scope = "terminal-service"
-  // lifecycle = "permanent"
-  // impact = "起動済み端末が操作不能でも利用者に失敗理由が表示されない"
-  // distinction = "型検査や通常の自然終了testはhost異常経路を確認しない"
-  // @end-test-value
   /** PTY障害を端末ID付きerrorとして所有Windowへ通知し、失敗端末を生存数から除く。 */
   it("reports an isolated host failure as Failed", async () => {
     const { service, pty, window } = setup();

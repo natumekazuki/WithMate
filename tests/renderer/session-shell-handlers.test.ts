@@ -764,17 +764,6 @@ describe("applySkillPromptInsertionUiState", () => {
 
 /** Skill本文挿入をComposerの下書きとフォーカスへ反映するコマンドの検証。 */
 describe("applySkillPromptInsertionCommand", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "skill prompt挿入後はdraft/UI stateを反映してfocusとcaret復元を行う"
-  // oracle = { type = "contract", ref = "src/chat/session-shell-handlers.ts" }
-  // fault = "draftだけ更新してfocus/caret復元を失う、またはstate反映順を壊す"
-  // observable = "handler eventsのdraft/UI state/focus/caret sequence"
-  // observation_boundary = "component-behavior"
-  // scope = "session-shell-handlers.skill-prompt"
-  // lifecycle = "permanent"
-  // distinction = "handler callbackへ渡る順序と引数をevent logで確認する"
-  // @end-test-value
   /** 挿入した本文を反映した後にエディターへのフォーカスとキャレットを復元することを確認する。 */
   it("skill prompt 挿入後の UI state と draft 反映後に focus と caret を復元する", () => {
     const events: string[] = [];
@@ -826,18 +815,6 @@ describe("applySkillPromptInsertionCommand", () => {
 
 /** 選択したSkillとProviderからComposerへの挿入を組み立てるハンドラーを検証する。 */
 describe("createSkillPromptInsertionHandler", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Main composerのClaude Skill選択は検出済みsourcePathを生成draftへ渡す"
-  // oracle = { type = "contract", ref = "src/chat/session-shell-handlers.ts: createSkillPromptInsertionHandler" }
-  // fault = "選択したSkillのsourcePathを捨て、Claudeへ名前だけの指示を挿入する"
-  // observable = "Main handlerがapplyDraftへ渡す文字列"
-  // observation_boundary = "component-behavior"
-  // scope = "main-composer-skill-selection"
-  // lifecycle = "permanent"
-  // impact = "MainのClaude turnで選択済みSkillの本文を特定できない"
-  // distinction = "snippet単体testではMain handlerからsourcePathが伝搬することを確認できない"
-  // @end-test-value
   /** ClaudeでSkillを選ぶと、その選択元パスをMainの下書きへ挿入することを確認する。 */
   it("ClaudeのSkill選択ではMain draftに選択元pathを挿入する", () => {
     const drafts: string[] = [];
@@ -865,17 +842,6 @@ describe("createSkillPromptInsertionHandler", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "providerがある場合はskill prompt handlerがdraftとUI stateを反映する"
-  // oracle = { type = "contract", ref = "src/chat/session-shell-handlers.ts" }
-  // fault = "providerなしでもdraft/stateを更新する、またはproviderありの反映を欠落させる"
-  // observable = "providerありのhandler return valueとdraft/UI state events"
-  // observation_boundary = "component-behavior"
-  // scope = "session-shell-handlers.skill-prompt"
-  // lifecycle = "permanent"
-  // distinction = "provider存在時の反映契約を確認する（providerなしのno-opは別testで扱う）"
-  // @end-test-value
   /** Providerを取得できる場合だけ下書き・表示・選択位置へ挿入結果を適用することを確認する。 */
   it("skill prompt 挿入 handler を作り、provider がある場合だけ draft と UI state を反映する", () => {
     const events: string[] = [];
@@ -1033,16 +999,6 @@ describe("applyPickedAdditionalDirectoryUiStateCommand", () => {
 
 /** 利用可能なタブの集合に従うコンテキストペインの移動を検証する。 */
 describe("applyContextPaneTabCycleCommand", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "context paneのactive tabは利用可能なtabだけを循環する"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/729" }
-  // fault = "削除済みtabを循環対象にして存在しないpaneを選択する"
-  // observable = "tab cycle後のactive tab"
-  // observation_boundary = "public-boundary"
-  // scope = "context-pane-tab-cycle"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 前方向・後方向への移動は現在利用可能なタブの間だけで循環することを確認する。 */
   it("利用可能な context pane tab の中で active tab を循環する", () => {
     let activeTab: ContextPaneTabKey = "latest-command";
@@ -1081,16 +1037,6 @@ describe("applyContextPaneTabCycleCommand", () => {
     assert.equal(activeTab, "tasks");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "利用不可のactive tabは利用可能なcontext pane tabへ退避する"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/729" }
-  // fault = "利用不可tabを保持してpaneが空になる"
-  // observable = "fallback後のactive tab"
-  // observation_boundary = "public-boundary"
-  // scope = "context-pane-tab-cycle"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 現在のタブを選べなくなった場合、利用可能な先頭タブから移動を始めることを確認する。 */
   it("active tab が利用可能タブにない場合は先頭から循環する", () => {
     let activeTab: ContextPaneTabKey = "reasoning";
@@ -1108,16 +1054,6 @@ describe("applyContextPaneTabCycleCommand", () => {
     assert.equal(activeTab, "tasks");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "利用可能tabが空でもactive tabはlatest-commandへ戻る"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/729" }
-  // fault = "空のtab一覧で無効なtabを保持する"
-  // observable = "空一覧処理後のactive tab"
-  // observation_boundary = "public-boundary"
-  // scope = "context-pane-tab-cycle"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 候補が空の場合の既定タブが最新コマンドであることを確認する。 */
   it("利用可能タブが空の場合は latest-command を維持する", () => {
     let activeTab: ContextPaneTabKey = "reasoning";
@@ -1138,16 +1074,6 @@ describe("applyContextPaneTabCycleCommand", () => {
 
 /** キーボードなどのUI操作から、利用可能タブの循環へつなぐハンドラーの検証。 */
 describe("createContextPaneTabCycleHandler", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "context pane tab cycle handlerはsetterへ循環結果を渡す"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/729" }
-  // fault = "handlerがactive tabを更新しない"
-  // observable = "handler実行後のactive tab"
-  // observation_boundary = "public-boundary"
-  // scope = "context-pane-tab-cycle-handler"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 作成したハンドラーから既存のタブ循環を実行できることを確認する。 */
   it("context pane tab cycle handler を作る", () => {
     let activeTab: ContextPaneTabKey = "tasks";
@@ -1168,17 +1094,6 @@ describe("createContextPaneTabCycleHandler", () => {
 
 /** 現在選択を保持できない場合だけ別のコンテキストタブを選ぶ処理を検証する。 */
 describe("applyUnavailableContextPaneTabFallbackCommand", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "active context pane tabは利用可能なら維持し、利用不可なら利用可能tabへ退避する"
-  // oracle = { type = "contract", ref = "src/chat/session-shell-handlers.ts" }
-  // fault = "利用不可tabを保持して存在しないpaneを選択する"
-  // observable = "available tab集合ごとのsetActiveTab呼出値"
-  // observation_boundary = "component-behavior"
-  // scope = "session-shell-handlers.context-pane"
-  // lifecycle = "permanent"
-  // distinction = "handlerのfallback projectionをavailable tabの変化で確認する"
-  // @end-test-value
   /** 利用可能な現在タブは更新せず、利用不可になった場合だけ有効なタブに移すことを確認する。 */
   it("active tab が利用可能なら維持し、利用不可なら利用可能な tab へ退避する", () => {
     let activeTabs: string[] = [];
@@ -1217,17 +1132,6 @@ describe("applyUnavailableContextPaneTabFallbackCommand", () => {
 
 /** 選択したファイル・フォルダーをComposerへ参照として挿入する前の処理を検証する。 */
 describe("applyPickedComposerReferencePathCommand", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "選択pathがある場合だけbase directory更新後にcommandを挿入し、空入力はno-opにする"
-  // oracle = { type = "contract", ref = "src/chat/session-shell-handlers.ts" }
-  // fault = "空pathでstateを変更する、またはbase directory更新と挿入の順序を逆にする"
-  // observable = "runCommand return valueとbase directory/insert events"
-  // observation_boundary = "component-behavior"
-  // scope = "session-shell-handlers.path-command"
-  // lifecycle = "permanent"
-  // distinction = "入力境界と副作用順序をevent logで直接確認する"
-  // @end-test-value
   /** 未選択なら処理をせず、選択時には次の選択起点を先に記録してから参照を挿入することを確認する。 */
   it("選択 path がない場合は何もせず、ある場合は base directory 更新後に挿入する", () => {
     let events: string[] = [];
@@ -1270,17 +1174,6 @@ describe("applyPickedComposerReferencePathCommand", () => {
 
 /** 応答から引用を作れる場合だけ、Composerの内容と選択位置を変更する処理を検証する。 */
 describe("applyQuoteMessageTextCommand", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "quoteを挿入できる場合だけstate反映後にfocusとcaretを復元する"
-  // oracle = { type = "contract", ref = "src/chat/session-shell-handlers.ts" }
-  // fault = "quote不可でも副作用を実行する、または挿入後のfocus/caret復元を失う"
-  // observable = "insert resultとeventsのstate/focus/caret sequence"
-  // observation_boundary = "component-behavior"
-  // scope = "session-shell-handlers.quote"
-  // lifecycle = "permanent"
-  // distinction = "可否分岐とDOM復元callbackの実行順をevent logで確認する"
-  // @end-test-value
   /** 引用不能時に何も変更せず、引用を作れる場合は本文を反映してから入力位置へ戻ることを確認する。 */
   it("quote 挿入できない場合は何もせず、できる場合は反映後に focus と caret を復元する", () => {
     let events: string[] = [];
@@ -1345,18 +1238,6 @@ describe("applyQuoteMessageTextCommand", () => {
 
 /** 編集制約と現在のComposer状態を使うメッセージ引用ハンドラーを検証する。 */
 describe("createQuoteMessageTextHandler", () => {
-  // @test-value v2
-  // kind = "security"
-  // claim = "blocked時は通知だけでquoteを挿入せず、許可時だけcomposer stateから挿入する"
-  // oracle = { type = "contract", ref = "src/chat/session-shell-handlers.ts" }
-  // fault = "blocked操作を通す、または許可時に現在のcomposer stateでなく古い入力を使う"
-  // observable = "blocked/allowed return valueとfeedback/apply/focus events"
-  // observation_boundary = "component-behavior"
-  // scope = "session-shell-handlers.quote"
-  // lifecycle = "permanent"
-  // impact = "禁止中のcomposer mutationを防ぐ"
-  // distinction = "blocked guardと許可時のstate sourceを両方確認する"
-  // @end-test-value
   /** ブロックなら通知だけを行い、許可されれば現在の下書きと選択を使って引用することを確認する。 */
   it("blocked の場合は通知だけ行い、許可時は composer state を使って quote を挿入する", () => {
     const events: Array<string> = [];
@@ -1413,17 +1294,6 @@ describe("createQuoteMessageTextHandler", () => {
 
 /** 既存のパス選択をComposer参照として反映するコマンドの検証。 */
 describe("applySelectedPathReferenceInsertionCommand", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "選択pathがある場合だけinsert stateを反映し、その後focusとcaretを復元する"
-  // oracle = { type = "contract", ref = "src/chat/session-shell-handlers.ts" }
-  // fault = "空選択で挿入する、またはstate反映前にfocus/caretを復元する"
-  // observable = "runCommand return valueとapply/focus/caret events"
-  // observation_boundary = "component-behavior"
-  // scope = "session-shell-handlers.path-insert"
-  // lifecycle = "permanent"
-  // distinction = "空配列と有効pathの副作用差をevent logで確認する"
-  // @end-test-value
   /** 選択パスがなければ何もせず、参照の挿入後にフォーカスとキャレットを戻すことを確認する。 */
   it("選択 path がない場合は何もせず、ある場合は挿入 state 反映後に focus と caret を復元する", () => {
     const events: string[] = [];
@@ -1468,16 +1338,6 @@ describe("applySelectedPathReferenceInsertionCommand", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "textareaがないpath reference挿入でもfallback caretでdraftを更新し、focus復元callbackへnullを渡す"
-  // oracle = { type = "contract", ref = "src/chat/shell/session-shell-handlers.ts" }
-  // fault = "textarea不在時にpath referenceを挿入できない、caretを誤る、またはfocus復元へ存在しないtextareaを渡す"
-  // observable = "apply insertionとrestore callbackのevent列"
-  // observation_boundary = "component-behavior"
-  // scope = "session-shell-handlers path reference insertion without textarea"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 実際のtextareaを取得できない場合でも退避位置に挿入でき、要素なしで復元処理を呼べることを確認する。 */
   it("textarea がない場合は fallback caret で挿入し、focus 復元は no-op にできる", () => {
     const events: string[] = [];
@@ -1666,16 +1526,6 @@ describe("runSessionFilesOpenCommand", () => {
 
 /** Session FilesのオープンAPIを実行時に取得するハンドラーの検証。 */
 describe("createSessionFilesOpenHandler", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Files open handlerはAPI未提供時に何も呼ばず、提供時は現在のSessionを開き、非Error失敗をfallback文言で通知する"
-  // oracle = { type = "contract", ref = "src/chat/session-shell-handlers.ts createSessionFilesOpenHandler" }
-  // fault = "未提供APIを呼び出す、別Sessionを開く、またはAPIの失敗を成功扱いする"
-  // observable = "handlerの成否とopen/alert呼び出し列"
-  // observation_boundary = "component-behavior"
-  // scope = "createSessionFilesOpenHandler"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** APIが未提供なら何もせず、後から提供されたAPIは利用して失敗時のアラートにも接続することを確認する。 */
   it("session files open handler を作り、API がない場合は何もしない", async () => {
     let events: string[] = [];

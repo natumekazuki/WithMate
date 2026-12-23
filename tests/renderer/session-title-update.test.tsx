@@ -148,18 +148,6 @@ async function withTitleHarness(
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "title consumerは正常保存を表示し、保存前rejectでは旧titleと編集入力を保持して失敗を伝える"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#ui-implementation-boundary" }
-// fault = "正常保存のtitleを反映しない、または保存前失敗を保存済みとして表示し入力を失う"
-// observable = "header hookの編集状態/入力、表示Session titleとmessages、alert、保存request数とsummary read数"
-// observation_boundary = "consumer"
-// scope = "main-title-consumer-normal-and-rejected"
-// lifecycle = "permanent"
-// impact = "titleの確定状態が誤表示され、利用者が編集内容を失う"
-// distinction = "service/型検査では観測できないReact header hookとtitle consumerの保存結果解釈を確認する"
-// @end-test-value
 /** 保存成功なら表示を更新して編集を閉じ、保存前の拒否なら旧タイトルと入力を保って警告する。履歴はどちらでも保つ。 */
 test("title consumerは正常保存と保存前失敗を区別する", async () => {
   const requests: unknown[] = [];
@@ -219,18 +207,6 @@ test("title consumerは正常保存と保存前失敗を区別する", async () 
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "commit後投影失敗では正本summaryのtitleだけを復旧し、復旧read失敗でもcommit済みtitleを保持して保存済みと伝える"
-// oracle = { type = "contract", ref = "src/chat/runtime/main-session-mutation-operations.ts; Issue #738 STORAGE-1" }
-// fault = "通知失敗を通常保存失敗として扱う、復旧に保存を再送する、またはsummary全体で会話/現在選択を上書きする"
-// observable = "title consumerのSession title/messages/model/pin、保存とsummary取得の回数、header編集状態とalert"
-// observation_boundary = "consumer"
-// scope = "main-title-post-commit-recovery"
-// lifecycle = "permanent"
-// impact = "保存済みtitleが見えず、復旧が履歴や現在の設定を巻き戻す"
-// distinction = "保存stub結果から実consumerの正本readとfield限定patchを確認し、SQL/serviceの成功結果testと分離する"
-// @end-test-value
 /** 保存後の投影失敗からは正本のタイトルだけを復元し、再取得も失敗した場合は確定済みの入力と通知失敗の警告を残す。 */
 test("commit後失敗はtitleだけを復旧し復旧失敗でも保存済みを保つ", async () => {
   let saves = 0;
@@ -295,18 +271,6 @@ test("commit後失敗はtitleだけを復旧し復旧失敗でも保存済みを
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "遅延title保存/復旧readは後続保存と会話/ incarnation切替後にtitleやalertを上書きしない"
-// oracle = { type = "contract", ref = "src/chat/runtime/main-session-mutation-operations.ts" }
-// fault = "旧保存の応答や復旧readが最新title/別ownerの表示へ流入する"
-// observable = "遅延応答後のSession title、header編集状態、alert数、保存回数"
-// observation_boundary = "consumer"
-// scope = "main-title-stale-response-ownership"
-// lifecycle = "permanent"
-// impact = "別会話や最新のtitleが古い保存の応答で巻き戻る"
-// distinction = "制御Promiseで実header hookのrequest失効とowner照合を検証し、単純な同期結果testでは検出できない競合を扱う"
-// @end-test-value
 /** 先行保存の応答や復旧取得が遅れても、後続保存、別会話、再作成された会話のタイトルや警告を上書きさせない。 */
 test("遅延title結果は後続保存と会話owner切替へ流入しない", async () => {
   const firstRead = deferred<SessionSummary | null>();
@@ -398,18 +362,6 @@ test("遅延title結果は後続保存と会話owner切替へ流入しない", a
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "後続title保存がrejectした場合も先行のcommit済みtitleを正本から表示し、後続の入力と失敗表示を保持する"
-// oracle = { type = "contract", ref = "src/chat/runtime/main-session-mutation-operations.ts; Issue #738 STORAGE-1" }
-// fault = "後続の保存失敗と先行応答失効の組合せでcommit済みtitleが表示から失われる"
-// observable = "先行応答前後のSession title、後続のtitleDraft/編集状態/alert、保存と正本readの回数"
-// observation_boundary = "consumer"
-// scope = "main-title-later-save-rejected"
-// lifecycle = "permanent"
-// impact = "通知失敗後の確定titleが古い表示のままになり、利用者が保存状態を誤認する"
-// distinction = "成功した後続保存の競合testとは異なり、最新保存のrejectで先行commitを表示へ復元する"
-// @end-test-value
 /** 後続保存が拒否されても先行の確定タイトルを正本から表示し、後続の編集内容と失敗通知は別に残す。 */
 test("後続保存の失敗でも先行commitのtitleを失わない", async () => {
   const firstSave = deferred<{

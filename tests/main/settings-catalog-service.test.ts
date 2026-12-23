@@ -311,18 +311,6 @@ function createCatalogSnapshot(): ModelCatalogSnapshot {
 
 /** 設定と表示選択の保存、認証変更時のスレッド処理、DB リセットの実行順を検証する。 */
 describe("SettingsCatalogService", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "任意のchat layout checkpointが保留・失敗しDB読込応答が遅れても、再読込・Settings保存は現在の表示選択を返す"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // fault = "再open時やSettings保存結果がDBの旧layoutへ戻る、またはcheckpoint失敗を診断できない"
-  // observable = "serviceのsettings projection、broadcast、DB値、失敗診断"
-  // observation_boundary = "public-boundary"
-  // scope = "settings-catalog-chat-layout-current"
-  // lifecycle = "permanent"
-  // impact = "保存失敗によって利用者が選択した表示が同一アプリ内の再表示で失われる"
-  // distinction = "Renderer局所stateとSQLite単体testでは検出できないMainの現在値projectionを確認する"
-  // @end-test-value
   /** 表示のチェックポイントが未保存・失敗中でも設定の再読込と変更通知は現在選択を返し、古い読込応答で新しい選択を巻き戻さない。 */
   it("chat layout checkpoint が失敗しても再読込とSettings保存は現在値を維持する", async () => {
     const tempDirectory = await mkdtemp(
@@ -475,18 +463,6 @@ describe("SettingsCatalogService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "明示的なApp Settings resetは任意chat layout checkpointの完了を待たず、未dispatchの旧checkpointを適用しない"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // fault = "任意保存が未完了の間resetが停止する、またはreset後に旧表示選択が戻る"
-  // observable = "reset実行到達、settings projection、storage write呼出数"
-  // observation_boundary = "public-boundary"
-  // scope = "settings-catalog-chat-layout-reset"
-  // lifecycle = "permanent"
-  // impact = "利用者の明示resetを任意checkpointが妨げるか、resetの表示結果が覆る"
-  // distinction = "通常のSettings reset testでは任意保存が未完了の条件を通さない"
-  // @end-test-value
   /** 保留中の任意チェックポイントを待たずに設定を初期化し、旧キューから二件目が保存されないことを確認する。 */
   it("App Settings reset は任意chat layout checkpointを待たず旧queueを破棄する", async () => {
     let storedSettings = createDefaultAppSettings();
@@ -590,18 +566,6 @@ describe("SettingsCatalogService", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "旧storage ownerの未dispatch chat layout checkpointは新しいstorage generationへ送られない"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // fault = "旧serviceのqueueが遅延後にrequireAppSettingsStorageを再解決し新DBへ旧選択を書き込む"
-  // observable = "checkpoint callbackの呼出回数と取得したstorage identity"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-catalog-chat-layout-storage-owner"
-  // lifecycle = "permanent"
-  // impact = "DB再生成後の初期表示設定が閉鎖前の古い選択で上書きされる"
-  // distinction = "reset epochのtestではservice owner自体が置換された場合を検出できない"
-  // @end-test-value
   /** 旧ストアで保留されたレイアウト更新を、ストア交代後の次のチェックポイントとして送らないことを確認する。 */
   it("旧storage ownerの未dispatch chat layout checkpointは新generationへ送らない", async () => {
     const oldOwner = {};
@@ -667,18 +631,6 @@ describe("SettingsCatalogService", () => {
     assert.deepEqual(dispatchedOwners, [oldOwner]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "credential変更は対象providerのMain実行・Auxiliary実行・Auxiliary admission予約が完了するまで保存しない"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // fault = "親と異なるproviderのAuxiliaryまたはstarting予約を見落として使用中credentialを変更する"
-  // observable = "実行中エラーとsettings保存回数0"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-credential-running-guard"
-  // lifecycle = "permanent"
-  // impact = "実行中Turnの認証設定とthreadが途中で切り替わる"
-  // distinction = "Mainのproviderだけを見ても検出できないAuxiliaryの実行と予約を個別に確認する"
-  // @end-test-value
   /** 認証情報を更新する前に、同じプロバイダーの Main 実行、Auxiliary 実行、開始予約をすべて検出して書き込みゼロで拒否する。 */
   it("API key 変更対象 provider に実行中 session があると settings 更新を拒否する", async () => {
     for (const running of [
@@ -751,18 +703,6 @@ describe("SettingsCatalogService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "credential不変の通常 settings 更新はSession/Aux一覧を読まず、並行保存された chat layout を巻き戻さない"
-  // oracle = { type = "contract", ref = "Concurrent settings projection" }
-  // fault = "不要な全Session/Aux一覧を読み、またはstale snapshot が最新 layout を上書きする"
-  // observable = "一覧読取なしで完了した settings 更新後の chatLayoutPreference"
-  // observation_boundary = "public-boundary"
-  // scope = "settings-catalog-layout-concurrency"
-  // lifecycle = "permanent"
-  // impact = "別 window の layout 操作が失われる"
-  // distinction = "storage update と catalog projection の race を確認する"
-  // @end-test-value
   /** 通常設定が保存待ちの間に実 SQLite で変えたレイアウト三項目が保持され、認証情報を変えない更新では会話一覧を読み込まない。 */
   it("待機中の通常 settings 更新は並行して保存された chat layout を巻き戻さない", async () => {
     const tempDirectory = await mkdtemp(
@@ -871,18 +811,6 @@ describe("SettingsCatalogService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "通常 settings 保存後の layout 更新を最新 projection へ反映する"
-  // oracle = { type = "adr", ref = "docs/adr/032-chat-layout-preference-boundary.md" }
-  // fault = "保存待機中の layout 更新が broadcast projection から欠落する"
-  // observable = "updated/broadcast chatLayoutPreference"
-  // observation_boundary = "public-boundary"
-  // scope = "settings-catalog-latest-layout"
-  // lifecycle = "permanent"
-  // impact = "新しい Session Window が古い layout を受け取る"
-  // distinction = "保存完了後の最新 layout 反映を確認する"
-  // @end-test-value
   /** 設定保存後に認証変更の処理が待機している間のレイアウト変更を、保存結果と設定の配信結果にも反映する。 */
   it("通常 settings 保存後の待機中に更新された chat layout を最新の projection へ反映する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1007,18 +935,6 @@ describe("SettingsCatalogService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "通常 settings 更新の rollback は並行保存された chat layout を巻き戻さない"
-  // oracle = { type = "adr", ref = "docs/adr/032-chat-layout-preference-boundary.md" }
-  // fault = "失敗 rollback が最新 layout まで復元前値へ戻す"
-  // observable = "rollback 後の chatLayoutPreference"
-  // observation_boundary = "public-boundary"
-  // scope = "settings-catalog-layout-rollback"
-  // lifecycle = "permanent"
-  // impact = "layout 操作が失敗した settings 保存に巻き込まれる"
-  // distinction = "settings failure と独立した layout persistence を確認する"
-  // @end-test-value
   /** 認証変更後のスレッド更新を失敗させても、待機中に別操作で保存したレイアウトをロールバックで消さない。 */
   it("通常 settings 更新の rollback は並行して保存された chat layout を巻き戻さない", async () => {
     const tempDirectory = await mkdtemp(
@@ -1133,18 +1049,6 @@ describe("SettingsCatalogService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "settingsのみの失敗 rollback は並行する Session と Auxiliary の更新を巻き戻さない"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // fault = "Session/Auxiliary の書き込みを伴わない settings 失敗で全 snapshot rollback が実行される"
-  // observable = "rollback 後の settings、元のerror、Session削除とAuxiliary更新後のcollection"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-catalog-collection-rollback-boundary"
-  // lifecycle = "permanent"
-  // impact = "並行した削除・更新が settings 操作により復活・巻き戻しされる"
-  // distinction = "thread reset の有無で collection rollback の所有範囲を分ける"
-  // @end-test-value
   /** 設定通知の失敗後に設定だけを戻し、保存待ちの間に削除した Main と更新した Auxiliary の履歴をそのまま保持する。 */
   it(
     "settingsのみの失敗 rollback は並行する Session と Auxiliary の更新を巻き戻さない",
@@ -1246,17 +1150,6 @@ describe("SettingsCatalogService", () => {
     },
   );
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "credential変更時は対象Sessionのthreadを条件付き更新し、provider runtime invalidationを実行する"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // fault = "全Session snapshot replaceを使う、または空threadのprovider runtime invalidationを省略する"
-  // observable = "threadId、messages、telemetry clear、provider invalidation、旧collection replace呼出し"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-credential-session-thread"
-  // lifecycle = "permanent"
-  // distinction = "thread patchとprovider invalidationのservice orchestrationを直接確認する"
-  // @end-test-value
   /** Codex の認証変更で本文を保ったまま旧スレッドだけを消し、スレッドがない行も含めて対象のランタイムと計測を無効化する。 */
   it("settings 更新時に API key 変更 provider の thread と telemetry を無効化する", async () => {
     const previousSettings = createDefaultAppSettings();
@@ -1384,17 +1277,6 @@ describe("SettingsCatalogService", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "credential変更時は対象Auxiliaryのthreadを条件付き更新し、親Sessionを含むprovider runtime invalidationを実行する"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // fault = "Auxiliaryの条件付きthread更新または親Sessionのprovider invalidationを省略する"
-  // observable = "Auxiliary threadId、messages、telemetry clear、provider invalidation"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-credential-auxiliary-thread"
-  // lifecycle = "permanent"
-  // distinction = "Auxiliaryの条件付きpatchと全provider invalidationの境界を直接確認する"
-  // @end-test-value
   /** 認証変更で Auxiliary のスレッドだけを消して履歴を保持し、空スレッドの親も含めてランタイムとコンテキストを無効化する。 */
   it("settings 更新時に API key 変更 provider の auxiliary thread も無効化する", async () => {
     const previousSettings = createDefaultAppSettings();
@@ -1501,18 +1383,6 @@ describe("SettingsCatalogService", () => {
     assert.deepEqual(invalidated, ["codex:session-1", "codex:aux-1"]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "credential変更中の結果確定済みthread patchだけをCAS rollbackし、並行する本文・draft更新と別row削除を保持する"
-  // fault = "invalidation失敗時に全Session/Auxiliary snapshotを復元して、並行更新または削除を失う"
-  // observable = "settings error、threadId、Main本文、Auxiliary draft、削除済みrow、reverse patch対象"
-  // observation_boundary = "component-behavior"
-  // scope = "credential-thread-cas-rollback-preserves-concurrent-state"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // lifecycle = "permanent"
-  // impact = "credential更新失敗が同時編集内容を巻き戻す、または削除済みAuxiliaryを復活させる"
-  // distinction = "storage単体の条件判定ではなく、serviceのsettings失敗・invalidation失敗・reverse CASの対象選択を検証する"
-  // @end-test-value
   /** 無効化の失敗時に条件一致するスレッド更新だけを戻し、待機中に変更した本文・下書きと削除した別の行を維持する。 */
   it("credential更新のinvalidation失敗はthreadだけをCAS rollbackし並行状態を保持する", async () => {
     const previousSettings = createDefaultAppSettings();
@@ -1648,18 +1518,6 @@ describe("SettingsCatalogService", () => {
     assert.equal(savedSettings.codingProviderSettings.codex.apiKey, "");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "provider cleanup barrier 中は affected provider の Turn だけを拒否し、完了後に admission を解放する"
-  // fault = "cleanup 待機中に同一 provider の新規 Turn を許可する、または cleanup 完了後も拒否し続ける"
-  // observable = "affected provider の拒否、別 provider の許可、cleanup failure、完了後の再許可"
-  // observation_boundary = "component-behavior"
-  // scope = "provider-cleanup-admission"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // lifecycle = "permanent"
-  // impact = "旧 provider cleanup が新 Turn の thread を無効化する競合を許可する"
-  // distinction = "単なる cleanup 呼出し確認ではなく、同期 admission の保持期間を直接確認する"
-  // @end-test-value
   /** 旧接続の後処理中は変更対象プロバイダーだけ新規ターンを拒否し、後処理に失敗しても完了後は受け付ける。 */
   it("provider cleanup barrier 中の affected provider admission を保持する", async () => {
     const previousSettings = createDefaultAppSettings();
@@ -1739,18 +1597,6 @@ describe("SettingsCatalogService", () => {
     assert.doesNotThrow(() => service.assertProviderAvailableForTurn("codex"));
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "storage交換またはappSettings-only reset後は設定が更新結果と同値でも旧credentialをrollbackしない"
-  // fault = "storage owner交換や同一ownerでのreset後に旧credentialをrollbackする"
-  // observable = "reset後の設定値、更新回数、rollback拒否原因"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-rollback-reset-epoch"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // lifecycle = "permanent"
-  // impact = "database reset後へ旧credentialを再導入する"
-  // distinction = "同値の設定を持つstorage交換と同一ownerのresetを分け、値のCASだけでは防げない旧rollbackを確認する"
-  // @end-test-value
   /** ストア交代または設定だけのリセット後は、値が更新結果と同じでも旧認証情報を復元せず、追加書き込みを拒否する。 */
   it("appSettings-only reset後のsettings rollbackを拒否する", async () => {
     for (const invalidation of ["owner", "settings-reset"] as const) {
@@ -1858,18 +1704,6 @@ describe("SettingsCatalogService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "cleanup失敗rollback後はsettingsを再broadcastし、Auxiliary単独更新も親Sessionへ通知する"
-  // fault = "成功側broadcast後のrollbackで永続値だけ戻しrenderer投影を更新しない"
-  // observable = "更新とrollbackのsettings、およびAuxiliaryの親Session IDへの通知"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-rollback-rebroadcast"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // lifecycle = "permanent"
-  // impact = "rendererが保存されていないcredentialを表示し続ける"
-  // distinction = "cleanup失敗を伝播しつつrollback後の正本broadcastを確認する"
-  // @end-test-value
   /** 後処理の失敗後は復元した設定を再配信し、Auxiliary のスレッド更新と復元の両方を親へ通知する。 */
   it("settings rollback後に正本を再broadcastする", async () => {
     const previous = createDefaultAppSettings();
@@ -1941,18 +1775,6 @@ describe("SettingsCatalogService", () => {
     assert.equal(auxiliary.threadId, "aux-thread-1");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "同一providerの重複cleanupは最後のoperation完了までadmissionを保持し、最後の解放時だけ待機Turnへ通知する"
-  // fault = "先行cleanup中に後続cleanupの完了でTurnを許可・通知するか、最後の解放を通知せずqueueを停止する"
-  // observable = "重複cleanup完了順序、provider admission、解放通知providerと通知時の利用可否"
-  // observation_boundary = "component-behavior"
-  // scope = "provider-cleanup-admission-overlap"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // lifecycle = "permanent"
-  // impact = "旧cleanupが後続Turnのthreadを無効化する"
-  // distinction = "同一providerのin-flight countをoperation単位で保持する"
-  // @end-test-value
   /** 同じプロバイダーの後処理が重なると、後発が先に終わっても受付を保持し、最後の終了時だけ利用可能を通知する。 */
   it("重複cleanupの最後までprovider admissionを保持する", async () => {
     const previous = createDefaultAppSettings();
@@ -2043,18 +1865,6 @@ describe("SettingsCatalogService", () => {
     assert.deepEqual(available, [{ provider: "codex", admitted: true }]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "結果不明の credential thread patch を reverse せず元エラーとして伝播する"
-  // fault = "write-then-throw を成功または推測 rollback として扱う"
-  // observable = "元エラー、settings、thread、reverse 呼出し"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-unknown-write"
-  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
-  // lifecycle = "permanent"
-  // impact = "結果不明の thread を誤って再利用・上書きする"
-  // distinction = "成功戻り CAS の rollback ではなく結果不明 write を確認する"
-  // @end-test-value
   /** スレッド書き込み後に結果不明のエラーが返った場合は推測で逆更新せず、設定は戻して元の失敗を伝える。 */
   it("credential更新の結果不明patchはreverseせず元errorを伝播する", async () => {
     const previousSettings = createDefaultAppSettings();
@@ -2128,17 +1938,6 @@ describe("SettingsCatalogService", () => {
     assert.equal(reverseCalls, 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Sessionsを含むpartial/full DB resetは親SessionとAuxiliaryの通知を永続化成功後に閉じる"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "reset失敗前に通知を閉じる、または成功したSessions reset後もAuxiliary通知を開いたままにする"
-  // observable = "dismissSessionTurnNotificationへ渡されたIDと呼び出し順"
-  // observation_boundary = "component-behavior"
-  // scope = "settings-session-reset-notification-cleanup"
-  // lifecycle = "permanent"
-  // distinction = "Session単体削除とは異なるDB resetのpartial/full分岐で、保存成功後の親・Auxiliary通知撤去を検証する"
-  // @end-test-value
   /** 部分リセットと全 DB リセットのどちらも、保存が成功した後にだけ全親子のターン通知を閉じる。 */
   it("session の partial/full reset は永続化成功後に全通知を閉じる", async () => {
     let sessions = [

@@ -34,16 +34,6 @@ async function flushAsyncHandlers(): Promise<void> {
 
 /** Home設定の保存・確認付きのデータ操作・ファイル選択が、結果と通知を正しく返すことを検証する。 */
 describe("home-settings-actions", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Settings save actionは更新済みsettingsと保存完了feedbackを返す"
-  // oracle = { type = "contract", ref = "src/settings/settings-actions.ts: saveHomeSettings" }
-  // fault = "保存後のnextSettingsまたは成功feedbackを返さず、呼び出し側の状態更新を失わせる"
-  // observable = "saveHomeSettingsのnextSettingsとfeedback"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-save-result"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 保存済み設定に変更値を反映し、成功したことを示す通知も返す。 */
   it("save は nextSettings と feedback を返す", async () => {
     const settings = createDefaultAppSettings();
@@ -55,16 +45,6 @@ describe("home-settings-actions", () => {
     assert.equal(result.feedback, "Settings saved.");
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "保存処理の待機中に加えられた新しいSettings draftを保存済み値で上書きしない"
-  // oracle = { type = "contract", ref = "Issue #731 settings save draft preservation" }
-  // fault = "保存完了時に後から編集した値が消え、dirty状態も失われる"
-  // observable = "保存完了後のappSettings、settings draft、feedback"
-  // observation_boundary = "public-boundary"
-  // scope = "settings-save-concurrent-edit"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 保存開始後に加えた編集は遅れて完了した保存結果で上書きされず、未保存の変更が残ったことを通知する。 */
   it("save は待機中に追加されたdraft編集を保持する", async () => {
     const settings = createDefaultAppSettings();
@@ -114,16 +94,6 @@ describe("home-settings-actions", () => {
     assert.equal(feedback, "Settings saved. New changes remain unsaved.");
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Settings保存の失敗はdraftを維持し、失敗理由をfeedbackへ表示する"
-  // oracle = { type = "contract", ref = "Issue #731 settings save failure feedback" }
-  // fault = "保存失敗を成功扱いにする、または失敗理由を消してdraftを失う"
-  // observable = "保存後のdraft、appSettings、settings feedback"
-  // observation_boundary = "public-boundary"
-  // scope = "settings-save-error"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 書込み失敗時は適用済み設定とドラフトを変えず、失敗理由を設定フィードバックへ表示する。 */
   it("save failure はdraftを維持してfeedbackに失敗理由を表示する", async () => {
     const settings = createDefaultAppSettings();
@@ -161,16 +131,6 @@ describe("home-settings-actions", () => {
     assert.equal(feedback, "disk full");
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "database reset actionは選択対象を確認し、成功時にsessionsの影響とcharacter file bodiesの保持をfeedbackへ示す"
-  // oracle = { type = "contract", ref = "src/settings/settings-actions.ts: resetHomeDatabase" }
-  // fault = "confirm後のreset結果を誤った対象へ投影するか、保持対象を隠して破壊的操作の影響を誤認させる"
-  // observable = "reset result kind、feedback、resetTargets"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-database-reset-success"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 確認で続行したSession初期化は成功と対象を返し、Characterファイル本文が残ったことを通知する。 */
   it("reset は confirm と result を扱う", async () => {
     const api = createApi();
@@ -191,16 +151,6 @@ describe("home-settings-actions", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "database reset actionは対象なしをnoopとし、confirm拒否をcanceledとして副作用なしに返す"
-  // oracle = { type = "contract", ref = "src/settings/settings-actions.ts: resetHomeDatabase" }
-  // fault = "空の対象をresetするか、confirm falseを成功扱いして破壊的操作を実行する"
-  // observable = "noop/canceled resultのkindとfeedback、resetAppDatabase呼び出し数"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-database-reset-guard"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 初期化対象が空ならnoop、確認で拒否されたらcanceledとなり、どちらもDB初期化APIを呼ばない。 */
   it("reset target が空なら noop、confirm false なら canceled を返す", async () => {
     let resetCalls = 0;
@@ -235,16 +185,6 @@ describe("home-settings-actions", () => {
     assert.equal(resetCalls, 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "provider skill root pickerは選択pathだけを更新し、既存relative pathとenabledを維持する"
-  // oracle = { type = "contract", ref = "src/settings/settings-command-handlers.ts: onBrowseProviderSkillRootPath" }
-  // fault = "root path選択時にrelative pathまたはprovider enabledを失い、feedbackも更新しない"
-  // observable = "draft provider settingsとfeedback"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-provider-root-picker"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** providerのルート選択は現在パスから始まり、選んだルートと結果通知だけを変えて他のprovider設定を維持する。 */
   it("provider skill root picker は選択 path を draft に反映する", async () => {
     const settings = createDefaultAppSettings();
@@ -296,16 +236,6 @@ describe("home-settings-actions", () => {
     assert.match(feedback, /Root directory updated/);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "provider skill relative pickerはRoot Directory配下の選択をrelative pathへ変換する"
-  // oracle = { type = "contract", ref = "src/settings/settings-command-handlers.ts: onBrowseProviderSkillRelativePath" }
-  // fault = "root外のabsolute pathや誤ったrelative pathをdraftへ保存する"
-  // observable = "draftのskillRootPath、skillRelativePath、feedback"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-provider-skill-relative-picker"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** ルート配下のSkillディレクトリを、ルートや指示ファイルを変えずに相対パスでドラフトへ反映する。 */
   it("provider skill relative picker は Root Directory 配下の相対 path を draft に反映する", async () => {
     const settings = createDefaultAppSettings();
@@ -359,16 +289,6 @@ describe("home-settings-actions", () => {
     assert.match(feedback, /Skill relative path updated/);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "provider instruction relative pickerはRoot Directory配下のfileをrelative pathへ変換する"
-  // oracle = { type = "contract", ref = "src/settings/settings-command-handlers.ts: onBrowseProviderInstructionRelativePath" }
-  // fault = "instruction fileのabsolute pathを保存するか、既存skill pathを壊す"
-  // observable = "draftのinstructionRelativePathと既存provider settings、feedback"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-provider-instruction-relative-picker"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** ルート内のInstructionファイルを相対パスへ変換して保存前のドラフトに設定し、既存Skillパスは保つ。 */
   it("provider instruction relative picker は Root Directory 配下の相対 path を draft に反映する", async () => {
     const settings = createDefaultAppSettings();
@@ -422,16 +342,6 @@ describe("home-settings-actions", () => {
     assert.match(feedback, /Instruction relative path updated/);
   });
 
-  // @test-value v2
-  // kind = "security"
-  // claim = "provider instruction relative pickerはRoot Directory外の選択をdraftへ反映せず、理由をfeedbackへ示す"
-  // oracle = { type = "contract", ref = "src/settings/settings-command-handlers.ts: onBrowseProviderInstructionRelativePath" }
-  // fault = "root外のfile pathをinstruction設定として保存し、provider file boundaryを越える"
-  // observable = "draft identityとroot directory feedback"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-provider-instruction-root-boundary"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** ルート外のInstructionファイルはドラフトへ反映せず、ルート内を選ぶよう案内する。 */
   it("provider instruction relative picker は Root Directory 外の選択を反映しない", async () => {
     const settings = createDefaultAppSettings();
@@ -471,16 +381,6 @@ describe("home-settings-actions", () => {
     assert.match(feedback, /inside the root directory/);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "provider skill root pickerのcancelはdraftを変更せずselection canceled feedbackを返す"
-  // oracle = { type = "contract", ref = "src/settings/settings-command-handlers.ts: onBrowseProviderSkillRootPath" }
-  // fault = "picker cancelをpath変更または成功として扱い、古いdraftを汚す"
-  // observable = "draft identityとcancel feedback"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-provider-root-picker-cancel"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** ルート選択をキャンセルすると元のドラフトを同一参照で保持し、キャンセル通知を返す。 */
   it("provider skill root picker cancel は draft を変更しない", async () => {
     const settings = createDefaultAppSettings();

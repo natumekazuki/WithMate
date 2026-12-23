@@ -67,18 +67,6 @@ test("SessionApprovalService は承認待ちを live run に反映し、resolve 
   assert.equal(state.approvalRequest, null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "要求signalのabortで承認待機をdenyで解決しlive表示を解除する"
-// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts" }
-// fault = "abort後も承認Promiseが未解決か承認待ち表示が残る"
-// observable = "返却decisionとlive approvalRequest"
-// observation_boundary = "consumer"
-// scope = "SessionApprovalServiceの要求取消"
-// lifecycle = "permanent"
-// impact = "取消済み処理が承認待機のまま終了できない"
-// distinction = "通常の承認解決とは異なるsignal経路での後片付けを確認する"
-// @end-test-value
 /** 実行の中止信号だけで承認を拒否し、画面に待機を残さないことを確かめる。 */
 test("SessionApprovalService は abort 時に deny を返す", async () => {
   let state = createLiveRunState();
@@ -109,18 +97,6 @@ test("SessionApprovalService は abort 時に deny を返す", async () => {
   assert.equal(state.approvalRequest, null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "live承認要求の公開で通知し、approve・deny・abort・resetで対応通知を撤去する。配送や撤去失敗でもdecisionを返す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications" }
-// fault = "公開前に通知する、承認解決後も通知を残す、または通知失敗で承認Promiseを中断する"
-// observable = "公開済みrequest ID、通知show/close回数、返却decisionとlive approvalRequest"
-// observation_boundary = "consumer"
-// scope = "SessionApprovalServiceとSessionTurnNotificationServiceのlifecycle接続"
-// lifecycle = "permanent"
-// impact = "操作済み要求の通知が残るか、通知障害でProviderがユーザー判断を受け取れない"
-// distinction = "両serviceの単体testだけではrequest公開と通知signalの有効期間の接続を確認できない"
-// @end-test-value
 /** 表示後だけ通知し、解決経路や OS 通知の成否にかかわらず本来の判断を返す。 */
 test("承認公開から解決までを通知の有効期間とし通知失敗を判断へ伝播させない", async () => {
   for (const settlement of ["approve", "deny", "abort", "reset"] as const) {
@@ -225,18 +201,6 @@ test("承認公開から解決までを通知の有効期間とし通知失敗�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "従来nativeの未公開要求は通知せず、observerの有無・障害で戻り値を変えない。公開済み本人応答だけmanualと報告する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications; src-electron/session/session-approval-service.ts#SessionApprovalService" }
-// fault = "未公開を通知・manual扱いするか、observerの有無・通知や観測hookの例外で従来の承認を失う"
-// observable = "通知callback回数、live要求、approveの返却値とmanual／blocked報告"
-// observation_boundary = "public-boundary"
-// scope = "SessionApprovalService notification publication and failure boundary"
-// lifecycle = "permanent"
-// impact = "操作できない要求へ通知されるかProviderに承認判断が返らない"
-// distinction = "通知service内部の配送失敗とは異なる、公開境界のhook例外を検証する"
-// @end-test-value
 /** 公開されなかった旧形式の要求は通知せず、観測フックに失敗しても判断は返す。 */
 test("未公開の承認を通知せずhook例外でも公開済みの判断を受け付ける", async () => {
   for (const [publish, observe] of [
@@ -283,19 +247,6 @@ test("未公開の承認を通知せずhook例外でも公開済みの判断を�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "会話ごとのFIFO先頭だけを公開・通知し、重複要求は同じdecisionとsourceを共有し別会話は独立に解決する"
-// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
-// fault = "後続が先頭を上書きする、同じobserverへのsourceが重複する／別observerが結果を得られない、または別会話の判断を混ぜる"
-// observable = "live request ID、公開・通知列、共有Promise、全callbackのdecision、各observerのsource、stale応答拒否"
-// observation_boundary = "public-boundary"
-// scope = "SessionApprovalServiceの会話別FIFOと重複要求"
-// lifecycle = "permanent"
-// impact = "Provider callbackが未解決になるか未表示の別要求を承認する"
-// distinction = "単一要求testでは同時要求の保持順序と全callbackの決着を確認できない"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 会話ごとに先頭だけを公開し、重複した待機だけが同じ判断と通知元を共有する。 */
 test("承認FIFOは重複callbackの判断を共有しMainとAuxを独立に進める", async () => {
   const states = new Map(
@@ -397,18 +348,6 @@ test("承認FIFOは重複callbackの判断を共有しMainとAuxを独立に進�
   assert.ok(notified.every((item) => item.signal.aborted));
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "個別abortは対象要求だけを失効させ、待機中要求を表示せず先頭取消後は次の有効要求へ進む"
-// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
-// fault = "待機中の取消が先頭を消すか、取消済み要求を通知するか、古いsignalが後続要求を失効させる"
-// observable = "各要求のdecision、live request、通知された要求列と通知signal"
-// observation_boundary = "public-boundary"
-// scope = "SessionApprovalServiceのqueued/head abortと重複signal cleanup"
-// lifecycle = "permanent"
-// impact = "不要になった操作を承認させるか有効な後続処理を停止する"
-// distinction = "共有turn取消とは異なる個別要求の取消と残るFIFOを検証する"
-// @end-test-value
 /** 取消対象以外の先頭を守り、古い信号が次の通知に影響しないことを確かめる。 */
 test("個別abortはqueued要求と重複先頭だけを取消し後続通知へ干渉しない", async () => {
   let state = createLiveRunState();
@@ -464,18 +403,6 @@ test("個別abortはqueued要求と重複先頭だけを取消し後続通知へ
   assert.equal(state.approvalRequest, null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "会話取消・共有signal abort・全体resetは全待機をdenyで回収し後続を公開・通知しない"
-// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
-// fault = "終了処理が先頭だけを解決して待機Promiseを残すか終了途中の後続要求を公開する"
-// observable = "全callbackのdecision、会話別live request、公開と通知の要求列"
-// observation_boundary = "public-boundary"
-// scope = "SessionApprovalServiceの会話取消とreset"
-// lifecycle = "permanent"
-// impact = "取消したProvider処理が終了せず、失効要求への通知が残る"
-// distinction = "通常の先頭解決と個別abortで保証しない一括終了を検証する"
-// @end-test-value
 /** 会話単位の中止や全体リセットで待機をすべて回収し、終了途中の候補を公開しない。 */
 test("会話取消とresetは全承認を通知せず回収し次の会話利用を妨げない", async () => {
   for (const action of ["cancel", "abort", "reset"] as const) {
@@ -546,19 +473,6 @@ test("会話取消とresetは全承認を通知せず回収し次の会話利用
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "既にabortされた同一identityの重複callbackも元の待機と判断を共有し該当要求だけをdenyで失効させる"
-// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
-// fault = "重複だけdenyを返して元の要求を後からapproveできるか、queued取消が別の先頭を消す"
-// observable = "重複Promise同一性、全callbackのdecision、live request、通知要求列"
-// observation_boundary = "public-boundary"
-// scope = "SessionApprovalServiceのhead/queued要求への事前abort済み重複"
-// lifecycle = "permanent"
-// impact = "一つのProvider要求へ矛盾する認可結果を返すか有効な別要求を停止させる"
-// distinction = "新規要求の事前abortとjoin後abortでは検出できないidentity再入時の失効を確認する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 既に中止された同一要求が加わると、その共有判断だけを拒否で確定する。 */
 test("事前abort済みの重複要求はheadとqueuedの共有判断をdenyで失効させる", async () => {
   for (const target of ["first", "second"]) {

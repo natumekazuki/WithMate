@@ -83,18 +83,6 @@ const settings = captureSessionExecutionOptions(
   }),
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "再実行のカードは由来の説明文を足さず、未編集の場合だけ元話者を示す。待機グループ名と旧中断の理由を保持する"
-// oracle = { type = "contract", ref = "src-shared/session/session-turn-queue.ts: projectRetryInputAuthor; src/chat/conversation/session-turn-queue-row.tsx" }
-// fault = "GUI起点を常に話者とみなす、編集済み再送を元Sessionの原文に見せる、または由来の説明文をカード・読み上げ・tooltipに足す"
-// observable = "予約カードの本文・元話者名・リンク、説明文の不在、元の待機グループ名と旧中断理由"
-// observation_boundary = "component-behavior"
-// scope = "未編集／本文編集した同一の再送予約と旧interruptedカード。providerとIPCは使わない"
-// lifecycle = "permanent"
-// impact = "相手から新規の依頼が来たか、利用者が編集した再実行かを取り違える"
-// distinction = "SQLiteが来歴を分けて保存しても実際にどの話者をカードへ出すかは決まらない"
-// @end-test-value
 /** 待機カードが元の発言者による再送と利用者自身による編集を区別し、別の再試行キャプションを加えないことを確認する。 */
 test("Retry queue cards distinguish a replay from a user edit", async () => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
@@ -234,18 +222,6 @@ test("Retry queue cards distinguish a replay from a user edit", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "照合できる未編集Retryは待機、実行中、保存済みで元話者・宛先・色を保つ。添付変更と比較不能は保存後も区別し、元発信元と現行Sessionの世代が異なれば保存来歴だけを表示する。受付主体と由来説明は変えない"
-// oracle = { type = "contract", ref = "src-shared/session/session-turn-queue.ts: projectRetryInputAuthor; src-electron/storage/session-execution-read.ts" }
-// fault = "GUI受付を色の発信元にする、実行から保存への再取得で同じ入力の色を失う、本文だけで部分的な一致を確認扱いする、元入力が編集済みでも今回trueだけで元話者に見せる"
-// observable = "SQLiteの軽量読取のGUI origin、true/false/nullと元来歴、実カードの名前・From・宛先・色・本文、同じseqの再取得中の色、表示読取件数と自動Details読取の有無"
-// observation_boundary = "component-behavior"
-// scope = "分離SQLiteの再送受付から、本番待機カード・会話列をrunning、保存、再openで描画。IPCは同じ保存readerへのfixture接続"
-// lifecycle = "permanent"
-// impact = "添付を差し替えた方向付けや比較できない本文を、以前の相手から届いた原文と誤認する"
-// distinction = "待機カードtestは保存された三値との接続を通らず、履歴reader単体では話者の見え方を確認しない"
-// @end-test-value
 /** 入力が完全に一致する再試行だけが元の送信者への導線と配色を維持し、保存履歴でも表示を再現することを確認する。 */
 test("Retry cards preserve the original sender route and theme only for an exact replay", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-retry-author-"));
@@ -783,18 +759,6 @@ test("Retry cards preserve the original sender route and theme only for an exact
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main と Auxiliary の両会話で、PR・CI・Schedule・Command の各システム通知および未編集再送が、待機・実行中・保存後の全状態で統一された送信元名を表示し、GUI・編集済み再送の誤表示や Session 送信元の二重表示を起こさない"
-// oracle = { type = "contract", ref = "src-shared/session/conversation-page.ts: conversationInputSpeaker; src/chat/conversation/turn-input-details.tsx: TurnInputOriginAvatar" }
-// fault = "command 以外のシステム通知が送信元欄を出さない、待機中と保存後で分岐が食い違う、Auxiliary や未編集再送でシステム送信元が落ちる、Session 送信元に二重名が出る"
-// observable = "SessionMessageColumn（Main / Auxiliary）の待機行・実行中行・保存後行における .message-character-name と .message-avatar の出力配列"
-// observation_boundary = "component-behavior"
-// scope = "Main/Aux それぞれの SessionMessageColumn に待機 receipt、実行中 receipt、保存後 read_turn_input_display 応答を渡した描画検証"
-// lifecycle = "permanent"
-// impact = "Local PR 更新や CI・予約通知の発信元が会話上で空欄になり、コマンド結果とちぐはぐな表示に戻る"
-// distinction = "単体カード test は Main/Aux の会話列統合（turnQueueReceipts と turnQueueMetadata と保存後 read の組合せ）を通らない"
-// @end-test-value
 /** Main と Auxiliary の会話列で、待機・実行中・保存後・再送の全状態にわたってシステム通知の送信元名が揃うことを検証する。 */
 test("Main and Auxiliary message columns unify system sender names across queued, running, and saved states", async () => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });

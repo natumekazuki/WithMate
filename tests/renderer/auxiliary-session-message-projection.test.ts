@@ -17,19 +17,10 @@ import type {
   MessageArtifact,
 } from "../../src-shared/session/session-state.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "live本文だけが変わる間、投影済み履歴のmessage要素参照を保持し、保存確定時は同じ応答keyへ引き継ぐ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: UI Implementation Boundary" }
-// fault = "live末尾の合成で履歴message要素の参照を変える、または保存確定時に応答keyが変わる"
-// observable = "投影済み履歴message要素の同一参照、live末尾本文、保存済みassistantのkey"
-// observation_boundary = "component-behavior"
-// scope = "conversation-history-projection"
-// lifecycle = "permanent"
-// impact = "streaming中の履歴message参照が不安定になり、保存時に折りたたみ・bookmark等の応答identityを失う"
-// distinction = "既存の全文投影testはlive更新間の履歴参照と保存確定への引継ぎを検証しない"
-// @end-test-value
-/** 配信本文を更新しても既存履歴の参照を維持し、保存の確定後は最終本文を同じ描画キーの一行に引き継ぐことを確認する。 */
+/**
+ * 配信本文を更新しても既存履歴の参照を維持し、保存の確定後は最終本文を同じ描画キーの一行に引き継ぐことを確認する。
+ * 別の行として描画し直すと、配信中に折りたたんだ状態などを引き継げない。
+ */
 test("live assistant projection は確定履歴を保持して保存済み応答へkeyを引き継ぐ", () => {
   const messages: Message[] = [{ role: "user", text: "request" }];
   const history = buildMessageListProjection(messages, [], "session-1");
@@ -182,16 +173,6 @@ test("buildMessageListProjection は Auxiliary transcript を message 単位で�
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "複数Auxiliaryのmessage投影は会話ごとのstable IDを描画keyとgroupへ保持する"
-// oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-session-message-projection.ts" }
-// fault = "別Auxiliaryのmessageを同じ描画keyやgroupへ結合する"
-// observable = "2会話を投影したkeysとgroupsの会話ID・label"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-message-projection-group-identity"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同名の Auxiliary でも、会話 ID を描画キーとグループに残して別々に表示することを確認する。 */
 test("buildMessageListProjection は Auxiliary session ごとの group を保持する", () => {
   const projection = buildMessageListProjection(
@@ -657,18 +638,6 @@ test("loadProjectedMessageArtifact は projected index ではなく source messa
   assert.equal(loaded, artifact);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "追加detailがないAuxiliary artifactは投影済み内容をそのまま返す"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: Turn・監査" }
-// fault = "detail不要なartifactに不要な詳細取得を行い表示を失う"
-// observable = "投影済みartifactのidentity"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-projected-artifact-inline"
-// lifecycle = "permanent"
-// impact = "軽量なAuxiliary artifact表示が失われる"
-// distinction = "detailAvailableのない既存内容はlazy APIと別経路で扱う"
-// @end-test-value
 /** 追加詳細がない Auxiliary の成果物は親へ照会せず、投影済みの参照をそのまま使うことを確認する。 */
 test("loadProjectedMessageArtifact は Auxiliary source の artifact を直接返す", async () => {
   const artifact = { ...createArtifact(), detailAvailable: false };
@@ -690,18 +659,6 @@ test("loadProjectedMessageArtifact は Auxiliary source の artifact を直接�
   assert.equal(loaded, artifact);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "投影済みAuxiliary messageのdetailAvailable artifactは元会話IDとmessage indexで詳細を取得する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: Turn・監査" }
-// fault = "軽量summaryを詳細として返し、再読み込み後のoperation detailを表示できない"
-// observable = "detail API呼び出しの会話ID・indexと返されたartifact"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-projected-artifact-detail"
-// lifecycle = "permanent"
-// impact = "Auxiliary turnの詳細が閲覧できなくなる"
-// distinction = "Main session indexとAuxiliary owner indexの写像を検査する"
-// @end-test-value
 /** 遅延詳細のある Auxiliary の成果物は、親でなく元の会話 ID とメッセージ位置で詳細を取得することを確認する。 */
 test("loadProjectedMessageArtifact は Auxiliary source の詳細を元会話IDとindexで読む", async () => {
   const artifact = createArtifact();
@@ -730,18 +687,6 @@ test("loadProjectedMessageArtifact は Auxiliary source の詳細を元会話ID�
   assert.equal(loaded, detail);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary detail取得中に選択ownerが変わった場合は古い詳細を新しい列へ表示しない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: 会話の選択と表示" }
-// fault = "遅延した旧会話detailが切替後の会話へ混入する"
-// observable = "遅延API結果に対するnull戻り値"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-artifact-owner-guard"
-// lifecycle = "permanent"
-// impact = "別の会話の実行詳細を誤表示する"
-// distinction = "同期的な元ID index写像だけでは非同期owner切替を検出できない"
-// @end-test-value
 /** 以前の Auxiliary の詳細が選択変更後に届いたとき、別会話の列へ持ち込まず null にすることを確認する。 */
 test("Auxiliary artifact detailは取得中にownerが切り替われば破棄する", async () => {
   const owner = createAuxiliarySession([

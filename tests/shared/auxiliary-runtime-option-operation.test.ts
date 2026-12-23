@@ -84,16 +84,6 @@ describe("runAuxiliarySandboxModeChangeOperation", () => {
 
 /** モデル変更で、新モデルでも選べる深度が保たれることを確認する。 */
 describe("runAuxiliaryModelChangeOperation", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliary model操作はmodelとDepthを対象updaterへ反映する"
-  // oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-  // fault = "変更が対象updaterへ渡らないか既存設定を消す"
-  // observable = "updaterのAuxiliary Session patch"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-model-operation"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** GPT-5.4 から GPT-5.5 に変えても共通の medium を保持し、他の設定を書き換えない。 */
   it("model selection patch を active session updater に渡す", async () => {
     const current = makeAuxiliarySession();
@@ -122,16 +112,6 @@ describe("runAuxiliaryModelChangeOperation", () => {
 
 /** 選択モデルに対応する深度が、そのモデルを変えず Auxiliary に反映されることを確認する。 */
 describe("runAuxiliaryReasoningEffortChangeOperation", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliary Depth操作はmodelを維持して指定Depthを対象updaterへ反映する"
-  // oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-  // fault = "Depthを置換するか対象modelを変える"
-  // observable = "updaterのAuxiliary Session patch"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-depth-operation"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** GPT-5.5 の medium を high に変更し、同じモデルのまま深度と更新時刻だけを更新する。 */
   it("reasoning effort selection patch を active session updater に渡す", async () => {
     const current = makeAuxiliarySession({ model: "gpt-5.5" });

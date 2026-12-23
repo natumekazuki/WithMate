@@ -5,19 +5,6 @@ import { registerSessionRuntimeHandlers } from "../../src-electron/ipc/session-r
 import type { IpcMainInvokeEvent } from "electron";
 import type { MainIpcSessionRuntimeDeps } from "../../src-electron/ipc/contracts.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "失敗Turn再実行IPCは対象MainまたはAuxiliaryの親を所有するmain frameだけを許可し、非同期受付時にも認可を確認する"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-runtime.ts: withmate:retry-failed-session-turn" }
-// fault = "別Windowやframeの要求を許す、認可失効後にqueueへ受付する"
-// observable = "IPC拒否とfacadeの対象、非同期受付時の認可callback結果"
-// observation_boundary = "public-boundary"
-// scope = "失敗Turn再実行のElectron IPC"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "別会話の失敗指示を権限のないWindowから実行できる"
-// distinction = "facade testはElectron Windowとframeの認可境界を通らない"
-// @end-test-value
 /** 失敗 Turn の再実行には親の所有ウィンドウのメインフレームを要求し、受付中も確認する。 */
 test("failed Turn retry IPC rechecks the owning window and main frame", async () => {
   const handlers = new Map<
@@ -84,18 +71,6 @@ test("failed Turn retry IPC rechecks the owning window and main frame", async ()
   assert.equal(calls, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queued Edit IPCはMain/Auxのowning Windowだけを許可し、編集ownerのnavigation/crash/destructionで一時pauseを解放する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: GUI Turn Queue、owning Window喪失時の一時編集取消" }
-// fault = "別Windowの編集を通す、Auxを親IDに置換する、失敗した編集のpauseをowner喪失時に残す"
-// observable = "IPCの依存呼出引数と拒否、navigation/crash/destruction後の解放target列"
-// observation_boundary = "public-boundary"
-// scope = "registerSessionRuntimeHandlers queued Edit認可とrenderer lifecycle"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// distinction = "service/facade testはElectron senderとrenderer喪失eventを通らない"
-// @end-test-value
 /** 所有者だけに一時編集を許し、画面遷移や消失で未完の編集の停止状態を解放する。 */
 test("queued Edit IPCはownerを照合しrenderer喪失時にMainとAuxのpauseを解放する", async () => {
   const handlers = new Map<

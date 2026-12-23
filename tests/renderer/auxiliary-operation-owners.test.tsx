@@ -207,18 +207,6 @@ async function mountDrafts(t: TestContext) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary実行設定は即時反映し、古い拒否・再取得で後続選択や再作成会話を巻き戻さず、現在要求の拒否だけを復旧し、read-onlyとnever時Reviewerの変更を拒否する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Auxiliaryの実行設定選択" }
-// fault = "要求revisionか会話identityの照合を省き、遅いrollbackが新しい選択・本文を上書きするか、read-onlyまたはnever時Reviewerの変更を受付する"
-// observable = "bindingのmodelと本文、feedback、実行設定要求とcheckpoint失敗log"
-// observation_boundary = "component-behavior"
-// scope = "Auxiliary execution selection owner"
-// lifecycle = "permanent"
-// impact = "次のSendが利用者の選択と異なる実行設定で開始される"
-// distinction = "既存option patch testは非同期保存・拒否後の取得競合を通らず、型検査も応答順を検証しない"
-// @end-test-value
 /** 実行設定を先に表示し、現在の要求だけを復旧して、旧応答や会話再作成で新しい本文・設定を巻き戻さない。 */
 test("実行設定ownerは要求revisionと会話identityを照合してrollbackする", async () => {
   const owner = new AuxiliaryExecutionOptionsOwner();
@@ -460,18 +448,6 @@ function queueReceipt(request: RunSessionTurnRequest): SessionTurnQueueReceipt {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "running Auxiliaryの設定変更は次のqueue受付へ捕捉され、変更前の会話snapshotと受付済みreceiptの実行設定を変更しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: runtime設定のnative select / docs/design/electron-session-store.md: 実行設定と Send" }
-// fault = "running設定変更をownerが拒否するか、次のSendが古い設定を捕捉するか、選択更新が既存snapshotまたはreceiptを変更する"
-// observable = "設定API要求、bindingのrunState、変更前snapshotと受付済みreceiptと変更後receiptのexecutionOptions"
-// observation_boundary = "component-behavior"
-// scope = "Auxiliary execution selection owner through real draft hook and queue request capture"
-// lifecycle = "permanent"
-// impact = "実行中に次Turnの権限設定を選べない、または受付済みTurnの実行条件を後から変えてしまう"
-// distinction = "owner rollback testとqueue draft ACK testはrunningでの権限設定更新から次の受付までの接合を通らない。小さい既存hook fixtureだけを使う"
-// @end-test-value
 /** 実行中でも選択変更を次の受付にだけ反映させ、以前の要求に捕捉した設定を変更しない。 */
 test("running Auxiliaryの設定変更は次のreceiptだけへ捕捉される", async (t) => {
   const h = await mountDrafts(t);
@@ -556,19 +532,10 @@ test("running Auxiliaryの設定変更は次のreceiptだけへ捕捉される",
   assert.equal(state.retained, 0);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliaryの実draft hookとqueue受付はdurable版をconsumeし、ACKまでdraftを保持して追編集だけをconsume後の版へ保存する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: 送信受付の共通反映とComposer の更新・保存境界" }
-// fault = "実hookがconsume前revisionで追編集を保存する、ACK前に本文を消す、またはACKが新revisionを消す"
-// observable = "受付要求のincarnation/revisionと設定、ACK前後のlocal/durable本文、detail保持数"
-// observation_boundary = "component-behavior"
-// scope = "Auxiliary draft hook through durable queue acceptance"
-// lifecycle = "permanent"
-// impact = "実行中の次turn予約による追編集の消失とCAS保存失敗を防ぐ"
-// distinction = "queue operation単体は実draft hookの保存状態・flushと受付gate接続を通らない"
-// @end-test-value
-/** 受付時の永続下書きだけを消費し、ACK待ちの追加編集を消費後の版へ保存する。 */
+/**
+ * 受付時の永続下書きだけを消費し、ACK待ちの追加編集を消費後の版へ保存する。
+ * 下書きを消費すると版が進むため、消費前の版を指定して追編集を保存すると照合に失敗する。
+ */
 test("Auxiliary queue ACKは実draft hookの捕捉版だけをconsumeし、追編集を保存する", async (t) => {
   const h = await mountDrafts(t);
   const state = bindingFor({ ...session(), runState: "running" });
@@ -640,18 +607,6 @@ test("Auxiliary queue ACKは実draft hookの捕捉版だけをconsumeし、追�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary queueの準備中の編集・対象変更・freeze・再作成は受付せず、確定拒否では実draft hookの本文と保存版を保持する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: 送信受付の共通反映とComposer の更新・保存境界" }
-// fault = "保存待ちで失効したcaptureを受付する、または確定拒否をconsume ACK扱いしてdraftを消す"
-// observable = "enqueue呼出数、local/durable本文とrevision、保存状態、detail保持数"
-// observation_boundary = "component-behavior"
-// scope = "Auxiliary queue preparation invalidation and known rejection"
-// lifecycle = "permanent"
-// impact = "別会話への誤送信と未受付の入力消失を防ぐ"
-// distinction = "queue class単体は実hookの遅いflushとUI capture失効を通らない"
-// @end-test-value
 /** 準備中の編集・選択・フリーズ・再作成で無効になった受付を止め、確定拒否でも保存済み入力を守る。 */
 test("Auxiliary queueはflush待ちの失効captureと確定拒否から入力を保護する", async (t) => {
   const h = await mountDrafts(t);

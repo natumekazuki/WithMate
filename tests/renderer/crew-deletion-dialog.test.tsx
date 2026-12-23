@@ -7,18 +7,6 @@ import { CrewDeletionDialog } from "../../src/coordination/CrewDeletionDialog.js
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type { CrewDeletionStatus } from "../../src-shared/session/session-crew-deletion.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Crew削除確認は対象名を含む可視の問いを読み上げ名に使う。初期focusはCancel、Tabはdialog内で循環し、CancelとEscapeは削除せず起点へfocusを戻す。相談解決後もqueueの拒否を示し、許可後の明示Deleteだけで削除する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md 通常Sessionの起点headerのDelete Crew" }
-// fault = "読み上げ名から対象名が落ちる、危険側に初期focusを置く、Tabでdialog外に出る、取消で削除するかfocusが戻らない、相談表示の消失でqueueの拒否を見落とす、または可否更新だけで自動削除する"
-// observable = "可視見出しの対象名とdialogの参照先、初期・Tab循環・取消後のactiveElement、端点でのTab既定動作の抑止、取消callbackと削除呼出数、各blocker表示とDelete Crewのdisabled、明示削除後の完了callback"
-// observation_boundary = "component-behavior"
-// scope = "CrewDeletionDialogの保存statusと削除操作"
-// lifecycle = "permanent"
-// impact = "未対応相談や受理済み入力を保持したCrewの削除を誤って促さず、core再検証と明示操作を維持する"
-// distinction = "storage guardのtestと異なり、状態更新がGUI操作可否へ投影される境界を確認する"
-// @end-test-value
 /** 削除確認のフォーカス管理と取消、相談解決後のキューによる削除禁止、許可後の明示削除を確認する。 */
 test("Crew deletion keeps remaining queue blockers after Coordination resolves", async () => {
   const dom = new JSDOM(

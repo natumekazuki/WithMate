@@ -18,17 +18,6 @@ function entry(
 
 /** 用語注釈の範囲、別名解決、再投影と上限の扱いを確認する。 */
 describe("GLOSSARY-ANNOTATION-PROJECTION", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "message投影の再利用でも先行node変更後の共有budgetとrangeは新規投影と一致する"
-  // oracle = { type = "contract", ref = "src/glossary/glossary-annotation-projection.ts" }
-  // fault = "cached nodeが以前の残budgetを使い、注釈上限または本文文字数上限を超える"
-  // observable = "nodeごとの注釈rangeと最終message budget"
-  // observation_boundary = "consumer"
-  // scope = "glossary message projection budget replay"
-  // lifecycle = "permanent"
-  // distinction = "単発matcher testでは観測しない、node再利用と先行node変更を通したbudgetの整合を小さな固定入力で検証する"
-  // @end-test-value
   /** 再利用されたテキストノードでも、新しい描画で残っている注釈数と文字数の上限が適用され、初回検索と同じ結果になる。 */
   it("再利用したnodeにも現在の共有budgetを適用する", () => {
     const matcher = createGlossaryAnnotationMatcher([entry("Runtime")], "r1");
@@ -52,17 +41,6 @@ describe("GLOSSARY-ANNOTATION-PROJECTION", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "append末尾投影は結合文字、Greek lowercase、空白、NFKC展開と本文置換でも全文投影のUTF-16 rangeを維持する"
-  // oracle = { type = "contract", ref = "src/glossary/glossary-annotation-projection.ts" }
-  // fault = "末尾graphemeまたはcasing contextを確定済みとして再利用し、古いrangeや不正offsetを返す"
-  // observable = "各snapshotの注釈rangeとbudget、結合文字の明示UTF-16 range"
-  // observation_boundary = "consumer"
-  // scope = "glossary append Unicode projection"
-  // lifecycle = "permanent"
-  // distinction = "既存の単発Unicode testに対して、同一ownerの追記・短縮・置換を通すことで再利用特有の誤りを検出する"
-  // @end-test-value
   /** 編集中の結合文字・改行・字形・URL 境界で、差分投影の注釈範囲と消費量が全文を取り直した結果と一致する。 */
   it("streaming末尾のUnicode contextを全文投影と同値に保つ", () => {
     const matcher = createGlossaryAnnotationMatcher(
@@ -119,18 +97,6 @@ describe("GLOSSARY-ANNOTATION-PROJECTION", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "空候補と同一nodeは分割せず、空白境界付き追記は変更末尾だけを分割して注釈を更新する"
-  // oracle = { type = "contract", ref = "src/glossary/glossary-annotation-projection.ts" }
-  // fault = "内容不変または追記済みprefixを毎回Segmenterへ渡し、長文streamingの同期負荷を増幅する"
-  // observable = "Segmenterへ渡した入力長と公開された注釈range"
-  // observation_boundary = "consumer"
-  // scope = "glossary finite owner work reuse"
-  // lifecycle = "permanent"
-  // impact = "長文会話のrenderer入力・scrollを妨げるCPU処理の増幅を防ぐ"
-  // distinction = "型と通常の一致testでは処理量を観測できないため、固定replayの分割入力量だけを低コストで監視する"
-  // @end-test-value
   /** 空の用語集と変更のない本文を再分割せず、追記時の書記素分割も新しい末尾付近に収まることを、分割器の入力長で確認する。 */
   it("空候補と同一内容では分割せず追記の分割量を末尾へ限定する", () => {
     const segment = Intl.Segmenter.prototype.segment;

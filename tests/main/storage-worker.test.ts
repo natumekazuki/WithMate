@@ -79,18 +79,6 @@ function createFixtureWorkerUrl(): URL {
   return new URL(`data:text/javascript,${encodeURIComponent(source)}`);
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "最小turnの保存・読取は実Workerを通り、閉じたgenerationの更新は再openしたDBへ反映しない"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "turn commandをallowlistへ組み込まないか、旧clientから新DBへ保存する"
-// observable = "保存turn、旧generationの拒否とreopen後のphase"
-// observation_boundary = "public-boundary"
-// scope = "実SQLite storage Worker bundleのturn commandとgeneration境界"
-// lifecycle = "permanent"
-// impact = "MainとWorkerの契約不整合や旧ownerの遅延書込みによるturn結果変更を防ぐ"
-// distinction = "storage直接testはWorker allowlist・structured clone・client generation境界を通らない"
-// @end-test-value
 /** 実 Worker でターンを保存・取得し、閉じた世代の変更が再オープン後のデータに届かないことを確認する。 */
 test("SQLite storage workerは最小turnとgeneration境界を維持する", async () => {
   const userDataPath = await mkdtemp(
@@ -164,18 +152,6 @@ test("SQLite storage workerは最小turnとgeneration境界を維持する", asy
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Storage worker client は ready 前の要求を保持し、ready通知後に送信して対応するpayloadを返す"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts: StorageWorkerClient.call startup queue" }
-// fault = "ready 前の要求を破棄するか、ready通知を待たずにworkerへ送信する"
-// observable = "ready前に発行したworker呼出しの戻り値"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-transport"
-// lifecycle = "permanent"
-// impact = "Mainの非同期callerが起動直後のstorage要求を失わず、初期化済みWorkerへ処理を依頼できる"
-// distinction = "typecheck では確認できない Worker 起動と要求キューの実動作を確認する"
-// @end-test-value
 /** 使用可能通知前に呼び出した要求を待機させ、通知後に Worker へ送る。 */
 test("storage worker client queues calls until ready and returns queued work", async () => {
   const client = new StorageWorkerClient(createFixtureWorkerUrl(), {
@@ -193,18 +169,6 @@ test("storage worker client queues calls until ready and returns queued work", a
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Storage worker client は別 generation の応答を現在の要求へ適用しない"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts: response generation validation" }
-// fault = "旧 Worker generation の応答を現在の要求として解決し、別世代の結果を混入させる"
-// observable = "別 generation 応答に対する StorageWorkerGenerationError"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-generation"
-// lifecycle = "permanent"
-// impact = "Worker再生成後に旧応答が現在のDB要求へ混入する"
-// distinction = "ready前キューの成功確認とは別に、実際のstale generation frameを拒否する"
-// @end-test-value
 /** 現在とは異なる世代の結果を有効な応答として返さない。 */
 test("storage worker client rejects a stale generation response", async () => {
   const client = new StorageWorkerClient(createFixtureWorkerUrl(), {
@@ -220,19 +184,10 @@ test("storage worker client rejects a stale generation response", async () => {
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "Storage worker の異常終了で送信済みmutationを成功扱いせず、後続要求を閉じる"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "送信済み書込みの結果を失った後も成功扱いするか、停止済みWorkerへ後続要求を送り未解決Promiseを残す"
-// observable = "送信済みmutationの拒否エラーと異常終了後の新規callの拒否"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-fault"
-// lifecycle = "permanent"
-// impact = "不明なcommit結果を自動再実行せず、旧generationへの書込みを防ぐ"
-// distinction = "build や型検査では確認できない Worker exit 後のPromise settlementを確認する"
-// @end-test-value
-/** 更新を送った後に Worker が終了し、結果を確定できない場合に呼び出しを拒否する。 */
+/**
+ * 更新を送った後に Worker が終了し、結果を確定できない場合に呼び出しを拒否する。
+ * 応答を失っても更新は反映済みかもしれないため、未実行とみなして再送しない。
+ */
 test("storage worker client rejects sent mutations after worker exit", async () => {
   const client = new StorageWorkerClient(createFixtureWorkerUrl(), {
     workerData: {},
@@ -255,18 +210,6 @@ test("storage worker client rejects sent mutations after worker exit", async () 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryの条件付き保存proxyはWorker切断時に書込み結果不明を返す"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "条件付き保存がmutation登録から漏れ、commit結果不明をread失敗として扱う"
-// observable = "実際のbundle proxy経由のcallがStorageWorkerUnknownOutcomeErrorで拒否される"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-auxiliary-update-outcome"
-// lifecycle = "permanent"
-// impact = "書込み結果が不明な要求の不用意な再試行による重複更新を防ぐ"
-// distinction = "client単体のmutation指定テストでは検出できないbundle側method分類を確認し、SQLite更新内容は別testが担う"
-// @end-test-value
 /** 条件付きの Auxiliary 保存が開始後の Worker 終了で結果不明として扱われることを確認する。 */
 test("auxiliary conditional save reports an unknown write outcome after worker exit", async () => {
   const bundle = createStorageWorkerBundle({
@@ -363,18 +306,6 @@ test("Local PR review writes report an unknown outcome after worker exit", async
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Storage workerの読み取り結果不明はunknown writeと区別される"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts: fail" }
-// fault = "読み取りの未完了をmutationと同じunknown outcomeへ誤分類する"
-// observable = "Worker exit後のread拒否エラー名と終了メッセージ"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-fault"
-// lifecycle = "permanent"
-// impact = "read callerが不要な書込み再試行禁止状態にならない"
-// distinction = "型検査では送信済みreadとmutationのfault分類を確認できない"
-// @end-test-value
 /** Worker が中断した読み取りと結果を確定できない書き込みを別の失敗として返す。 */
 test("storage worker client keeps interrupted reads distinct from unknown writes", async () => {
   const client = new StorageWorkerClient(createFixtureWorkerUrl(), {
@@ -395,18 +326,6 @@ test("storage worker client keeps interrupted reads distinct from unknown writes
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Storage worker diagnosticは単一requestのstageとrequestIdを一貫して通知する"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "diagnosticのstageを欠落させるか、異なるrequestIdのイベントを混ぜる"
-// observable = "単一requestのqueued/started/completedとrequestId"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-diagnostics"
-// lifecycle = "permanent"
-// impact = "呼び出し単位のWorker処理状態を追跡できる"
-// distinction = "buildではdiagnostic stageとrequest correlationを確認できない"
-// @end-test-value
 /** 診断で同じ要求の受け付け・開始・待ち時間を追跡できることを確認する。 */
 test("storage worker diagnostics report request correlation and worker timings", async () => {
   const events: Array<{
@@ -437,18 +356,6 @@ test("storage worker diagnostics report request correlation and worker timings",
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Storage worker client の close 後は旧 generation への新規要求を拒否する"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "close 後の caller が停止済み Worker へ要求を送り、未解決 Promise または旧 DB への書込みを残す"
-// observable = "close 後の call が返すエラー"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-generation"
-// lifecycle = "permanent"
-// impact = "reset/reopen 後に旧 storage generation へ保存しない"
-// distinction = "型検査や build では確認できない close 後の公開API拒否を確認する"
-// @end-test-value
 /** 世代を閉じたクライアントは、後続の要求を新たに送信しない。 */
 test("storage worker client rejects calls after generation close", async () => {
   const client = new StorageWorkerClient(createFixtureWorkerUrl(), {
@@ -461,18 +368,6 @@ test("storage worker client rejects calls after generation close", async () => {
   );
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "Storage worker へのstructured clone失敗を未送信DataCloneErrorとして解決し、Workerを継続利用できる"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "postMessageのclone例外後にPromiseが残るか、Worker全体を不要に停止する"
-// observable = "clone失敗したmutationのDataCloneErrorと後続echoの成功"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-transport"
-// lifecycle = "permanent"
-// impact = "送信されていない要求だけを解放し、同じWorkerの後続要求を維持する"
-// distinction = "実Workerへのstructured clone境界を通らない型検査では検出できない"
-// @end-test-value
 /** 引数の複製に失敗した要求を解決して待機一覧に残さず、次の要求まで巻き込まない。 */
 test("storage worker client settles structured clone failures without leaking pending work", async () => {
   const client = new StorageWorkerClient(createFixtureWorkerUrl(), {
@@ -493,18 +388,6 @@ test("storage worker client settles structured clone failures without leaking pe
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "fixture Workerが返す非mutation commandのerrorはnot-executedとして復元し、unknown outcomeを付けない"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "全てのWorker例外をunknown扱いして非mutation callerへ誤った再実行禁止を伝える"
-// observable = "fixtureのcommand errorから復元したStorageWorkerRemoteErrorとoutcome"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-client remote error classification"
-// lifecycle = "permanent"
-// impact = "結果不明の書込みと非mutation要求の失敗を区別する"
-// distinction = "実Worker dispatchではなく、clientが受け取る非mutation error frameの分類を確認する"
-// @end-test-value
 /** 対象外の非更新コマンドのエラーを未実行として分類する。 */
 test("storage worker client classifies fixture non-mutation errors as not-executed", async () => {
   const client = new StorageWorkerClient(createFixtureWorkerUrl(), {
@@ -522,18 +405,6 @@ test("storage worker client classifies fixture non-mutation errors as not-execut
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "不正なWorker frameはpendingを残さずWorker generationをfaultにする"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "requestId欠落のresultを受理して要求を未解決のまま残す"
-// observable = "不正frame要求の拒否と後続要求のgeneration拒否"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-transport-validation"
-// lifecycle = "permanent"
-// impact = "Worker応答の不正な相関をDB callerへ適用せず、旧generationを閉じる"
-// distinction = "型検査ではruntime message validationとpending解放を確認できない"
-// @end-test-value
 /** 要求識別子のない結果を受けると世代を異常終了扱いにし、後続要求を拒否する。 */
 test("storage worker faults on malformed response frames", async () => {
   const client = new StorageWorkerClient(createFixtureWorkerUrl(), {
@@ -550,18 +421,6 @@ test("storage worker faults on malformed response frames", async () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Character/MateのFS相当commandはresource laneで直列化し、Settings相当commandを待たせない"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "resource commandを全Worker tailへ置いて無関係な短いDB処理を待たせるか、同一laneを並列実行する"
-// observable = "lane待機中のshort commandの完了と同一Mate laneの開始順"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-resource-lanes"
-// lifecycle = "permanent"
-// impact = "外部FS待ちを含むCharacter/Mate処理中も無関係なDB処理を進め、同じstoreの変更は直列化する"
-// distinction = "通常のWorker call testではresource lane選択とlane間並行を確認できない"
-// @end-test-value
 /** 別リソースの操作は待機に巻き込まず、同じリソースの操作だけを順番に実行する。 */
 test("storage worker resource lanes isolate unrelated work and serialize each resource", async () => {
   const laneReleaseBuffer = new SharedArrayBuffer(4);
@@ -626,19 +485,10 @@ test("storage worker resource lanes isolate unrelated work and serialize each re
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "shutdownはresource laneをdrainするまで完了せず、shutdown中の後続requestは明示的に拒否する"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "shutdown-completeをlane処理より先に送るか、shutdown中のrequestをpendingのまま残す"
-// observable = "shutdown中のlate call error、lane result、shutdown-complete、worker exit"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-shutdown-drain"
-// lifecycle = "permanent"
-// impact = "外部FS待ちのresource処理を切断せず、shutdown後のrequestを孤児化しない"
-// distinction = "client.closeはshutdown後の新規callを受け付けないため、entryの生Worker境界を直接検証する"
-// @end-test-value
-/** 終了要求が処理中のリソースを待ち、その間に届く新規要求を明示的に拒否することを確認する。 */
+/**
+ * 終了要求が処理中のリソースを待ち、その間に届く新規要求を明示的に拒否することを確認する。
+ * クライアントは終了開始後の要求を送らないため、Worker に直接送る。
+ */
 test(
   "storage worker entry drains a pending resource lane before shutdown",
   { timeout: 10_000 },
@@ -745,18 +595,6 @@ test(
   },
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "SQLite storage worker は実DBを所有し、typed store commandを通して初期catalogとSessionを返す"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "SQLite storageをMainで同期生成するか、Worker初期化後にcatalog/session取得ができずbundleが不完全になる"
-// observable = "bundle.initializeのactiveModelCatalogとstores.session.listSessionsの戻り値"
-// observation_boundary = "public-boundary"
-// scope = "storage-worker-bundle"
-// lifecycle = "permanent"
-// impact = "DBの同期SQLite所有権をWorkerへ移す際に、既存DBの初期化と限定store APIを維持する"
-// distinction = "transport単体testでは確認できない実current schemaと全store生成の接続を確認する"
-// @end-test-value
 /** 一時データベースで Worker を初期化し、ストアを利用できることを確認する。 */
 test("SQLite storage worker bundle initializes against a temporary database", async () => {
   const userDataPath = await mkdtemp(
@@ -820,16 +658,6 @@ test("SQLite storage worker bundle initializes against a temporary database", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実 Storage Worker経由のAuxiliary draftは独立read/save/consumeとfull read合成を維持する"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "実DBでdraft tableが初期化されない、旧revisionが上書きする、consume後のfull readが独立draftを反映しない"
-// observable = "Worker bundleのdraft結果、revision、full Auxiliary readのcomposerDraft"
-// observation_boundary = "public-boundary"
-// scope = "worker-auxiliary-draft"
-// lifecycle = "permanent"
-// @end-test-value
 /** 実際の親に属する Auxiliary で、下書きを保存してから消費できることを確認する。 */
 test("SQLite storage worker bundle は実際の親でAuxiliary draftを保存・consumeする", async () => {
   const userDataPath = await mkdtemp(
@@ -949,18 +777,6 @@ test("SQLite storage worker bundle は実際の親でAuxiliary draftを保存・
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary Composer送信はclone可能なdraft consume入力だけを実Storage Workerへ渡し、consume成功後だけturnを実行し、失敗時はdraftを復元する"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = "Main専用run callbackをWorkerへ転送してDataCloneErrorで送信不能になるか、stale draftを実行・失敗したdraftを喪失する"
-// observable = "Worker転送のDataCloneError、run callback回数、durable draft本文とrevision"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-composer-worker-send"
-// lifecycle = "permanent"
-// impact = "Auxiliary Composerからturnを開始できず、失敗・再送時の入力も失い得る"
-// distinction = "service mockや型検査では見えないstructured cloneを、実Workerとserviceの組合せで確認する"
-// @end-test-value
 /** Composer 送信時に実 Worker 越しで下書きを消費し、実行失敗時には以前の下書きを復元する。 */
 test("Auxiliary Composer送信は実Storage Worker越しにdraftをconsume・復元する", async () => {
   const userDataPath = await mkdtemp(
@@ -1160,18 +976,6 @@ test("Auxiliary Composer送信は実Storage Worker越しにdraftをconsume・復
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "PersistentStoreLifecycleService の initialize/close/reopenは実Worker bundleを所有する"
-// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-// fault = " lifecycleがMain同期storageを生成するか、close後にWorkerを閉じず再open時にDB接続が競合する"
-// observable = "bundle.storageWorkerの存在、Worker経由のSession読み取り、close後の旧store拒否と再initialize"
-// observation_boundary = "public-boundary"
-// scope = "persistent-store-worker-lifecycle"
-// lifecycle = "permanent"
-// impact = "DB ownerのgenerationをlifecycleのrecreate/closeへ接続し、旧Workerを残さない"
-// distinction = "bundle単体では確認できないPersistentStoreLifecycleServiceとの実接続を確認する"
-// @end-test-value
 /** 永続ストアを閉じた後は旧 Worker を使用できず、同じ DB の再オープンでは新しい Worker を使う。 */
 test("persistent store lifecycle uses the storage worker across close and reopen", async () => {
   const userDataPath = await mkdtemp(

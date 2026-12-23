@@ -82,17 +82,6 @@ function createSession(provider: string, id?: string) {
 
 /** 新規・閲覧専用 Session の境界、ピン要求の検証、Copilot のカスタムエージェント変更を確認する。 */
 describe("session-state custom agent selection", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "pin要求は空でないtrim済みSession IDとboolean値だけを受理する"
-  // oracle = { type = "contract", ref = "src-shared/session/session-state.ts#SetSessionPinnedRequest" }
-  // fault = "空IDやboolean以外のpin値が永続更新の入口を通過する"
-  // observable = "parseSetSessionPinnedRequestの戻り値と不正入力時の例外"
-  // observation_boundary = "public-boundary"
-  // scope = "Session pin入力検証"
-  // lifecycle = "permanent"
-  // distinction = "unknownなIPC入力の拒否はTypeScriptの型だけでは確認できない"
-  // @end-test-value
   /** ピン更新では ID の前後の空白を除去し、空 ID や文字列のピン値は例外にする。 */
   it("pin requestはtrim済みIDとbooleanだけを受理する", () => {
     assert.deepEqual(

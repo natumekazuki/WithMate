@@ -21,16 +21,6 @@ test("startSessionSummaryInvalidationSubscription は api がない場合 no-op 
   assert.deepEqual(received, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "session summary invalidation subscriptionはids/all scopeをそのまま通知しcleanup後は無視する"
-// oracle = { type = "contract", ref = "session summary invalidation subscription" }
-// fault = "scopeまたはsession idsが変形されるか購読解除後のstale通知が伝播する"
-// observable = "received invalidations and unsubscribe count"
-// observation_boundary = "public-boundary"
-// scope = "session-summary-invalidation"
-// lifecycle = "permanent"
-// @end-test-value
 /** 個別 ID の無効化と全件無効化をそのまま転送し、解除が一度だけ行われて遅着した通知を遮断することを確認する。 */
 test("startSessionSummaryInvalidationSubscription は ids / all をそのまま反映する", () => {
   const received: SessionSummaryInvalidation[] = [];

@@ -7,18 +7,6 @@ import type {
   ModelCatalogSnapshot,
 } from "../../src-shared/settings/model-catalog.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainProviderFacadeはproviderとworkspaceをcatalog取得へ渡し非同期解決を待ち、provider adapter無効化を委譲する"
-// oracle = { type = "contract", ref = "src-electron/app/main-provider-facade.ts#resolveProviderCatalog; src-electron/app/main-provider-facade.ts#invalidateProviderSessionThread" }
-// fault = "catalog取得へprovider/workspaceを渡さないか、解決Promiseを待たずにproviderへアクセスする"
-// observable = "catalog取得request、resolveProviderCatalogのproviderとadapter無効化の呼び出し順"
-// observation_boundary = "public-boundary"
-// scope = "main-provider-facade"
-// lifecycle = "permanent"
-// impact = "catalog解決やrevoke順序を誤ると無効化前にadapterが実行され、旧provider実行が残る"
-// distinction = "private実装順序ではなくpublic facadeのrevoke-before-adapter契約を実観測する"
-// @end-test-value
 /** 対象プロバイダーと作業場所をカタログへ渡し、スレッド無効化より先に実行権限を失効させる。 */
 test("MainProviderFacade は provider catalog を解決し adapter 無効化を委譲する", async () => {
   const calls: string[] = [];
@@ -150,18 +138,6 @@ test("MainProviderFacade は provider catalog を解決し adapter 無効化を�
   assert.ok(revokeAllIndex < callIndex("antigravity:all"));
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainProviderFacadeのresetはprovider adapterの非同期失敗を呼び出し元へ伝播する"
-// oracle = { type = "contract", ref = "src-electron/app/main-provider-facade.ts#resetProviderSessionThread" }
-// fault = "resetのadapter rejectを握り潰し、呼び出し元が無効化失敗を成功として扱う"
-// observable = "resetProviderSessionThreadのreject identity"
-// observation_boundary = "public-boundary"
-// scope = "main-provider-facade-reset"
-// lifecycle = "permanent"
-// impact = "無効化失敗後も旧provider実行が残り、再試行や終了処理が誤って進む"
-// distinction = "adapterの失敗がfacade境界を越えて伝播する契約を確認する"
-// @end-test-value
 /** 再試行用のリセットが失敗したとき、元のエラーを包み直さず返す。 */
 test("MainProviderFacade の reset は adapter の reject を伝播する", async () => {
   const error = new Error("reset failed");
@@ -195,18 +171,6 @@ test("MainProviderFacade の reset は adapter の reject を伝播する", asyn
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainProviderFacadeは未知providerをunsupportedと報告し、登録Claudeは実行とruntime binding capabilityを公開する"
-// oracle = { type = "contract", ref = "src-electron/providers/provider-agent-runtime-binding.ts; src-electron/providers/provider-agent-runtime-binding.ts#getProviderAgentRuntimeBindingCapability" }
-// fault = "未知providerをCodexとして誤報告するか、登録Claudeのruntime binding capabilityをunsupportedにする"
-// observable = "getProviderRuntimeCapabilitiesのproviderSupported、agentRuntimeBindingSupported、transport"
-// observation_boundary = "public-boundary"
-// scope = "main-provider-facade-runtime-capabilities"
-// lifecycle = "permanent"
-// impact = "Claude sessionがagent runtime bindingなしで扱われるか、未知providerが別providerの契約を誤用する"
-// distinction = "provider routing testではFacadeが返すruntime capability projectionを確認しない"
-// @end-test-value
 /** 未知のプロバイダーは未対応とし、登録済み Claude の環境変数経由の連携能力は公開する。 */
 test("MainProviderFacade は未対応 provider の runtime capability を codex として誤報告しない", () => {
   const codexAdapter = {};

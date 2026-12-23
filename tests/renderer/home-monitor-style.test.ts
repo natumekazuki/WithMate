@@ -78,18 +78,6 @@ test("Monitor は4分類を表示し、未取得の相談件数は空欄にす�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Home Charactersは作成ボタンを一覧の外に描画し、一覧DOMへoverflow-y:auto、bodyへoverflow:hiddenを適用する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "toolbarを一覧のscroll owner内へ移すか、描画DOMにbodyのoverflow:hidden・一覧のoverflow-y:auto・縮小可能なmin-heightを適用しない"
-// observable = "HomeRightPaneのCharacters panel内のtoolbar/list親子関係と、JSDOM computed styleのoverflow・min-height・flex"
-// observation_boundary = "implementation"
-// scope = "Home Characters panelのスクロール境界"
-// lifecycle = "permanent"
-// impact = "長いCharacter一覧でも作成へ到達でき、下端の項目も操作できる"
-// distinction = "source文字列の存在ではなく描画DOMへのselector適用を確認する。実レイアウトのscroll寸法や操作はJSDOMでは測定しない"
-// @end-test-value
 /** Character一覧だけが縦スクロールを持ち、作成ボタンがその外側に保たれることをDOMと適用済みスタイルで確認する。 */
 test("Home Characters は一覧をscroll ownerにするDOMとCSSを適用する", async () => {
   const stylesSource = await readStylesheet();

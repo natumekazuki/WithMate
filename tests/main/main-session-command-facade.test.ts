@@ -217,17 +217,6 @@ function createSessionFixture(overrides: Partial<Session> = {}): Session {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session削除結果に含まれる親SessionとAuxiliaryの通知対象をすべて撤去する"
-// oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-// fault = "削除結果に含まれるAuxiliary通知の追跡keyを通知撤去へ渡さない"
-// observable = "dismissSessionTurnNotificationへ渡されたID"
-// observation_boundary = "component-behavior"
-// scope = "main-session-command-facade-notification-cleanup"
-// lifecycle = "permanent"
-// distinction = "通知service単体ではなく、削除結果から親・Auxiliaryの通知撤去へ渡すfacade境界を検証する"
-// @end-test-value
 /** 削除結果に含まれる親と補助セッションの双方について、ターン通知を撤去する。 */
 test("MainSessionCommandFacade は削除結果に含まれるAuxiliary通知も撤去する", async () => {
   const dismissedIds: string[] = [];
@@ -270,16 +259,6 @@ test("MainSessionCommandFacade は削除結果に含まれるAuxiliary通知も�
   assert.deepEqual(dismissedIds, ["session-1", "auxiliary-1"]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainSessionCommandFacadeはcreate、update、pin、deleteを対応serviceへ委譲し、delete成功後にnotificationとSessionFolder cleanupを実行する"
-// oracle = { type = "contract", ref = "src-electron/app/main-session-command-facade.ts" }
-// fault = "操作を誤ったserviceへ送る、またはdelete成功後のcleanupを省く"
-// observable = "各service mockへ記録された呼出し順と引数"
-// observation_boundary = "public-boundary"
-// scope = "main-session-command-facade-command-routing"
-// lifecycle = "permanent"
-// @end-test-value
 /** 作成・更新・ピン留め・削除と、削除後の通知およびフォルダーの片付けの順序を照合する。 */
 test("MainSessionCommandFacade は create/update/pin/delete を各 service に委譲する", async () => {
   const calls: string[] = [];
@@ -376,16 +355,6 @@ test("MainSessionCommandFacade は create/update/pin/delete を各 service に�
   ]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Session削除が失敗した場合、通知撤去などの削除後副作用を実行しない"
-// oracle = { type = "contract", ref = "src-electron/app/main-session-command-facade.ts deleteSession" }
-// fault = "永続化deleteの例外を握り潰す、または削除未成立なのにnotificationを撤去する"
-// observable = "delete errorと、notification serviceの呼出し記録"
-// observation_boundary = "public-boundary"
-// scope = "main-session-command-facade-delete-failure"
-// lifecycle = "permanent"
-// @end-test-value
 /** 保存先で削除が失敗したら、その例外を伝播し通知を残す。 */
 test("MainSessionCommandFacade は Session 削除失敗時に通知を撤去しない", async () => {
   const calls: string[] = [];
@@ -426,16 +395,6 @@ test("MainSessionCommandFacade は Session 削除失敗時に通知を撤去し�
   assert.deepEqual(calls, ["delete:s-1"]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionFolderと保存するSessionは同じMain発行IDを使い、再検証済みの起動設定で保存する"
-// oracle = { type = "adr", ref = "docs/adr/007-provider-runtime-selection-inheritance.md" }
-// fault = "folderとSessionのIDが分岐する、またはworkspace情報や継承する起動設定を欠落させる"
-// observable = "folder作成・保存へ渡すID、永続化入力のworkspaceと起動設定"
-// observation_boundary = "component-behavior"
-// scope = "MainSessionCommandFacadeのSessionFolder作成入力"
-// lifecycle = "permanent"
-// @end-test-value
 /** 起動設定の再検証を経て、割り当てた ID とフォルダーを同じ保存レコードに結び付ける。 */
 test("MainSessionCommandFacade は SessionFolder を作成してから同じ ID の session を永続化する", async () => {
   const calls: string[] = [];
@@ -549,16 +508,6 @@ test("MainSessionCommandFacade は SessionFolder を作成してから同じ ID 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main Sessionの永続化後に行う初期Auxiliary作成はprovider runtime lockの外で実行し、同じlockを使う初期化処理を完了できる"
-// oracle = { type = "contract", ref = "accepted behavior: created session initialization runs after provider-exclusive creation" }
-// fault = "初期Auxiliary作成がprovider runtime lockを再取得してdeadlockする、または初期化前に作成結果を返す"
-// observable = "initializeCreatedSession内のprovider runtime lock再取得とcreateSessionFromRequestの完了"
-// observation_boundary = "public-boundary"
-// scope = "main-session-create"
-// lifecycle = "permanent"
-// @end-test-value
 /** 新規セッションの公開後に、実行ロックを再取得する初期化がデッドロックせず完了する。 */
 test("MainSessionCommandFacade は Main Session 作成後の初期化を provider runtime lock の外で完了する", async () => {
   const coordinator = new ProviderRuntimeOperationCoordinator();
@@ -623,16 +572,6 @@ test("MainSessionCommandFacade は Main Session 作成後の初期化を provide
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main Session保存後の初期Auxiliary作成失敗は保存済みSessionを保持し、再開用IDをエラーへ含める"
-// oracle = { type = "contract", ref = "src-electron/app/main-session-command-facade.ts#createSessionFromRequest" }
-// fault = "初期化失敗後に保存済みMain Sessionを削除し、利用者が再開できるSession IDを失う"
-// observable = "返却されたError messageの保存済みSession IDとdeleteSessionが呼ばれていないこと"
-// observation_boundary = "public-boundary"
-// scope = "main-session-create"
-// lifecycle = "permanent"
-// @end-test-value
 /** 作成後の初期化失敗を保存済み ID と原因付きで返し、セッションとファイルを残す。 */
 test("MainSessionCommandFacade は保存後の初期化失敗時に Main Session と SessionFolder を保持する", async () => {
   const calls: string[] = [];
@@ -722,16 +661,6 @@ test("MainSessionCommandFacade は保存後の初期化失敗時に Main Session
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "初期化失敗中に同じMain Sessionが更新されても保存済みSessionを削除しない"
-// oracle = { type = "contract", ref = "src-electron/app/main-session-command-facade.ts#createSessionFromRequest" }
-// fault = "初期化失敗時の無条件rollbackが並行updateの変更を破壊する"
-// observable = "並行updateの完了とdeleteSessionの不在"
-// observation_boundary = "public-boundary"
-// scope = "main-session-create"
-// lifecycle = "permanent"
-// @end-test-value
 /** 初期化が保留中でも同じセッションの更新を許し、初期化失敗で保存分を消さない。 */
 test("MainSessionCommandFacade は並行操作中の初期化失敗でも保存済みSessionを削除しない", async () => {
   const initializationError = new Error("Auxiliary initialization failed");
@@ -816,18 +745,6 @@ test("MainSessionCommandFacade は並行操作中の初期化失敗でも保存�
   assert.deepEqual(calls, ["persist", "update"]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "空または空白だけのCharacter IDはSessionFolder作成やselection解決より前に拒否する"
-// oracle = { type = "contract", ref = "src-electron/session/create-session-request.ts#parseCreateSessionRequest" }
-// fault = "空のCharacter IDを受け入れて副作用を開始するか、入力エラーを別のvalidationへ変換する"
-// observable = "rejection message and selection/ID/folder/persistence calls"
-// observation_boundary = "public-boundary"
-// scope = "main-session-create-character-id-validation"
-// lifecycle = "permanent"
-// impact = "不正なSessionが保存されるか、拒否前にSessionFolderなどの副作用が発生する"
-// distinction = "session-folderとdirectoryの両workspaceで空・whitespace入力を通し、全副作用不在を確認する"
-// @end-test-value
 /** 空文字や空白だけのキャラクター ID は、いずれの作業場所でも副作用の前に拒否する。 */
 test("MainSessionCommandFacade は空の Character ID を SessionFolder 作成前に拒否する", async () => {
   const calls: string[] = [];
@@ -887,16 +804,6 @@ test("MainSessionCommandFacade は空の Character ID を SessionFolder 作成�
   assert.deepEqual(calls, []);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Session作成時のcharacterIdとruntime snapshotのowner IDはtrim後に同じ値として永続化される"
-// oracle = { type = "contract", ref = "character runtime snapshot ownership" }
-// fault = "入力の空白を含むowner IDをそのまま保存し、Sessionとsnapshotのowner identityを不一致にする"
-// observable = "createSessionへ渡されたcharacterIdとcharacterRuntimeSnapshot.characterId"
-// observation_boundary = "public-boundary"
-// scope = "main-session-command-facade-character-owner"
-// lifecycle = "permanent"
-// @end-test-value
 /** 所有者 ID の周囲の空白を除き、セッションとスナップショットへ同じ値を保存する。 */
 test("MainSessionCommandFacade は Character owner ID と snapshot owner ID を trim 後の値で保存する", async () => {
   const persisted = {
@@ -960,18 +867,6 @@ test("MainSessionCommandFacade は Character owner ID と snapshot owner ID を 
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Character IDとruntime snapshot ownerが一致しないSession作成入力は副作用前に拒否する"
-// oracle = { type = "contract", ref = "src-electron/session/create-session-request.ts#parseCreateSessionRequest" }
-// fault = "owner不一致を受け入れてSessionFolder作成または永続化を開始する"
-// observable = "rejection message and create/selection/folder calls"
-// observation_boundary = "public-boundary"
-// scope = "main-session-create-character-runtime-owner"
-// lifecycle = "permanent"
-// impact = "SessionとCharacter runtime snapshotのowner identityが不一致になり、別Characterの状態を参照する"
-// distinction = "入力validationのrejectionと副作用callの不在を同じfacade境界で確認する"
-// @end-test-value
 /** 別のキャラクターを所有者とするスナップショットを受け付けず、選択や保存に進まない。 */
 test("MainSessionCommandFacade は Character ID と runtime snapshot owner の不一致を副作用前に拒否する", async () => {
   const calls: string[] = [];
@@ -1029,18 +924,6 @@ test("MainSessionCommandFacade は Character ID と runtime snapshot owner の�
   assert.deepEqual(calls, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionFolder準備中のSettings更新は待機せず、起動設定の最終解決と保存中のSettings更新だけを直列化する"
-// oracle = { type = "adr", ref = "docs/adr/007-provider-runtime-selection-inheritance.md" }
-// fault = "folder準備がprovider coordinatorを保持してSettings更新を待たせる、または再検証と保存の途中にSettings更新が割り込む"
-// observable = "folder barrier解放前のSettings更新完了、再解決・永続化event、保存後の次Settings更新event"
-// observation_boundary = "component-behavior"
-// scope = "実provider coordinatorとSettingsCatalogServiceを接続したMain作成境界"
-// lifecycle = "permanent"
-// impact = "filesystem待機がSettings操作を停止させるか、古い起動設定で作成する"
-// distinction = "任意sleepではなくfolder barrierを保持した状態で別の実service操作が完了することを確認する"
-// @end-test-value
 /** フォルダー準備中の設定更新は許可し、起動候補の確定と保存の間は設定更新を待たせる。 */
 test("Session 作成中は Settings 更新を同じ runtime 選択境界の完了まで待機させる", async () => {
   const coordinator = new ProviderRuntimeOperationCoordinator();
@@ -1155,18 +1038,6 @@ test("Session 作成中は Settings 更新を同じ runtime 選択境界の完�
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Character authoring の Main Session 作成も SessionFolder を provider 排他外で準備し、保存中は Settings 更新と直列化する"
-// oracle = { type = "contract", ref = "src-electron/app/main-session-command-facade.ts" }
-// fault = "Character authoring 経路だけ SessionFolder を作らない、または folder 準備中に Settings を塞ぐ"
-// observable = "folder 準備中の Settings 更新完了、保存中の更新待機、folder と同じ Session ID および Character workspace path の保存入力"
-// observation_boundary = "public-boundary"
-// scope = "main-session-character-authoring-create-boundary"
-// lifecycle = "permanent"
-// impact = "Character authoring 初回 turn に未作成の SessionFolder を渡すか、filesystem 待機が Settings 操作を塞ぐ"
-// distinction = "Character authoring が使う createSession 入口を実 coordinator と folder・persistence barrier で検証する"
-// @end-test-value
 /** キャラクター作成用でもフォルダー準備を排他の外に置き、保存は設定操作と直列化する。 */
 test("Character authoring Session も SessionFolder 準備後に provider 排他内で保存する", async () => {
   const coordinator = new ProviderRuntimeOperationCoordinator();
@@ -1260,17 +1131,6 @@ test("Character authoring Session も SessionFolder 準備後に provider 排他
   assert.equal(persistedInputs[0]?.sessionKind, "character-authoring");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionFolder準備後のcommitは初回のstorage identityとlaunch selectionを再検証し、不一致時は古い設定を保存しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "準備中のSettings/catalog/providerまたはDB resetの変更を検知せず古い選択でSessionを保存する"
-// observable = "再解決回数、Persistence Service呼出しと再検証失敗"
-// observation_boundary = "public-boundary"
-// scope = "main-session-create-session-folder-revalidation"
-// lifecycle = "permanent"
-// distinction = "SessionFolder準備中の外部待機とcoordinator内のcommit再検証を、Persistence Serviceの保存結果ではなく作成境界で確認する"
-// @end-test-value
 /** 準備中に起動設定やストレージが変わったときは、確定後の保存を中止する。 */
 test("SessionFolder のcommit前再検証は selection と storage の変更を保存しない", async () => {
   const selectionChanges: Partial<SessionLaunchSelection>[] = [
@@ -1400,16 +1260,6 @@ test("SessionFolder のcommit前再検証は selection と storage の変更を�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Browseで選んだworkspaceを保持し、SessionFolderを作成してからSessionを保存する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md" }
-// fault = "Browseのworkspaceを置換する、またはSessionFolderのないSessionを保存する"
-// observable = "folder作成と保存の呼出し順、保存入力のworkspaceLabel、workspacePath、branch"
-// observation_boundary = "public-boundary"
-// scope = "main-session-command-facade-directory-launch"
-// lifecycle = "permanent"
-// @end-test-value
 /** 参照ダイアログの作業場所を保持し、専用フォルダー準備の後に同じ ID で保存する。 */
 test("MainSessionCommandFacade は Browse で選んだ directory をそのまま session に使う", async () => {
   const calls: string[] = [];
@@ -1486,16 +1336,6 @@ test("MainSessionCommandFacade は Browse で選んだ directory をそのまま
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main Session作成はlaunch selectionのCodex speedとReviewerをPersistence Serviceへ渡し、IPC payloadで上書きさせない"
-// oracle = { type = "contract", ref = "accepted behavior: new Session runtime selection inheritance" }
-// fault = "IPC payloadのspeedまたはReviewerがlaunch selectionの値を上書きする、または解決値がPersistence Serviceへの入力から欠落する"
-// observable = "Session persistence serviceへ渡された作成入力のcodexSpeedとcodexReviewer"
-// observation_boundary = "public-boundary"
-// scope = "main-session-create"
-// lifecycle = "permanent"
-// @end-test-value
 /** IPC の上書き値を採用せず、メイン側で確定した ID、作業場所、実行設定を永続化する。 */
 test("MainSessionCommandFacade は IPC payload のMain-owned fieldsを無視する", async () => {
   const persisted = {
@@ -1596,18 +1436,6 @@ test("MainSessionCommandFacade は IPC payload のMain-owned fieldsを無視す�
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "SessionFolder workspaceの起動選択取得失敗時は未完成のSessionを保存しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
-// fault = "discovery失敗でもSessionを保存する"
-// observable = "discovery失敗の拒否とSession保存呼出しなし"
-// observation_boundary = "public-boundary"
-// scope = "main-session-creation-discovery-failure"
-// lifecycle = "permanent"
-// impact = "設定不明の未完成Sessionを実行可能な会話にしない"
-// distinction = "provider単独の失敗testではMain作成境界の保存拒否を確認できない"
-// @end-test-value
 /** 管理フォルダーを準備できても、起動候補の取得に失敗すれば未完成のセッションを保存しない。 */
 test("MainSessionCommandFacade は起動設定の取得失敗時にSessionを永続化しない", async () => {
   const calls: string[] = [];
@@ -1662,16 +1490,6 @@ test("MainSessionCommandFacade は起動設定の取得失敗時にSessionを永
   assert.deepEqual(calls, ["issue-id", "mkdir", "resolve"]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "workspace種別に関係なくSessionFolderの作成に失敗した場合、Sessionを永続化しない"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md" }
-// fault = "folder作成例外後もSession persistenceを実行し、folderなしのSessionを残す"
-// observable = "folder作成errorとcreateSession呼出し回数"
-// observation_boundary = "public-boundary"
-// scope = "main-session-command-facade-folder-creation-failure"
-// lifecycle = "permanent"
-// @end-test-value
 /** 専用フォルダーの作成に失敗したら、どのワークスペース指定でも保存へ進まない。 */
 test("MainSessionCommandFacade は SessionFolder 作成失敗時に session を永続化しない", async () => {
   let persistCount = 0;

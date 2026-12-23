@@ -442,18 +442,6 @@ function parser() {
     .use(remarkMath, { singleDollarTextMath: false });
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "追記と置換の各prefixでMarkdown projectionのASTと絶対位置は通常の全文parserに一致する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Streaming projection" }
-// fault = "未閉鎖blockを確定する、fragmentのYAMLをfrontmatterにする、後続referenceを反映しない、またはoffsetをずらす"
-// observable = "全prefixのAST・positionと置換後のAST"
-// observation_boundary = "consumer"
-// scope = "Markdown parse projection"
-// lifecycle = "permanent"
-// impact = "構文・code copy・reference・footnote・選択の表示がstreaming中も全文parserと一致する"
-// distinction = "単発renderer testや型検査では観測できない追記境界と絶対offsetを独立した全文parserで照合する"
-// @end-test-value
 /** 未閉鎖の構文や後続の参照定義を含む全 prefix と fixture 間の置換で、AST と絶対位置を全文解析と照合する。 */
 test("Markdown projectionは各文字の追記と置換を全文parseと一致させる", () => {
   const fixtures = [
@@ -482,18 +470,6 @@ test("Markdown projectionは各文字の追記と置換を全文parseと一致�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "受信中の追記を100ms単位でまとめても既存のrich DOMと選択を保持し、最終化・検索・未反映tail内を含む置換・Sourceは最新本文を即時表示する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Rendering Policy / Streaming projection" }
-// fault = "更新ごとに数式や表を未整形へ戻す、継続受信で表示が進まない、または最終本文・検索・Sourceへ未反映の内容を残す"
-// observable = "timer数と間隔、更新前後のDOM参照、セル内容、選択文字列、各即時経路の本文、unmount後のtimer数"
-// observation_boundary = "component-behavior"
-// scope = "MessageRichTextのstreaming snapshotと即時反映境界"
-// lifecycle = "permanent"
-// impact = "受信中の既存内容を読み続けられ、完了・取消・検索で最新の内容が欠落しない"
-// distinction = "全文parseと最終DOMだけの既存確認では検出できない時間境界と表示の連続性を、実componentと制御したtimerで確認する"
-// @end-test-value
 /** 追記中は期限を延長せず DOM と選択を保ち、終了・検索・Source・訂正では最新本文を即時に描画することを確認する。 */
 test("MessageRichTextは追記をまとめてrich DOMを保ち最終本文を即時反映する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -664,18 +640,6 @@ test("MessageRichTextは追記をまとめてrich DOMを保ち最終本文を即
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "確定blockのある長文追記は全文再parseより少ない文字数を処理し同じASTを返す"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Streaming projection" }
-// fault = "projectionを迂回して累積全文を毎回parseする、同じ本文を操作更新で再parseする、または下流mutationを保持ASTへ漏らす"
-// observable = "実parserに渡された文字数・呼出回数、各更新のAST、mutation後の再取得AST"
-// observation_boundary = "consumer"
-// scope = "message-local parse reuse"
-// lifecycle = "permanent"
-// impact = "長文streamingのCPU削減と現在の本文だけを保持するprojectionの正確性を維持する"
-// distinction = "時間の閾値を使わず実parser入力を数え、performance要求とmutable transform境界を少数の更新で検出する"
-// @end-test-value
 /** 長文の追記を全文解析と照合しつつ parser 入力量を比較し、返した AST の破壊や同文の再取得で再解析が起きないことを確認する。 */
 test("Markdown projectionは確定blockを再parseせず下流のmutationから保持ASTを守る", () => {
   const normal = parser();
@@ -703,18 +667,6 @@ test("Markdown projectionは確定blockを再parseせず下流のmutationから�
   assert.equal(calls, before);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "同じ数式blockはKaTeX結果を再利用し本文・数式の変更では現行の全文変換と一致する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Streaming projection" }
-// fault = "本文追記で同じ数式を毎回compileする、変更した数式に旧結果を使う、または下流の変更をcacheへ漏らす"
-// observable = "実KaTeX renderToString回数と通常rehypeKatexによるHASTとの一致"
-// observation_boundary = "consumer"
-// scope = "message-local KaTeX projection"
-// lifecycle = "permanent"
-// impact = "数式表示の正確性と高度描画の再実行削減を同時に維持する"
-// distinction = "単発数式testでは測れない再利用と更新を実KaTeX経路の呼出回数と独立oracleで検出する"
-// @end-test-value
 /** 不変の数式だけを再利用し、変更・削除・再出現を含む各更新で通常の KaTeX 変換と同じ HAST を返すことを確認する。 */
 test("KaTeX projectionは同じ数式を再利用し変更・削除を通常変換と一致させる", () => {
   const hast = parser().use(remarkRehype);
@@ -747,18 +699,6 @@ test("KaTeX projectionは同じ数式を再利用し変更・削除を通常変�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "mount済みrendererの追記後final DOMは通常全文描画に一致しcode copy・link・選択対象を保つ"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Streaming projection / Link Handling" }
-// fault = "後続定義がDOMへ反映されない、code copy対象や選択対象がずれる、または再利用で古いlinkを開く"
-// observable = "更新後innerHTML、選択文字列、clipboard受信本文、openPath受信target"
-// observation_boundary = "component-behavior"
-// scope = "MessageRichText streaming consumer"
-// lifecycle = "permanent"
-// impact = "最終Markdownと検索/選択/copy/openの利用者操作を保持する"
-// distinction = "projection単体のAST確認とは別に実componentをmountして複数更新と利用者操作を通す"
-// @end-test-value
 /** 更新後の DOM を通常の全文描画と照合し、選択した本文・コピーしたコード・後から定義されたリンク先を確認する。 */
 test("MessageRichTextのstreaming finalは全文DOMに一致しcopy・link・選択を維持する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {

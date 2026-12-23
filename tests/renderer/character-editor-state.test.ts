@@ -26,14 +26,6 @@ import {
 
 /** Character Editor の下書き生成、読み込み、保存結果の適用、入力検証の境界を扱う。 */
 describe("Character editor state", () => {
-  // @test-value v1
-  // kind = "contract"
-  // claim = "新規draftがhard format内でCharacter Kernelの推奨構造を初期化し、固定返答Examplesを生成しない"
-  // oracle = { type = "adr", ref = "docs/adr/011-character-authoring-kernel.md" }
-  // failure_mode = "Author with Agentの開始前に旧Examples中心のdefault定義が保存され、新しいfull authoring品質契約と食い違う"
-  // scope = "character-editor-new-draft"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 新規定義と notes のひな形を生成し、定義が V5 の形式と文字数制限を満たしつつ旧来の例文セクションを含まないことを確認する。 */
   it("新規 draft は V5 character.md の初期本文を作る", () => {
     const draft = createNewCharacterEditorDraft("Mia");
@@ -83,14 +75,6 @@ describe("Character editor state", () => {
     assert.doesNotMatch(draft.notesMarkdown, /New Character/);
   });
 
-  // @test-value v1
-  // kind = "contract"
-  // claim = "name以外が未編集の新規draftだけを新しい名前のdefault Kernelへ再生成し、編集済み本文は上書きしない"
-  // oracle = { type = "contract", ref = "src/character-editor/character-editor-state.ts" }
-  // failure_mode = "name変更でdefault本文がstaleになる、またはユーザーが編集したcharacter.mdをdefault Kernelで上書きする"
-  // scope = "character-editor-draft-name-update"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 未編集の新規定義だけを改名に合わせて再生成する。本文にユーザー編集があれば、改名しても元の本文を保つ。 */
   it("未編集の新規 character.md だけ name 変更に追従する", () => {
     const draft = createNewCharacterEditorDraft();
@@ -161,18 +145,6 @@ describe("Character editor state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "保存要求の応答が到着しても、要求開始後に行われたCharacter編集を保存済みdraftで上書きしない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#character-editor-window" }
-  // fault = "保存中に追加した定義・notes・metadata編集が保存済みの応答で失われ、未保存状態がSavedとして扱われる"
-  // observable = "reconciled CharacterEditorDraft と draft equality"
-  // observation_boundary = "public-boundary"
-  // scope = "character-editor-save-reconciliation"
-  // lifecycle = "permanent"
-  // impact = "新しい編集の消失と、次の保存を不要にする誤ったSaved状態を防ぐ"
-  // distinction = "保存APIの型検査では検出できない、応答とローカルdraftの時間的競合を確認する"
-  // @end-test-value
   /** 保存開始後に加えた定義の編集は、保存済みデータが到着しても維持し、保存済み内容との差分として検出する。 */
   it("保存中に追加した編集を保存済みdraftで上書きしない", () => {
     const savedDetail: CharacterDetail = {
@@ -311,18 +283,6 @@ describe("Character editor state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "新規・置換iconはlocal PNG/JPG/JPEGだけを受け入れ、既存の同一icon参照は保持し、不正形式を英語issueへ投影する"
-  // oracle = { type = "contract", ref = "docs/design/character-storage.md#data-safety" }
-  // fault = "remote/data URIや非画像形式を新規iconとして許可する、既存pathを不正扱いする、または修正可能なvalidation理由を失う"
-  // observable = "getCharacterIconDraftValidationMessageのnullまたはlocal-path/format error message"
-  // observation_boundary = "public-boundary"
-  // scope = "character-editor-icon-validation"
-  // lifecycle = "permanent"
-  // impact = "保存時のicon materialization境界を守り、ユーザーが不正入力の原因を判別して修正できる"
-  // distinction = "拡張子だけでなく、既存iconの同値path・URI形式・大文字小文字を含むvalidation投影を確認する"
-  // @end-test-value
   /** 新規または置換するアイコンをローカル PNG/JPEG に絞り、同一参照なら既存の形式を許す。URI と形式のエラーは区別する。 */
   it("新規・置換 icon は PNG/JPEG の local path に制限し、既存 icon はそのまま許可する", () => {
     assert.equal(getCharacterIconDraftValidationMessage("", null), null);

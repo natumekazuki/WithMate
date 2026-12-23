@@ -96,18 +96,6 @@ const matcher = createGlossaryAnnotationMatcher(
   "revision-1",
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "focusとactivation callbackの更新だけでは本文投影を再実行せず、内容revisionとscope変更では注釈を更新する"
-// oracle = { type = "contract", ref = "src/glossary/MessageGlossaryAnnotations.tsx" }
-// fault = "操作stateがUnicode全文処理を起動する、または再利用がrevisionやscopeの変更を隠す"
-// observable = "Segmenterの呼出数、DOM本文とtooltipのdefinition、現在callbackのactivation"
-// observation_boundary = "component-behavior"
-// scope = "message annotation rendering and interaction ownership"
-// lifecycle = "permanent"
-// impact = "長文を読みながら注釈を操作するたびにrendererを再処理で占有することを防ぐ"
-// distinction = "matcher単体では観測できないReactのparse/注釈接続を実DOMのfocusとprop更新から確認する"
-// @end-test-value
 /** 注釈のフォーカスや操作先の変更では再分割せず、用語集 revision やメッセージ scope が変わると再投影することを確認する。 */
 test("注釈操作では全文投影せずrevisionとscope変更を現在の表示へ反映する", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -248,17 +236,6 @@ test("MessageRichTextはMarkdown parse後の通常textだけを注釈し本文�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "数式projectionは初回表示と本文追記の両方で用語注釈の対象外になる"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Repository Glossary Annotation" }
-// fault = "数式の内部文字列に用語注釈を付け、表示・選択・検索対象へ補助UIを混入させる"
-// observable = "初回と追記後の用語注釈の文字列"
-// observation_boundary = "component-behavior"
-// scope = "MessageRichTextの数式と用語注釈"
-// lifecycle = "permanent"
-// distinction = "通常textだけの注釈testと異なり実KaTeX変換後の数式と本文の境界を更新前後で確認する"
-// @end-test-value
 /** KaTeX で数式を描画し、初回も本文を追記した後も数式中の用語には注釈しないことを確認する。 */
 test("MessageRichTextは初回と本文追記で数式projectionを注釈対象にしない", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {

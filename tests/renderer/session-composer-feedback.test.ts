@@ -14,18 +14,6 @@ import {
 
 /** Composer の送信可否、抑止理由の表示、送信直前の事前判定を検査する。 */
 describe("session composer feedback", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "実行中でもqueue受付可能なら現在turnのinput能力に依存せず送信でき、blank・busy・実エラーは送信を止める"
-  // oracle = { type = "contract", ref = "Issue #801: Main/Auxiliary共通のSendは実行中にdurable queueへ受付する" }
-  // fault = "queue送信をcurrent-turn input能力で抑止する、またはqueue時に入力検証やbusy guardを省略する"
-  // observable = "resolverのisSendDisabled、primaryFeedback、send button title"
-  // observation_boundary = "public-boundary"
-  // scope = "running composer queue sendability"
-  // lifecycle = "permanent"
-  // impact = "実行中の次turn受付と不正・重複送信防止を維持する"
-  // distinction = "既存idle/busy testではrunning中のqueue能力とcurrent-turn input能力の独立性を検出できない"
-  // @end-test-value
   /** 現実行への入力権限がなくても次ターンをキューに登録できる一方、空入力、送信待機、読み取り専用、入力エラーでは送信を止める。 */
   it("queue可能なrunning送信はinput能力不要で、通常の送信guardとfeedbackを使う", () => {
     const options = {
@@ -127,18 +115,6 @@ describe("session composer feedback", () => {
     assert.equal(afterDraftClear.feedbackTone, "helper");
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "busy状態は送信を抑止しつつvisible helper feedbackへ昇格せず、spinner/status表示へ委ねる"
-  // oracle = { type = "contract", ref = "src/chat/composer/session-composer-feedback.ts" }
-  // fault = "busy reasonがhelper/error表示またはSend button titleへ再表示され、送信抑止まで失われる"
-  // observable = "isSendDisabled、shouldShowFeedback、feedbackTone、primaryFeedback、send button title"
-  // observation_boundary = "public-boundary"
-  // scope = "composer busy sendability feedback"
-  // lifecycle = "permanent"
-  // impact = "通常待機文を重複表示せず、busy中の送信抑止とaccessible statusを両立する"
-  // distinction = "busy単独ではfeedbackを出さず、実際のinput error併存は別契約で確認する"
-  // @end-test-value
   /** 送信処理中の連打を止めつつ、待機理由を補助説明やボタンタイトルに重複して出さない。 */
   it("submit pending は送信を抑止するが helper feedback と button title を表示しない", () => {
     const pending = buildComposerSendabilityState({
@@ -166,18 +142,6 @@ describe("session composer feedback", () => {
     assert.equal(getComposerSendButtonTitle(afterDuplicateSubmit), undefined);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "busy状態でも実際のinput errorはblocked feedbackと送信抑止を維持する"
-  // oracle = { type = "contract", ref = "src/chat/composer/session-composer-feedback.ts" }
-  // fault = "busy表示整理で実際のinput errorが消える、またはerrorとbusyの併存時に送信が許可される"
-  // observable = "primaryFeedback、feedbackTone、shouldShowFeedback、isSendDisabled、send button title"
-  // observation_boundary = "public-boundary"
-  // scope = "composer busy and input error feedback"
-  // lifecycle = "permanent"
-  // impact = "待機表示を抑えながらpath等の実エラーを利用者へ通知する"
-  // distinction = "busy単独のspinner/status契約と、busyに実errorを併存させたblocked契約を分離して確認する"
-  // @end-test-value
   /** 処理待機とパス入力エラーが併存しても、エラーを本文とタイトルに残し、送信を止める。 */
   it("submit pending 中も実際の input error は blocked feedback を維持する", () => {
     const state = buildComposerSendabilityState({

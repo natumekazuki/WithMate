@@ -18,18 +18,6 @@ import {
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-// @test-value v2
-// kind = "contract"
-// claim = "元のProviderが復帰したら、抽選済みの未確認要求は履歴と使用中Windowの再取得が両方失敗しても同じ内容・IDでRetryできる。無効な入力と別内容の新規抽選は通さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window; docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "取得失敗で入力を消すか、診断全文を通常面へ出すか、詳細の終了でfocusを失うか、再試行を自動送信/二重送信する"
-// observable = "実HomeAppのdialog入力と操作可否、ProviderのTab候補と選択、注意、error詳細の本文とfocus/開閉、Retry busyと作成要求ID、成功後のWindow起動"
-// observation_boundary = "component-behavior"
-// scope = "HomeApp New Session create rejection and explicit retry"
-// lifecycle = "permanent"
-// impact = "一時的な取得障害で入力を失い、長い診断が操作を押し出し、成否不明の無確認再送で会話を重複作成する"
-// distinction = "action単体や型検査ではHome stateからdialogへの失敗分類、実詳細surfaceと再試行入力の接続を検出できない"
-// @end-test-value
 /** 作成の成否が不明なら入力を残し、詳細を閉じてもフォーカスを失わず、同じ要求を明示的に再試行できる。 */
 test("抽選済みの要求はProvider復帰後に再取得失敗をまたいでRetryできる", async () => {
   const dom = new JSDOM(

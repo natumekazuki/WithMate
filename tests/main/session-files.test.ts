@@ -12,18 +12,6 @@ import {
 
 /** SessionFolder の新規作成と既存フォルダーの確保を分け、既存の資料を失わないことを確認する。 */
 describe("session files directory", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "SessionFolder作成は同じIDの既存directoryを再利用せず拒否し、既存fileを保持する"
-  // oracle = { type = "contract", ref = "src-electron/files/session-files.ts: createSessionFilesDirectory" }
-  // fault = "同じIDのSessionFolderを再利用または上書きし、既存fileを失う"
-  // observable = "2回目作成の拒否Errorと既存result.txtの内容"
-  // observation_boundary = "public-boundary"
-  // scope = "createSessionFilesDirectory collision"
-  // lifecycle = "permanent"
-  // impact = "別Sessionの保存物を破壊せずcollisionを明示する"
-  // distinction = "filesystemの既存file保持とpublic rejectionを同一testで確認する"
-  // @end-test-value
   /** 同じ Session ID の新規作成は衝突として拒否し、すでにあるファイルをそのまま残す。 */
   it("createSessionFilesDirectory は既存 SessionFolder を再利用しない", async () => {
     const userDataPath = await mkdtemp(
@@ -50,18 +38,6 @@ describe("session files directory", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "未作成の既存SessionFolderを作成し、既存の内容は再利用時も保持する"
-  // oracle = { type = "contract", ref = "docs/design/session-local-files.md" }
-  // fault = "未作成folderを補完せず存在しないpathを返す、または既存の内容を消す"
-  // observable = "ensure後のdirectoryと再実行後の保存fileの内容"
-  // observation_boundary = "public-boundary"
-  // scope = "ensureSessionFilesDirectory existing session"
-  // lifecycle = "permanent"
-  // impact = "初回turnで提供したpathを使用できないか、保存済みのSession filesを失う"
-  // distinction = "新規作成の排他的な衝突検査とは異なる、既存Sessionのidempotentな補完を実filesystemで確認する"
-  // @end-test-value
   /** 確保処理はフォルダーを初回に作成し、二回目は同じパスを返して保存済みファイルを維持する。 */
   it("ensureSessionFilesDirectory は未作成なら作成し、既存内容を保持する", async () => {
     const userDataPath = await mkdtemp(

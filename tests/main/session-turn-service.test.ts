@@ -16,16 +16,6 @@ const input: SessionTurnInput = {
   errorMessage: "",
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "turn作成と更新は永続化完了後の正本を返し、通知時にも同じ正本を渡す"
-// oracle = { type = "contract", ref = "src-electron/session/session-turn-service.ts SessionTurnService" }
-// fault = "storage write完了前に通知するか、作成と更新で別turnのIDを渡す"
-// observable = "保存完了前後の通知とcreate/updateの返却turn"
-// observation_boundary = "public-boundary"
-// scope = "session turn persistence notification"
-// lifecycle = "permanent"
-// @end-test-value
 /** 作成の保存完了前は通知せず、保存された同じターンを返却・通知し、キャンセル更新も同じ ID で通知する。 */
 test("SessionTurnServiceは保存後に作成と更新を通知する", async () => {
   let resolveCreate!: (turn: typeof input & { id: number }) => void;
@@ -57,16 +47,6 @@ test("SessionTurnServiceは保存後に作成と更新を通知する", async ()
   assert.equal(updated.phase, "canceled");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "turn保存失敗は元のerrorを伝播し成功通知を発行しない"
-// oracle = { type = "contract", ref = "AGENTS.md 失敗を成功に見せる救済を作らない" }
-// fault = "保存失敗を正常結果へ変換してRendererへ成功を通知する"
-// observable = "create/updateのreject errorの同一性と通知件数"
-// observation_boundary = "public-boundary"
-// scope = "session turn persistence failure"
-// lifecycle = "permanent"
-// @end-test-value
 /** 作成・更新の保存例外は元のエラーのまま伝わり、どちらの失敗も成功通知を発行しない。 */
 test("SessionTurnServiceは保存失敗を補完しない", async () => {
   const failure = new Error("unknown persistence outcome");

@@ -1532,18 +1532,6 @@ async function startChatTurn(f: Awaited<ReturnType<typeof fixture>>) {
   return { target, turn, session };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "確定したAgent操作だけが実行元Turnに残り、PR保存と分離しない"
-// oracle = { type = "contract", ref = "src-electron/local-pr/local-pr-store.ts#LocalPrStorage" }
-// fault = "失敗やGUI操作も記録する、別Turnへ出す、リンク失敗時にPR状態だけ保存する"
-// observable = "実SQLite WorkerのPR詳細と実行元・別実行元でのリンク読取"
-// observation_boundary = "consumer"
-// scope = "実GitとSQLite Workerを通るAgent操作と会話リンクの読取"
-// lifecycle = "permanent"
-// impact = "会話から保存済み結果に到達できないか、誤った会話へ誘導される"
-// distinction = "PR詳細の既存テストだけでは、同時保存と実行元への帰属を検査できない"
-// @end-test-value
 /** 実PRの保存と同時に、確定した操作だけを実行元の会話へ残す。 */
 test("Local PR saves only committed agent chat links for the exact source turn", async (t) => {
   const f = await fixture(t);

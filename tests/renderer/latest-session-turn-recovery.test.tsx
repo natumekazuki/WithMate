@@ -41,18 +41,6 @@ function canceledTurn(sessionId: string): SessionTurnRecord {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "turn読込はbusy status、取得失敗はalertとRetryで示し、既知のCanceled回復操作を保持しながらowner/incarnationを分離する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "読込statusを失う、再取得で既知turnを消す、取得失敗のRetryを失う、または別owner/incarnationへ古いturn応答を反映する"
-// observable = "production hookのturn/loading/error、loading statusのbusy属性、Resend・Edit・alert・RetryのDOM、API読取回数"
-// observation_boundary = "consumer"
-// scope = "latest-session-turn-and-recovery-actions"
-// lifecycle = "permanent"
-// impact = "正常な送信や背景読込を失敗と誤認させず、取消済み依頼と実際の取得障害からの回復操作を維持する"
-// distinction = "既存の同期component testや型checkでは検出できない通知・revision再取得・開始と完了・失敗・遅延owner切替を一つのproduction hookとconsumerで確認する"
-// @end-test-value
 /** 最新実行の読込と失敗を区別し、既知の取消操作を再取得中も保つ。会話やインカネーションの切替後は古い応答を採用しない。 */
 test("latest turn recovery separates normal loading, preserves recovery, and isolates owner reads", async () => {
   const dom = new JSDOM("<div id='root'></div>");

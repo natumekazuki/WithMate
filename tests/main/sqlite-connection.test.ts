@@ -129,16 +129,6 @@ describe("sqlite-connection", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "WALの上限超過時にtruncate checkpointを実行する"
-  // oracle = { type = "contract", ref = "src-electron/sqlite-connection.ts#truncateAppDatabaseWalIfLargerThan" }
-  // fault = "WAL maintenanceが上限判定を無視してtruncate checkpointを実行しない"
-  // observable = "truncate結果とWAL file size"
-  // observation_boundary = "public-boundary"
-  // scope = "sqlite-wal-maintenance"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 書き込み済み WAL が指定上限を越える場合、保守処理は成功を返し、ディスク上の WAL を実際に縮める。 */
   it("WAL が上限を超える場合は truncate checkpoint を実行する", async () => {
     const tempDirectory = await mkdtemp(
@@ -174,16 +164,6 @@ describe("sqlite-connection", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Main threadをstorage ownerとして明示的に無効化した後は同期SQLite接続を開始できない"
-  // oracle = { type = "contract", ref = "src-electron/sqlite-connection.ts#markMainThreadAsNonStorageOwner" }
-  // fault = "Main processが同期SQLite接続を開き、storage workerと競合する"
-  // observable = "openAppDatabase/openAppDatabaseReadOnly/truncateAppDatabaseWalのthrow結果"
-  // observation_boundary = "public-boundary"
-  // scope = "sqlite-storage-owner-boundary"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** Main を非所有としてマークした後、通常・読み取り専用の接続だけでなく二つの WAL 保守入口も同期接続を拒む。 */
   it("Main threadをstorage owner外としてマークすると同期接続を拒否する", async () => {
     const tempDirectory = await mkdtemp(

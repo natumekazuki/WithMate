@@ -6,16 +6,6 @@ import { AuxiliaryDraftPersistenceOwner } from "../../src/chat/auxiliary-draft-p
 
 /** Composerの所有者別の入力管理と、送信・保存時のリビジョン保護を検証する。 */
 describe("ComposerControllerRegistry", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Composer state is isolated by owner and no-op mutations do not advance revision"
-  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
-  // fault = "Main/Auxiliary drafts overwrite one another or identical input notifies subscribers"
-  // observable = "owner-scoped draft/revision snapshots and listener notifications"
-  // observation_boundary = "component-behavior"
-  // scope = "composer-owner-controller"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** MainとAuxiliaryの下書きを分離し、値が変わらない操作では版も通知も進まないことを確認する。 */
   it("keeps owner state separate and suppresses no-op notifications", () => {
     const registry = new ComposerControllerRegistry();
@@ -37,16 +27,6 @@ describe("ComposerControllerRegistry", () => {
     assert.equal(registry.capture(auxiliary).revision, 1);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Shutdown freeze is observable and blocks draft mutations until release"
-  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
-  // fault = "Close can acknowledge while a composer still accepts input"
-  // observable = "freeze state, owner snapshot, and release notification"
-  // observation_boundary = "component-behavior"
-  // scope = "composer-owner-controller"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 凍結中は入力編集を拒み、凍結解除の通知で操作可能になったことを伝えるか確かめる。 */
   it("freezes owner mutations and releases them with a notification", () => {
     const registry = new ComposerControllerRegistry();
@@ -67,16 +47,6 @@ describe("ComposerControllerRegistry", () => {
     assert.equal(notifications, 3);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Auxiliary draft persistence keeps one in-flight save and only the latest pending text"
-  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
-  // fault = "Older queued text overwrites a newer edit or flush returns before the newest save"
-  // observable = "save inputs and flush completion"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-draft-persistence-owner"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 保存中に続けて編集した場合は最新テキストだけを保留し、flushがその保存を待つことを確認する。 */
   it(
     "keeps only the latest pending text and waits for flush",
@@ -141,18 +111,6 @@ describe("ComposerControllerRegistry", () => {
     },
   );
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliary draft flushはdebounce timerを進めずに最新値の保存を開始し、進行中の保存と後続編集を直列に待つ"
-  // oracle = { type = "contract", ref = "Issue #737 Auxiliary draft send and close flush lifecycle" }
-  // fault = "flushが残りdebounceを待つ、またはin-flight保存と並列に後続値を保存する"
-  // observable = "fake timerをtickせずに開始した保存入力、保存最大同時数、flush完了状態"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-draft-persistence-owner flush"
-  // lifecycle = "permanent"
-  // impact = "入力直後の送信・closeが不要な待機を受けるか、保存順逆転で下書きを失う"
-  // distinction = "既存の直列保存testはdebounceMs=0で残りtimerのflush解除を検証しない"
-  // @end-test-value
   /** flushによる即時保存がデバウンス時間を待たず、既に始まった書込みとは直列になることを確認する。 */
   it("flushはdebounceを解除して保存を直列に完了する", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -222,16 +180,6 @@ describe("ComposerControllerRegistry", () => {
     assert.equal(owner.hasPending, false);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Send clear and failure restore are revision guarded against ABA and follow-up input"
-  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
-  // fault = "An old send clears or restores a later edit with the same text"
-  // observable = "owner draft and revision after guarded clear/restore"
-  // observation_boundary = "public-boundary"
-  // scope = "composer-send-lifecycle"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 本文が以前の値に戻っても編集後の版なら古い送信結果で消去・復元しないことを確認する。 */
   it("does not clear or restore after a newer revision", () => {
     const registry = new ComposerControllerRegistry();
@@ -253,17 +201,6 @@ describe("ComposerControllerRegistry", () => {
     assert.equal(registry.capture(owner).draft, "same");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "終了flushの凍結中も、revisionが一致する失敗送信の内部復元だけは本文を戻し、ユーザー編集は凍結解除まで拒否する"
-  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
-  // fault = "終了待ちの凍結が失敗送信の復元まで拒否する、または凍結中のユーザー編集を受理する"
-  // observable = "clear後のrevision guard、凍結中のdraft復元、凍結状態、release後の後続編集"
-  // observation_boundary = "public-boundary"
-  // scope = "composer-send-lifecycle"
-  // lifecycle = "permanent"
-  // distinction = "一般編集と異なり、revision guardedな受付ACK消去・失敗復元は凍結中も反映する"
-  // @end-test-value
   /** 終了時の編集凍結中でも、送信失敗で必要な下書きの復元が許可されることを確認する。 */
   it("restores a failed send while shutdown freeze blocks user edits", () => {
     const registry = new ComposerControllerRegistry();
@@ -296,18 +233,6 @@ describe("ComposerControllerRegistry", () => {
     assert.equal(registry.capture(owner).draft, "follow-up edit");
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Main/Auxiliaryの受付ACKは終了凍結中も一致revisionだけを消費し、後続編集と凍結を保護する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 受付ACKは一致するdraft revisionだけを消す" }
-  // fault = "凍結中のACKが消費済みdraftを残すか、後続revisionを消去する"
-  // observable = "ACK後と凍結解除後のdraft/revision、一般編集の拒否"
-  // observation_boundary = "public-boundary"
-  // scope = "composer guarded acceptance during shutdown"
-  // lifecycle = "permanent"
-  // impact = "受付済み指示の下書き再表示と重複送信を防ぐ"
-  // distinction = "window integrationとは異なりMain/Aux共通controllerのrevision一致と不一致を直接検証する"
-  // @end-test-value
   /** 凍結中でも受理済み版の消去を適用し、後から編集された版はMain・Auxiliaryともに保つことを確認する。 */
   it("consumes accepted revisions during freeze without clearing newer edits", () => {
     for (const kind of ["main", "auxiliary"] as const) {
@@ -337,16 +262,6 @@ describe("ComposerControllerRegistry", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "A failed draft save retains the local latest value and permits explicit retry"
-  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
-  // fault = "A failed save is reported as success or silently discards the latest local draft"
-  // observable = "save outcomes, retained pending text, and retry save input"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-draft-persistence-owner"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 保存結果の不明を失敗として扱い、最新テキストを保持したまま再試行できることを確認する。 */
   it("surfaces save failure and retries the latest value", async () => {
     let attempts = 0;
@@ -389,18 +304,6 @@ describe("ComposerControllerRegistry", () => {
     assert.equal(loads, 3);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "consume後のdurable再取得に失敗しても後続draft保存は失敗を報告し、pendingを保持して明示flushで同じincarnationの現在revisionへ保存できる"
-  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
-  // fault = "consume後の再取得障害を保存成功扱いする、queued draftを捨てる、または再試行を古いdurable revisionへ送る"
-  // observable = "後続enqueueのreject、障害解除後の明示flush成功、hasPending、CAS保存先record"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-draft-consumption-persistence-error"
-  // lifecycle = "permanent"
-  // impact = "ACK待ち中に編集した未保存本文を保存障害で失ったり保存済みと誤認したりせず、利用者が明示再試行できる"
-  // distinction = "SessionWindowの正常ACK/拒否testではconsume後の再取得障害とpending保存失敗後のflush再試行を検証しない"
-  // @end-test-value
   /** 受理済み下書きの消費後に永続版を読み直せなくても、保留中の編集を残して再試行できることを確認する。 */
   it("retains queued edits when consumption revision reload fails", async () => {
     let durable = {
@@ -465,17 +368,6 @@ describe("ComposerControllerRegistry", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "失敗送信の復元はconsumeした版だけへ保存し、復元済値を受理しつつ後続の永続編集と別incarnationを保護する"
-  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
-  // fault = "復元をflushから漏らす、保存障害でpendingを捨てる、または再取得した新しいdraftを古い送信値で上書きする"
-  // observable = "flush成功/失敗、hasPending、永続recordと保存要求"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-failed-send-recovery"
-  // lifecycle = "permanent"
-  // distinction = "通常enqueueの集約testと異なり、Mainによるconsume/復元が保存owner外でrevisionを進めた後の限定復元を検証する"
-  // @end-test-value
   /** 消費された下書きを保存障害から復旧できる一方、後から保存された編集は上書きしないことを確認する。 */
   it("recovers a consumed draft without overwriting a later durable edit", async () => {
     const captured = {

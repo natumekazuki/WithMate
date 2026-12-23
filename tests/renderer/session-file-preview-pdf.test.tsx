@@ -10,18 +10,6 @@ import {
   PDF_READER_ORIGIN,
 } from "../../src-shared/file-explorer/pdf-reader-contract.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Central and detached PDF previews keep header text controls with the correct Quote capability and scope current selections to each reader across reload and file switches"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: PDF header actions and File Preview Window; docs/design/window-architecture.md#pdf-readerの隔離境界" }
-// fault = "Header controls disappear on selection clear or inspection during Reload, Quote appears in detached preview, or a stale or foreign-source response is used for text actions"
-// observable = "Header buttons and disabled state, frame replacement, and Copy/Quote callback text"
-// observation_boundary = "consumer"
-// scope = "SessionFilePreview central/detached PDF host integration"
-// lifecycle = "permanent"
-// impact = "Reading controls become unavailable or an action copies or quotes the wrong PDF text"
-// distinction = "PdfFilePreview unit tests cannot verify consumer placement, Quote capability or resource lifecycle; types and builds cannot detect stale runtime messages"
-// @end-test-value
 /** 中央と別ウィンドウ相当の PDF プレビューで引用の可否を区別し、再読込・ファイル切替前や別フレームの選択をコピーや引用に使わないことを確認する。 */
 test("PDF file headers scope text actions to central and detached reader lifetimes", async () => {
   const dom = new JSDOM("<!doctype html><body><div id='root'></div></body>", {

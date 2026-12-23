@@ -5,18 +5,6 @@ import { runAuxiliarySkillPromptInsertionOperation } from "../../src/chat/auxili
 
 /** プロバイダー別の Skill 挿入内容と、対象なし・対象ありの場合の副作用を確認する。 */
 describe("runAuxiliarySkillPromptInsertionOperation", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "AuxiliaryのClaude Skill選択は検出済みsourcePathをdraft更新へ渡す"
-  // oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-skill-prompt-operation.ts: runAuxiliarySkillPromptInsertionOperation" }
-  // fault = "Auxiliary経路だけSkillのsourcePathを失い、Claudeへ名前だけの指示を送る"
-  // observable = "Auxiliary draft更新callbackに渡された文字列"
-  // observation_boundary = "component-behavior"
-  // scope = "auxiliary-composer-skill-selection"
-  // lifecycle = "permanent"
-  // impact = "AuxiliaryのClaude turnで選択済みSkill本文を特定できない"
-  // distinction = "Main handlerとsnippet単体のtestではAuxiliary独立経路のpath伝搬を確認できない"
-  // @end-test-value
   /** Claude では選択元の SKILL.md を明示した指示を既存下書きの前に追加する。 */
   it("ClaudeのSkill選択ではAuxiliary draftに選択元pathを挿入する", async () => {
     const drafts: string[] = [];

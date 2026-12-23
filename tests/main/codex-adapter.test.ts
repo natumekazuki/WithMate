@@ -201,18 +201,6 @@ class FakeTransport {
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codexに捕捉した公開4方針は初回Turnのnative policyとreviewerになり、独立したread-only Sandboxは変わらない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
-// fault = "Safety Focusedをneverやnative autoに写す、手動を自動にする、またはAuto RunでSandboxを外す"
-// observable = "thread/startとturn/startのapprovalPolicy・approvalsReviewerとSandbox"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapterの初回実行から模擬App Server transportへ送られたRPC"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// distinction = "子作成試験でadapter入力が正しくても、その先のRPCで取り違えた場合を検出する"
-// @end-test-value
 /** 公開承認の四つの選択を初回の thread と turn でそれぞれ native policy と Reviewer へ変換し、独立の読み取り専用 Sandbox は維持する。 */
 it("sends the captured public approval and independent sandbox to the first Codex turn", async () =>
   workspace(async (directory) => {
@@ -254,16 +242,6 @@ it("sends the captured public approval and independent sandbox to the first Code
     }
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex turnは空Depthをthread configとturn requestから省略しnative値を保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "SDK未指定を空文字へ変えるか保存済みnative Depthを固定値へ置換する"
-// observable = "thread/start configとturn/start params"
-// observation_boundary = "public-boundary"
-// scope = "Codex turn Depth forwarding"
-// lifecycle = "permanent"
-// @end-test-value
 /** thread 設定と turn 要求の両方で、未知の native Depth はそのまま送り、空を明示値として送信しない。 */
 it("Codex native Depthは保持し未指定effortはRPCへ送らない", async () => {
   for (const effort of ["", "persistent"]) {
@@ -293,19 +271,6 @@ it("Codex native Depthは保持し未指定effortはRPCへ送らない", async (
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex quota取得はaccount RPCのみを使い成功失敗取消でもtransportを閉じ、API key指定時に別accountへfallbackしない"
-// oracle = { type = "contract", ref = "Issue #827; https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt" }
-// fault = "quota取得でturnやloginを開始する、失敗や取消で子processを残す、API key時にChatGPT quotaを取得する"
-// observable = "quota取得結果、RPC method列、signalとtransportのclose状態"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapterの独立quota取得lifecycle"
-// lifecycle = "permanent"
-// impact = "意図しない課金実行、認証先混同、子process残留が発生する"
-// distinction = "RPC列とabort時cleanupは型検査で保証できず、短いfake transportで検証する"
-// risk_tags = ["authentication", "billing"]
-// @end-test-value
 /** Quota 取得は読み取り RPC 一件に限り、成功・失敗・取消で transport を閉じ、API key があれば別の認証先を試さない。 */
 it("Codex quotaはread専用RPCとcleanupを守りAPI keyを別認証へfallbackしない", async () => {
   const previousKey = process.env.CODEX_API_KEY;
@@ -400,18 +365,6 @@ it("Codex quotaはread専用RPCとcleanupを守りAPI keyを別認証へfallback
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Codex quotaのcleanup失敗は取得失敗となり、実終了まで同workspaceの再取得を拒否する"
-// oracle = { type = "contract", ref = "Issue #827; docs/design/provider-adapter.md Error Handling" }
-// fault = "cleanup失敗を正常取得と扱う、または未終了processがあるのに新processを起動する"
-// observable = "getProviderQuotaTelemetryのrejectと再取得時のfactory呼出回数"
-// observation_boundary = "public-boundary"
-// scope = "quota transportのcleanup所有権と再取得"
-// lifecycle = "permanent"
-// impact = "未終了processが孤立し、重複起動で資源と認証操作が累積する"
-// distinction = "非同期process終了と再取得間の所有権は型検査で保証されない"
-// @end-test-value
 /** レート値が取得できても後処理に失敗すれば取得失敗となり、元のプロセスが実終了するまで二つ目を作らない。 */
 it("Codex quotaはcleanup失敗後も実終了までprocess所有権を保持する", async () => {
   const previousKey = process.env.CODEX_API_KEY;
@@ -471,19 +424,6 @@ it("Codex quotaはcleanup失敗後も実終了までprocess所有権を保持す
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex async構造化質問はcurrent turnで一度ずつ独立表示され、選択肢と自由入力を秘匿化し、回答待ちでもturn終了で失効する"
-// oracle = { type = "contract", ref = "Issue #823; Codex 0.159.0 ThreadItem agentMessage delivery/questions" }
-// fault = "開始完了通知で質問を重複表示する、他turnや最終snapshotから質問を表示する、回答待ちで処理を停止する、または質問にAPI keyを漏らす"
-// observable = "CodexAdapterのelicitation callbackに渡るrequestとsignal、およびrunSessionTurnの完了"
-// observation_boundary = "public-boundary"
-// scope = "Codex foreground native通知から非同期質問callbackとturn終端まで"
-// lifecycle = "permanent"
-// impact = "ユーザーが質問を見落とす、重複回答する、実行が停止する、またはcredentialが画面へ漏れる"
-// distinction = "型検査ではnative通知のscope・重複・非blocking lifecycleとruntime秘匿化を確認できない。合成transportの短い1turnで検証する"
-// risk_tags = ["privacy"]
-// @end-test-value
 /** 現在 turn に属する非同期質問だけを一度ずつ通知し、機密を除去した選択肢を返しつつ、未回答であっても turn 終了時に signal を失効させる。 */
 it("Codex async質問を重複なく非blockingで配信しturn終了で失効する", async () =>
   workspace(async (directory) => {
@@ -574,18 +514,6 @@ it("Codex async質問を重複なく非blockingで配信しturn終了で失効�
     );
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex async質問callbackの同期例外と非同期失敗はturn失敗として通知される"
-// oracle = { type = "contract", ref = "Issue #823; docs/design/provider-adapter.md: provider errors" }
-// fault = "非同期質問callbackの失敗を握り潰してturnを待ち続ける、または未処理Promise rejectionにする"
-// observable = "runSessionTurnのProviderTurnErrorとtransport終了状態"
-// observation_boundary = "public-boundary"
-// scope = "Codex非同期質問のcallback失敗処理"
-// lifecycle = "permanent"
-// impact = "質問表示の失敗が利用者へ伝わらずsessionが実行中のまま残る"
-// distinction = "既存のRPC interaction testは応答不要のasync質問callbackを通らない。同期とPromiseの2ケースで失敗伝播を確認する"
-// @end-test-value
 /** 質問の通知先が同期例外でも Promise 拒否でも turn を失敗で終え、transport を残さない。 */
 it("Codex async質問callbackの失敗をturnエラーとして伝える", async () =>
   workspace(async (directory) => {
@@ -619,18 +547,6 @@ it("Codex async質問callbackの失敗をturnエラーとして伝える", async
     }
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex async質問は外部cancelと連動して回答待ちを失効しturn取消を完了する"
-// oracle = { type = "contract", ref = "Issue #823; docs/design/provider-adapter.md: Cancellation" }
-// fault = "質問待ちsignalをturn cancelに連動せず回答UIと処理を残す"
-// observable = "質問callbackのsignalとrunSessionTurnのcanceled ProviderTurnError"
-// observation_boundary = "public-boundary"
-// scope = "Codex非同期質問中の外部取消"
-// lifecycle = "permanent"
-// impact = "取消済みturnの質問を回答できる状態が残り誤った追加入力を誘発する"
-// distinction = "既存のturn cancel testには非同期質問のsignalがない。合成質問1件でcancelとの接続を検証する"
-// @end-test-value
 /** 非同期質問を表示中に外から turn を取り消すと、取消結果が返り、質問の待機 signal も失効する。 */
 it("Codex async質問の待機を外部cancelと連動する", async () =>
   workspace(async (directory) => {
@@ -663,18 +579,6 @@ it("Codex async質問の待機を外部cancelと連動する", async () =>
     assert.equal(questionSignal?.aborted, true);
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex MCPの取得済みcontentとstructured false/0・明示空結果はliveと通常artifactに一致して残り、未取得は入力で補完せず失敗・取消でもpartial結果と個別error/statusを維持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Boundary / Session Flow 8-10; src-electron/providers/codex/codex-turn-events.ts: CodexTurnItem mcpToolCall result" }
-// fault = "content-onlyをargumentsへ置換する、false/0や空contentを未取得と混同する、errorまたはturn終端で取得結果を消す、結果のsecretや巨大出力をそのまま公開する"
-// observable = "実Workerを使うCodexAdapterのprogress stepsとcompleted/failed/canceled result.artifact.operationTimelineのdetails・ID・status・error・exitCode"
-// observation_boundary = "public-boundary"
-// scope = "Codex MCP native通知から通常artifactとlive callbackまで"
-// lifecycle = "permanent"
-// impact = "利用者が取得済みtool結果をDetailsで読めない、入力を結果と誤認する、またはcredentialを公開する"
-// distinction = "projection単体や型検査ではadapterの成功・partial artifact接続と実Worker redactionを確認できない。短い合成通知の3終端ケースで接続を維持する"
-// @end-test-value
 /** 取得済み MCP 結果の false・0・空と未取得を区別し、秘匿・省略済みの表示値を live と成功・失敗・取消の成果物で一致させる。 */
 it("Codex MCPの取得結果をliveと成功・失敗・取消artifactへ保持する", async () =>
   workspace(async (directory) => {
@@ -834,19 +738,6 @@ it("Codex MCPの取得結果をliveと成功・失敗・取消artifactへ保持�
     }
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "CodexはGlossary・SessionのHTTP設定を渡しcredentialをprocess envだけへ置き、既存の既知managed設定だけへ無効化overrideを渡して第三者設定を上書きせずWorker出力からtokenを除去する"
-// oracle = { type = "contract", ref = "docs/adr/027-shared-localhost-http-mcp-turn-identity.md" }
-// fault = "tokenをargvやthread設定へ埋める、既存managed設定の無効化を欠落させる、第三者serverを上書きする、またはWorker投影からtokenを漏らす"
-// observable = "transport作成envとargv、config/readとthread/startの送信params、runSessionTurnの確定結果"
-// observation_boundary = "consumer"
-// scope = "Codex foreground HTTP MCP bootstrap and Worker projection"
-// lifecycle = "permanent"
-// impact = "native設定のvalidationに失敗してturnを開始できないか、第三者MCPが失われ、credentialが監査へ漏れる"
-// distinction = "既存env testはHTTP tokenを扱わず、SDK型はnested native設定の存在依存やWorker越しの秘匿化を検査できない。fake transportでモデル通信せず確認する"
-// risk_tags = ["privacy", "authentication"]
-// @end-test-value
 /** HTTP MCP の token はプロセス環境のみに渡し、既存 managed 設定だけを無効化する。取得結果に echo された token も投影で秘匿する。 */
 it("CodexのHTTP MCP credentialと既存native設定の境界を保つ", async () =>
   workspace(async (directory) => {
@@ -934,19 +825,10 @@ it("CodexのHTTP MCP credentialと既存native設定の境界を保つ", async (
     assert.doesNotMatch(JSON.stringify(output), /opaque-http-token/);
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex progressは変更stepだけを渡し、resolved event burst中でもmacrotaskを実行する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Codex projection owner; src-electron/providers/codex/codex-adapter.ts: executeTurn" }
-// fault = "1step変更で既存全stepを変更扱いするか、同期event連鎖でMainのtimerを飢餓させる"
-// observable = "実adapter callbackのchanged step ID列と、受信済みburstの全event読取前に予約したsetImmediateの実行位置"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter progress owner and scheduling"
-// lifecycle = "permanent"
-// impact = "多数operationの履歴増幅と制御応答の遅延を防ぐ"
-// distinction = "共有map単体や型検査ではnative eventからcallbackへの変更情報とevent-loop接続を確認できない"
-// @end-test-value
-/** 通知バーストの途中で予約した macrotask が実行され、live には一件の変更を未変更の step と一緒に再送しない。 */
+/**
+ * 通知バーストの途中で予約した macrotask が実行され、live には一件の変更を未変更の step と一緒に再送しない。
+ * 受信済みの通知が続くと、解決済みの Promise を await するだけでは Main のタイマーに処理が回らない。
+ */
 it(
   "Codexは変更stepだけを渡しevent burst中にもmacrotaskへyieldする",
   { timeout: 10_000 },
@@ -1042,18 +924,6 @@ it(
     }),
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "Worker liveで消費済みの変更は応答直前の取消でもMainへ一度配送し、失敗したlive要求の未配送変更は終端flushしpartial artifactとcleanupを維持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Codex projection owner / Streaming Policy" }
-// fault = "取消signalで受信済み変更を捨てるか、live拒否後に終端変更またはpartial operationを失う"
-// observable = "実Worker経由adapterの変更callbackにあるID/details・閉じたinputAvailable・ProviderTurnError partial artifact・transport閉鎖"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter live response cancellation and rejected live flush"
-// lifecycle = "permanent"
-// impact = "Main snapshotと取消時Detailsに取得済み操作が欠落するか失敗を成功と誤認する"
-// distinction = "通常取消testはWorkerが変更を消費した後からcallbackまでのsignal競合を固定せず、final consumer拒否とは別の配送境界。2件の短いfixtureで確認する"
-// @end-test-value
 /** live 応答が消費済みなら取消と交差しても変更を一度届け、応答が拒否された場合は終端 flush で操作詳細を回収する。 */
 it(
   "live応答と取消の交差でも変更を届けlive拒否時は終端flushする",
@@ -1150,18 +1020,6 @@ it(
       }
     }),
 );
-// @test-value v2
-// kind = "invariant"
-// claim = "cleanup失敗はnative completed/failed/interruptedの結果を変えず診断を残し実終了まで競合実行を拒否する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "close例外で確定outcomeを上書きするか終了未確認のprocessと再実行を重複させる"
-// observable = "run結果またはProviderTurnError、履歴診断、cleanup完了前後のsession/workspace/thread再実行"
-// observation_boundary = "component-behavior"
-// scope = "codex-adapter terminal cleanup"
-// lifecycle = "permanent"
-// impact = "完了結果の喪失と同一workspaceでのprocess競合を防止する"
-// distinction = "transport単体ではnative結果とadapterの再実行入口の組合せを確認できない"
-// @end-test-value
 /** native の完了・失敗・中断を後処理エラーで置き換えず、実終了まで同一 Session・workspace・thread の実行を拒む。 */
 it("cleanup失敗をoutcomeから分離し実終了まで再実行を拒否する", async () =>
   workspace(async (directory) => {
@@ -1257,18 +1115,6 @@ it("cleanup失敗をoutcomeから分離し実終了まで再実行を拒否す�
     }
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "steer履歴は一致ACKで受理した本文と添付のみを対応turnへ秘匿・上限付きで保存する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "追加入力を履歴から落とす、拒否入力を受理扱いする、または秘密値と巨大本文を未制限で保存する"
-// observable = "実送信paramsとproviderMetadataの本文・file/image・turn ID・秘匿・サイズ"
-// observation_boundary = "component-behavior"
-// scope = "codex-adapter steer artifact"
-// lifecycle = "permanent"
-// impact = "turn中の指示変更を履歴できず、秘密情報や過大なpayloadが保存されることを防ぐ"
-// distinction = "共有履歴helperではACK確認とnative steer送信内容の関連付けを検査できない"
-// @end-test-value
 /** 一致 ACK を得た steer の本文・添付は対応 turn の履歴に残るが、秘密値や拒否された入力を保存せず、巨大な入力も上限付きにする。 */
 it("受理steerの本文と添付を秘匿してbounded履歴へ残す", async () =>
   workspace(async (directory) => {
@@ -1365,18 +1211,6 @@ it("受理steerの本文と添付を秘匿してbounded履歴へ残す", async (
     assert.ok(sent.input[0].text.includes("fake-steer-key"));
     assert.equal(result.assistantText, "done");
   }));
-// @test-value v2
-// kind = "contract"
-// claim = "terminal control callbackが非同期未完了の間はCodex turnを成功にせず、解決は正常結果、拒否はpartial付きfailureとして返す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Streaming Policy / Codex projection owner" }
-// fault = "即時control通知のPromiseをdrainせず、未完了または後発拒否を正常終了にする"
-// observable = "control受付後のrunSessionTurnのsettlementと解決後の本文、拒否時のProviderTurnError"
-// observation_boundary = "public-boundary"
-// scope = "Codex async terminal control consumer"
-// lifecycle = "permanent"
-// impact = "consumerの未完了・失敗を成功へ置換して終了後の状態と保存結果を誤認する"
-// distinction = "既存slow live testは通常snapshotを止めるだけで、独立したcontrol callbackのPromiseを止めない"
-// @end-test-value
 /** 入力閉鎖の非同期通知が完了するまで turn の結果を決めず、解決なら本文、拒否なら本文を含む部分結果とエラーを返す。 */
 it(
   "Codexは非同期control callbackの完了と拒否をturn結果へ反映する",
@@ -1480,18 +1314,6 @@ function completed(items: unknown[] = [], status = "completed") {
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "未対応通知はprogress callbackの有無やterminal成否にかかわらず受信ごとに既存loggerへ出し、取得済み本文とnative terminal結果を維持する"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-projection-owner.ts; docs/design/app-log-base.md#provider-diagnostic-log-policy" }
-// fault = "progressなしや失敗時に診断を失う、通知をまとめて消す、scope外・Main処理済み通知も記録する、または診断でterminalを変える"
-// observable = "Adapter loggerの種別・相関ID・method/params列、返却本文またはProviderTurnErrorのpartial本文"
-// observation_boundary = "public-boundary"
-// scope = "Codex adapter unhandled notification logging"
-// lifecycle = "permanent"
-// impact = "正常な未対応通知を利用者が調査できず、または実行の成功失敗を誤認する"
-// distinction = "Worker単体testではMain loggerへの配線、callbackなしの経路、失敗時のbatch回収を検出できない"
-// @end-test-value
 /** 現在 scope の未対応通知だけを受信順に logger へ渡し、progress callback の有無に関係なく確定結果または失敗部分の本文を保持する。 */
 it("未対応通知を既存loggerへ出しterminal結果とpartialを維持する", async () =>
   workspace(async (directory) => {
@@ -1559,18 +1381,6 @@ it("未対応通知を既存loggerへ出しterminal結果とpartialを維持す�
     }
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "idle受信中の取消とtransport失敗は待機を解除し元の原因・取得済み本文とDetailsをpartialに保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: CodexAdapter / Error Handling" }
-// fault = "idle waiterを解除しない、closeの汎用errorで元原因を隠す、またはpartial本文と操作結果を捨てる"
-// observable = "ProviderTurnErrorのmessage・canceled・partial本文/操作Details、interrupt requestとtransport.closed"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter idle event wait cancellation and transport failure"
-// lifecycle = "permanent"
-// impact = "取消不能なturnと切断時の取得済み結果消失を防ぐ"
-// distinction = "既存terminal失敗とabort callback失敗はidle受信を単独で解除した元原因とDetailsを確認しない。短い2ケースを実Workerで処理する"
-// @end-test-value
 /** 受信が idle のときの外部取消と切断で元の待機を解除し、原因と取得済み本文・操作詳細を部分結果に残す。 */
 it(
   "idle受信の取消とtransport失敗を元原因・partial付きで解除する",
@@ -1652,18 +1462,6 @@ it(
     }),
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "idle受信中のprojection Worker失敗はclose経由で待機を解除しWorker原因を報告してWorkerを終了する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Codex projection owner / Error Handling" }
-// fault = "Worker失敗後にnextEventが停止し続ける、close errorがWorker原因を上書きする、またはWorkerを解放しない"
-// observable = "ProviderTurnErrorのmessage/canceled、transport.closed、実Worker terminate完了と終了threadId"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter idle transport wait with pending projection Worker request"
-// lifecycle = "permanent"
-// impact = "Worker故障でturnが停止し取消・再実行できなくなることを防ぐ"
-// distinction = "projection client単体ではadapterのidle受信解除と原因選択を通らない。実Workerの一要求を保持してerror eventを注入する短いケース"
-// @end-test-value
 /** 実投影 Worker の処理待ちと transport の idle 受信が重なっても、Worker 障害を原因として turn を閉じ、Worker 自体も終了する。 */
 it(
   "idle受信中のWorker失敗を元原因で返してWorkerを解放する",
@@ -1729,19 +1527,10 @@ it(
     }),
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "EOF前に受信済みの本文・Details・completedは到着順に処理し、completedなしのEOFだけを失敗にする"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: CodexAdapter native terminal and EOF" }
-// fault = "transport終端errorをFIFOより先に扱って受信済み結果を捨てる、またはEOFを成功にする"
-// observable = "実stdio transportを使うadapterのcompleted結果と切断partial本文/Details・canceled、transport.state"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter buffered native events before stdio EOF"
-// lifecycle = "permanent"
-// impact = "Providerが出力後に切断した場合の正常結果と取得済みpartialの消失を防ぐ"
-// distinction = "FakeTransportのterminal testは実EOFとACK前FIFOを通らずtransport単体はWorkerの最終投影を確認しない。2つの短いローカルNode processのみ使う"
-// @end-test-value
-/** 実 stdio が EOF になる前に受信した本文・操作詳細を順に適用し、終端通知があった場合だけ成功とする。 */
+/**
+ * 実 stdio が EOF になる前に受信した本文・操作詳細を順に適用し、終端通知があった場合だけ成功とする。
+ * FakeTransport では開始応答前の通知と実際の EOF の競合を再現できない。
+ */
 it(
   "実stdioのEOF前completedと取得済み本文・Detailsを保持する",
   { timeout: 10_000 },
@@ -1804,19 +1593,10 @@ setInterval(() => {}, 1000);
     }),
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codexの一時errorはlive timerを待たず秘匿済みprogressで通知され、有効itemの回復で解除される"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Streaming Policy / Codex projection owner" }
-// fault = "errorをcoalesced snapshotだけへ渡して次itemの回復で通知前に失う、またはcontrolへsecretを残す"
-// observable = "live timer停止中の実adapter progressのerror列、変更step列、回復本文と正常結果"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter transient error control through shared projection Worker"
-// lifecycle = "permanent"
-// impact = "再接続中の一時失敗を利用者が確認できず原因把握できないこととsecret漏洩を防ぐ"
-// distinction = "state単体のerror解除testはWorker応答とadapterの33ms coalescing間の通知消失を観測しない"
-// @end-test-value
-/** live timer を止めても現在 thread の一時エラーだけが即時に秘匿表示され、正常な item の到着で表示が解除される。 */
+/**
+ * live timer を止めても現在 thread の一時エラーだけが即時に秘匿表示され、正常な item の到着で表示が解除される。
+ * 通常の進捗とまとめると、次の通知で回復したときにエラーが表示前に消えてしまう。
+ */
 it("Codexはlive timer前に一時errorを通知して回復時に解除する", async (context) =>
   workspace(async (directory) => {
     const transport = new FakeTransport();
@@ -1877,18 +1657,6 @@ it("Codexはlive timer前に一時errorを通知して回復時に解除する",
     }
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "遅いlive consumer中も承認が進みterminal／取消は入力を直ちに閉じfinal／partial本文をflushする"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Codex projection owner / Streaming Policy" }
-// fault = "live待ちを承認の前提にする、terminal／取消後も入力を許す、最後の本文を落とす"
-// observable = "live handler停止中の承認応答、停止解除前のinputAvailable、最終結果または取消partial本文"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter independent live, 履歴 and control delivery"
-// lifecycle = "permanent"
-// impact = "描画の遅いWindowが保存・承認・取消を止めず取得済み応答を維持する"
-// distinction = "Worker client単体とRuntimeのslow writer testでは実adapterのlive timerと承認・取消の並行経路を通らない"
-// @end-test-value
 /** 本文 consumer を保留しても承認に応答でき、終端・取消で先に入力を閉じて最後の全文を通常または部分結果に返す。 */
 it(
   "live consumerが遅くても承認・terminalと取消を独立させる",
@@ -2010,18 +1778,6 @@ async function workspace<T>(
     await rm(directory, { recursive: true, force: true });
   }
 }
-// @test-value v2
-// kind = "contract"
-// claim = "最終snapshotのconsumer rejectionを成功へ変換せず取得済み本文とcleanupを維持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Streaming Policy / Codex projection owner" }
-// fault = "timer前に完了したturnのfinal progress rejectionをwarnだけに変換する"
-// observable = "本文付きcallbackの回数、ProviderTurnError message・partial本文・canceled、transport.closed"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter final-only progress failure"
-// lifecycle = "permanent"
-// impact = "live表示consumerが失敗したturnを正常完了と誤認させず取得済み応答を保持する"
-// distinction = "通常progress失敗testではcoalescing後のfinallyだけで届く本文consumer失敗を検出できない;短いfake transportで確認する"
-// @end-test-value
 /** タイマーを使わず届く本文付き最終 snapshot が一度だけ拒否された場合、取得本文を部分結果に残し transport を閉じる。 */
 it("最終snapshotのconsumer rejectionをpartial付き失敗へ伝播する", async (context) =>
   workspace(async (directory) => {
@@ -2054,18 +1810,6 @@ it("最終snapshotのconsumer rejectionをpartial付き失敗へ伝播する", a
     }
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "terminal controlの遅延consumer rejectionもturn結果へ伝播しnative終端で追加入力は先に閉じる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Streaming Policy / Codex projection owner" }
-// fault = "final snapshot配送後に受けたterminal control rejectionを正常turn結果へ変換する"
-// observable = "final snapshot後のsteer拒否とcontrol reject後のProviderTurnError message・partial本文"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter delayed terminal control consumer"
-// lifecycle = "permanent"
-// impact = "制御consumer失敗を正常完了と誤認せず入力受付と実行結果を一致させる"
-// distinction = "同期callback失敗とslow live testではfinal配送後にrejectするcontrol Promiseを検知できない;明示gateのfake transportで確認する"
-// @end-test-value
 /** 最終本文が先に届いても制御 callback の結果を待ち、追加入力は既に閉じたまま、遅い拒否を本文付きの失敗として返す。 */
 it("final配送後のterminal control rejectionをpartial付き失敗へ伝播する", async () =>
   workspace(async (directory) => {
@@ -2133,19 +1877,10 @@ it("final配送後のterminal control rejectionをpartial付き失敗へ伝播�
     }
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "AbortSignalからのcontrol同期throwを未捕捉例外にせず取消partial結果へ伝播する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Streaming Policy / Error Handling" }
-// fault = "Promise.resolveの引数評価で同期callback例外がabort listenerから漏れる"
-// observable = "abort後のProviderTurnError message・canceled・partial本文とtransport.closed"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter AbortSignal control callback"
-// lifecycle = "permanent"
-// impact = "取消操作でMainの未捕捉例外を発生させず取得済み応答と取消状態を保持する"
-// distinction = "非同期rejectionや通常通知からのthrowではAbortSignalの同期listener境界を通らない;fake transportの本文配送後に取消する"
-// @end-test-value
-/** 外部取消の入力閉鎖 callback が同期例外を投げても、取消フラグと取得済み本文を持つ部分結果に回収する。 */
+/**
+ * 外部取消の入力閉鎖 callback が同期例外を投げても、取消フラグと取得済み本文を持つ部分結果に回収する。
+ * Promise を返す前に投げた例外は、非同期の拒否と違って AbortSignal のリスナーから漏れ得る。
+ */
 it("abort controlの同期throwを取消partial結果へ閉じ込める", async () =>
   workspace(async (directory) => {
     const transport = new FakeTransport();
@@ -2188,18 +1923,6 @@ it("abort controlの同期throwを取消partial結果へ閉じ込める", async 
     });
     assert.equal(transport.closed, true);
   }));
-// @test-value v2
-// kind = "invariant"
-// claim = "native itemの到着順とdeltaからassistant本文を確定する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "completed itemを再連結して本文を重複させる"
-// observable = "stream中と確定後のassistant本文"
-// observation_boundary = "component-behavior"
-// scope = "codex-native-projection"
-// lifecycle = "permanent"
-// impact = "Codex実行の会話継続、履歴または権限が失われる"
-// distinction = "型検査では検出できないnative通知と実行結果の対応を検証する"
-// @end-test-value
 /** 途中 delta は確定 item で置き換わり、同じ item が最終一覧に再登場しても二重連結せず到着順の本文を返す。 */
 it("native agentMessageは到着順、deltaとcompletedの置換で連結する", () => {
   const state = createCodexTurnStreamState("thread-1");
@@ -2230,18 +1953,6 @@ it("native agentMessageは到着順、deltaとcompletedの置換で連結する"
   );
   assert.equal(getLiveCodexAssistantText(state), "確定\n\n次");
 });
-// @test-value v2
-// kind = "invariant"
-// claim = "異なるthreadとturnの通知は現在の結果を汚染しない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "別turn本文とusageを現在turnへ投影する"
-// observable = "現在turnのassistant本文とusage"
-// observation_boundary = "component-behavior"
-// scope = "codex-native-projection"
-// lifecycle = "permanent"
-// impact = "Codex実行の会話継続、履歴または権限が失われる"
-// distinction = "型検査では検出できないnative通知と実行結果の対応を検証する"
-// @end-test-value
 /** 他 thread または他 turn の通知から本文・使用量を取り込まず、現在 turn の使用量だけを保持する。 */
 it("native通知のthreadとturn scopeを保持する", () => {
   const state = createCodexTurnStreamState("thread-1");
@@ -2304,18 +2015,6 @@ it("native通知のthreadとturn scopeを保持する", () => {
     reasoningOutputTokens: 1,
   });
 });
-// @test-value v2
-// kind = "invariant"
-// claim = "retry error後の同scope有効item activityでlive diagnosticを解除し別scopeや未知deltaでは解除せずterminal failureを保持する"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
-// fault = "復帰したassistant生成中も古い再接続errorをlive alertへ出す、または別scope activityでerrorを隠す"
-// observable = "terminal前のassistantText streamErrorMessage turnCompletedとfailed terminal後のerror"
-// observation_boundary = "component-behavior"
-// scope = "codex-native-projection"
-// lifecycle = "permanent"
-// impact = "回答生成が正常再開した現在状態を失敗と誤表示する"
-// distinction = "確定結果と型検査では途中のdiagnostic解除とscope guardを検出できない"
-// @end-test-value
 /** 現 scope の有効な item 操作だけが再試行中の表示を解除し、失敗終端が確定した後は後続 item で上書きしない。 */
 it("同scopeのitem再開だけでretry diagnosticを解除しterminal failureを保持する", () => {
   for (const method of [
@@ -2377,19 +2076,10 @@ it("同scopeのitem再開だけでretry diagnosticを解除しterminal failure�
     assert.equal(state.streamErrorMessage, "provider failed");
   }
 });
-// @test-value v2
-// kind = "invariant"
-// claim = "保存threadIdをexcludeTurns付きで明示resumeし、新規作成にはresume専用指定を送らず、失敗時も新規threadへ切替せず送信時modelとmax/ultraを含むdepth・権限設定をnative requestへ送る"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "不要な過去turn返送を要求してresume応答を肥大化させる、新規作成へresume専用指定を送る、保存sessionを新規threadへ置換する、sandbox rootsを落とす、または送信時model/depthを保存値や上限値へ置換する"
-// observable = "thread/start・thread/resumeとturn/startの送信params、resume失敗後のrequestとpartial threadId"
-// observation_boundary = "component-behavior"
-// scope = "codex-adapter"
-// lifecycle = "permanent"
-// impact = "長い履歴の不要な一括返送による有限受信上限超過で再開が失敗する、または会話継続・履歴・権限が失われる"
-// distinction = "型検査やtransport単体では検出できないadapterの新規/再開request選択とparamsを、既存の軽量mockで検証する"
-// @end-test-value
-/** 再開時はスレッドを維持しつつ、この Turn に保存された指示を組み立て済みの入力に含めて送る。 */
+/**
+ * 再開時はスレッドを維持しつつ、この Turn に保存された指示を組み立て済みの入力に含めて送る。
+ * 過去の Turn まで返すと、長いスレッドでは再開応答が受信上限を超えてしまう。
+ */
 it("foregroundは保存thread resumeとnative設定、履歴結果を維持する", async () =>
   workspace(async (directory) => {
     const fresh = new FakeTransport();
@@ -2555,18 +2245,6 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     assert.equal(failed.closed, true);
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "retry通知後もterminal statusで成否を決めpartialを保持し、You've hit your usage limit.・purchase more credits・try again atの3句が揃う失敗だけをusage_limit、1句でも欠ければunknownとする"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md; accepted contract: Codex usage_limit classification requires usage-limit, credits and retry-time markers" }
-// fault = "retry中のerrorで成功terminalを失敗にする、partialを捨てる、取消を誤分類する、またはusage limitのreasonを欠落・誤検出する"
-// observable = "completed結果とProviderTurnErrorのpartialResult canceled message reason"
-// observation_boundary = "component-behavior"
-// scope = "codex-adapter"
-// lifecycle = "permanent"
-// impact = "Codex実行の会話継続、履歴または権限が失われる"
-// distinction = "型検査では検出できないnative通知と実行結果の対応を検証する"
-// @end-test-value
 /** 再試行通知を終端扱いせず、成功・切断・失敗・中断でも取得本文と操作を保持し、利用上限は三つの文言が揃った失敗だけに分類する。 */
 it("retry通知後はterminalで成否を決め切断と失敗時のpartialを回収する", async () =>
   workspace(async (directory) => {
@@ -2665,18 +2343,6 @@ it("retry通知後はterminalで成否を決め切断と失敗時のpartialを�
       assert.equal(transport.closed, true);
     }
   }));
-// @test-value v2
-// kind = "invariant"
-// claim = "active turn限定でsteerしterminal後は同じIDも送信しない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "terminal後の入力を次turnとして実行する"
-// observable = "turn/steer request数とterminal後の拒否"
-// observation_boundary = "component-behavior"
-// scope = "codex-adapter"
-// lifecycle = "permanent"
-// impact = "Codex実行の会話継続、履歴または権限が失われる"
-// distinction = "型検査では検出できないnative通知と実行結果の対応を検証する"
-// @end-test-value
 /** 現 turn の ID を指定した steer だけが RPC に届き、終端後は同じ ID の追加入力でも送信しない。 */
 it("steerはexpectedTurnIdを送信しterminalで入口を閉じる", async () =>
   workspace(async (directory) => {
@@ -2732,18 +2398,6 @@ it("steerはexpectedTurnIdを送信しterminalで入口を閉じる", async () =
     );
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "異なるforeground runtimeOwnerのagent-runtime envを分離し親env不変でlive artifact error logからsecretを除去する"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts: createTransport / executeTurn / buildTurnResult; docs/design/provider-adapter.md: Codex projection owner" }
-// fault = "bindingか共有runtime owner selectorを欠落・再利用するか出力secretをUIへ公開する"
-// observable = "2 ownerのtransport env、process.env、live state、返却artifact.operationTimeline/providerMetadata、ProviderTurnError.messageとlogger出力"
-// observation_boundary = "component-behavior"
-// scope = "codex-adapter"
-// lifecycle = "permanent"
-// impact = "会話履歴とMCPのsession権限が誤ったSessionへ流れる"
-// distinction = "native通知と環境設定の実行時投影を確認し型検査では代替できない"
-// @end-test-value
 /** 二つの実行 owner ごとに固有の環境を渡し、親環境は変更せず、echo された秘密を live・成果物・失敗・ログに残さない。 */
 it("fresh process bindingを2 foreground ownerで分離し全出力境界をredactする", async () =>
   workspace(async (directory) => {
@@ -2883,18 +2537,6 @@ it("fresh process bindingを2 foreground ownerで分離し全出力境界をreda
     assert.deepEqual({ ...process.env }, parentEnvironment);
     assert.ok(transports.every((transport) => transport.closed));
   }));
-// @test-value v2
-// kind = "invariant"
-// claim = "native fileChangeのkindを変更一覧へ正規化し、通知された差分本文とcollaborationを履歴に保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "App Serverのkind objectを解釈せず変更一覧を失う"
-// observable = "artifact.changedFilesとoperationTimeline"
-// observation_boundary = "component-behavior"
-// scope = "codex-adapter"
-// lifecycle = "permanent"
-// impact = "利用者が変更されたfileや委譲作業の履歴を履歴で確認できなくなる"
-// distinction = "変更一覧と操作履歴の両方を実行結果で確認する"
-// @end-test-value
 /** native の fileChange を相対パスと edit に変換し、協同ツールの wait を別種の履歴操作として残す。 */
 it("native fileChangeとcollaborationをartifactへ投影する", async () =>
   workspace(async (directory) => {
@@ -2947,18 +2589,6 @@ it("native fileChangeとcollaborationをartifactへ投影する", async () =>
     );
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex活動は識別可能なOperationsとして保存・復元され、画像の本文挿入をせず未知itemの診断だけを残す"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts; https://github.com/natumekazuki/WithMate/issues/931" }
-// fault = "activityをunknownへ落とす、artifact保存でID/pathを失う、画像を本文へ追加する、または未知itemのwarningを抑制する"
-// observable = "Adapter結果・SessionStorage再open後のoperationTimeline・本文・providerMetadataとwarning log"
-// observation_boundary = "public-boundary"
-// scope = "Codex native activity adapter and normal history"
-// lifecycle = "permanent"
-// impact = "利用者が画像確認の対象や背景活動を履歴で識別できず、未対応診断も信用できなくなる"
-// distinction = "projection Worker単体では最終artifactと通常履歴の保存・復元およびadapter loggingの配線を確認できない"
-// @end-test-value
 /** 画像参照・待機・コンテキスト圧縮・子活動を本文に混ぜず Operations として再読込でき、未知 item だけを警告する。 */
 it("native activitiesをOperationsへ保存し未知itemだけを警告する", async () =>
   workspace(async (directory) => {
@@ -3067,18 +2697,6 @@ it("native activitiesをOperationsへ保存し未知itemだけを警告する", 
       storage.close();
     }
   }));
-// @test-value v2
-// kind = "invariant"
-// claim = "大きいnative commandとMCP出力をliveとartifactの省略marker付きpreviewへ投影しassistant本文を保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "大きい操作出力をliveまたはartifactへ全文投影する、省略markerを落とす、またはassistant本文を失う"
-// observable = "live stepsとartifact操作detailsのtruncation marker、assistant本文"
-// observation_boundary = "component-behavior"
-// scope = "codex-native-projection"
-// lifecycle = "permanent"
-// impact = "大きいtool出力がUIと通常履歴へ不要に複製され、省略表示や会話本文が失われる"
-// distinction = "shared予算helper testではCodexのnative projection配線を確認できない"
-// @end-test-value
 /** 大きな command と MCP 出力の詳細を live と成果物の両方で省略表示にし、独立の assistant 本文は欠落させない。 */
 it("native commandとMCPの大きい出力をlive artifact予算へ投影する", async () =>
   workspace(async (directory) => {
@@ -3137,18 +2755,6 @@ it("native commandとMCPの大きい出力をlive artifact予算へ投影する"
     assert.equal(transport.closed, true);
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "native thread累計から現在turnの全model response分だけを履歴usageに集計する"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "last responseだけを保存するかresume前turnを現在turnへ加算する"
-// observable = "複数usage通知後のstate.usage"
-// observation_boundary = "component-behavior"
-// scope = "codex-native-projection"
-// lifecycle = "permanent"
-// impact = "利用者のturn token使用量とmemory抽出閾値を誤る"
-// distinction = "複数responseと重複通知の集計は型検査では確認できない"
-// @end-test-value
 /** 再開前の累計を baseline にして現 turn の複数応答分を集計し、同じ累計の重複通知では加算しない。 */
 it("native token usageはthread baselineからturn差分を集計する", () => {
   const state = createCodexTurnStreamState("thread-1");
@@ -3189,19 +2795,10 @@ it("native token usageはthread baselineからturn差分を集計する", () => 
   assert.deepEqual(state.usage, breakdown(30, 12));
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "terminalより後に返るsteer成功ACKも受理済みとして成功にし対応turnの履歴と通常診断へ残す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "終端処理後の成功ACKを失敗へ置換し入力draftを復元させる"
-// observable = "terminal先行時のsteer promise結果、turn providerMetadataと未対応扱いしないinfo診断log"
-// observation_boundary = "component-behavior"
-// scope = "codex-adapter"
-// lifecycle = "permanent"
-// impact = "受理済み追加入力の重複再送または有効な対話の喪失を防ぐ"
-// distinction = "実stdio transportのcloseによるpending RPC rejectとterminal先行ACKの競合を短いNode子processで検証する"
-// @end-test-value
-/** 実 stdio で終端より遅れた steer の成功 ACK を破棄せず、元 turn の受理履歴と info 診断まで残す。 */
+/**
+ * 実 stdio で終端より遅れた steer の成功 ACK を破棄せず、元 turn の受理履歴と info 診断まで残す。
+ * 実際の通信では、終端通知で接続を閉じると応答待ちの RPC まで失敗し、受理済みの入力を再送しかねない。
+ */
 it(
   "steer成功ACKはterminalが先に届いても受理結果を保持する",
   { timeout: 5_000 },
@@ -3274,19 +2871,10 @@ setInterval(() => {}, 1000);
     }),
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "実stdioのACK前burstは全本文・ツール結果・承認を保持し、別thread通知を破棄してWorker配送をbatch化する"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
-// fault = "正常burstを拒否する、本文/承認を失う、別thread通知をWorkerへ転送する、またはevent毎にWorkerへ往復する"
-// observable = "全assistantTextとtool出力、承認回数、transport close、実Worker境界の配送回数とevent数/scope"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter with real stdio transport and projection Worker"
-// lifecycle = "permanent"
-// impact = "開始直後や再開時のburstが有効なturnを中断し本文とツール結果を失うことを防ぐ"
-// distinction = "FakeTransportの既存burst testは受信キューを通らない;短いローカルNode processでACK前滞留と全量projectionを確認する"
-// @end-test-value
-/** 開始 ACK 前の実 stdio バーストをまとめて Worker へ渡し、別 thread を除いた全本文と承認後のツール結果を保持する。 */
+/**
+ * 開始 ACK 前の実 stdio バーストをまとめて Worker へ渡し、別 thread を除いた全本文と承認後のツール結果を保持する。
+ * FakeTransport では、開始応答を待つ間に通知が実際の受信キューにたまる状況を再現できない。
+ */
 it(
   "実stdioの小delta burstを全量処理して承認後にturnを完了する",
   { timeout: 10_000 },
@@ -3388,18 +2976,6 @@ setInterval(() => {}, 1000);
     }),
 );
 
-// @test-value v2
-// kind = "invariant"
-// claim = "current threadのMCP requestでturnIdがnullでも共通UIへ渡す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "nullable turnIdを別turnと誤認し有効なelicitationを拒否する"
-// observable = "共通UI requestとnative response"
-// observation_boundary = "component-behavior"
-// scope = "codex-adapter"
-// lifecycle = "permanent"
-// impact = "有効なMCP対話が拒否され利用者が回答できなくなる"
-// distinction = "interaction helper単体ではadapterのthread/turn scope判定を通らずnullable turnIdの誤拒否を検出できない"
-// @end-test-value
 /** 現 thread の MCP 要求では turnId が null でも UI に一度渡し、decline を native 応答へ反映する。 */
 it("MCP elicitationのnullable turnIdをcurrent threadにscopeする", async () =>
   workspace(async (directory) => {
@@ -3444,19 +3020,6 @@ it("MCP elicitationのnullable turnIdをcurrent threadにscopeする", async () 
     assert.deepEqual(response, { action: "decline", content: null });
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "設定API keyと継承keyはephemeral公式loginへ送りkeyなしはCLI認証を維持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "keyをenvに置くだけで無視し、またはkeyなしでも認証を変更する"
-// observable = "process argv、login request paramsとthread request順序"
-// observation_boundary = "component-behavior"
-// scope = "codex-api-key-auth"
-// lifecycle = "permanent"
-// risk_tags = ["authentication", "privacy"]
-// impact = "明示API keyを無視して別accountで実行したりCLI認証storeや履歴へkeyを書き込む"
-// distinction = "API key選択とlogin-before-thread順序は型検査では確認できない"
-// @end-test-value
 /** 設定の API key を継承 key より優先し、選ばれた key で thread 開始前に一時ログインする。key がなければ保存済み CLI 認証へ介入しない。 */
 it("API key選択をprocess-local ephemeral loginへ投影する", async () => {
   const previous = process.env.CODEX_API_KEY;
@@ -3516,19 +3079,6 @@ it("API key選択をprocess-local ephemeral loginへ投影する", async () => {
     else process.env.CODEX_API_KEY = previous;
   }
 });
-// @test-value v2
-// kind = "invariant"
-// claim = "API key login拒否と不正応答はthread開始前に失敗しCLI認証へfallbackしない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "login失敗を無視して保存CLI accountでturnを実行する"
-// observable = "auth ProviderTurnErrorとthread request不在"
-// observation_boundary = "component-behavior"
-// scope = "codex-api-key-auth"
-// lifecycle = "permanent"
-// risk_tags = ["authentication", "privacy"]
-// impact = "明示API keyを無視して別accountで実行したりCLI認証storeや履歴へkeyを書き込む"
-// distinction = "API key選択とlogin-before-thread順序は型検査では確認できない"
-// @end-test-value
 /** API key のログインが拒まれた場合も認証種別が不正な場合も thread を開始せず、key を伏せた auth 失敗として返す。 */
 it("API key login失敗はfallbackせずauth失敗として収束する", async () =>
   workspace(async (directory) => {
@@ -3562,19 +3112,6 @@ it("API key login失敗はfallbackせずauth失敗として収束する", async 
       assert.equal(transport.closed, true);
     }
   }));
-// @test-value v2
-// kind = "invariant"
-// claim = "API key echoを含むCodex応答で、live assistantの少なくとも1件に秘匿markerが現れ、runSessionTurn返却JSONにはAPI keyが残らない"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-projection-owner.ts: live / finish; docs/design/provider-adapter.md: Codex projection owner" }
-// fault = "live assistantへ秘匿markerを一度も投影しない、または返却本文・artifactを含む返却JSONへAPI keyを残す"
-// observable = "progress callbackのassistantText配列とrunSessionTurn返却値のJSON、assistantTextの秘匿marker"
-// observation_boundary = "component-behavior"
-// scope = "codex-api-key-auth"
-// lifecycle = "permanent"
-// risk_tags = ["authentication", "privacy"]
-// impact = "providerがechoしたcredentialの返却会話・artifactへの漏洩と、live側の秘匿投影の欠落を検出する"
-// distinction = "key選択やlogin順序のtestはprovider応答のredactionを観測せず、型検査も返却文字列のsecretを検出できない"
-// @end-test-value
 /** 応答が API key を echo した場合でも live 本文に秘匿マーカーを出し、返却本文と成果物を含む結果全体から key を消す。 */
 it("API keyをprovider echoのliveとartifactから除去する", async () =>
   workspace(async (directory) => {
@@ -3597,19 +3134,6 @@ it("API keyをprovider echoのliveとartifactから除去する", async () =>
     assert.ok(!JSON.stringify(result).includes("fake-echoed-key"));
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "final progress callbackの既知keyをloggerへ渡さない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "cleanup中callback例外をraw messageでapp logへ書く"
-// observable = "loggerのfinal-progress-failed message"
-// observation_boundary = "component-behavior"
-// scope = "codex-api-key-auth"
-// lifecycle = "permanent"
-// risk_tags = ["authentication", "privacy"]
-// impact = "背景評価の失敗またはcallbackの例外経由でcredentialを公開する"
-// distinction = "型検査では例外messageとRPC dataのsecret除去を確認できない"
-// @end-test-value
 /** 入力閉鎖時の progress 例外が API key を含んでも App logger の診断には秘匿マーカーだけが残る。 */
 it("final progress失敗のkey echoをapp logから除去する", async () =>
   workspace(async (directory) => {
@@ -3641,18 +3165,6 @@ it("final progress失敗のkey echoをapp logから除去する", async () =>
     assert.ok(logMessages.every((message) => !message.includes(apiKey)));
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "terminal control成功後の最終本文またはstep consumer拒否をpartial付き失敗で返し、cleanupを完遂して既存provider失敗を上書きしない"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
-// fault = "最終consumer拒否を警告だけにして成功を返す、partialを捨てる、Workerを解放しない、またはcleanup例外で元の失敗を上書きする"
-// observable = "成功したterminal control callback、ProviderTurnErrorのmessageとpartial本文・操作、transport.closeと実Worker terminateの完了"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter final live consumer and cleanup"
-// lifecycle = "permanent"
-// impact = "最終表示consumerの実失敗をturn成功として保存する誤判定と終了resourceの残留を防ぐ"
-// distinction = "既存key echo testは同期terminal control自体を拒否し、terminal items反映後だけの非同期本文・step拒否を通らない。fake transportと短い実Worker実行で最終配送契約を確認する"
-// @end-test-value
 /** 最終本文・step の消費失敗は部分結果に流し、Worker と transport を解放する。既に Provider が失敗していれば元の原因も守る。 */
 it("最終consumer拒否はcleanup後にpartial付きで伝播し既存失敗を維持する", async (context) =>
   workspace(async (directory) => {
@@ -3754,18 +3266,6 @@ it("最終consumer拒否はcleanup後にpartial付きで伝播し既存失敗を
     }
   }));
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codexのterminal入力閉鎖通知が同期throwまたは非同期rejectしても失敗として返し、受信済みterminal本文と操作結果をpartialへ保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Streaming Policy / Codex projection owner / Error Handling" }
-// fault = "通知先の例外でterminal eventのWorker登録を飛ばし本文・操作結果を捨てる、またはconsumer失敗を成功へ置き換える"
-// observable = "ProviderTurnErrorのmessage/canceled/partialResult.assistantText/artifact.operationTimelineとtransport閉鎖"
-// observation_boundary = "public-boundary"
-// scope = "CodexAdapter terminal control callback failure through real projection Worker"
-// lifecycle = "permanent"
-// impact = "取得済みの応答と操作結果が失敗履歴から失われ、利用者が処理結果を回収できなくなる"
-// distinction = "既存partial testは通知consumer例外を発生させず、privacy testはpartialを読まない。短い2通知条件で実Workerを通す接続だけを確認する"
-// @end-test-value
 /** 入力閉鎖通知が同期例外または Promise 拒否になっても、終端 item の本文と完了済みコマンド詳細を失敗の部分結果に残す。 */
 it("terminal制御通知の同期・非同期失敗でも本文と操作結果をpartialへ回収する", async () =>
   workspace(async (directory) => {
@@ -3819,18 +3319,6 @@ it("terminal制御通知の同期・非同期失敗でも本文と操作結果�
     }
   }));
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Codex command出力は保持元で64Ki prefixに制限しdeltaとterminal snapshotの元lengthを表示へ反映する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "deltaを全量保持する、terminal再設定で制限を外す、または省略lengthと本文を破損する"
-// observable = "state.itemsのoutput prefix長、live/artifact/rawのtruncation length、assistant全文とnative input"
-// observation_boundary = "component-behavior"
-// scope = "Codex native stream owner and final projections"
-// lifecycle = "permanent"
-// impact = "長時間のcommand出力でMain heapを増幅し、失敗時の説明や会話本文を失う"
-// distinction = "projectionのみの既存testはdelta累積とterminal再設定時のowner保持量を観測しない"
-// @end-test-value
 /** delta の追記と完了 snapshot の置換の両方で command 出力の保持量を制限し、live・操作・raw の省略元長を正確に示す。 */
 it("command output ownerはdeltaとterminal更新でもprefixと正確な元lengthを維持する", () => {
   const state = createCodexTurnStreamState(null);

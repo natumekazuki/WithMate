@@ -80,18 +80,6 @@ async function withPreviews(
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Previewsは選択したtoken/ownerだけを操作し、menu取消では閉じず、右クリックとkeyboardでCloseでき、失敗後も再操作できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "別groupや同名fileを操作する、menuをキャンセルしても閉じる、親Windowを開けない、または操作失敗を隠す"
-// observable = "tooltipのpath、menu requestとClose/Focus/Open API引数、取消後の呼出し不在、失敗alertと再操作可能なbutton"
-// observation_boundary = "component-behavior"
-// scope = "Home Previews panelの親展開・親Session open・子focus・右クリックとkeyboard menuによる個別/親close"
-// lifecycle = "permanent"
-// impact = "同名fileでも意図したWindowだけへ復帰し、他Sessionのpreviewを閉じない"
-// distinction = "DOM操作から実際のAPI境界への対象選択と非同期失敗の回復は型checkでは確認できない"
-// @end-test-value
 /** 同名プレビューでも個別操作は選択トークン、親操作は所有セッションにだけ届き、メニュー取消では閉じず失敗後も再操作できることを確認する。 */
 test("Previews dispatches the selected preview token and owning group independently", async () => {
   const calls: string[][] = [];
@@ -242,18 +230,6 @@ test("Previews dispatches the selected preview token and owning group independen
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "PreviewsはSession名変更通知で親title・tooltip・accessible nameを更新し、最新取得だけを反映して失敗時の一覧保持とRetryを維持する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "Session名変更を反映しない、遅れた取得が最新名を上書きする、取得失敗を0件扱いする、またはRetryで復帰できない"
-// observable = "読込busy、親title・tooltip・accessible name、失敗alertと保持中のtitle、Retry後の正常0件、PreviewとSession通知の購読解除"
-// observation_boundary = "component-behavior"
-// scope = "Home Previews panelの初回取得とPreview/Session変更通知による並行取得・再試行"
-// lifecycle = "permanent"
-// impact = "現在のSession名でPreviewを識別し、遅延した取得や読込失敗でも一覧と回復操作を保つ"
-// distinction = "取得完了順と通知・再試行を跨ぐ表示状態は型checkや静的renderでは確認できない"
-// @end-test-value
 /** 古い取得が遅れても新しいセッション名を保ち、再取得失敗では直近一覧とエラーを併記し、再試行で空の最新結果を反映することを確認する。 */
 test("Previews keeps the latest refresh and recovers a failed refresh without discarding its list", async () => {
   const requests: ReturnType<
@@ -371,19 +347,10 @@ test("Previews keeps the latest refresh and recovers a failed refresh without di
   assert.equal(sessionUnsubscribed, true);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Previewsは現在のWindow数の降順・同数は取得順に並び、開閉通知で順序と件数を更新して0件の親行と操作対象を保つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "件数順に並ばない、同数で取得順を失う、並べ替えで展開対象が変わる、Close Allで親を除く、または0件で展開やClose Allを実行する"
-// observable = "初回・Preview追加・Close All・Session Window変更後の親順と件数、同一cardと展開状態、0件のdisabled disclosure、Session open引数と購読解除"
-// observation_boundary = "component-behavior"
-// scope = "Home Previewsの件数順表示とSession/Preview変更通知、0件親表示とClose All"
-// lifecycle = "permanent"
-// impact = "Previewが多いSessionを先に見つけられ、件数変化で移動しても展開・Close All・復帰の対象を取り違えない"
-// distinction = "型checkやMain投影のtestでは通知後の表示順と操作対象を検出できず、一つの小さなDOM testで継続的に確認する"
-// @end-test-value
-/** プレビュー数で並べ替えても展開中の親行を保ち、全閉鎖でゼロ件の親を消さず、Session Window 通知から新しい一覧に更新することを確認する。 */
+/**
+ * プレビュー数で並べ替えても展開中の親行を保ち、全閉鎖でゼロ件の親を消さず、Session Window 通知から新しい一覧に更新することを確認する。
+ * プレビュー数が同じ親は、直前の表示順ではなく取得順に並べる。
+ */
 test("Previews retains open sessions after Close All and reacts to Session Window changes", async () => {
   const detached = group("detached");
   detached.previews.push({

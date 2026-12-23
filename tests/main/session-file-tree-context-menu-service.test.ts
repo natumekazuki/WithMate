@@ -75,17 +75,6 @@ function createMenuHarness(options?: {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "native Files menuは「パスをコピー」と「パスを挿入」を全対象へ出し、Windows regular fileだけseparator後にfile-object copyを追加する"
-// oracle = { type = "contract", ref = "user-requested File tree menu labels and accepted behavior invariant 2 and 3" }
-// fault = "path copyとfile-object copyが混同される、directoryやrootからpath操作が欠落する、またはinsert不可時にも操作可能になる"
-// observable = "node kindごとのmenu template labels、separator、enabled state、action result"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileTreeContextMenuService menu template"
-// lifecycle = "permanent"
-// distinction = "node kindとplatformによるmenu sibling構成およびinsert capabilityを観測する"
-// @end-test-value
 /** ファイルとディレクトリで構成が異なり、Windows のファイルにだけ実体コピーが追加されることを確認する。 */
 test("Files path context menuはpath操作とWindows file copyをnode kind別に合成する", async () => {
   const copiedFileRequests: unknown[] = [];
@@ -152,15 +141,6 @@ test("Files path context menuはpath操作とWindows file copyをnode kind別に
   }
 });
 
-// @test-value v1
-// kind = "invariant"
-// claim = "path copyはaction確定時に再認可したlexical absolute pathをclipboardへ1回書いた後だけ成功する"
-// oracle = { type = "contract", ref = "accepted behavior invariant 1 and 2: path authority and clipboard failure timing" }
-// failure_mode = "staleな認可結果をcopyする、clipboardへ複数回書く、またはwrite失敗をcopiedとして返す"
-// scope = "SessionFileTreeContextMenuService path copy action"
-// lifecycle = "permanent"
-// distinction = "menu open時とaction時の二段階認可およびclipboard side effect完了後の結果を観測する"
-// @end-test-value
 /** パスコピーは選択時に取得した認可済みのパスを使い、書き込み失敗や許可の失効を成功にしない。 */
 test("Files path copyはaction時に再認可しclipboard write完了後だけ成功する", async () => {
   const writes: string[] = [];
@@ -219,15 +199,6 @@ test("Files path copyはaction時に再認可しclipboard write完了後だけ�
   assert.deepEqual(writes, ["C:\\current\\report.txt"]);
 });
 
-// @test-value v1
-// kind = "invariant"
-// claim = "insert actionはMain側でdraftを変更せず、action時に再認可したpathとrequest ownerだけをRendererへ返す"
-// oracle = { type = "contract", ref = "accepted behavior invariant 2: insertion result ownership" }
-// failure_mode = "menu open時のstale pathを返す、clipboardへ書く、またはpopup close raceでinsert結果をdismiss扱いする"
-// scope = "SessionFileTreeContextMenuService insert action"
-// lifecycle = "permanent"
-// distinction = "clipboard side effectを持つcopy actionではなく、owner付き認可結果だけを返すinsert actionを観測する"
-// @end-test-value
 /** 入力には選択時に得た新しいパスを所有者付きで返し、閉じる通知による取り消しを防ぐことを確認する。 */
 test("Files path insertはaction時の認可pathをowner付きで返しpopup closeに負けない", async () => {
   const writes: string[] = [];
@@ -250,15 +221,6 @@ test("Files path insertはaction時の認可pathをowner付きで返しpopup clo
   assert.deepEqual(writes, []);
 });
 
-// @test-value v1
-// kind = "security"
-// claim = "Windows file-object copyはmenu open後もregular fileであるtargetだけをaction時のtree認可境界へ渡す"
-// oracle = { type = "contract", ref = "accepted behavior invariant 1 and 3: symbolic link exclusion and file-only object copy" }
-// failure_mode = "menu open後にfileがsymlinkまたは別kindへ変わってもfile object clipboard writeを開始する"
-// scope = "SessionFileTreeContextMenuService file-object copy action"
-// lifecycle = "permanent"
-// distinction = "path copyではなくWindows file-object copy siblingもaction時のtree node kindを再認可する"
-// @end-test-value
 /** ファイル実体のコピー前にツリーを再認可し、許可が失効したらクリップボード処理を始めない。 */
 test("Files file-object copyはaction時のtree再認可失敗後にclipboard処理を開始しない", async () => {
   let copyCalls = 0;

@@ -117,18 +117,6 @@ test("managed Subagent automatic delivery falls back only before dispatch", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常受付・外部commit済受付・取消・queue経由追加入力は各操作でonChangedを呼び、同じreceiptの不変accepted originを渡す"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/966; docs/design/database-schema.md: receiptのUUID・送信側の読取" }
-// fault = "各queue操作の通知が欠ける、ownerだけを通知し送信元を失う、または現在の編集入力から別actorを通知する"
-// observable = "各操作前後のonChanged件数の増加と新規通知のowner/origin、queued Input完了後のreceipt状態"
-// observation_boundary = "public-boundary"
-// scope = "production queue serviceの通常受付・外部受付・取消・queued Send Input通知。storeとProviderはfixture"
-// lifecycle = "permanent"
-// impact = "受付済指示やその配送変化が送信元チャットへ反映されない"
-// distinction = "Window routingとstorageのtestはqueue mutationから送信元originが渡る接続を検証しない"
-// @end-test-value
 /** 通常受付、外部コミット済み受付、取消、追加入力の通知で、保存された送信元の来歴を変えない。 */
 test("queue changes retain accepted source origin for sender invalidation", async () => {
   const { store, rows } = boundary();
@@ -336,18 +324,6 @@ function boundary() {
   return { rows, store };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "外部transactionで保存済みのCoordination受付は実行中・queue編集中でも購読者へ通知し、保留解放後は再受付せず一度だけ配送する。通常receipt読取は再通知しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: GUI Turn Queue、Queue Editing、通常AgentのSession操作" }
-// fault = "外部受付を通知しない、編集中にdispatchする、再enqueueで受付を重複させる、または読取から再通知を繰り返す"
-// observable = "通知時に取得可能なreceipt ID列、保留前後のdispatch ID列、保存receipt数"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueServiceの外部commit受付・receipt再確認とdrain"
-// lifecycle = "permanent"
-// impact = "受理済みCoordinationをQueueで確認・取消できない、編集中の予約が勝手に実行される、または外部操作が重複する"
-// distinction = "storage testは保存後の購読通知とruntime/edit holdの接続を通らず、型検査も通知欠落を検出できない。二つのin-memory状態だけで確認する"
-// @end-test-value
 /** 外部トランザクションで保存済みの受付は即時通知し、キュー編集と実行ガードが解けた後に再受付せず一度だけ配送する。 */
 test("外部commit受付は実行中とqueue編集中にも通知し既存受付を一度だけ配送する", async () => {
   for (const mode of ["running", "editing"] as const) {
@@ -421,17 +397,6 @@ test("外部commit受付は実行中とqueue編集中にも通知し既存受付
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queue lockの待機中に失効したactorの新規受付と取消を、lock取得後の認可で拒否する"
-// oracle = { type = "contract", ref = "GitHub Issue #832: 非同期検証後の有効runtime binding確認" }
-// fault = "queue lock待機前だけ認可して失効済みactorのmutationを保存する"
-// observable = "受付行数、対象receipt状態、公開操作の失効reject"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueServiceの受付・取消lockとactor再検証"
-// lifecycle = "permanent"
-// distinction = "facadeのpreflight認可testではservice lock待機中の失効を再現しない"
-// @end-test-value
 /** 受付と取消が同じロックを待つ間に権限が失効したら、ロック取得時に再認可して両方を拒否する。 */
 test("queue lock取得後にactorの受付と取消権限を再検証する", async () => {
   const { store, rows } = boundary();
@@ -475,18 +440,6 @@ test("queue lock取得後にactorの受付と取消権限を再検証する", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queued入力の結果不明は元要求を再送せず、実行解放後には後続を進める。確定済みはcompletedを通知する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue" }
-// fault = "不明入力の再送、実guardを無視した後続実行、実guard解放後の永久保留、または完了通知の欠落"
-// observable = "receipt stateとprovider入力回数、後続dispatch回数、購読者が通知時に取得できるcompleted state"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueService.sendQueuedInput"
-// lifecycle = "permanent"
-// impact = "外部操作の重複実行、未送信指示の消失、完了後の待機表示残留を防ぐ"
-// distinction = "storage遷移testではprovider失敗分類、自動drain、購読者への通知の接続を確認できない"
-// @end-test-value
 /** 追加入力の結果不明を通常のdispatchと分け、保存正本の完了を優先しつつ後続は実ガード解除まで待たせる。 */
 test("queued inputはdispatch境界を区別し正本completedを優先する", async () => {
   for (const mode of [
@@ -610,18 +563,6 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "input claim返信喪失と準備拒否は未送信のままqueuedへ戻る。restoreが確認できずinterruptedを確定した場合は元の入力を再送せず後続を進める"
-// oracle = { type = "contract", ref = "GitHub Issue #801: pre-provider queued input recovery and unknown no replay" }
-// fault = "claim返信喪失をstartingへ固定するかProviderを送信し、restore不明を再実行する"
-// observable = "receipt state、入力とrestore回数、実guard解放後のFIFO dispatch"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueService.sendQueuedInput pre-provider recovery"
-// lifecycle = "permanent"
-// impact = "未送信指示の回復不能と外部操作の重複を防ぐ"
-// distinction = "storage単体testはserviceのclaim返信喪失とProvider非dispatchを検知しない"
-// @end-test-value
 /** claim応答喪失や送信前拒否では未送信の受付を戻し、確認できないまま中断した場合は元の入力を再送しない。 */
 test("queued inputのclaim ACK喪失と準備拒否は未送信のまま回復する", async () => {
   for (const origin of ["claim", "preflight"] as const) {
@@ -689,18 +630,6 @@ test("queued inputのclaim ACK喪失と準備拒否は未送信のまま回復�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "FIFOの後続はterminal応答だけでは開始せず、実guard解放のwake後に開始する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md Session Run Cancel" }
-// fault = "取消やterminal応答をguard解放と誤認して同一Sessionを二重実行する"
-// observable = "dispatchに渡されたreceipt IDの順序と保存されたterminal state"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue dispatch and guard"
-// lifecycle = "permanent"
-// impact = "旧providerが生存中の次turn開始で履歴と実行が競合する"
-// distinction = "型検査やstore testではruntime guardと非同期terminalの分離を検知できない"
-// @end-test-value
 /** 終端の保存だけでは後続を出さず、実ガードの解放通知後にFIFO順で開始する。 */
 test("FIFOは実guard解放まで後続を保留する", async () => {
   const { store, rows } = boundary();
@@ -740,17 +669,6 @@ test("FIFOは実guard解放まで後続を保留する", async () => {
   await service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queued個別取消は現在runに転送せず、FIFOから取消項目だけを除く"
-// oracle = { type = "contract", ref = "src-shared/session/session-turn-queue.ts SessionTurnQueueStore.cancelQueued" }
-// fault = "queuedの取消を実行中providerへ転送するか取消済み要求をdispatchする"
-// observable = "dispatchされたID、現在runのterminal state、取消receipt state"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue individual cancellation"
-// lifecycle = "permanent"
-// distinction = "store testだけでは現在dispatchの非干渉と次dispatch対象を確認できない"
-// @end-test-value
 /** 保留中の個別項目を取り消しても実行中の項目に転送せず、後続で取消対象だけを飛ばす。 */
 test("queuedの取消は現在runを継続させる", async () => {
   const { store, rows } = boundary();
@@ -781,18 +699,6 @@ test("queuedの取消は現在runを継続させる", async () => {
   await service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "shutdownは受付と後続dispatchを止め、受付済み保存と現在runの終端保存を待つ"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md App Quit" }
-// fault = "closeを保存完了前に返すかshutdown開始後に後続をdispatchする"
-// observable = "受付と終端のどちらか一方だけ保存中のclose完了状態、enqueue結果、dispatch ID、保存済みstate"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue shutdown persistence"
-// lifecycle = "permanent"
-// impact = "DB close後の遅延保存や未確定受付の喪失につながる"
-// distinction = "型検査ではpending mutationとdispatchの非同期待機を検証できない"
-// @end-test-value
 /** 永久closeは新規受付と後続開始を止め、受付済み保存と実行中の終端保存を両方待つ。 */
 test("closeは受付済みmutationと実行終端を待ち後続を開始しない", async () => {
   for (const firstCommit of ["admission", "terminal"]) {
@@ -869,17 +775,6 @@ test("closeは受付済みmutationと実行終端を待ち後続を開始しな�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ACKは保存commit後だけ返しobserver例外は受理と後続dispatchを壊さない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close; src-electron/session/session-turn-queue-storage.ts" }
-// fault = "保存前に受付ACKするか投影通知例外を保存失敗として扱う"
-// observable = "保存待ちとACK時の通知回数、返却receipt、dispatch ID列"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue acceptance notification"
-// lifecycle = "permanent"
-// distinction = "store testではserviceのACKと投影例外境界を観測できない"
-// @end-test-value
 /** 受付の応答を保存コミットより早く返さず、購読者が例外を投げても後続配送を止めない。 */
 test("受理ACKはcommitを待ちobserver失敗でもdrainする", async () => {
   const { store } = boundary();
@@ -926,18 +821,6 @@ test("受理ACKはcommitを待ちobserver失敗でもdrainする", async () => {
   await service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "起動時は保存回収とSession一覧更新を待ち、失敗元を実行せず後続を自動開始する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#persistence-expectations" }
-// fault = "起動時に回収やSession一覧更新より先にclaimする、失敗元を再実行する、または後続を永久に保留する"
-// observable = "start時の一覧更新ゲート前後のdispatch ID列とreceipt state"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue startup reconciliation"
-// lifecycle = "permanent"
-// impact = "crash直前に開始済みの外部操作を再実行してしまう"
-// distinction = "store recoveryだけでは起動後のservice dispatch対象を保証できない"
-// @end-test-value
 /** 起動時の回収・一覧更新が済んでから未claimを再開し、claim済みだった入力を再実行しない。 */
 test("startは未claimを再開しclaim済みは再実行しない", async () => {
   const { store, rows } = boundary();
@@ -993,18 +876,6 @@ test("startは未claimを再開しclaim済みは再実行しない", async () =>
   await second.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "terminal保存返信と正本照会が不明な間は後続を保留し、後の正本確認で元要求を再実行せず実guard解放後に後続を進める"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md Decision" }
-// fault = "結果不明で後続を開始する、正本確認後も保留し続ける、確認済み要求を再実行する、または実guardを無視する"
-// observable = "保存返信失敗中・正本確認後・guard解放後のdispatch ID列とreceipt state"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue unknown terminal commit"
-// lifecycle = "permanent"
-// impact = "保存結果不明を成功扱いして次の外部操作を開始する"
-// distinction = "SQLite testでは非同期Worker返信喪失後のservice保留を再現できない"
-// @end-test-value
 /** 終端書き込みと正本照会が不明な間は配送を止め、確認後も元を再実行せず実ガードの解除を待つ。 */
 test("terminal保存返信が不明なら後続を保留し後の正本確認で回復する", async () => {
   const { store, rows } = boundary();
@@ -1061,17 +932,6 @@ test("terminal保存返信が不明なら後続を保留し後の正本確認で
   await service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "quit中止で受付と未claimキューを再開し、永久close後には再開しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md App Quit" }
-// fault = "quit取消後にもキューを停止したままにするかDB終了後に再受付する"
-// observable = "resume後のdispatch ID列とclose後の受付拒否"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue reversible shutdown"
-// lifecycle = "permanent"
-// distinction = "型検査とstore testでは停止を取り消すservice lifecycleを確認できない"
-// @end-test-value
 /** quitを取り消したときは受付と未claimキューを再開し、永久closeを経た後は再び受付しない。 */
 test("quit中止のresumeはキューを再開するがcloseは永久停止する", async () => {
   const { store } = boundary();
@@ -1111,18 +971,6 @@ test("quit中止のresumeはキューを再開するがcloseは永久停止す�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "保存返信喪失はcanonical終端の照会でのみ解決しmutationとproviderを再実行しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md Decision" }
-// fault = "結果確認のため保存mutationや実行を再試行して外部作用を重複する"
-// observable = "dispatch ID列とsettle呼出し数、後続の完了state"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue canonical terminal reconciliation"
-// lifecycle = "permanent"
-// impact = "commit結果不明の自動mutation retryは別作用の重複や状態不一致につながる"
-// distinction = "実Workerでは再現困難なcommit済み応答喪失をservice境界で検証する"
-// @end-test-value
 /** 保存応答の喪失は正本の終端照会で解決し、終端変異やProvider呼び出しを再実行しない。 */
 test("保存返信喪失は正本の終端照会で解決し再実行しない", async () => {
   const { store, rows } = boundary();
@@ -1156,18 +1004,6 @@ test("保存返信喪失は正本の終端照会で解決し再実行しない",
   await service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "旧incarnationのclaim/dispatch/terminal照会失敗は同ID再作成後のキューを保留せず実guardは維持する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md Session Delete" }
-// fault = "遅延した旧owner失敗をsessionIdだけでblockedに記録し新ownerのFIFO進行を停止する"
-// observable = "再作成ownerの受付receiptとguard解放前後のdispatch ID列・完了state"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue incarnation fencing"
-// lifecycle = "permanent"
-// impact = "削除後に同IDで再作成したSessionが旧実行結果に汚染され受付済み要求を実行できなくなる"
-// distinction = "store owner検証と型検査ではservice内のawait後に遅延errorが別ownerを保留する競合を検知できない"
-// @end-test-value
 /** 古い世代のclaim・dispatch・照会が遅れて失敗しても、新世代の受付に引き継がず実ガードだけを維持する。 */
 test("旧ownerの遅延失敗は再作成ownerを保留しない", async () => {
   for (const stage of ["claim", "dispatch", "terminal-read"] as const) {
@@ -1247,18 +1083,6 @@ test("旧ownerの遅延失敗は再作成ownerを保留しない", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "dispatch返信喪失後もcanonical terminalが確認できれば再実行せず収束し実guard解放後にFIFOを進める"
-// oracle = { type = "contract", ref = "src-shared/session/session-turn-queue.ts SessionTurnQueueStore.settle; docs/design/session-run-lifecycle.md Session Run Cancel" }
-// fault = "確認済みterminalをinterruptedへ退行/永久保留するか実guardを無視して後続を開始する"
-// observable = "canonical receipt stateとdispatch ID列、guard解放前後の後続状態"
-// observation_boundary = "component-behavior"
-// scope = "Main durable queue dispatch lost reply canonical terminal convergence"
-// lifecycle = "permanent"
-// impact = "外部操作の重複と保存済み完了要求による後続の不要な保留を防ぐ"
-// distinction = "runtime/store単独ではdispatch throw後のcanonical terminal返却とserviceのguard判定の結合を確認できない"
-// @end-test-value
 /** dispatch応答を失っても保存済み終端を優先し、元の再実行を省いて実ガード解除後にFIFOを進める。 */
 test("dispatch返信喪失はcanonical terminalへ収束し実guardを維持する", async () => {
   const { store, rows } = boundary();
@@ -1305,16 +1129,6 @@ test("dispatch返信喪失はcanonical terminalへ収束し実guardを維持す�
   await service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同一の不明受付を正本確認できた場合にだけ、その結果を変更せず後続FIFOと新規入力を進める"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue" }
-// fault = "実guard中や照会／回収保存の結果不明時に次の入力を開始する、全件回収する、不明受付を再実行する、または証拠確認後も後続を止める"
-// observable = "不明受付の再読込、回収引数のowner/incarnation/receipt ID、確認前後のdispatch ID列"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueServiceの不明な通常dispatch後の稼働中の正本照合"
-// lifecycle = "permanent"
-// @end-test-value
 /** 稼働中の照合が不明なら停止し、永続したinterruptedが確認できてから元を再送せず後続と新規入力を開始する。 */
 test("稼働中の照合不明は止め、永続したinterruptedの確認後は元入力を再送せず進める", async () => {
   for (const fault of ["read", "write"] as const) {

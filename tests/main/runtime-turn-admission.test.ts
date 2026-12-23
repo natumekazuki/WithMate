@@ -16,20 +16,9 @@ import {
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "実Worker到着前に失効したTurnのSession・履歴・Crew管理子状態・設定・Coordination操作を拒否し、次の有効なTurnの操作は通す"
-// oracle = { type = "adr", ref = "docs/adr/027-shared-localhost-http-mcp-turn-identity.md" }
-// fault = "Mainの受付時だけで確認を終えて取消済み要求をWorkerへ適用する、または次turnまで誤拒否する"
-// observable = "各storage proxyの失効例外とeffect、保存設定/Directory/Coordination一覧/履歴/Crew管理子状態の次Turn結果"
-// observation_boundary = "public-boundary"
-// scope = "通常storageのtyped proxy・実Worker transport・共有失効状態・実SQLite"
-// lifecycle = "permanent"
-// impact = "取消済みProviderの遅延保存と権限失効後の会話/相談読取を防ぎ、次turnの利用を維持する"
-// distinction = "型検査やadmission単体testではstructured clone後のWorker側検査と実DB副作用を確認できない"
-// risk_tags = ["authorization", "privacy"]
-// @end-test-value
-/** 共有 Worker で到着後に失効した Turn の読み書きを効果なしで拒否し、次の有効な Turn は妨げないことを確認する。 */
+/**
+ * Main の受付後、共有 Worker に届く前に失効した Turn の読み書きは、何も変更せずに拒否する。次の有効な Turn は妨げない。
+ */
 test("shared storage checks captured turn admission on arrival without blocking the next turn", async () => {
   const directory = await mkdtemp(
     join(tmpdir(), "withmate-shared-turn-worker-"),

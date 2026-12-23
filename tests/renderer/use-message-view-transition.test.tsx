@@ -125,18 +125,6 @@ async function createHarness() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Preview/Sourceは選択を即座に返し、本文のみをfade-out後に差し替え、再操作では最新の選択を表示する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#フィードバックとmotion" }
-// fault = "選択反映を遅らせる、fade前に本文を交換する、古い完了が最新modeを上書きする、formやavatarを消す"
-// observable = "hookの選択・描画mode、本文DOM、animation対象と既存row/avatar/formのidentity"
-// observation_boundary = "component-behavior"
-// scope = "会話本文の表現切替"
-// lifecycle = "permanent"
-// impact = "連打中に本文と選択が不一致になり、会話内の操作や読む対象を失う"
-// distinction = "型検査では観測できないanimation完了とReact commitの順序を小さいDOMで検証する"
-// @end-test-value
 /** 選択は即時に変わり本文はフェード後に変わることと、連続切替でも周囲の DOM と最後の選択を保つことを確認する。 */
 test("representation transition keeps controls stable and the latest selection wins", async () => {
   const h = await createHarness();
@@ -181,18 +169,6 @@ test("representation transition keeps controls stable and the latest selection w
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非表示・会話owner変更・reduced motion・unmountでは旧演出を取消し最新modeへ安全に収束する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#フィードバックとmotion" }
-// fault = "非表示や別会話で旧演出を継続し、再表示時に古い表現へ戻す"
-// observable = "描画modeとanimationの取消状態および旧完了後の描画mode"
-// observation_boundary = "component-behavior"
-// scope = "会話本文切替のlifecycle"
-// lifecycle = "permanent"
-// impact = "motion抑制設定を無視し、対象切替後に古い本文表現が割り込む"
-// distinction = "複数のlifecycle境界で非同期完了を制御し、通常描画testでは観測できない取消を検証する"
-// @end-test-value
 /** owner・可視性・motion 設定の変更や破棄で旧演出を取り消し、古い完了通知で表示が戻らないことを確認する。 */
 test("representation transition settles on lifecycle boundaries", async () => {
   for (const boundary of [

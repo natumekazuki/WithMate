@@ -145,17 +145,6 @@ describe("GLOSSARY-CHECKOUT-AUTHORITY renderer projection", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Git checkout解決の非適用と真の解決失敗をGlossary projectionの別stateへ投影する"
-  // oracle = { type = "contract", ref = "src-shared/glossary/glossary-contract.ts; src-electron/glossary/glossary-session-projection-service.ts" }
-  // fault = "非Git workspaceをwatch-errorとして表示するか、Git解決の真の失敗を正常な非適用として隠す"
-  // observable = "projection state status、not-applicable reason、watch-error message"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-not-applicable-checkout"
-  // lifecycle = "permanent"
-  // distinction = "Git rev-parseの固定locale診断と、同じexit codeの真の解決失敗を同じprojection入力で比較する"
-  // @end-test-value
   /** Git 管理外だけを対象外扱いとし、所有権エラーや不正なチェックアウトは監視エラーとして表示する。 */
   it("非Git checkoutはnot-applicableへ、別のGit解決失敗はwatch-errorへ投影する", async () => {
     const nonGitRoot = await mkdtemp(
@@ -229,17 +218,6 @@ describe("GLOSSARY-CHECKOUT-AUTHORITY renderer projection", () => {
     assert.equal(malformedCheckout.state.status, "watch-error");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "並行watch deliveryは新しいeventを優先し遅れて完了した古いstateを破棄する"
-  // oracle = { type = "contract", ref = "src-electron/glossary/glossary-session-projection-service.ts: watch delivery" }
-  // fault = "古いdeliveryが新しいGlossary projectionを巻き戻す"
-  // observable = "target stateとdelivery order"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-session-watch-race"
-  // lifecycle = "permanent"
-  // distinction = "直列watchでは検出できないdelivery raceを検証する"
-  // @end-test-value
   /** 監視通知の解決順序を意図的に逆転させ、先に始まった古いイベントが後から届いても新しい投影だけを残す。 */
   it("並行watch deliveryは新しいeventを優先し、遅れて完了した古いstateを破棄する", async () => {
     const { root, target } = await createRepository();
@@ -330,17 +308,6 @@ describe("GLOSSARY-CHECKOUT-AUTHORITY renderer projection", () => {
     dispose();
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "並行scope re-armは古いattemptを破棄しdisposeで全watch handleを閉じる"
-  // oracle = { type = "contract", ref = "src-electron/glossary/glossary-session-projection-service.ts: scope lifecycle" }
-  // fault = "旧attemptが新scopeへ書き込み、dispose後もwatch handleが残る"
-  // observable = "projection state、attempt identity、closed handles"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-scope-rearm"
-  // lifecycle = "permanent"
-  // distinction = "単一scopeのdisposeでは検出できないre-arm競合を検証する"
-  // @end-test-value
   /** 複数のチェックアウトへの監視切替が競合したとき古い試行を採用せず、破棄の際に作成済みの監視を全て閉じる。 */
   it("並行scope re-armは古いattemptを破棄し、disposeで全watch handleを閉じる", async () => {
     const repositoryA = await createRepository();

@@ -104,18 +104,6 @@ test("message search projection は Markdown source ではなく表示文字列�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "表示検索はsingle dollarとliteral HTMLを保持し、属性なしbrと正常・エラー状態の数式をrendererと同じ検索文字列へ投影する"
-// oracle = { type = "contract", ref = "src/chat/conversation/message-rendered-search-text.ts" }
-// fault = "検索parserの数式設定、br判定、math fence分類がrendererと異なり表示一致の件数がずれる"
-// observable = "shared projectionと実rendererのDOM検索indexの文字列"
-// observation_boundary = "consumer"
-// scope = "Markdown表示検索のparser設定"
-// lifecycle = "permanent"
-// impact = "表示された金額を見落とすか、表示されない構文を表示一致として選択する"
-// distinction = "型検査はparser設定とrendererの文字列一致を保証しない。代表構文の小さいmounted DOM fixtureを直接照合する"
-// @end-test-value
 /** 数式や改行タグの扱いを表示と揃え、リテラルとして出る記号と HTML は検索に残す。 */
 test("message search projection は数式とbrの表示条件をDOM indexと一致させる", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -403,16 +391,6 @@ test("message search projection はfootnote内のlist tailをDOM境界どおり�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "検索投影はmount済みrich text DOMのinline空白とhard break境界を一致させる"
-// oracle = { type = "contract", ref = "src/ui/markdown/MessageRichText.tsx; src/chat/conversation/message-rendered-search-text.ts; src/file-explorer/rendered-text-search.ts" }
-// fault = "検索結果がMarkdown sourceまたはDOM表示と異なり一致箇所を見失う"
-// observable = "mounted .rich-text DOM text nodes and normalized rendered-text search index"
-// observation_boundary = "component-behavior"
-// scope = "message-rendered-search-dom-boundaries"
-// lifecycle = "permanent"
-// @end-test-value
 /** マウント済みの本文を基準に、インライン要素の空白、行末改行、コードやリテラル HTML の境界を照合する。 */
 test("message search projection はmount済みDOMのinline空白とhard break境界に一致する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {

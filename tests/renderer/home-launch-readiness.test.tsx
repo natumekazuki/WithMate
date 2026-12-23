@@ -35,18 +35,6 @@ function findButton(container: Element, text: string): HTMLButtonElement {
   return button;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "New SessionのStartと取得待ちのaccessible statusはRandom/固定選択と未取得・失敗・回復を区別する。Randomの設定済みfocusとtitle入力を保ち、Cancelで起点へ戻す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: New Session dialog; docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "待っている対象が状態に追従しないか取得待ちと実際の開始busyを混同するか、固定選択を妨げるか、取得状態更新・Cancelで設定済みfocusを失う"
-// observable = "HomeAppのStart disabled/busy、取得対象のrole=status名とaria-busyと失敗alert、title値、document.activeElement、作成要求回数"
-// observation_boundary = "component-behavior"
-// scope = "HomeApp New Session prerequisite transitions"
-// lifecycle = "permanent"
-// impact = "取得待ちや失敗から回復した利用者がdialogを開き直さず正しい条件で開始・取消できる"
-// distinction = "実際の購読からmemo・dialog・buttonまでの更新を外部APIのstubで検証する。click自体のfocus保持・Tab移動・OS/browser挙動は観測せず、Issue #732の#755ブラウザー確認記録が別境界を担う"
-// @end-test-value
 /** Randomの必要データの待機・失敗・回復にStartと読み上げが追従し、固定選択は使えることを確認する。実際の作成中だけStartがbusyになり、Cancelで開始元へフォーカスが戻る。 */
 test("Startは取得状態と選択に追従し、取得状態更新は設定済みfocusを保つ", async () => {
   const dom = new JSDOM(

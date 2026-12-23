@@ -6,18 +6,6 @@ import { createRoot } from "react-dom/client";
 import type { DiscoveredSkill } from "../../src-shared/session/runtime-state.js";
 import { useResourceDiscovery } from "../../src/chat/use-resource-discovery.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Skill候補は同一provider/workspaceの再取得中と失敗時に保持し、別workspaceへ以前の候補や遅延応答を表示しない"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗; src/skills/skill-discovery-request.ts（候補のprovider/workspace境界）" }
-// fault = "同一対象の再取得で候補を捨てるか、対象切替時に以前の候補または切替前の応答を投影する"
-// observable = "useResourceDiscoveryがComposerへ返すSkill ID、読込・失敗状態とlistWorkspaceSkillsの対象"
-// observation_boundary = "consumer"
-// scope = "Skill discoveryからComposerへ渡す同一対象のキャッシュ・別対象の分離"
-// lifecycle = "permanent"
-// impact = "選択の途中で候補を失う、または別workspaceのSkillを誤って選べる"
-// distinction = "Skill panelのtestは固定候補を入力にするため、取得hookの候補破棄と遅延応答の混入は検出できない"
-// @end-test-value
 /** 同一ワークスペースでは読み込み中と失敗時に候補を保ち、別ワークスペースへの切替で遅延した旧候補を混入させない。 */
 test("Skill候補は同一対象の再取得で保持し、別workspaceの応答と混ぜない", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>");

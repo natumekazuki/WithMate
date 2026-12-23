@@ -54,18 +54,6 @@ function artifact(summary: string): MessageArtifact {
   };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Latest Commandは対象会話とincarnationの最新turnに所属するartifactだけを採用し、遅延応答・取得失敗・未記録を分離する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Latest Command; src-shared/ipc/withmate-window-api.ts: getLatestSessionTurn/getSessionMessageArtifact" }
-// fault = "対象切替後に古いartifactを表示する、commandなしturnで古いcommandへ遡る、または読取失敗を正常空へ変換する"
-// observable = "production hookが返すoperations、commandHistoryLoading、commandHistoryError、commandHistoryUnrecordedとartifact取得対象"
-// observation_boundary = "consumer"
-// scope = "latest-command-history-owner-and-load-state"
-// lifecycle = "permanent"
-// impact = "別会話・別turnの実行結果を最新として誤認し、取得障害を未記録と取り違える"
-// distinction = "型checkや同期projection testでは検出できない非同期owner切替、通知更新、incarnation境界をhook実行で観測する"
-// @end-test-value
 /** 最新実行の履歴だけを採用し、会話・インカネーション切替後の遅着を捨てる。保存なし、空履歴、取得失敗を個別に観測する。 */
 test("Latest Command history isolates turn, owner, incarnation, and read states", async () => {
   const dom = new JSDOM("<div id='root'></div>");

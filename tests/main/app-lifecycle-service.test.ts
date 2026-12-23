@@ -172,16 +172,6 @@ test("AppLifecycleService は before-quit で実行中 session があり confirm
   assert.deepEqual(calls, []);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "終了時はprovider thread cleanupとbinding失効後に共有runtimeを停止し、その後persistent storeを閉じてquitする"
-// oracle = { type = "contract", ref = "src-electron/app/app-lifecycle-service.ts; ADR-021 binding authority; ADR-023 runtime discovery" }
-// fault = "provider/binding/runtime cleanup前にpersistent storeを閉じるかquitする"
-// observable = "provider thread cleanup・binding失効・stopAgentRuntime・persistent store close・quitのcallback呼出し順"
-// observation_boundary = "public-boundary"
-// scope = "application-shutdown-runtime-discovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** 実行中でも利用者が同意した終了は、表示の保存から共有 runtime と永続ストアの停止まで順番に行う。 */
 test("AppLifecycleService は before-quit で runtime cleanup後にpersistent storeを閉じて終了する", async () => {
   let prevented = false;
@@ -246,17 +236,6 @@ test("AppLifecycleService は before-quit で runtime cleanup後にpersistent st
   ]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "provider cleanupと共有runtime cleanupの非同期完了を待ってからpersistent storeを閉じてquitする"
-// oracle = { type = "adr", ref = "ADR-021 and ADR-023 shutdown ordering" }
-// fault = "非同期cleanupの途中でstoreを閉じ、runtime operationまたはowner cleanupが部分状態になる"
-// observable = "provider／共有runtime cleanup開始・完了のcallback記録とpersistent store close・quitの呼出し順"
-// observation_boundary = "public-boundary"
-// scope = "application-shutdown-runtime-discovery"
-// lifecycle = "permanent"
-// distinction = "cleanup順序だけでなく非同期provider cleanupの完了待機を観測する"
-// @end-test-value
 /** provider と共有 runtime の非同期解放をそれぞれ待ち、どちらかの処理中はストアを閉じない。 */
 test("AppLifecycleService はproviderと共有runtime停止完了後にpersistent storesを閉じて終了する", async () => {
   let prevented = false;
@@ -341,18 +320,6 @@ test("AppLifecycleService はproviderと共有runtime停止完了後にpersisten
   ]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "AppLifecycleServiceはclosePersistentStoresの非同期完了後にだけquitを実行する"
-// oracle = { type = "contract", ref = "src-electron/app/app-lifecycle-service.ts#handleBeforeQuit" }
-// fault = "closePersistentStoresの完了を待たずにElectron quitを実行する"
-// observable = "closePersistentStoresの終了後に記録されたquitApp呼出し順"
-// observation_boundary = "public-boundary"
-// scope = "application-shutdown-persistent-store"
-// lifecycle = "permanent"
-// impact = "終了時にStorage Workerや非同期storeが未完了のままprocess終了し、保存結果が不明になることを防ぐ"
-// distinction = "provider cleanupではなくAppLifecycleServiceのclosePersistentStores完了とquit順序を直接確認する"
-// @end-test-value
 /** 永続ストア自体の終了が非同期の場合も、解放されるまで Electron を終了しない。 */
 test("AppLifecycleService は非同期persistent store closeの完了後にquitする", async () => {
   const calls: string[] = [];
@@ -400,16 +367,6 @@ test("AppLifecycleService は非同期persistent store closeの完了後にquit�
   ]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "binding revoke、runtime stop、store closeが個別に失敗しても終了処理は一度だけsettleする"
-// oracle = { type = "adr", ref = "ADR-021 and ADR-023 shutdown failure timing" }
-// fault = "cleanup失敗でquit barrierが永久に未完了となるか、後続cleanupが実行されない"
-// observable = "cleanup呼出し順とquitApp呼出し回数"
-// observation_boundary = "public-boundary"
-// scope = "application-shutdown-runtime-discovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** 個別の終了処理が失敗しても後続を試み、終わった処理を次のイベントで繰り返さない。 */
 test("AppLifecycleService はbinding revoke、runtime stop、store closeが失敗しても終了処理をsettleする", async () => {
   const calls: string[] = [];
@@ -470,16 +427,6 @@ test("AppLifecycleService はbinding revoke、runtime stop、store closeが失�
   ]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "全Windowのdraft flushが失敗したquit試行ではcleanupせず、再確認と保存が成功してから一度だけ終了処理を行う"
-// oracle = { type = "contract", ref = "AppLifecycleService#handleBeforeQuit" }
-// fault = "保存失敗を成功扱いする、失敗後に確認を飛ばす、または終了処理後の再入を止める"
-// observable = "確認の再表示、flushとcleanupの履歴、終了処理後の再入が差し止められないこと"
-// observation_boundary = "public-boundary"
-// scope = "application-shutdown-draft-flush"
-// lifecycle = "permanent"
-// @end-test-value
 /** 保存失敗後は再確認し、再試行に成功したら後処理を繰り返さず終了する。 */
 test("AppLifecycleService は複数Window flush失敗時にcleanupを保留し再quitで完了する", async () => {
   let flushAttempt = 0;

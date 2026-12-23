@@ -179,18 +179,6 @@ async function mount(api: SessionTurnQueueApi) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常購読はactiveのみ取得し、消えた実行のterminal receiptだけ照会してcanonical seq到着まで橋渡しする。初回失敗後の再試行は読込待ちを示し、取得済みの背景更新と失敗は表示を保持する。canonical到着は追加取得なしでbridgeを解消する"
-// oracle = { type = "contract", ref = "Issue #801: active subscription and canonical bridge" }
-// fault = "通知ごとに全receipt履歴を取得する、terminal先着で本文を落とす、または取得失敗を空queueへ置換する"
-// observable = "購読APIの呼出し、hookのreceipt・error・初回loading、canonical seq到着後のbridge除去"
-// observation_boundary = "consumer"
-// scope = "queue-active-subscription"
-// lifecycle = "permanent"
-// impact = "履歴量に比例した再取得と通知逆順による本文消失を防ぐ"
-// distinction = "純粋projection testは実購読通知・API失敗・terminal照会の境界を通らない"
-// @end-test-value
 /** アクティブ一覧から消えた実行だけを個別に照会し、更新失敗でも取得済みの受理情報を保持することを確認する。 */
 test("active subscription bridges only disappeared runs and retains failures", async () => {
   let active = [receipt()];
@@ -280,18 +268,6 @@ test("active subscription bridges only disappeared runs and retains failures", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "予約から開始を観測せずterminalへ進んでも、receipt照会失敗時は受付本文とRetryを保持し、照会回復後はcanonical到着まで本文を橋渡しする"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: GUI Turn Queueのterminal先着bridgeと取得失敗時の表示保持" }
-// fault = "消えたqueuedを照会しない、照会失敗で空にする、またはcanonical保存本文より先にterminal本文を捨てる"
-// observable = "同request IDのreceipt照会、本文とRetry、completed/failed/canceled receiptからcanonical本文への重複なしの切替"
-// observation_boundary = "consumer"
-// scope = "queued-terminal-subscription-bridge"
-// lifecycle = "permanent"
-// impact = "ACK後にdraftが消えた受付済み本文を読取障害や短時間の実行で見失うことを防ぐ"
-// distinction = "runningからの既存購読testとSteer応答testは通常queuedの開始通知を観測しない経路を通らない。実hookとprojectionの小さい検証で通知順序の契約を守る"
-// @end-test-value
 /** 実行開始の通知が届かず受理情報の単独取得にも失敗しても、保存履歴へつながるまで本文が残ることを確認する。 */
 test("queued receipts bridge skipped starts and failed receipt reads until canonical arrival", async () => {
   for (const terminalState of ["completed", "failed", "canceled"] as const) {
@@ -354,18 +330,6 @@ test("queued receipts bridge skipped starts and failed receipt reads until canon
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "チャットの予約から現在turnへの入力を一度だけ要求し、実行中のSteerだけをspinner表示にし、成功receiptの本文をcanonical seq到着まで保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 予約項目のSteer" }
-// fault = "現在turn IDを送らない、連打で重複操作する、または開始通知なしの完了で受付本文が消える"
-// observable = "button操作のAPI引数と回数、待機中のdisabled・busy・spinnerの所属、完了後のbridgeとcanonical到着後の除去"
-// observation_boundary = "component-behavior"
-// scope = "queued-current-turn-input"
-// lifecycle = "permanent"
-// impact = "予約本文の二重入力とACK先着による本文消失を防ぐ"
-// distinction = "service/storage testsはチャット操作とrenderer bridgeを通らない"
-// @end-test-value
 /** 同じ待機入力を二重送信せず、保存履歴やACKが先着しても入力を引き継げることを確認する。 */
 test("queued chat input captures the turn once and bridges a fast canonical acceptance", async () => {
   const queued = receipt({
@@ -508,18 +472,6 @@ test("an older interrupted read cannot replace a newer saved or canceled input",
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "予約bubbleの取消は対象要求を一度だけ指定し、取消確定まで本文を保持し、保存user seqのない取消は本文bridgeを残さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 予約行の個別Cancel" }
-// fault = "取消を別要求へ送る、連打で重複する、または未確定取消で本文を消す"
-// observable = "bubble本文、取消API引数と回数、待機中disabled、確定後queueと本文bridge"
-// observation_boundary = "component-behavior"
-// scope = "queued-bubble-cancellation"
-// lifecycle = "permanent"
-// impact = "取消対象の誤りと未確定時の受付本文消失を防ぐ"
-// distinction = "storage取消testはbubble操作からhookへの接続と待機中表示を確認しない"
-// @end-test-value
 /** 取消の確定まで待機中の本文を保ち、同じ項目を複数回取り消さないことを確認する。 */
 test("queued bubble preserves input until its single cancellation settles", async () => {
   let active = [
@@ -572,18 +524,6 @@ test("queued bubble preserves input until its single cancellation settles", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "取消応答が失われても、既存の再照合で同じ受付の canceled を確認した時だけ取消診断を解消する"
-// oracle = { type = "contract", ref = "src/chat/conversation/use-session-turn-queue.ts" }
-// fault = "消えた行や別世代の照会で取消を確定する、正本確認後も診断を残す、または取消を自動再送する"
-// observable = "照会対象と回数、取消診断、取得エラー、取消回数"
-// observation_boundary = "consumer"
-// scope = "取消応答喪失後のキュー再照合"
-// lifecycle = "permanent"
-// impact = "完了済みの取消を再操作できない状態で残さず、実行が先に始まった場合も取消成功と誤認しない"
-// distinction = "取消応答成功のテストと違い、一覧から消えても受付の状態が確定する前を通る"
-// @end-test-value
 /** 取消応答なしでは、実際の待機行の操作後に正本を読み直して診断を確定する。 */
 test("an unacknowledged cancellation clears only after matching canceled receipt reconciliation", async () => {
   const queued = receipt({

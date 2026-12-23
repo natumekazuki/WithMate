@@ -98,18 +98,6 @@ function session(): Session {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "相手枠への明示返信も送信元の同じ版だけを消し、別枠・同枠追編集・受付失敗の下書きを保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#main-conversation-switcher; docs/design/session-history.md#main列の初期枠子session枠" }
-// fault = "表示所属を下書き所有元として消す、後着ACKが本文・添付参照・返信の追編集を消す、拒否時に下書きを消す"
-// observable = "受理入口が受け取ったMainの対象・参照と、遅延した結果の前後に各枠で読み直す下書き"
-// observation_boundary = "consumer"
-// scope = "Mainの通常送信、保存先と異なる下書き所有元、編集中の合成受付"
-// lifecycle = "permanent"
-// impact = "別の話題の入力や返信先を知らずに失い、意図しない会話に続きを送る"
-// distinction = "既存の受付回復・Aux永続下書きテストは、同一Main内の複数枠と返信だけの版変更を検証しない"
-// @end-test-value
 /** 明示返信の受付後は送信元の同じ版だけを消し、別枠と受付待ち中の編集を保つ。 */
 test("Main acceptance consumes only the originating frame and draft revision", async () => {
   const main = {
@@ -243,18 +231,6 @@ test("Main acceptance consumes only the originating frame and draft revision", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "失敗Turnの新規受付はenqueueと自動照会が終わるまで受付不明とは扱わず、重複送信を抑止する。照会でも受付を確認できないときだけ不明とし、同一request IDのreceiptで回復して現在のdraftを保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復" }
-// fault = "応答待ちを受付不明と扱う、重複送信を通す、別IDで再送する、別receiptを受け入れる、既存draftを消す"
-// observable = "enqueue回数、照会request ID、不明状態、照合されたreceiptとdraft本文"
-// observation_boundary = "consumer"
-// scope = "SessionTurnAcceptance failed Turn retry"
-// lifecycle = "permanent"
-// impact = "受付済みの外部作用を重複実行し、編集中の指示を失う"
-// distinction = "main facadeの保存検証ではrendererのACK喪失とdraft保持を再現できない"
-// @end-test-value
 /** 失敗したターンの再送は保留中の重複を止め、後の照会で同一受付を確定しても現在の下書きを残す。 */
 test("failed Turn retry resolves an uncertain acknowledgement without replacing the draft", async () => {
   const acceptance = new SessionTurnAcceptance();
@@ -361,18 +337,6 @@ test("failed Turn retry resolves an uncertain acknowledgement without replacing 
   assert.equal(registry.get(owner).draft, "Keep this draft");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "受付不明だったResendを同じIDで再試行して拒否が確定したら、元会話に理由を返し、下書きを保ったまま次の操作を許す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復" }
-// fault = "確定拒否で回復操作を残す、拒否理由を破棄する、別incarnationへ理由または再試行を漏らす、下書きを消す"
-// observable = "再試行の送信ID、対象incarnationの拒否理由と受付状態、既存draft"
-// observation_boundary = "consumer"
-// scope = "failed Turn Resend recovery rejection"
-// lifecycle = "permanent"
-// impact = "確定していないと誤認し再操作できない状態や、理由が分からないまま再度Resendする状態を防ぐ"
-// distinction = "通常送信の拒否testはResendに受付・失敗のローカル本文行がない経路を扱わない"
-// @end-test-value
 /** 受付不明の再試行で拒否が確定したら、元の会話だけに理由を残し下書きを変えない。 */
 test("failed Turn recovery keeps a known rejection scoped to its original conversation", async () => {
   const acceptance = new SessionTurnAcceptance();
@@ -429,18 +393,6 @@ test("failed Turn recovery keeps a known rejection scoped to its original conver
   assert.equal(registry.get(owner).draft, "Keep this draft");
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxiliaryの通常失敗と旧interruptedは共通Failedを一度使い、部分本文・Details・実入力と確定応答を保つ。旧予約の追加入力の受付不明は親のlive応答とは別に表示する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 通常の送信・実行失敗も再起動による失敗も; 失敗後も元要求を自動再送せず" }
-// fault = "失敗通知が先着すると消える、二重表示、部分本文・Details欠落、確定済み成功や別Turnへの転記、追加の受付不明を親失敗と混同"
-// observable = "応答の本文・artifact・runFailure、保存済み成功と別Turn、tailのassistant alertとuser本文、受付不明のqueue行に再試行buttonなし"
-// observation_boundary = "consumer"
-// scope = "queue failure response projection"
-// lifecycle = "permanent"
-// impact = "非同期到着順や送信時のqueue位置で失敗が見失われることを防ぐ"
-// distinction = "Column単体testではreceiptからcanonicalへのbridgeとtail経路を通らない。小さいMain/Auxiliary fixtureで境界を確認する"
-// @end-test-value
 /** 保存済み応答や部分本文があれば尊重し、足りない場合だけ共通の失敗表示と補足行を投影する。 */
 test("failed receipts bridge the response and use the same tail failure surface", () => {
   const failed = receipt({
@@ -682,18 +634,6 @@ test("failed receipts bridge the response and use the same tail failure surface"
   assert.equal(document.querySelectorAll("button").length, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryのrunning Sendは保存済draftのincarnation/revisionと設定を共通queue受付へ渡し、受付中の後続編集はACK後のdurable版へ保存し、送信時の通知を一度だけ行う"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: 送信受付の共通反映 / Composer の更新・保存境界" }
-// fault = "Auxiliaryが直接runへ流れる、古いdraft版で受付する、またはACK待ちの新編集を消す・consume前の版へ保存する"
-// observable = "enqueue要求、ACK前後のlocal/durable draft、後続保存のdurable revision、送信時UI通知回数"
-// observation_boundary = "consumer"
-// scope = "auxiliary composer durable queue admission"
-// lifecycle = "permanent"
-// impact = "Auxiliaryの入力消失と重複実行を防ぎ、実行中でも次turnを受け付ける"
-// distinction = "Main受付testとdraft owner単体testではAuxiliaryの共通operationからatomic受付への接続を確認できない"
-// @end-test-value
 /** 実行中 Auxiliary の送信は保存済みの下書きの版だけを消費し、受付待ち中の編集を次の版として残す。 */
 test("Auxiliary running Send consumes only its durable capture and preserves ACK-wait edits", async () => {
   const auxiliaryOwner = { kind: "auxiliary" as const, id: "aux" };
@@ -800,18 +740,6 @@ test("Auxiliary running Send consumes only its durable capture and preserves ACK
   assert.deepEqual(saves, [4]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryの受付不明は対象ownerにだけ保持され、保存gateを解放し、元要求の照会・再試行で新しいdraftを消さない"
-// oracle = { type = "contract", ref = "Issue #801: uncertain Aux queue受付は同request identityで明示回復する" }
-// fault = "Aux結果不明がMainへ混線する、draft保存をrun終了まで止める、または再試行で別request/新draftを送信する"
-// observable = "uncertain owner、再試行request列、durable/local draft"
-// observation_boundary = "consumer"
-// scope = "auxiliary queue uncertain admission"
-// lifecycle = "permanent"
-// impact = "結果不明時の入力消失・二重実行と他会話の送信不能を防ぐ"
-// distinction = "既存Main unknown testにはAux durable CAS保存gateとowner照合がない"
-// @end-test-value
 /** 受付不明になった Auxiliary でも下書き保存を再開し、元の捕捉内容で再試行できる。 */
 test("Auxiliary uncertainty releases draft saving and retries the original target capture", async () => {
   const auxiliaryOwner = { kind: "auxiliary" as const, id: "aux" };
@@ -882,18 +810,6 @@ test("Auxiliary uncertainty releases draft saving and retries the original targe
   assert.equal(acceptance.hasUncertain("aux"), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainのSendはpreview待機前に捕捉した本文・設定・incarnationをdurable受付へ渡し、ACK後に該当draftだけ消し、表示通知は送信時に一度だけ行う"
-// oracle = { type = "contract", ref = "Issue #801: Main Send durable admission" }
-// fault = "running preflightで予約受付を拒否する、preview後の設定へ置換する、またはdurable受付前にdraftを消す"
-// observable = "enqueueへ渡したrequest、ACK前後のdraft、leaseとpending状態、返却receiptと既存Sessionの履歴・Bookmark、送信時UI通知回数"
-// observation_boundary = "consumer"
-// scope = "main-queue-operation"
-// lifecycle = "permanent"
-// impact = "実行中に次の依頼を予約できない、選択設定が変わる、未受付の入力を失う"
-// distinction = "受付class単体ではComposer preview/preflightとRuntime operationの接続を検証しない"
-// @end-test-value
 /** Main の編集中に選択モデルが変わっても捕捉済み設定で受け付け、応答後にだけ下書きを消す。 */
 test("Main Queue Turn admits captured settings after preview and clears after ACK", async () => {
   const registry = new ComposerControllerRegistry();
@@ -975,18 +891,6 @@ test("Main Queue Turn admits captured settings after preview and clears after AC
   assert.equal(selected.messageCount, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Sendは非同期準備前に送信情報を登録し、設定に従うDock折りたたみと末尾追従を一度だけ通知する。拒否・受付不明時は下書きとエラーを保持し、回復後もDockや追従の操作を繰り返さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Session Window / Scroll To Latest On Send; docs/design/session-run-lifecycle.md: Position / 新Turn送信と受付結果の照合" }
-// fault = "非同期準備の完了まで送信時のDockや末尾追従を遅らせる、拒否・受付不明のエラーを保持しない、または受付再照会でDockや追従の操作を繰り返す"
-// observable = "非同期準備前の送信store登録・Dock折りたたみ・末尾追従callback、拒否・受付不明のstore error、復旧後のreceiptとdraft"
-// observation_boundary = "consumer"
-// scope = "send handoff and receipt recovery"
-// lifecycle = "permanent"
-// impact = "通信や準備の速度でDockや追従が遅れたり、失敗時に送信文を見失ったり、復旧時に読み返し位置を奪ったりする"
-// distinction = "型検査や受付class単体はworkspace/preview待ちと送信時UI callbackの境界を通らない。小さいdeferred Promiseで継続契約を確認する"
-// @end-test-value
 /** 非同期準備より前に送信の表示・ドック・追従を通知し、拒否や受付不明から回復しても繰り返さない。 */
 test("send notifies Dock and follow before asynchronous preparation and does not repeat them in recovery", async () => {
   for (const outcome of [
@@ -1123,18 +1027,6 @@ test("send notifies Dock and follow before asynchronous preparation and does not
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "準備失敗時は編集・対象変更・freezeで失効した未受付表示だけ取り消し、有効な準備失敗とenqueue後の受付結果不明は捕捉本文とerrorを保持する"
-// oracle = { type = "contract", ref = "src/chat/runtime/run-main-session-turn-operation.ts: runMainSessionTurnOperation" }
-// fault = "失効後のpreview rejectを送信errorとして残す、またはenqueue後のcapture失効を未受付と誤認して結果不明の送信表示を消す"
-// observable = "operationの返却/例外、submission本文・error・uncertain、受付registry、draft、enqueue回数、pending状態と送信lease"
-// observation_boundary = "consumer"
-// scope = "composer capture invalidation across preparation and queue acceptance"
-// lifecycle = "permanent"
-// impact = "未送信の古いpromptを送信失敗と誤表示せず、受付結果不明の要求を見失わずに新draftを保持する"
-// distinction = "既存workspace世代失効testはresolve経路のみ、受付単体testはoperationのcatchを通らない。deferred失敗で受付段階とcaptureの3失効条件を直接検証する"
-// @end-test-value
 /** 準備が失敗したら失効した未受付表示だけを取り消し、受付段階の結果不明では捕捉内容を維持する。 */
 test("failed preparation cancels only invalidated unaccepted captures", async () => {
   for (const stage of ["preview", "enqueue"] as const) {
@@ -1231,19 +1123,10 @@ test("failed preparation cancels only invalidated unaccepted captures", async ()
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "workspace検証中にMain送信の対象が失効した場合は未受付の捕捉だけ取り消し、共有workspaceの後続検証が成功したら障害と扱わない。対象が有効な実検証失敗は入力を残してエラーを通知する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: 送信受付の共通反映 / 準備中の捕捉失効; docs/design/ui-design-guidelines.md: 読込・空・失敗" }
-// fault = "共有workspace検証の旧世代falseを対象失効より先にerror化し、正常な取り消しへ障害表示を残す、または有効な送信の実workspace障害を隠す"
-// observable = "実workspace hookと送信operationの返却結果、submission store、workspace状態、draft、enqueue/preview件数と送信lease"
-// observation_boundary = "consumer"
-// scope = "shared workspace validation and invalidated submission capture"
-// lifecycle = "permanent"
-// impact = "対象切替で不要なWorkspace障害が残ることと、実際の送信不能を通知しないことを防ぎ、未受付の入力を保持する"
-// distinction = "workspace状態のpure testやoperationのboolean mockでは、正常なAPI結果が共有hookで世代失効falseへ変わる境界を通らない"
-// @end-test-value
-/** Workspace 検証中に失効した送信は取り消し、同じ対象への実際の失敗だけを表示する。 */
+/**
+ * Workspace 検証中に失効した送信は取り消し、同じ対象への実際の失敗だけを表示する。
+ * 同じ Workspace の次の検証が始まると、先の検証は成功応答でも false を返すため、障害とみなす前に送信対象の失効を調べる。
+ */
 test("workspace validation distinguishes invalidated submissions from real failures", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>");
   const globals = {
@@ -1389,18 +1272,6 @@ test("workspace validation distinguishes invalidated submissions from real failu
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "durable受付ACK前はdraftを保持し、ACK待ちA→B→Aの追編集は同文でも消さない"
-// oracle = { type = "contract", ref = "Issue #801: durable ACK and draft revision ownership" }
-// fault = "enqueue前にdraftを消す、またはACKで本文一致だけを見て新revisionを消す"
-// observable = "enqueue待機中とACK後のComposer draftとclear対象revision"
-// observation_boundary = "consumer"
-// scope = "queue-acceptance-composer"
-// lifecycle = "permanent"
-// impact = "受付されていない入力やACK待ちの追編集を失う"
-// distinction = "Registry単体のrevision検査では非同期durable受付境界を検証しない"
-// @end-test-value
 /** 受付待ちに同じ本文へ戻しても異なる版なら、受理後にその下書きを消さない。 */
 test("queue ACK clears only its captured draft revision", async () => {
   for (const edit of [false, true]) {
@@ -1439,18 +1310,6 @@ test("queue ACK clears only its captured draft revision", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "受付結果不明では新要求を拒否し、明示再試行は元ID・本文・設定・incarnationを保持する"
-// oracle = { type = "contract", ref = "Issue #801: uncertain acceptance identity" }
-// fault = "lookup nullだけで受付なしと断定し、新IDまたは新draftで再送する"
-// observable = "送信APIの要求列、結果不明中のdraft、新送信の拒否、再照会後の保持と解放"
-// observation_boundary = "consumer"
-// scope = "queue-unknown-retry"
-// lifecycle = "permanent"
-// impact = "結果不明の要求の二重実行と追編集の消失を防ぐ"
-// distinction = "IPCとstorage冪等testはWindow内のrequest保持とdraft更新を通らない"
-// @end-test-value
 /** 受付不明の間は新規要求を止め、明示的な再試行は元の捕捉要求で行う。 */
 test("unknown acceptance retains its original request for manual retry", async () => {
   const registry = new ComposerControllerRegistry();
@@ -1498,18 +1357,6 @@ test("unknown acceptance retains its original request for manual retry", async (
   assert.equal(acceptance.hasUncertain(owner.id), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "確定未受付の応答はdraftを保持して理由を返す。受付不明から元要求を再試行した拒否は、元receipt不在も確認できたときにのみunknownを解除する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復" }
-// fault = "rejectedをACK扱いしてdraftを消す、通常拒否を受付不明にする、照会できない再試行拒否で未知の元要求を破棄する"
-// observable = "拒否理由、draft、unknown状態、lookup回数と元要求の送信回数"
-// observation_boundary = "consumer"
-// scope = "queue-known-rejection"
-// lifecycle = "permanent"
-// impact = "未受付の入力消失と再送信不能を防ぐ"
-// distinction = "RPC throwの結果不明testとは別の、Mainが未mutationを保証した応答を検証する"
-// @end-test-value
 /** 確定拒否は下書きを維持し、不明からの再試行では元受付の不在まで確認して状態を解除する。 */
 test("known rejection preserves draft and retry settles only when the prior receipt can be checked", async () => {
   for (const outcome of [
@@ -1593,18 +1440,6 @@ test("known rejection preserves draft and retry settles only when the prior rece
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxiliaryの同文queue turnは対象ownerと保存seqとincarnationで接続し、terminal先着でもcanonical user到着まで本文と同じ表示keyを保持し、queued tailは受付順に並ぶ"
-// oracle = { type = "contract", ref = "Issue #801: queue projection canonical barrier" }
-// fault = "本文一致で別turnを結合し、terminal通知で未接続promptを落とすか旧incarnationを表示する、またはqueued tailの受付順を逆転する"
-// observable = "queue source・key・本文の投影、canonical到着後の重複なし接続、FIFO tail順序"
-// observation_boundary = "consumer"
-// scope = "queue-conversation-projection"
-// lifecycle = "permanent"
-// impact = "同文連続送信や逆順通知で本文が重複・消失する"
-// distinction = "storage seq整合性testはRendererのlive・saved・queue結合を検証しない"
-// @end-test-value
 /** 同じ文の待機項目は本文でなく会話と保存位置に結び付け、確定履歴へ移すまで見かけのキーを保つ。 */
 test("queue projection uses canonical sequence and preserves terminal barrier", () => {
   for (const primaryMessageSourceKind of ["session", "auxiliary"] as const) {

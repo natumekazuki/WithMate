@@ -67,16 +67,6 @@ function createCharacterEntry(
 
 /** Homeの開始ドラフト、Character選択、Session作成要求への変換を検査する。 */
 describe("home-launch-state", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "New Sessionを開くとStandalone・既定providerとrandom選択で入力を初期化し、閉じると次回へ古い開始条件を持ち越さない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: New Session dialog" }
-  // fault = "再表示時に古いタイトル・workspace・provider選択を持ち越す"
-  // observable = "open/close後のdraftの入力値・選択状態・検証状態"
-  // observation_boundary = "public-boundary"
-  // scope = "home-launch-draft-lifecycle"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** New Sessionを開くと起点Role・provider・Random選択の既定値へ戻り、閉じる際も前回のタイトルやWorkspace検証結果を残さない。 */
   it("open と close で launch draft を reset する", () => {
     const opened = openLaunchDraft(
@@ -229,16 +219,6 @@ describe("home-launch-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "validなmanual workspace pathを通常Session requestへ投影する"
-  // oracle = { type = "contract", ref = "src/home/home-launch-state.ts" }
-  // fault = "canonical workspace pathがSession requestから欠落する"
-  // observable = "session requestのworkspace tuple"
-  // observation_boundary = "public-boundary"
-  // scope = "home-launch-session-workspace"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 検証済みの手入力Workspaceを作成要求のdirectoryとして確定し、パスと表示情報を失わない。 */
   it("validated manual workspace は session request に同じ path を投影する", () => {
     const targetPath = "\\\\server\\share\\work space\\";
@@ -329,16 +309,6 @@ describe("home-launch-state", () => {
     assert.equal(resolveLaunchCharacterId(entries, "mia"), "");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "通常Sessionの最終利用順に応じ未使用・古いCharacterほど選択されやすく、archivedは選ばれない"
-  // oracle = { type = "contract", ref = "docs/adr/004-launch-character-random-selection.md#decision" }
-  // fault = "authoring履歴を通常利用と混同する、重みの向きを逆転する、archivedを抽選候補に含める"
-  // observable = "0から1を等分した600点で抽選した各Characterの回数の大小とarchivedの0回"
-  // observation_boundary = "public-boundary"
-  // scope = "home-launch-character-random-selection"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 通常Sessionの利用履歴が無い候補、最終利用が古い候補、最近の候補の順に抽選範囲を狭め、archivedは抽選しない。 */
   it("random character selection は最近使っていないactive Characterほど選択範囲を広くする", () => {
     const entries = [
@@ -391,16 +361,6 @@ describe("home-launch-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "利用履歴がない2名のactive Characterは乱数範囲を半分ずつ占める"
-  // oracle = { type = "contract", ref = "docs/adr/004-launch-character-random-selection.md#decision" }
-  // fault = "履歴がない同順位の候補に異なる重みを割り当てる"
-  // observable = "0から1を等分した200点で両候補が100回ずつ選択されること"
-  // observation_boundary = "public-boundary"
-  // scope = "home-launch-character-random-selection"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** いずれも利用履歴がない2候補の乱数範囲が等しく、200個の等分点で100回ずつ当たることを確認する。 */
   it("random character selection は利用履歴がなければactive Characterを均等に選ぶ", () => {
     const entries = [
@@ -449,16 +409,6 @@ describe("home-launch-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "使用中の候補を除外後、履歴がある候補とない候補を1対2の重みで抽選する"
-  // oracle = { type = "contract", ref = "docs/adr/004-launch-character-random-selection.md#decision" }
-  // fault = "使用中候補を抽選する、除外前の順位で重みを計算する、残り候補を均等に扱う"
-  // observable = "300個の等分乱数に対するmia/noa/yuiの選択回数0/100/200"
-  // observation_boundary = "public-boundary"
-  // scope = "home-launch-character-random-selection"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 使用中を除外してから履歴で重みを付け、残った履歴ありと未使用の候補が1対2になる。 */
   it("random character selection は未使用候補の中で最終利用順の重み付けを維持する", () => {
     const entries = [
@@ -512,18 +462,6 @@ describe("home-launch-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "launch validation messageはtitle、workspace、providerの既存優先順位を保ち、全条件充足時は空文字を返す"
-  // oracle = { type = "contract", ref = "Issue #731 New session validation state" }
-  // fault = "複数の不備があるとき優先順位が変わるか、条件充足後もvalidation errorを残してSession開始を妨げる"
-  // observable = "resolveLaunchValidationMessageの各draft状態に対するmessage string"
-  // observation_boundary = "public-boundary"
-  // scope = "resolveLaunchValidationMessage validation precedence"
-  // lifecycle = "permanent"
-  // impact = "利用者が最初に修正すべき入力理由を一貫して識別でき、valid draftは開始可能になる"
-  // distinction = "個別validatorの判定だけでなく、複数条件下の優先順位とvalid終端を同じ公開helperで確認する"
-  // @end-test-value
   /** 開始条件の不足はタイトル、Workspace、providerの順で案内し、すべて揃えばエラーを残さない。 */
   it("launch validation message は既存の優先順位で返す", () => {
     const baseDraft = {
@@ -582,18 +520,6 @@ describe("home-launch-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "起点Session作成要求はdraftのtitle・directory workspace・provider・Character snapshotと既定Standalone Roleを保持する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #834 Roleと作成経路" }
-  // fault = "起点Roleを欠落させるか、選択したworkspaceやCharacterを異なる作成条件へ変換する"
-  // observable = "buildCreateSessionRequestFromLaunchDraftが返す作成要求全体"
-  // observation_boundary = "public-boundary"
-  // scope = "directory workspaceを選択した起点Sessionの作成要求"
-  // lifecycle = "permanent"
-  // impact = "ユーザーの選択と異なるRole・作業場所・CharacterでSessionを作ることを防ぐ"
-  // distinction = "型だけでは値の対応を保証できず、UIの非同期試験より小さな純粋処理で作成条件の対応を確認する"
-  // @end-test-value
   /** directoryを選んだドラフトから起点RoleとCharacterの表示情報を引き継ぎ、実行オプションは要求側で上書きしない。 */
   it("launch draft から directory workspace の session request を組み立てる", () => {
     const input = buildCreateSessionRequestFromLaunchDraft({

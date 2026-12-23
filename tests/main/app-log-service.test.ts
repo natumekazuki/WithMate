@@ -64,18 +64,6 @@ test("AppLogService は JSONL に runtime 情報付きで書き込む", () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "非ローテーションの専用ログは5MiBを超えた既存JSONLを保持し、logger再生成後も失敗を追記する"
-// oracle = { type = "contract", ref = "docs/design/app-log-base.md#background-failure-log-policy" }
-// fault = "専用ファイルの容量を理由に既存記録を回転・切捨てする、またはlogger再生成で既存記録を失う"
-// observable = "一時ディレクトリの専用JSONL全文とファイル一覧"
-// observation_boundary = "component-behavior"
-// scope = "AppLogService nonrotating storage"
-// lifecycle = "permanent"
-// impact = "背景処理の失敗原因が容量到達や再起動で失われる"
-// distinction = "型検査や通常ログのtestでは実ファイルの保持と再生成後の追記を検出できない"
-// @end-test-value
 /** 専用の障害ログはサイズ上限を超えていても、別インスタンスから元のファイルへ順に追記し、退避ファイルを作らない。 */
 test("AppLogService は非ローテーションの専用ファイルへ容量超過後も継続追記する", () => {
   const logsPath = mkdtempSync(path.join(tmpdir(), "withmate-log-test-"));
@@ -108,18 +96,6 @@ test("AppLogService は非ローテーションの専用ファイルへ容量超
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "通常ログの既定5MiBローテーションはactiveを含む5ファイルを保持し専用失敗ファイルを変更しない"
-// oracle = { type = "contract", ref = "docs/design/app-log-base.md#background-failure-log-policy" }
-// fault = "通常ログの既定容量・保持数が変わる、または通常ログの世代削除が専用失敗ファイルを削除する"
-// observable = "通常ログのactive JSONLと世代ファイル数、専用失敗ファイルの内容"
-// observation_boundary = "component-behavior"
-// scope = "AppLogService default rotating storage isolation"
-// lifecycle = "permanent"
-// impact = "通常ログの容量管理が失われる、または背景失敗の診断記録が失われる"
-// distinction = "既存のJSONL書式testはローテーションと別ファイルの保持を実行しない"
-// @end-test-value
 /** 通常ログは5 MiBの境界で切り替え、現行を含む5ファイルに制限する一方、専用の障害ログは変更しない。 */
 test("AppLogService は既定5MiBと5ファイルで通常ログだけをローテーションする", () => {
   const logsPath = mkdtempSync(path.join(tmpdir(), "withmate-log-test-"));

@@ -14,18 +14,6 @@ import { SessionPersistenceService } from "../../src-electron/session/session-pe
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { normalizeAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxiliaryの表示pageは全履歴seqと総件数を維持し、page保存で履歴を失わない"
-// oracle = { type = "contract", ref = "src-electron/storage/conversation-query.ts" }
-// fault = "末尾pageを全履歴として保存するかpageのhistoryIndexを局所indexへ置換する"
-// observable = "取得pageの件数とhistoryIndex、再取得したfull履歴"
-// observation_boundary = "public-boundary"
-// scope = "main-and-auxiliary-conversation-storage"
-// lifecycle = "permanent"
-// impact = "過去会話の不可逆消失と検索・Bookmarkからの移動不能を防ぐ"
-// distinction = "既存full read/write testと型検査はpage保存時の切詰めや未取得履歴検索を観測しない。小さいSQLite fixtureで両保存ownerを確認する"
-// @end-test-value
 /** 親子いずれの履歴でも、末尾ページに全体の位置を残し、ページだけで全履歴を置き換えない。 */
 test("会話pageは全履歴seqを維持しfull保存へ流れない", async () => {
   const directory = await mkdtemp(
@@ -111,18 +99,6 @@ test("会話pageは全履歴seqを維持しfull保存へ流れない", async () 
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Rendererのpaged Session metadata更新はMain/Auxiliaryの全保存履歴とBookmarkを保持し、別incarnationを拒否する"
-// oracle = { type = "contract", ref = "src-electron/storage/conversation-query.ts" }
-// fault = "Rendererの60件本文またはBookmark状態をfull履歴へ置換して過去会話を消失させる"
-// observable = "service更新後にSQLiteから再取得したtitle、全message本文・Bookmark、別incarnation更新のrejection"
-// observation_boundary = "public-boundary"
-// scope = "renderer-metadata-persistence-services"
-// lifecycle = "permanent"
-// impact = "設定変更による過去会話・Bookmarkの消失と再作成ownerへの古い更新を防ぐ"
-// distinction = "storage入口のpage拒否testだけではserviceがfull履歴へmetadataを適用する成功経路を観測しない。実SQLiteを使う小さいfixtureで確認する"
-// @end-test-value
 /** ページ表示からのタイトル変更は許すが、本文・ブックマークの置換や旧会話からの更新は拒む。 */
 test("paged Renderer metadata更新はfull履歴とBookmarkを保持する", async () => {
   const directory = await mkdtemp(

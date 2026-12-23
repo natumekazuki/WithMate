@@ -9,18 +9,6 @@ import {
   shouldBlockPdfReaderNavigation,
 } from "../../src-electron/windows/pdf-reader-assets.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "PDF asset配信は固定reader hostの同梱資材だけを返し、外側path・別host・write要求を拒否する"
-// oracle = { type = "contract", ref = "src-electron/windows/pdf-reader-assets.ts: servePdfReaderAsset の同梱資材境界" }
-// fault = "URLのpathまたはauthority検証を欠き、同梱外のファイルかwrite要求を受け付ける"
-// observable = "配信Responseのstatus、body、MIME、CSP"
-// observation_boundary = "public-boundary"
-// scope = "PDF reader custom protocol asset handler"
-// lifecycle = "permanent"
-// impact = "PDF表示領域から同梱外のlocalファイルを取得できると情報漏えいになる"
-// distinction = "型やbuildではURL解釈とfilesystem境界の一致を検出できず、数個の一時fileで実配信境界を確認する"
-// @end-test-value
 /** 同梱資材だけを許可し、応答に PDF リーダー専用の CSP と MIME を付けることを確認する。 */
 test("PDF reader assets stay inside their bundle and carry the isolated CSP", async () => {
   const temporaryRoot = await mkdtemp(
@@ -90,19 +78,10 @@ test("PDF reader assets stay inside their bundle and carry the isolated CSP", as
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "PDF frameは固定document以外へ遷移できず、通常Windowの既存navigationは変更しない"
-// oracle = { type = "contract", ref = "src-electron/windows/pdf-reader-protocol.ts: will-frame-navigate のPDF限定navigation境界" }
-// fault = "reader自身のlocation変更で外部URLへ通信するか、親main frameへreaderをロードできる"
-// observable = "navigation policyの拒否判定"
-// observation_boundary = "public-boundary"
-// scope = "PDF frame navigation policy"
-// lifecycle = "permanent"
-// impact = "PDF内action等による自動外部通信と、preload付きmain frameへのreader移動を防ぐ"
-// distinction = "CSP connect-srcはdocument navigationを防がず、buildでもイベント条件の誤りを検出できない"
-// @end-test-value
-/** PDF リーダーは指定の iframe 文書に限定し、一般の画面遷移には制限を広げないことを確認する。 */
+/**
+ * PDF リーダーは指定の iframe 文書に限定し、一般の画面遷移には制限を広げないことを確認する。
+ * CSP の connect-src だけでは、文書自体の遷移による外部通信を防げない。
+ */
 test("PDF navigation is confined to its iframe document without changing normal navigation", () => {
   assert.equal(
     shouldBlockPdfReaderNavigation({

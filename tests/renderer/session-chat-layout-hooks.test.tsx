@@ -19,18 +19,6 @@ import type {
 } from "../../src-shared/settings/chat-layout-preference.js";
 import type { SessionSidePane } from "../../src-shared/settings/session-side-pane.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "高さclamp helperは、Headerと上下2本のsplitter以外の残余高を上限にする"
-// oracle = { type = "contract", ref = "ActionDock layout height bounds" }
-// fault = "上下splitterの占有高を無視してdockを画面外へ広げる"
-// observable = "clampSessionVerticalDockHeightが返すActionDock高さ"
-// observation_boundary = "component-behavior"
-// scope = "session-action-dock-height-clamp-helper"
-// lifecycle = "permanent"
-// impact = "ActionDockを利用可能な残余高まで広げながらHeaderとsplitterの操作領域を確保する"
-// distinction = "CSS宣言やpointer経路とは分け、helperへHeader・splitterを渡して直接検証する"
-// @end-test-value
 /** 極端に大きな要求でも、固定 Header と上下二本のスプリッターを引いた残りを Dock の高さ上限にすることを確認する。 */
 test("vertical dock height はHeaderとsplitterを除く残余高を上限にする", () => {
   assert.equal(
@@ -53,18 +41,6 @@ test("vertical dock height はHeaderとsplitterを除く残余高を上限にす
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "ActionDockの利用可能高はlayoutのpaddingとborderを除いたcontent高から計算する"
-// oracle = { type = "contract", ref = "ActionDock content layout bounds" }
-// fault = "border-box全体をlayout高として扱い、paddingやborderの分だけActionDockが画面外へ出るか中央領域を圧迫する"
-// observable = "measureSessionVerticalDockLayoutBoundsの返却値"
-// observation_boundary = "component-behavior"
-// scope = "session-action-dock-layout-bounds"
-// lifecycle = "permanent"
-// impact = "Window resizeや小さいWindowでdockと中央surfaceの境界がずれる"
-// distinction = "高さclamp helperの上限計算とは分け、実DOMのbox modelからcontent高を測定する境界だけを検証する"
-// @end-test-value
 /** 外枠の上下から padding と border を除き、Dock が使える領域の座標と高さを測ることを確認する。 */
 test("vertical dock layout は border-box から padding と border を除いた高さを使う", () => {
   const previousWindow = globalThis.window;
@@ -170,18 +146,6 @@ function dispatchPointerEvent(
   return event;
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "共通dockのpointer resizeはHeaderと上下2本のsplitterを除く残余高・設定最小高さへclampする"
-// oracle = { type = "contract", ref = "ActionDock drag resize contract" }
-// fault = "ドラッグ中に要求値をそのまま反映し、ActionDockが設定された最大高さを越えるか最小高さを下回る"
-// observable = "layoutの--session-action-dock-height CSS custom property"
-// observation_boundary = "component-behavior"
-// scope = "session-action-dock-pointer-resize"
-// lifecycle = "permanent"
-// impact = "expanded ActionDockが画面外へはみ出すか、縮小操作で操作可能な最小高さへ戻れない"
-// distinction = "pointer gestureからhookの高さ反映までの経路を、上下両方向のclampで検証する"
-// @end-test-value
 /** 実際のスプリッターのドラッグで、Dock の高さが固定 Header と分割領域を侵食せず、最小値も下回らないことを CSS 値で確認する。 */
 test("ActionDock resize は固定 Header と中央領域の高さを残す", async () => {
   const previousActEnvironment = (
@@ -347,16 +311,6 @@ test("ActionDock resize は固定 Header と中央領域の高さを残す", asy
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "ActionDock compact heightは展開時の外枠ではなくcompact contentの実測値から算出する"
-// oracle = { type = "contract", ref = "ActionDock compact height layout contract" }
-// fault = "expanded outer heightをcompact heightとして採用して縮小しても入力領域の高さが残る"
-// observable = "reported compact height"
-// observation_boundary = "component-behavior"
-// scope = "ActionDock compact height measurement"
-// lifecycle = "permanent"
-// @end-test-value
 /** 折りたたんだ Dock の報告高に、展開時の大きな外枠ではなくコンパクト行とその余白・境界が使われることを確認する。 */
 test("ActionDock compact height は展開時の外枠高ではなく compact row から算出する", async () => {
   const previousActEnvironment = (
@@ -506,16 +460,6 @@ test("ActionDock compact height は展開時の外枠高ではなく compact row
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "本文buttonやlinkからの閲覧意図を保ち、下向き操作で24px以内へ戻ると追尾する。本文更新の補正をframe内で集約し、ActionDockでviewportが変わる時は描画前に末尾を合わせる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: message list follow mode" }
-// fault = "子button/linkの閲覧意図を上書きする、読み返し中に追尾を再開する、重複補正を繰り返す、またはviewport変化の補正を次frameまで遅らせる"
-// observable = "following状態、scrollTop、同frame内の末尾補正回数"
-// observation_boundary = "component-behavior"
-// scope = "useSessionMessageListFollowing"
-// lifecycle = "permanent"
-// @end-test-value
 /** 閲覧中の子ボタン・リンク操作とレイアウト補正を区別し、末尾付近の下向き操作でのみ追従へ戻り、連続補正が同じフレームに重複しないことを確認する。 */
 test("useSessionMessageListFollowing は操作意図とlayout補正を分離する", async () => {
   const previousActEnvironment = (
@@ -1282,18 +1226,6 @@ test("useSessionMessageListFollowing は操作意図とlayout補正を分離す�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "左右ペインはクリックで排他的に開閉し、展開中のドラッグ・キー操作は領域の最小サイズを守る"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Session dock layout" }
-// fault = "閉じたペインのドラッグで意図せず復帰する、左右を同時表示する、または領域の最小サイズを下回る"
-// observable = "active paneとside pane width style"
-// observation_boundary = "component-behavior"
-// scope = "useSessionSidePanes"
-// lifecycle = "permanent"
-// impact = "排他表示と開いているペインだけの操作契約を維持する"
-// distinction = "閉じたペインの操作無効化と反対側の自動クローズを確認する"
-// @end-test-value
 /** 左右ペインが排他的に開き、閉じた側はドラッグで再開せず、開いた側のサイズ操作も最小幅を守ることを確認する。 */
 test("useSessionSidePanes は左右ペインを排他表示し、閉じたペインを操作対象にしない", async () => {
   const previousActEnvironment = (
@@ -1570,18 +1502,6 @@ test("useSessionSidePanes は左右ペインを排他表示し、閉じたペイ
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Headerの先行操作は遅い初期設定で巻き戻らず、初期化後のHeader/ActionDockは後続snapshotへ追従しない。ActionDock操作は同値操作でも捕捉済みの開閉意図を失効させる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock; UI Implementation Boundary" }
-// fault = "遅延した初期設定が操作済み状態を上書きする、または同値のActionDock操作を無視して古い送信後の開閉を適用する"
-// observable = "Header/ActionDock state、change callback、captureActionDockIntentの有効性"
-// observation_boundary = "component-behavior"
-// scope = "useChatLayoutPresentation"
-// lifecycle = "permanent"
-// impact = "チャットdockの表示状態がユーザー操作や待機中の明示意図から意図せず変化する"
-// distinction = "priority配置は固定化され、このテストは表示状態の同期契約だけを検証する"
-// @end-test-value
 /** 遅い初期設定で Header の先行操作を巻き戻さず、初期化後の外部値には追従せず、同値の Dock 操作でも古い開閉意図を無効にすることを確認する。 */
 test("useChatLayoutPresentation は項目ごとの先行操作を遅い初期設定で巻き戻さず、後続snapshotへ追従しない", async () => {
   const previousActEnvironment = (
@@ -1774,18 +1694,6 @@ test("useChatLayoutPresentation は項目ごとの先行操作を遅い初期設
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信時の末尾追従は既存位置から開始し、Dockによるviewport変化と新着高さを取り込み末尾へ収束する。送信した新規行はhandoff中に遅れてmountしても一度だけfadeし、既存行の再mountや後続の追加は再演出しない。手動scroll・owner変更・非表示で古い移動を中止し、scroll設定OFFとreduced motionを尊重する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dockの送信handoffとmessage list follow mode" }
-// fault = "送信直後に末尾へjumpする、Dock変化後の末尾や遅れてmountする新規行のfadeを取り逃す、同じ行を再演出する、または古いframeが手動閲覧・別会話を上書きする"
-// observable = "実follow hookへ渡したlistのscrollTop、追従状態、新規行のanimate呼出、owner変更後の補正"
-// observation_boundary = "component-behavior"
-// scope = "useSessionMessageListFollowingの送信、制御RAF/ResizeObserverとvirtual rowのmount。CSS実描画の滑らかさは別途browser確認"
-// lifecycle = "permanent"
-// impact = "送信時に読む位置を見失い、手動操作した本文を自動scrollで奪う"
-// distinction = "既存追従testは即時補正のみ。短い制御frame遷移で送信handoffと割込みの契約を検出する"
-// @end-test-value
 /** 送信後は読む位置から末尾へ収束し、新しい送信行だけを一度演出し、手動操作・会話切替・非表示・動きの制限設定で古い移動を続けないことを確認する。 */
 test("送信handoffは位置をつなぎ、手動意図・owner・motion設定を守る", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {

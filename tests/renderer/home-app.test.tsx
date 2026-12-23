@@ -175,18 +175,6 @@ function createIdleHomeWindowApi(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "New Sessionは開いた時のCharacter一覧を表示・選択・起動候補に保持し、Homeの遅延取得や再フォーカス取得から分離する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #745" }
-// fault = "Homeの取得開始・成功・失敗が開いているdialogの一覧、選択、focus、scroll、起動候補を上書きする"
-// observable = "Home管理一覧の更新とエラー、dialogの選択済みradioとfocus/scroll保持、createSessionのCharacter、再表示後の最新一覧"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppのCharacter取得とNew Sessionの開閉・開始"
-// lifecycle = "permanent"
-// impact = "別Windowから戻った際の入力中断や、表示と異なるCharacterでの起動を防ぐ"
-// distinction = "dialog単体では検出できないHomeのfocus購読・初回取得・起動要求とのstate結線を検証する"
-// @end-test-value
 /** 開いている起動ダイアログの選択、入力、フォーカスを Home の一覧再取得から分離し、次回の表示でだけ最新の一覧を使う。 */
 test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表示時に最新化する", async () => {
   const { dom, rootElement, cleanup } = setupHomeAppDom();
@@ -415,16 +403,6 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Settingsのapp settingsとmodel catalogは個別に読込・回復し、その未完了や失敗で準備済みの操作を塞がずcatalogの購読更新も画面へ反映する"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md#runtime-policy and GitHub Issue #744" }
-// fault = "Settingsの初回readを一括待機し、別領域の内容や操作を隠すか、失敗後の再取得またはcatalog購読更新の表示をできなくする"
-// observable = "deferred API応答中のSettings section、独立したLoadError/LoadingIndicator、catalog失敗中の保存回数とpayload、Retry後と購読更新後のprovider row"
-// observation_boundary = "component-behavior"
-// scope = "Settings Window independent initial reads, recovery and model catalog subscription"
-// lifecycle = "permanent"
-// @end-test-value
 /** 設定とモデル一覧を独立して取得し、一方が失敗しても復旧済みの側を操作できる。 */
 test("Settingsは独立したreadのpending/error中も準備済み領域を表示・操作できる", async () => {
   const dom = new JSDOM(
@@ -600,16 +578,6 @@ test("Settingsは独立したreadのpending/error中も準備済み領域を表�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Homeの既存Session一覧とopen操作はmate statusの未完了から独立して利用できる"
-// oracle = { type = "contract", ref = "GitHub Issue #744" }
-// fault = "mate statusをHome全体のgateとして、取得中に既存Sessionを隠すかopen操作を無効にする"
-// observable = "mate API readがpendingの間に描画された既存Session rowとopenSession API呼び出し"
-// observation_boundary = "component-behavior"
-// scope = "Home existing session operations during independent app-state read"
-// lifecycle = "permanent"
-// @end-test-value
 /** Mate 状態・設定・モデル・Character が未取得でも、既存会話は一覧に現れて開ける。 */
 test("Homeのmate status read中も既存Sessionを開ける", async () => {
   const dom = new JSDOM(
@@ -753,18 +721,6 @@ test("Homeのmate status read中も既存Sessionを開ける", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HomeのMonitorはopen Windowや履歴pageにない親も専用Monitor snapshotから表示し、quota cacheとlive通知の実行・取消・承認・入力待ち変化をMain/Auxiliaryへ反映する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#monitor / 共通仕様のlive eventと軽量summary再読込" }
-// fault = "Monitorをopen IDsや履歴に制限する、quota経路を失う、実行・承認・入力待ち変化を捨てる、通知payloadをsnapshotの代わりに表示する、または本文更新ごとに再取得する"
-// observable = "provider残率とcacheOnly引数、Attention/Running/Stopped sectionの親card、Main/Auxiliaryのaccessible状態、summary API取得回数、unmount後のlive購読数"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppのlive event購読とMonitor描画（Main/Auxiliary）"
-// lifecycle = "permanent"
-// impact = "開いている会話の実行状態が古いまま残り、停止確認や実行中会話の識別ができなくなることを防ぐ"
-// distinction = "projection単体・型検査・refresher単体では検出できない通知の重複判定からsummary取得と画面更新への結線を、小さなin-memory APIで確認する"
-// @end-test-value
 /** Home の Monitor が実行通知から専用一覧を再取得し、Main と Auxiliary の稼働・応答待ち・停止を表示する。 */
 test("HomeのMonitorはMainとAuxiliaryの実行状態をlive通知から同期する", async () => {
   const dom = new JSDOM(
@@ -1165,19 +1121,10 @@ test("HomeのMonitorはMainとAuxiliaryの実行状態をlive通知から同期�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HomeAppは左下PRショートカットからopenHomeLocalPr(undefined)を呼ぶが、右ペインのタブ・検索・PRフィルタ選択を変えず、待機・エラー表示をPR一覧入口と共有しRetryで復帰できる"
-// oracle = { type = "contract", ref = "ISSUE-642 Home左下PR窓ショートカット; docs/design/ui-design-guidelines.md#ボタン" }
-// fault = "PR指定を付けて現在表示中のPRを切り替えるか、Home側のタブ・検索・PR一覧フィルタ状態を変えるか、連打/両入口での二重起動・エラー二重表示または復帰不能になる"
-// observable = "rail-actions順・button属性・focus保持、openHomeLocalPr引数配列、右ペインactiveタブ、検索欄値、Pull Requestsパネル内の選択repoとstatusフィルタ値、両入口のdisabled/aria-busy/spinner共有、単一alertとRetry再呼出後の復帰"
-// observation_boundary = "component-behavior"
-// scope = "HomeApp HomeHeader Pull Requests shortcut wiring"
-// lifecycle = "permanent"
-// impact = "開いているPR窓への復帰時にHomeの作業状態とPR窓の表示状態を壊さず、連打や失敗時も破綻しない"
-// distinction = "HomeApp全体でタブ・検索・HomeLocalPrPanelとの独立性および2入口間の待機・エラー一元化・Retry復帰をまとめて検証する"
-// @end-test-value
-/** HomeApp の左下 PR ショートカットが、対象指定なしで PR 窓を開きつつ Home の状態と待機・Retry 復帰を保つ。 */
+/**
+ * HomeApp の左下 PR ショートカットが、対象指定なしで PR 窓を開きつつ Home の状態と待機・Retry 復帰を保つ。
+ * すでに PR 窓が開いているときは、閲覧中の PR を切り替えずにその窓へ戻るための入口になる。
+ */
 test("HomeAppの左下PRショートカットはタブやPRフィルタを変えずにopenHomeLocalPr(undefined)を呼ぶ", async () => {
   const { dom, rootElement, cleanup } = setupHomeAppDom();
 
@@ -1384,18 +1331,6 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Homeの一つの検索語でPreviewsとPull Requestsを絞り込み、選択済みリポジトリと状態を保ったまま解除できる"
-// oracle = { type = "contract", ref = "Local PR #658 C Home検索条件" }
-// fault = "タブ移動で検索語が消える、非表示項目まで検索する、プレビューの親子かPRの階層・状態・操作先が失われる"
-// observable = "共通検索欄、各タブの表示行、PRのリポジトリ見出し・状態セレクトと取得要求、プレビューのフォーカストークン"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppの共通検索入力からPreviewsとPull Requestsの表示と操作まで"
-// lifecycle = "permanent"
-// impact = "検索をやり直さずタブを移動でき、絞り込み中も意図したプレビューやPRに戻れる"
-// distinction = "パネル単体では共通検索語の引き継ぎ、Clearの即時反映、実際のAPI操作先を同時に確認できない"
-// @end-test-value
 /** Home の検索語を二つのタブに持ち運び、表示名と階層の絞り込みが元の操作先を変えないことを確認する。 */
 test("Homeの共通検索はPreviewsとPull Requestsを絞り込み、PRの階層と状態を保つ", async () => {
   const { dom, rootElement, cleanup } = setupHomeAppDom();

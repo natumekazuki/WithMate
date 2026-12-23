@@ -7,17 +7,6 @@ import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api
 /** Electron のイベントとチャネル固有の引数を受け取る検証用リスナーの型。 */
 type Listener = (...args: unknown[]) => void;
 
-// @test-value v2
-// kind = "contract"
-// claim = "PDF preloadはtarget・baseResource・revisionとchunk範囲を専用IPCへ伝達する"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-window-api.ts: inspectSessionPdf/readSessionPdfChunk" }
-// fault = "PDF要求を別channelへ送る、またはlink基準・revision・chunk範囲を欠落させる"
-// observable = "invokeのchannelとargs"
-// observation_boundary = "public-boundary"
-// scope = "PDF preload API"
-// lifecycle = "permanent"
-// distinction = "型検査と公開key集合ではruntimeのIPC伝達を保証できない"
-// @end-test-value
 /** PDF の参照基準とチャンクの範囲・期待版を、preload が各専用チャネルへ欠落なく渡すことを確かめる。 */
 test("PDF preload forwards link and revision-bound chunk requests", async () => {
   const { ipcRenderer } = createIpcRendererStub();
@@ -43,17 +32,6 @@ test("PDF preload forwards link and revision-bound chunk requests", async () => 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Preview menu preloadはscopeと座標を専用IPCへ渡しclose選択・取消結果を返す"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-window-api.ts showSessionFilePreviewContextMenu" }
-// fault = "別channelへ送る、scopeや座標を落とす、menu選択を実close成功へ変換する"
-// observable = "invoke channelとrequest、renderer APIの返却値"
-// observation_boundary = "public-boundary"
-// scope = "Preview context menu preload"
-// lifecycle = "permanent"
-// distinction = "公開keyと型検査はruntime channel・payload・選択結果の伝達を保証しない"
-// @end-test-value
 /** Preview メニューがスコープと座標を専用チャネルへ渡し、閉じる選択と取消をそのまま公開 API の結果にすることを確かめる。 */
 test("Preview menu preloadはscopeと座標と選択結果を伝達する", async () => {
   const { ipcRenderer } = createIpcRendererStub();
@@ -79,17 +57,6 @@ test("Preview menu preloadはscopeと座標と選択結果を伝達する", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Preview管理APIは一覧とtoken・owner操作を専用IPCへ渡しchanged購読を解除できる"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-window-api.ts Preview management API" }
-// fault = "tokenとownerを取り違える、別channelへ送る、changed listenerを解除できない"
-// observable = "invoke channel・引数、changed callback回数、unsubscribe後のlistener登録"
-// observation_boundary = "public-boundary"
-// scope = "Preview management preload"
-// lifecycle = "permanent"
-// distinction = "key集合と型検査はchannelと引数のruntime接続や購読解除を保証しない"
-// @end-test-value
 /** Preview の一覧・フォーカス・クローズがトークンと所有者を取り違えず、変更通知の購読を解除できることを確かめる。 */
 test("Preview管理preloadは操作IDとchanged購読を接続する", async () => {
   const { ipcRenderer, listeners } = createIpcRendererStub();
@@ -123,17 +90,6 @@ test("Preview管理preloadは操作IDとchanged購読を接続する", async () 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "quota snapshotのcacheOnly指定とprovider IDをpreloadがMainへ伝達する"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md#共通の残量表示" }
-// fault = "optionsを落として新UIがCopilotのremote取得を発生させる"
-// observable = "公開APIがinvokeへ渡すchannel・provider ID・cacheOnly options"
-// observation_boundary = "public-boundary"
-// scope = "quota snapshot preload"
-// lifecycle = "permanent"
-// distinction = "型検査はoptional引数の伝達漏れを検出できない"
-// @end-test-value
 /** 利用残量の問い合わせが Provider ID とキャッシュ限定指定を保持し、指定がない場合も既定値を勝手に補わないことを確かめる。 */
 test("quota preloadはcacheOnlyを伝達する", async () => {
   const { ipcRenderer } = createIpcRendererStub();
@@ -151,18 +107,6 @@ test("quota preloadはcacheOnlyを伝達する", async () => {
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "会話queryはproducer/requestとpage stampを保持して専用channelへ送り、取消も同じidentityを伝える"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-window-api.ts WithMateWindowSessionApi" }
-// fault = "検索・navigator・取消を誤channelへ接続するかpage identityを落とす"
-// observable = "invokeのchannelと引数"
-// observation_boundary = "public-boundary"
-// scope = "conversation query preload"
-// lifecycle = "permanent"
-// impact = "ページ切替と即時取消が正しいqueryへ届くことを保持する"
-// distinction = "型検査やkey集合testではruntime channelとpayload伝達を検出できない"
-// @end-test-value
 /** 会話検索とナビゲーターのページ識別情報を保持し、取消でも元の要求 ID と生成元を専用チャネルへ渡すことを確かめる。 */
 test("会話query preloadはpage identityと取消を伝達する", async () => {
   const { ipcRenderer } = createIpcRendererStub();
@@ -225,17 +169,6 @@ function createIpcRendererStub() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Files Pinの公開APIはSessionとroot参照を専用channelへそのまま伝達する"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-window-api.ts: WithMateWindowSessionApi" }
-// fault = "Pin APIが誤channelを呼ぶかSessionやroot参照を欠落してMainへ送る"
-// observable = "ipcRenderer.invokeのchannelとpayload"
-// observation_boundary = "public-boundary"
-// scope = "preload File Pin API"
-// lifecycle = "permanent"
-// distinction = "公開key集合と型検査はruntimeのinvoke channelおよび引数伝達を保証しない"
-// @end-test-value
 /** Files のピン一覧・登録・解除が、Session とファイルのルート参照をそれぞれの IPC に渡すことを確かめる。 */
 test("Files Pin preload は専用channelへSessionと参照を渡す", async () => {
   const { ipcRenderer } = createIpcRendererStub();
@@ -265,17 +198,6 @@ test("Files Pin preload は専用channelへSessionと参照を渡す", async () 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session summaryは対象IDを専用IPC channelへ渡し、会話全体の取得を要求しない"
-// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
-// fault = "summary APIをfull Sessionのchannelへ誤接続するか対象IDを欠落させる"
-// observable = "preloadからipcRenderer.invokeへ渡すchannelと対象ID"
-// observation_boundary = "public-boundary"
-// scope = "preload Session summary read"
-// lifecycle = "permanent"
-// distinction = "型はIPC channel文字列とpayloadのruntime接続を保証せず、storage testはpreloadを通らない"
-// @end-test-value
 /** Session 全体の読み込みではなく、対象 ID を引数にサマリー専用の IPC を呼ぶことを確かめる。 */
 test("Session summaryを対象IDで専用channelへ要求する", async () => {
   const { ipcRenderer } = createIpcRendererStub();
@@ -286,17 +208,6 @@ test("Session summaryを対象IDで専用channelへ要求する", async () => {
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "preloadのsession mutation APIはowner識別子を含むrequestを専用のIPC channelへ渡す"
-// oracle = { type = "contract", ref = "src-electron/preload/preload-api.ts#createWithMateWindowApi" }
-// fault = "代表的なrenderer requestが別channelへ送られるか、親・Auxiliary識別子を欠落してMainへ到達する"
-// observable = "ipcRenderer.invokeへ渡されたchannelと引数"
-// observation_boundary = "public-boundary"
-// scope = "preload invoke API"
-// lifecycle = "permanent"
-// distinction = "session mutationの専用channelとowner identity伝達を実際に観測し、旧generic APIの網羅検査とは区別する"
-// @end-test-value
 /** Session の操作・ファイル参照・設定などの代表的な公開 API が、専用 IPC に識別子や操作引数を保持して渡すことを確かめる。 */
 test("createWithMateWindowApi は invoke 系 API を domain ごとに束ねる", async () => {
   const { ipcRenderer } = createIpcRendererStub();
@@ -978,17 +889,6 @@ test("Session Window restore API はsnapshotと対象別resultを検証して公
   unsubscribe();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "preloadの公開API surfaceは列挙した現行WithMateWindowApi keyを過不足なくexposeする"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-window-api.ts" }
-// fault = "現行IPC methodがrendererへexposeされないか、現行契約にないmethodが公開surfaceへ加わる"
-// observable = "Object.keys(api)の公開key集合"
-// observation_boundary = "public-boundary"
-// scope = "preload public API keys"
-// lifecycle = "permanent"
-// distinction = "不足keyは型検査でも検出できるが、spread等で混入する余剰runtime keyは型だけでは排除できない。実際の公開objectを現行method集合と比較して公開surfaceの過不足を検出する"
-// @end-test-value
 /** 型に現れない余分な関数も検出できるよう、実際の公開オブジェクトのキーを想定した WithMateWindowApi の一覧と比較する。 */
 test("createWithMateWindowApi は current public API の key を揃えて expose する", () => {
   const { ipcRenderer } = createIpcRendererStub();
@@ -1234,17 +1134,6 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
   assert.deepEqual(keys, [...expectedKeys].sort());
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "キュー専用APIはSession/owner/request/cursor/item識別子を対応するIPCへ渡し、queueと送信元変更の購読はIDを検証して解除できる"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-window-api.ts queue APIs and onSessionTurnQueueChanged" }
-// fault = "queue APIが誤channelや欠落引数で呼ばれるかchanged listenerを解除できない"
-// observable = "invoke channelとpayload、changed callbackのSession IDとremoveListenerの対象"
-// observation_boundary = "public-boundary"
-// scope = "Main durable queue preload boundary"
-// lifecycle = "permanent"
-// distinction = "公開key集合と型検査はruntime channel/payload接続とlistener解除を保証しない"
-// @end-test-value
 /** 永続キューが Session・受付・編集・ページの識別子を専用 IPC に渡し、キューと送信元変更のリスナーを解除できることを確かめる。 */
 test("queue preloadは専用引数を伝達しchanged購読を解除する", async () => {
   const { ipcRenderer, listeners, removedListeners } = createIpcRendererStub();
@@ -1347,16 +1236,6 @@ test("queue preloadは専用引数を伝達しchanged購読を解除する", asy
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "preloadのsubscribe APIはIPC event payloadを公開callbackへ正しい引数でunwrapする"
-// oracle = { type = "contract", ref = "src-electron/preload API subscription channels" }
-// fault = "subscribe APIがIPC envelopeをそのまま渡す、またはchannelごとのpayloadとsession idを取り違える"
-// observable = "subscription callbackへ渡されたboot・invalidation・preview・live run・template payloadの配列"
-// observation_boundary = "public-boundary"
-// scope = "preload subscribe payload unwrap"
-// lifecycle = "permanent"
-// @end-test-value
 /** 起動状態・無効化・Preview 遷移・実行状態・テンプレートの通知が、IPC のイベントを除いた引数で公開コールバックに届くことを確かめる。 */
 test("createWithMateWindowApi は subscribe 系 API で payload を unwrap する", async () => {
   const { ipcRenderer, listeners } = createIpcRendererStub();
@@ -1453,18 +1332,6 @@ test("createWithMateWindowApi は subscribe 系 API で payload を unwrap す�
   assert.equal(listeners.has("withmate:prompt-templates-changed"), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "公開status購読はMain/Auxiliaryのsession IDと取消終了待ち・終端nullをcallbackへ渡し、解除時に同じIPC listenerを外す"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-window-api.ts subscribeLiveSessionRunStatus / docs/design/desktop-ui.md Home Window" }
-// fault = "statusの取消終了待ちやnullを落とす、session IDを取り違える、解除時に登録listenerを外さない"
-// observable = "公開callbackのsession IDとstatus、解除後のIPC listener登録と解除されたlistener"
-// observation_boundary = "public-boundary"
-// scope = "createWithMateWindowApiのcompact live status購読と解除"
-// lifecycle = "permanent"
-// impact = "Home/Monitorの実停止待ち表示が更新されず、再openで不要な通知受信が残る"
-// distinction = "型検査やfull live unwrapでは確認できないdistinct status channelの実登録、null伝播、同一listener解除を小さい同期testで確認する"
-// @end-test-value
 /** 軽量実行状態の購読が Main と Auxiliary の ID、取消の進行状態、終端の null を保持し、登録したリスナー自身を解除することを確かめる。 */
 test("createWithMateWindowApi は軽量live statusと終端nullを渡し購読を解除する", () => {
   const { ipcRenderer, listeners, removedListeners } = createIpcRendererStub();
@@ -1512,18 +1379,6 @@ test("createWithMateWindowApi は軽量live statusと終端nullを渡し購読�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "preloadのAuxiliary selection subscriptionはparentとstable Auxiliary IDが揃ったpayloadだけをrendererへ渡す"
-// oracle = { type = "contract", ref = "issue-722 Auxiliary selection event" }
-// fault = "不正なevent payloadを選択要求として適用するか、正規化したIDを失う"
-// observable = "有効payloadのtrim結果と不正payloadの無視"
-// observation_boundary = "public-boundary"
-// scope = "preload Auxiliary selection subscription"
-// lifecycle = "permanent"
-// impact = "別親・空ID・不正形式のeventで誤ったAuxiliaryを選択しない"
-// distinction = "他のlive event unwrapとは分離して、Window間navigation eventの入力境界を検証する"
-// @end-test-value
 /** Auxiliary 選択通知は、親と対象の両 ID を正規化できる場合だけ公開コールバックへ渡すことを確かめる。 */
 test("createWithMateWindowApi はAuxiliary selection eventを検証してunwrapする", () => {
   const { ipcRenderer, listeners } = createIpcRendererStub();
@@ -1556,18 +1411,9 @@ test("createWithMateWindowApi はAuxiliary selection eventを検証してunwrap�
   assert.equal(listeners.has("withmate:auxiliary-session-selection"), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "preloadはAuxiliary navigation eventを検証してrendererへ親Session IDと対象Auxiliary IDを渡し、購読解除後は受け取らない"
-// oracle = { type = "contract", ref = "withmate-window-types AuxiliarySessionNavigationPayload" }
-// fault = "不正なMain Process payloadをrendererへ渡す、親または子のIDを変換で失う、購読解除後もlistenerを呼び出す"
-// observable = "listenerへ届いたnavigation payloadとIPC listenerの登録状態"
-// observation_boundary = "public-boundary"
-// scope = "preload auxiliary navigation subscription"
-// lifecycle = "permanent"
-// distinction = "既存の複数subscription unwrap testでは検証しない、Auxiliary navigation固有のpayload検証と解除を専用に検証する"
-// @end-test-value
-/** Auxiliary を開く通知が親と対象の両 ID を正規化し、不正な入力を転送せず、登録した IPC リスナーを解除することを確かめる。 */
+/**
+ * Auxiliary を開く通知では親と対象の両 ID を正規化し、不正な入力を転送しない。購読者がいない間に届いた最新の遷移一件を再購読時に渡すため、IPC リスナーは残す。
+ */
 test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwrapする", () => {
   const { ipcRenderer, listeners } = createIpcRendererStub();
   const sent: unknown[][] = [];
@@ -1671,17 +1517,6 @@ test("createWithMateWindowApi はAuxiliary navigation payloadを検証してunwr
   unsubscribe();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "quota購読callbackへproviderIdとtelemetry、Glossary購読callbackへprojectionを渡し、Glossaryの解除後はlistenerを残さない"
-// oracle = { type = "contract", ref = "src-shared/ipc/withmate-window-api.ts: WithMateWindowSubscriptionApi" }
-// fault = "callbackへElectron eventやpayload wrapperを渡す、payloadを欠落させる、またはGlossary解除でlistenerを外さない"
-// observable = "quotaReceivedとglossaryReceivedのcallback引数、および解除後のGlossary channel listener有無"
-// observation_boundary = "public-boundary"
-// scope = "preloadのquota telemetryとSession Glossary購読API"
-// lifecycle = "permanent"
-// distinction = "callbackの型だけでは実行時IPC payloadのunwrapと購読解除を保証できない"
-// @end-test-value
 /** 残量の通知は Provider ID と計測値、Glossary の通知は投影本体を公開コールバックへ渡し、Glossary の購読解除で登録が残らないことを確かめる。 */
 test("createWithMateWindowApi は telemetry / glossary の payload も unwrap する", () => {
   const { ipcRenderer, listeners } = createIpcRendererStub();
@@ -1861,17 +1696,6 @@ test("createWithMateWindowApi は pending 応答前の購読切替で予約遷�
   disposeSecond();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ユーザーメンションpreload APIは6公開キーを専用IPCへ接続し、pending遷移は実受信時だけACKする"
-// oracle = { type = "contract", ref = "src-shared/session/session-user-mention.ts SessionUserMentionWindowApi" }
-// fault = "メンションAPIのチャネルや引数を落とす、購読解除に失敗する、または未受信のpending遷移を先にACKして失う"
-// observable = "invokeのchannelとargs、changed購読と解除、pending遷移の受信とACKのタイミング"
-// observation_boundary = "public-boundary"
-// scope = "user mention preload boundary"
-// lifecycle = "permanent"
-// distinction = "公開キー一覧だけでは6APIの実行時IPC伝達とpending/ackの保持を保証できない"
-// @end-test-value
 /** ユーザーメンションの取得・既読・遷移・購読が専用チャネルへ渡され、保留遷移は実受信時だけ ACK されることを確かめる。 */
 test("createWithMateWindowApi はユーザーメンション IPC と pending 遷移を接続する", async () => {
   const { ipcRenderer, listeners } = createIpcRendererStub();

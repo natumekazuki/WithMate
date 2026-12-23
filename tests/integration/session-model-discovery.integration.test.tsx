@@ -9,18 +9,6 @@ import {
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionのModel再openは同workspaceの取得中状態を反映し、候補・現在選択・draftを保持し、先着通知やworkspace切替を遅い応答や失敗で巻き戻さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Modelはcacheを先に表示し、古い一覧はbackground更新する; src-electron/settings/provider-model-discovery-service.ts" }
-// fault = "同workspaceのloading応答を捨てる、更新で開いている候補やdraftを置換する、または旧requestのloading/errorで現在の状態を上書きする"
-// observable = "実AppのModel busy/status・選択label、開いている候補列、composer draft、getModelCatalogの対象workspace"
-// observation_boundary = "component-behavior"
-// scope = "SessionWindowAppのModel open要求とcatalog購読の結線・workspace寿命"
-// lifecycle = "permanent"
-// impact = "再取得中も失敗に見える表示、古いrequestによる別workspace状態の混入、編集中の入力消失を防ぐ"
-// distinction = "ModelPicker単体と購読単体では両経路を結ぶ実Appの応答競合を確認できない。既存preload fixtureと少数deferredを使い実provider接続や壁時計判定を不要にする"
-// @end-test-value
 /** Model を開き直した際の取得中表示と候補・草稿の保持を確認し、先着した通知や別 workspace の状態を遅い応答で巻き戻さないことを確かめる。 */
 test(
   "Session Modelは再取得状態を受理し通知とworkspaceの新しい状態を保持する",

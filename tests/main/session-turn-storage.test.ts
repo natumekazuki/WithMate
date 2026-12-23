@@ -12,18 +12,6 @@ import {
 } from "../../src-electron/session/session-turn-storage.js";
 import type { SessionTurnInput } from "../../src-shared/session/session-turn-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "最新turnは直接ownerだけに属しrunningを含めて返り、一度確定した結果を再分類できない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md" }
-// fault = "親readでAuxiliary turnを返す、runningを飛ばして古いterminalを返す、owner違いで更新する、またはterminal結果を上書きする"
-// observable = "最新turnのid/phase、更新拒否、対象削除後の各ownerのturn"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnStorage direct-owner and terminal contract"
-// lifecycle = "permanent"
-// impact = "Latest Commandと取消表示の混線や既確定結果の再分類を防ぐ"
-// distinction = "type/schema checkではowner queryの選択と確定更新guard、削除境界を検証できない"
-// @end-test-value
 /** 最新の実行中ターンを直接の所有者別に取得し、完了結果の再確定や他の所有者による更新を拒否することを確認する。 */
 test("最小turnは直接owner・最新running・一度だけのterminal確定を維持する", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-turn-storage-"));

@@ -66,18 +66,6 @@ function input(userMessage = "First"): SessionTurnQueueCapturedInput {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "queued開始・終端はmessage・minimum turn・receiptを同一commitする。失敗はrollbackしpartial runtime/cacheを維持し、再起動・不明結果報告でも既知terminalを保持する"
-// oracle = { type = "contract", ref = "GitHub Issue #801: atomic queued start/terminal; docs/design/database-schema.md: turn runtime incremental append" }
-// fault = "queueとmessage/turnを別commit、旧ownerや異本文/seqを採用、partial runtimeをfull upsertへ渡す、または既知terminalをinterruptedへ退行させる"
-// observable = "失敗後のSession/turn/receipt、成功後のmessageとturn id、partial runtime/cache、開始再照合と終端後再open/settleのreceipt"
-// observation_boundary = "public-boundary"
-// scope = "SessionPersistenceService.persistQueuedTurnStart と実SQLite start/terminal append、queue settle/recovery"
-// lifecycle = "permanent"
-// impact = "再起動後に受付と実行履歴が分離して二重実行・指示喪失することと既存履歴の破壊を防ぐ"
-// distinction = "通常append testはqueue receiptを含まない。SQLite triggerでturn/receipt書込失敗を注入しreceiptまでの原子境界と既知終端保持を確認する"
-// @end-test-value
 /** 開始と終端を過程ごとに失敗させ、本文・turn・受付が原子的に更新され、確定結果は再オープンや再通知で退行しないことを確認する。 */
 test("queued開始・終端はmessage・minimum turn・receiptを原子的に保存して確定結果を保つ", async () => {
   const temporary = await mkdtemp(
@@ -362,18 +350,6 @@ test("queued開始・終端はmessage・minimum turn・receiptを原子的に保
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "再open後も受付内容・同request照合・取消を維持し、照合不能なreceiptは再実行・FIFO保留せず、Crew削除では不明結果の証拠を残す"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#persistence-expectations" }
-// fault = "受付をメモリだけに保持、terminal再送を別受付にする、異payloadを許可、または不明な先頭を再実行する"
-// observable = "再open後のreceipt・ページ・claim結果、Crew削除と別incarnationの拒否"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueStorageDBの実SQLiteによる受付から終端・再起動回復"
-// lifecycle = "permanent"
-// impact = "ユーザー指示の消失、二重実行、不明結果による待機の固定を防ぐ"
-// distinction = "型・schema checkでは永続ACK、状態遷移と再起動後の照合結果を検証できない。単一DBの短いtestで確認する"
-// @end-test-value
 /** 受付の内容と再送同一性を再起動後も保ち、開始不明の受付を再実行せず次の要求を処理できることを確認する。 */
 test("queue receiptはcapture・再送照合・FIFOと不明結果を永続化する", async () => {
   const temporary = await mkdtemp(join(os.tmpdir(), "withmate-turn-queue-"));
@@ -468,18 +444,6 @@ test("queue receiptはcapture・再送照合・FIFOと不明結果を永続化�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Queue APIを実storage Workerから利用でき、terminal receiptはWorker再open後も同受付として再照会できる"
-// oracle = { type = "contract", ref = "GitHub Issue #801: durable queue receipt through existing storage Worker" }
-// fault = "queue commandがWorker未登録、またはterminal受付の再openで喪失"
-// observable = "Worker APIの受付id・state・pending ownerと再open後のreceipt"
-// observation_boundary = "public-boundary"
-// scope = "StorageWorkerBundle.stores.queue のcommand経路・structured clone・実SQLite永続化"
-// lifecycle = "permanent"
-// impact = "GUIからのQueue Turnが保存不能または再照会不能になることを防ぐ"
-// distinction = "直接storage testではWorker allowlistとasync proxyを通らない。1 Workerのreopenだけを追加確認する"
-// @end-test-value
 /** 実Workerで受付・claim・取消を行い、Worker再生成後の同一送信で終端受付を再取得する。 */
 test("queue store は実Worker経路で受付とterminal再照会を保持する", async () => {
   const temporary = await mkdtemp(
@@ -531,16 +495,6 @@ test("queue store は実Worker経路で受付とterminal再照会を保持する
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実開始を既存TurnのFailed一件へ収束し、旧保留のrelease時刻によらず保存内容と確定結果を保持する。開始根拠のないinterruptedは上書きしない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#persistence-expectations" }
-// fault = "確実な未終端の旧保留を残す、別owner・異user seq・開始証拠なしで確定する、既知終端をfailedへ変更する、または本文・Detailsを失う"
-// observable = "隔離DB再open後のreceipt状態、Turn phaseと本文・artifact、次回claim順、再回収の件数"
-// observation_boundary = "public-boundary"
-// scope = "実SQLiteの開始・終端・旧保留・起動回収"
-// lifecycle = "permanent"
-// @end-test-value
 /** 開始証拠と既存終端を照合して旧中断を回収し、確定できない証拠や保存済みの本文・結果を残すことを確かめる。 */
 test("起動回収は遺失・旧保留・確定成功を照合し、保存結果を書き潰さない", async () => {
   const temporary = await mkdtemp(join(os.tmpdir(), "withmate-turn-restart-"));

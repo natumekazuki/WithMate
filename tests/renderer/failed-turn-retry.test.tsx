@@ -17,18 +17,6 @@ import type {
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "失敗した入力から保存済みの確定失敗を再実行し、Detailsで編集差と元送信者を示す。取得失敗から再取得でき、二重送信を防ぐ"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src/chat/conversation/failed-turn-retry.tsx; src/chat/conversation/turn-input-details.tsx" }
-// fault = "失敗以外に操作を出す、編集差や取得失敗を伏せる、対象identityを取り違える、受付中に二重送信する"
-// observable = "失敗レスポンスの操作、Detailsの編集差・元送信者の項目と説明文の不在、失敗の表示・回復、送信された対象と要求数"
-// observation_boundary = "component-behavior"
-// scope = "保存済み失敗messageの再実行 UI。IPCはfixture"
-// lifecycle = "permanent"
-// impact = "意図しない対象や入力を再実行し、二重受付する"
-// distinction = "main facadeとstorageのtestは画面の対象選択と受付中の操作を検証しない"
-// @end-test-value
 /** 失敗メッセージの再送先と二重送信防止、元送信者・入力の編集差、履歴読込失敗からの回復を画面で確認する。 */
 test("failed message resends its saved Turn once and reports edited input", async () => {
   const dom = new JSDOM("<div id='root'></div>", {

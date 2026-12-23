@@ -17,16 +17,6 @@ import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import { normalizeAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "latest-sessionのAuxiliary作成では、指定Providerと親Workspaceに合うモデルが選ばれる"
-// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts; src-electron/auxiliary/auxiliary-session-runtime-assembly.ts" }
-// fault = "親Workspaceまたは指定Providerを落とし、別のモデルでAuxiliaryを作成する"
-// observable = "公開の作成操作が返すAuxiliaryのProviderとモデル"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-launch-selection"
-// lifecycle = "permanent"
-// @end-test-value
 /** 親と異なる Provider で Auxiliary を作り、親の Workspace 向けのモデルが選ばれることを確認する。 */
 test("latest-session の Auxiliary 作成は親の Workspace 向けモデルを選ぶ", async () => {
   const directory = await mkdtemp(

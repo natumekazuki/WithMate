@@ -150,18 +150,6 @@ test("subagent return keeps the parent's file context and each child's Markdown 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "配送不明・未送信の追加入力は理由を表示し、確認済み入力と誤認させない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details" }
-// fault = "不明や未送信を確認済み追加と表示する"
-// observable = "入力枠の不明・未送信のalertと説明"
-// observation_boundary = "component-behavior"
-// scope = "TurnInputStatusの保存済み追加入力表示"
-// lifecycle = "permanent"
-// impact = "利用者が未送信や配送不明の指示を確認済み追加と誤認する"
-// distinction = "型検査と保存testでは入力枠の配送不明・未送信の説明を確認しない。小さいSSRで2状態を検証する"
-// @end-test-value
 /** 結果不明の追加指示と送られなかった指示を区別し、それぞれの理由を alert に残す。 */
 test("additional input failures remain visible", () => {
   const cases = [
@@ -191,18 +179,6 @@ test("additional input failures remain visible", () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "応答Detailsは正確な保存応答から開始受付を解決し、保存実行設定と配送・処理状態を独立して開閉できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; user: 入力比較をUIから外しAPIに残す" }
-// fault = "別の入力の状態を表示する、保存設定を現在設定に置き換える、または設定と配送状態の開閉を連動させる"
-// observable = "開始受付を解決するrequestのmessageSeq、保存設定の項目値、配送とTurn状態、native details.open"
-// observation_boundary = "consumer"
-// scope = "TurnExecutionDetailsとreadSessionExecutionのrenderer接続"
-// lifecycle = "permanent"
-// impact = "利用者が実行設定と配送状態を取り違え、別の指示の結果を確認する"
-// distinction = "storageや型検査では応答から受付への接続とDOMの開閉・表示を確認できない"
-// @end-test-value
 /** 保存した応答を元の入力に対応付け、確定済みの実行設定と配送状態を別々に表示・開閉できることを確認する。 */
 test("response details keep captured settings and exact delivery state", async () => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });

@@ -181,18 +181,6 @@ test("parseGitPorcelainV1Z は nested Workspace の path を Workspace-relative 
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Git履歴parserはcommit metadata、HEAD/local branch/tag、rename/copy status、heads/remotes/tagsのref種別をpublic projectionへ変換する"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "Git履歴のmetadataやref種別が欠落する、またはrename/copyのpath順を取り違える"
-// observable = "parseGitHistoryLog、parseGitHistoryNameStatusZ、parseGitHistoryAvailableRefsのresult"
-// observation_boundary = "public-boundary"
-// scope = "Git history parser projections"
-// lifecycle = "permanent"
-// impact = "HistoryとCompareが利用可能なcommit metadata、変更path、ref種別を正しく表示・選択できる"
-// distinction = "commit decoration、rename/copy status、heads/remotes/tagsのref種別をparserのpublic resultで同時に確認する"
-// @end-test-value
 /** ログのコミット情報とref種別、NUL区切りの名前変更・コピーを公開用の形へ変換する。 */
 test("Git history parser はcommit metadata、HEAD/local branch/tag、rename/copy statusをprojectionする", () => {
   const firstCommitId = "a".repeat(40);
@@ -265,18 +253,6 @@ test("Git history parser はcommit metadata、HEAD/local branch/tag、rename/cop
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Git履歴のCompareはdirectとbranch changesを別の比較範囲として解決し、remote tracking/短縮commitとnested rootの変更・previewを固定OIDで返す"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Compare" }
-// fault = "untracked working-tree fileを比較へ混ぜる、branch changesをbase commitから直接比較する、remote tracking/短縮commitを解決できない、nested rootのscopeを越える、またはref移動後にpatchの対象OIDを差し替える"
-// observable = "available refs、comparison resultのmode/baseCommitId/targetCommitId/mergeBaseCommitId、changed entries、comparison diffのpatchとpreview resources"
-// observation_boundary = "public-boundary"
-// scope = "FileRootGitChangesService history comparison"
-// lifecycle = "permanent"
-// impact = "利用者が選んだ2つのGit ref間の差分を、working treeや別rootのfileを混ぜずに再現できる"
-// distinction = "分岐後にbase側だけ進んだ実Git repositoryを作り、directとmerge-base起点のbranch changes、nested rootのadded-file preview、remote ref、短縮commit、ref移動後のsnapshot固定を同時に確認する"
-// @end-test-value
 /** 直接比較と分岐点からの比較で異なる範囲を使い、ブランチが移動しても解決済みOIDと入れ子のプレビュー範囲を維持する。 */
 test("FileRootGitChangesService はdirectとbranch changesを固定OIDで比較しnested rootのpreviewをscopeする", async () => {
   const repositoryPath = await mkdtemp(
@@ -559,17 +535,6 @@ test("FileRootGitChangesService はdirectとbranch changesを固定OIDで比較�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "FileRootGitChangesServiceは異なるrootPathから同じcanonical repositoryへ解決した複数root contextを一つのrepositoryへまとめ、commit detail、diff、binary preview metadataを返す"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "canonical repositoryの重複排除、root commitの扱い、rename・binary・gitlinkの分類を誤り、preview可能性や取得bytesを誤って返す"
-// observable = "history repositories、commit page、commit detail、diff result、preview resource、file descriptor、read chunk"
-// observation_boundary = "public-boundary"
-// scope = "FileRootGitChangesService history and preview"
-// lifecycle = "permanent"
-// distinction = "top-levelとnestedの異なるrootPathを持つ複数root contextから実Git repositoryを解決して一つへ統合し、binaryのmetadata-only admissionとrevision付きchunk読出しまで確認する"
-// @end-test-value
 /** 別ルートから同じリポジトリを一つにまとめ、履歴と差分、バイナリ記述子・読み出しを固定したコミット情報で返す。 */
 test("FileRootGitChangesService はcanonical repository単位のhistory、root/parent diff、binary metadataを返す", async () => {
   const repositoryPath = await mkdtemp(
@@ -911,18 +876,6 @@ test("FileRootGitChangesService はcanonical repository単位のhistory、root/p
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Git履歴のrepository情報は対象rootのcurrent branchとlocal branch一覧を返し、remote-tracking branchを含めず、選択branchの到達履歴だけを返す"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "commit一覧が全local branchの履歴を混ぜる、同名tagでbranch名が変化する、remote-tracking branchをlocal branchとして公開する、またはdetached HEAD・branch削除・未commit repositoryを暗黙に別状態として表示する"
-// observable = "listHistoryRepositoriesとlistHistoryCommitsのpublic result"
-// observation_boundary = "public-boundary"
-// scope = "FileRootGitChangesService.listHistoryRepositories/listHistoryCommits"
-// lifecycle = "permanent"
-// impact = "History利用者が選択したbranch以外のcommitを誤って参照せず、現在のroot状態を判断できる"
-// distinction = "parserやgit commandの引数静的検査ではなく、実Gitで分岐履歴、remote-tracking refの除外、対象rootのcurrent branch、detached HEAD、削除branch、空repositoryのresultを確認する"
-// @end-test-value
 /** 現在ブランチとローカルブランチだけを返し、選択したブランチからたどれる履歴に限定する。 */
 test("FileRootGitChangesService は対象rootのbranch状態と選択branchの到達履歴を返す", async () => {
   const repositoryPath = await mkdtemp(
@@ -1153,15 +1106,6 @@ test("FileRootGitChangesService は対象rootのbranch状態と選択branchの�
   }
 });
 
-// @test-value v1
-// kind = "regression"
-// claim = "History diffはGitの改行設定がsystem/global由来でも、commit間で実際に変更された行だけを追加・削除として返す"
-// oracle = { type = "contract", ref = "User requirement: History diff reflects only committed content changes" }
-// failure_mode = "Git設定の隔離でcore.autocrlfが欠落し、1行だけ変更したtext fileを全行変更として表示する"
-// scope = "FileRootGitChangesService.getHistoryDiff"
-// lifecycle = "permanent"
-// distinction = "binary・renameのHistory検証ではなく、隔離前のglobal改行設定とtext patchの行単位結果を実Gitで検証する"
-// @end-test-value
 /** 独立のglobal設定で改行変換が有効な場合も、履歴差分を改行すべての変更にせず実変更行だけに絞る。 */
 test("FileRootGitChangesService はglobal改行設定を維持してHistoryの実変更行だけを返す", async () => {
   const tempRoot = await mkdtemp(
@@ -1320,17 +1264,6 @@ test("FileRootGitChangesService はglobal改行設定を維持してHistoryの�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "merge commitのdetailとdiffはfirst parentから追加された変更を返す"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "merge commit detailまたはfile diffがsecond parentまたはmerge前後の全差分として扱われ、first parentにない変更以外の内容を返す"
-// observable = "merge commit detailのentries relativePathとhistory diffのpatch"
-// observation_boundary = "public-boundary"
-// scope = "FileRootGitChangesService.getHistoryCommitDetail/getHistoryDiff"
-// lifecycle = "permanent"
-// distinction = "2親のmerge commitを作成し、通常commitとは異なるfirst parent基準のdetailとrelativePath指定diffを確認する"
-// @end-test-value
 /** マージコミットの変更一覧とパッチは、第二親でなく第一親に対する追加内容を返す。 */
 test("FileRootGitChangesService はmerge commitをfirst parentと比較する", async () => {
   const repositoryPath = await mkdtemp(
@@ -1479,17 +1412,6 @@ test("FileRootGitChangesService はmerge commitをfirst parentと比較する", 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Git history discoveryとcommit listはnon-Git・missing rootと、serviceが受け取ったhistory stdoutの上限超過を明示したresultへ投影する"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "non-Gitまたはmissing rootをrepositoryとして公開する、またはserviceが受け取った上限超過のhistory outputを成功扱いする"
-// observable = "listHistoryRepositoriesとlistHistoryCommitsのresult statusとmessage"
-// observation_boundary = "public-boundary"
-// scope = "FileRootGitChangesService history discovery and pagination"
-// lifecycle = "permanent"
-// distinction = "repositoryが存在しない場合の空集合と、runGit resultとして渡された履歴出力の上限超過を別々に確認する"
-// @end-test-value
 /** Gitでないルートや消失したルートは履歴候補に入れず、履歴出力の上限超過は明示的な失敗にする。 */
 test("FileRootGitChangesService は空のrepository集合とhistory stdout上限を結果へ投影する", async () => {
   const nonGitPath = await mkdtemp(
@@ -2043,14 +1965,6 @@ test("FileRootGitChangesService は実際のnon-Git directoryをnot-gitで返す
   }
 });
 
-// @test-value v1
-// kind = "contract"
-// claim = "Changes用repository discoveryは認可rootごとのGit判定だけを返し、status取得を実行しない"
-// oracle = { type = "contract", ref = "accepted behavior: repository frames before manual Changes refresh" }
-// failure_mode = "repository枠の準備でnon-Git rootを含める、または明示Refresh前にGit statusを実行する"
-// scope = "FileRootGitChangesService repository discovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** 認可済みルートのうちGitリポジトリだけを抽出し、発見のためにstatusを実行しない。 */
 test("FileRootGitChangesService はChanges取得なしでGit repository rootを抽出する", async () => {
   const parentPath = await mkdtemp(

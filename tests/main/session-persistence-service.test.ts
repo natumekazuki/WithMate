@@ -101,18 +101,6 @@ function createCharacterRuntimeSnapshot(
 
 /** Session の保存経路が履歴と最新設定を守り、永続化の成否と後続の投影・通知を区別することを検証する。 */
 describe("SessionPersistenceService", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "MainごとのDirectory変更は並行追加を保持し、他Mainと実ファイルを変更せず、無効pathと旧incarnationや失効した実行元を拒否する"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api; src-electron/files/additional-directories.ts" }
-  // fault = "古い一覧で上書きする、他Sessionや実ファイルを削除する、無効pathまたは旧owner・失効実行元を保存する"
-  // observable = "保存一覧、通知対象、実ファイルの存在と拒否結果"
-  // observation_boundary = "component-behavior"
-  // scope = "session-additional-directory-mutation"
-  // lifecycle = "permanent"
-  // impact = "同時操作が失われる、他Sessionの設定が変わる、または無効pathを後続Turnへ渡す"
-  // distinction = "正規化helper単体では保存queueとSession identity、実directory検証を確認できない"
-  // @end-test-value
   /** Directory の並行追加を Main ごとに保持し、登録解除で実ファイルや別の Main を変更しないことを確認する。不正なパス、旧 incarnation、失効した実行元の要求は拒否され、成功分だけが通知される。 */
   it("serializes directory updates per saved Main and only unregisters paths", async () => {
     const temp = await mkdtemp(
@@ -261,18 +249,6 @@ describe("SessionPersistenceService", () => {
       await rm(temp, { recursive: true, force: true });
     }
   });
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "metadataとturn内messageだけを持つruntimeのsteer/terminal保存は全履歴件数とturn identityをstorageへ渡し、確定ACKのtitle/pin/設定を投影する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts; docs/design/session-run-lifecycle.md" }
-  // fault = "turn内配列indexを履歴indexとして保存する、full保存へ渡す、または古いruntime metadataでACKの現行title/pin/設定を上書きする"
-  // observable = "storage command入力のcount/turn/message、返却Session countとmessage、cacheと通知"
-  // observation_boundary = "component-behavior"
-  // scope = "runtime-incremental-persistence-projection"
-  // lifecycle = "permanent"
-  // impact = "長い会話でsteerやterminalが別履歴位置へ保存され、並行した整理操作や次turn設定が失われる"
-  // distinction = "SQL単体checkでは検出できないservice入力組立てとACKからcacheへの投影を少量fixtureで検証する"
-  // @end-test-value
   /** Turn 内の本文しか持たない実行状態から、全履歴の件数と Turn の識別情報を使って追記できることを確認する。全件保存を経由せず、保存応答の最新タイトル・ピン・モデルを採用する。 */
   it("runtimeの小さい保存入力と確定metadata投影を保持する", async () => {
     const runtime = createSession({
@@ -405,18 +381,6 @@ describe("SessionPersistenceService", () => {
     assert.deepEqual(broadcasts, [[runtime.id], [runtime.id]]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "title更新は実DB保存失敗をrejectし、commit後cache/通知/owner失効を保存済み結果として返して履歴を保持する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts; Issue #738 STORAGE-1" }
-  // fault = "commit後例外を保存失敗としてrejectする、保存失敗時にcacheを更新する、またはtitle復旧で履歴を上書きする"
-  // observable = "serviceのcommit結果/拒否、DB再読込titleとmessages、cache title、通知対象"
-  // observation_boundary = "public-boundary"
-  // scope = "main-title-commit-boundary"
-  // lifecycle = "permanent"
-  // impact = "保存済みtitleが失敗として見え、再送や古いSessionへのrollbackで確定状態が失われる"
-  // distinction = "SQL個別更新testと異なり、実DB保存からserviceのcache/通知例外と呼出側結果までを結合して確認する"
-  // @end-test-value
   /** 実 DB へのタイトル保存が失敗した場合だけ要求を拒否し、コミット後にキャッシュ・通知・所有権の確認で失敗しても保存済みと返すことを確認する。DB の履歴本文は全ケースで残る。 */
   it("title保存とcommit後投影失敗を実DBで区別する", async () => {
     const directory = await mkdtemp(
@@ -558,18 +522,6 @@ describe("SessionPersistenceService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "titleとbookmarkのservice更新は履歴を全体保存せず、running/開始中のtitle変更を拒否してcacheへ反映する"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md: Session metadataとmessage保存境界" }
-  // fault = "titleまたはbookmark更新がfull read/writeを経由する、またはrunning/開始中のtitle変更を保存する"
-  // observable = "狭いstorage呼出し、cache title、broadcast対象、running/開始中の拒否とfull read/write呼出し数"
-  // observation_boundary = "component-behavior"
-  // scope = "session-persistence-service-narrow-metadata"
-  // lifecycle = "permanent"
-  // impact = "長い履歴の操作が重くなり、並行するturnの本文を上書きする"
-  // distinction = " SQLテストとは異なり、serviceからfull read/writeへ戻らない接続経路を観測する"
-  // @end-test-value
   /** タイトルとブックマークだけを更新する操作が履歴全体を読書きしないことを確認する。開始中と実行中のタイトル変更は拒否し、先に確定したタイトルを維持する。 */
   it("titleとbookmarkは狭いstorage呼出しだけを行う", async () => {
     const session = createSession({
@@ -651,18 +603,6 @@ describe("SessionPersistenceService", () => {
     assert.equal(cached[0]?.taskTitle, "Updated");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "実行中の次設定とdirectory更新は旧captureを変えずcheckpoint失敗とstale保存で巻き戻らず並行steer本文を保持する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
-  // fault = "running選択を拒否するか元captureを編集するかcheckpoint/古い保存で次選択を戻すかread-only/旧ownerを受理する"
-  // observable = "旧captureと選択memory、directory更新後の並行steer本文/設定、read-only/旧owner拒否、retry/terminal保存引数と通知数"
-  // observation_boundary = "component-behavior"
-  // scope = "session-persistence-service-selection-overlay"
-  // lifecycle = "permanent"
-  // impact = "表示・後続保存に旧設定が残り、利用者の実行設定選択が失われる"
-  // distinction = "SQL列更新テストでなく、同じmutation queue内の選択記憶と後続upsertの競合を確認する"
-  // @end-test-value
   /** 実行中に受理した次回の設定はチェックポイント保存が失敗しても保持され、古い再試行・終了保存にも反映されることを確認する。実行中のスナップショットを変えず、Directory 更新と競合する追加入力も失わない。 */
   it("実行中も次送信用選択を保持しstale保存へoverlayする", async () => {
     const session = createSession({
@@ -828,18 +768,6 @@ describe("SessionPersistenceService", () => {
     assert.deepEqual(captureSessionExecutionOptions(stored), selected);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "先行する実行オプションcheckpointが保留中でも新選択はメモリへ即時反映され、turn保存をglobal queueで塞がない"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md: Session実行オプションとturn保存" }
-  // fault = "selection受理をcheckpoint完了まで直列化し、次の選択またはturn保存を古いcheckpointで待たせる"
-  // observable = "B checkpoint保留中のC memory/cache、turn保存到達、checkpoint順序と最終選択"
-  // observation_boundary = "component-behavior"
-  // scope = "session-persistence-service-selection-checkpoint-order"
-  // lifecycle = "permanent"
-  // impact = "UIを開き直すと古い選択が見え、送信が任意checkpointに妨げられる"
-  // distinction = "storage成功後の値だけでなく、pending checkpoint中のメモリ正本とSend進行を観測する"
-  // @end-test-value
   /** 先行設定のチェックポイントを保留したまま、後続設定がキャッシュとメモリに反映され、Turn 保存まで進むことを確認する。保留解除後のチェックポイントには選択順が残る。 */
   it("B checkpoint保留中にC選択を受理しturn保存を進める", async () => {
     const session = createSession({
@@ -936,18 +864,6 @@ describe("SessionPersistenceService", () => {
     assert.equal(selections.apply(session).reasoningEffort, "high");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "古いcatalog取得が後から完了しても、後続の検証済み実行オプション選択を上書きしない"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md: Session実行オプションとturn保存" }
-  // fault = "先着Bの遅いcatalog応答が後着Cの受理後にBをremember/checkpointする"
-  // observable = "B superseded拒否、C memory、checkpointされたeffort一覧"
-  // observation_boundary = "component-behavior"
-  // scope = "session-persistence-service-selection-validation-order"
-  // lifecycle = "permanent"
-  // impact = "後のユーザー選択が古い非同期応答に戻される"
-  // distinction = "checkpointの直列順でなく、validation完了順が要求順と逆転する競合を固定する"
-  // @end-test-value
   /** 先行要求のカタログ取得が後続要求の受理後に完了しても、先行要求は拒否され、メモリとチェックポイントは後続の選択だけを保持することを確認する。 */
   it("遅れたB catalog応答はC選択を戻さない", async () => {
     const session = createSession({
@@ -1022,18 +938,6 @@ describe("SessionPersistenceService", () => {
     assert.deepEqual(checkpoints, ["high"]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "catalog待ちでSessionが同ID再作成された時、古いownerの選択はメモリにもstorageにも記録しない"
-  // oracle = { type = "contract", ref = "AGENTS.md: Session incarnationとデータ保護" }
-  // fault = "非同期catalog取得前に読んだ古いSessionを検証し、再作成された行へ選択を適用する"
-  // observable = "古いownerの拒否、remember/storage呼出しなし、新owner cache不変"
-  // observation_boundary = "component-behavior"
-  // scope = "session-persistence-service-selection-owner"
-  // lifecycle = "permanent"
-  // impact = "削除済みSessionの選択が新しい会話へ漏れて実行条件を変える"
-  // distinction = "storageのincarnation SQL guardだけでなく、その前のin-memory selection記憶を防ぐ"
-  // @end-test-value
   /** カタログ取得中に同じ ID の Session が別 incarnation で作り直された場合、旧要求が拒否され、記憶・保存ともに呼ばれず新しいキャッシュを変更しないことを確認する。 */
   it("catalog待ち中の同ID再作成では選択を記憶しない", async () => {
     const old = createSession({
@@ -1113,16 +1017,6 @@ describe("SessionPersistenceService", () => {
     assert.equal(cached[0]?.taskTitle, "New session");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "実行中のpin変更は実行状態とupdatedAtを保ちcacheと通知へ反映する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts setSessionPinned" }
-  // fault = "pin変更で実行状態やupdatedAtを上書きするかcache更新または通知を失う"
-  // observable = "返却SessionのpinとupdatedAt、cacheのstatus/runState/pin、broadcast対象ID"
-  // observation_boundary = "component-behavior"
-  // scope = "session persistence pin update"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 旧形式の読み取り専用 Session が実行中でも、ピンの変更結果は更新時刻を維持し、キャッシュの実行状態を変えず対象 ID を通知することを確認する。 */
   it("setSessionPinnedは実行状態とupdatedAtを変えずにcacheとbroadcastを更新する", async () => {
     const session = createSession({
@@ -1185,16 +1079,6 @@ describe("SessionPersistenceService", () => {
     assert.deepEqual(broadcasts, [[session.id]]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "pinと共通Directory変更後のstaleなrunning/retry/terminal保存は最新の設定を保持し終端本文を保存する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts upsertSessionPreservingPin/upsertTerminalSession" }
-  // fault = "並行したstale保存が最新のpinまたは共通Directoryを戻すかterminal本文を失う"
-  // observable = "保存SessionのisPinned/Directory/runState/最終本文とcacheのisPinned/Directory"
-  // observation_boundary = "public-boundary"
-  // scope = "session persistence pin concurrency"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** ピン変更と古い実行中・再試行・終了保存を並行させても、最新のピンと Directory が保存・キャッシュに残り、終了メッセージも確定することを確認する。 */
   it("pinとDirectory変更の後にstaleなrunning・retry・terminal保存が続いても最新の設定を維持する", async () => {
     const runningSession = createSession({
@@ -1308,16 +1192,6 @@ describe("SessionPersistenceService", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "確定済みterminal保存はcache/broadcast投影の失敗で未保存扱いにならない"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md terminal persistence and projection boundaries" }
-  // fault = "永続化成功後のprojection例外を保存失敗として返すか後続projectionを省略する"
-  // observable = "返却Sessionと保存Sessionの終端state/本文および各projectionの呼出記録"
-  // observation_boundary = "public-boundary"
-  // scope = "terminal persistence outcome"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 終了保存後にキャッシュまたは通知の投影が失敗しても、保存済みの終了状態と返却値が維持され、両方の投影が試行されることを確認する。 */
   it("terminal commit後のprojection failureを保存済み結果へ波及させない", async () => {
     for (const failingProjection of ["cache", "broadcast"] as const) {
@@ -1410,16 +1284,6 @@ describe("SessionPersistenceService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "createSessionのprovider解決は非同期catalog/settingsを待ち、無効providerを拒否する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#resolveCharacterAuthoringProvider" }
-  // fault = "非同期provider解決を待たずPromiseをprovider値として扱う"
-  // observable = "provider解決結果と無効providerの拒否"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-provider-resolution"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 非同期の設定とモデルカタログから有効な Provider を解決し、作成用の保存と通知まで行うことを確認する。無効または未登録の Provider は追加の保存なしに拒否する。 */
   it("createSession は有効な provider と model を解決して保存する", async () => {
     const storedSessions: Session[] = [];
@@ -1591,16 +1455,6 @@ describe("SessionPersistenceService", () => {
     assert.deepEqual(storeOperations, ["create"]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "既存Session IDとの衝突時は新規入力で既存Sessionを上書きしない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#createSession" }
-  // fault = "衝突したIDの既存Sessionを破壊または置換する"
-  // observable = "reject結果、upsert回数、既存Sessionの主要属性"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-create-collision"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 指定 ID が既存 Session と衝突した場合、キャッシュにある場合も保存先にしかない場合も新規作成を拒否し、保存処理に渡さないことを確認する。 */
   it("createSession は指定 ID が既存 Session と衝突する場合に上書きしない", async () => {
     const existing = createSession({
@@ -1725,16 +1579,6 @@ describe("SessionPersistenceService", () => {
     assert.equal(storageOnlyUpsertCount, 0);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "createSessionへ渡されたCharacterRuntimeSnapshotをfallback生成結果より優先して保存する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#createSession" }
-  // fault = "入力snapshotを破棄してfallback snapshotを保存する"
-  // observable = "作成Sessionと永続化Sessionのsnapshot identityおよびfallback呼び出し回数"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-create-runtime-snapshot"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 作成入力に Character のスナップショットがある場合、既定の取得処理は呼ばず、入力に等しい複製を返却・永続化し、要約キャッシュには載せないことを確認する。 */
   it("createSession は input の CharacterRuntimeSnapshot を優先して保存する", async () => {
     const storedSessions: Session[] = [];
@@ -1825,16 +1669,6 @@ describe("SessionPersistenceService", () => {
     assert.equal(storedSessions[0]?.characterRuntimeSnapshot, null);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "summary-only更新で入力にない既存messagesを保持して保存する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#upsertSession" }
-  // fault = "summary更新で既存messagesを空配列または入力値へ置換する"
-  // observable = "永続化Sessionと返却Sessionのmessage本文"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-summary-message-preservation"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 履歴を持たない要約から更新しても保存済みの利用者・アシスタント本文が書込みと返却値に残り、要約キャッシュは履歴を持たないことを確認する。 */
   it("upsertSession は summary-only session 更新でも既存 messages を保持する", async () => {
     const fullSession = createSession({
@@ -1923,16 +1757,6 @@ describe("SessionPersistenceService", () => {
     assert.deepEqual(inMemorySessions[0]?.messages, []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "createSessionはmodelとcustomAgentNameの前後空白を除き、指定したreasoningEffortを保存する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#createSession" }
-  // fault = "modelまたはcustomAgentNameの入力空白を未正規化のまま保存する"
-  // observable = "作成Sessionのmodel、reasoningEffort、customAgentName"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-create-runtime-selection"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** モデル ID とカスタムエージェント名の前後空白を除いたうえで、指定された推論強度とともに返却値と保存データへ反映することを確認する。 */
   it("createSession は model と customAgentName をtrimし指定したreasoningEffortを保存する", async () => {
     const storedSessions: Session[] = [];
@@ -2020,16 +1844,6 @@ describe("SessionPersistenceService", () => {
     assert.equal(storedSessions[0]?.customAgentName, "planner");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "provider変更時はtelemetryをclearし、thread reset時は旧provider thread cacheをinvalidateする"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#updateSession" }
-  // fault = "provider変更またはthread reset後に旧provider状態を残す"
-  // observable = "clear/invalidate呼び出し記録と保存Sessionのprovider/threadId"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-provider-thread-reset"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** Provider 変更で現行スレッド ID と計測状態を破棄し、旧 Provider のキャッシュを無効化することを確認する。同一 Provider 内のスレッドの明示リセットも無効化の対象になる。 */
   it("updateSession は provider 変更時に telemetry をクリアし、thread reset 時は provider cache を invalidate する", async () => {
     const baseSession = createSession({
@@ -2160,17 +1974,10 @@ describe("SessionPersistenceService", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Main Sessionのfull-session更新は保存済みApprovalがneverの間、他項目を更新しても現在のReviewerを保持する"
-  // oracle = { type = "contract", ref = "CODEX-AUTO-REVIEW-AR-3" }
-  // fault = "直接IPCまたはstale payloadがnever中のReviewerを変更し、後のinteractive復帰で意図しない値が有効になる"
-  // scope = "session-persistence-service"
-  // observable = "保存後のSession codexReviewer"
-  // observation_boundary = "public-boundary"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 保存済み承認モードが never の間は、タイトル変更に別の Reviewer が混ざっても、返却値と保存結果が現在のキャッシュの Reviewer を維持することを確認する。 */
+  /**
+   * 保存済み承認モードが never の間は、タイトル変更に別の Reviewer が混ざっても、返却値と保存結果が現在のキャッシュの Reviewer を維持することを確認する。
+   * 対話的な承認に戻したときに、古い画面から届いた別の Reviewer が有効になるのを防ぐ。
+   */
   it("updateSession は保存済みApprovalがneverの間Reviewerを保持する", async () => {
     const storedSession = createSession({
       approvalMode: "never",
@@ -2236,16 +2043,6 @@ describe("SessionPersistenceService", () => {
     assert.equal(storedSessions[0]?.codexReviewer, "auto-review");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "保存済みCharacter ownerまたはruntime snapshot identityの差し替えを永続化前に拒否する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#updateSession" }
-  // fault = "既存Character identityと異なる更新を保存し、owner境界を破壊する"
-  // observable = "reject結果と永続化呼び出しの不在"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-character-identity-guard"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 保存済み Character の所有者を単独またはスナップショットごと差し替える要求と、スナップショットを除去する要求を拒否し、一度も永続化へ渡さないことを確認する。 */
   it("updateSession は保存済み Character owner / runtime snapshot の差し替えを永続化前に拒否する", async () => {
     const characterRuntimeSnapshot = createCharacterRuntimeSnapshot();
@@ -2338,16 +2135,6 @@ describe("SessionPersistenceService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "model/reasoning変更では既存threadIdを維持する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#updateSession" }
-  // fault = "選択変更だけでprovider threadを破棄し、継続中会話を切断する"
-  // observable = "更新後SessionのthreadIdとmodel/reasoning"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-model-selection-update"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 同じ Provider 内でモデルと推論強度を変えても、既存スレッド ID を保持し、Provider キャッシュを無効化しないことを確認する。 */
   it("updateSession は model / reasoning 変更時に threadId を維持する", async () => {
     const baseSession = createSession({
@@ -2441,16 +2228,6 @@ describe("SessionPersistenceService", () => {
     assert.deepEqual(invalidatedThreads, []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "runtime parameter変更では既存threadIdを維持する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#updateSession" }
-  // fault = "runtime parameter変更だけでprovider threadをresetする"
-  // observable = "更新後SessionのthreadIdとruntime parameter"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-runtime-parameter-update"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 承認・サンドボックス・追加 Directory の変更要求があっても、既存スレッドを破棄しないことを確認する。Directory は正規化され、キャッシュの無効化は呼ばれない。 */
   it("updateSession は runtime parameter 変更時に threadId を維持する", async () => {
     const baseSession = createSession({
@@ -2539,16 +2316,6 @@ describe("SessionPersistenceService", () => {
     assert.deepEqual(invalidatedThreads, []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "legacy read-only Sessionへのupdate/upsertを拒否する"
-  // oracle = { type = "contract", ref = "src/session-state.ts#isReadOnlySession" }
-  // fault = "read-onlyデータを通常Sessionとして更新し永続化する"
-  // observable = "reject結果とstored sessionの不変性"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-legacy-readonly-guard"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 旧形式の読み取り専用 Session について、通常更新と upsert のどちらもタイトル変更を拒否し、保存済みタイトルが変わらないことを確認する。 */
   it("legacy read-only session は update/upsert できない", async () => {
     const legacySession = createSession({
@@ -2631,18 +2398,10 @@ describe("SessionPersistenceService", () => {
     assert.equal(storedSessions[0]?.taskTitle, legacySession.taskTitle);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "親Session削除時のDeleteSessionsResultはcascade削除対象のAuxiliary IDを返す"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "親Sessionに紐づくAuxiliaryのIDを削除結果へ含めず、Auxiliary通知の撤去対象を失う"
-  // observable = "DeleteSessionsResult.deletedAuxiliarySessionIds"
-  // observation_boundary = "component-behavior"
-  // scope = "session-persistence-delete-notification-targets"
-  // lifecycle = "permanent"
-  // distinction = "Auxiliaryのruntime cleanupだけでは確認できない、削除結果から通知keyを上位へ渡す契約を検証する"
-  // @end-test-value
-  /** 親 Session の削除結果が従属 Auxiliary の ID を返し、親子のウィンドウ、実行時の紐付け、Provider キャッシュも片付けることを確認する。 */
+  /**
+   * 親 Session の削除結果が従属 Auxiliary の ID を返し、親子のウィンドウ、実行時の紐付け、Provider キャッシュも片付けることを確認する。
+   * 呼び出し側は、返された ID を使って削除済みの Auxiliary の通知を取り下げる。
+   */
   it("deleteSession は関連状態を片付けて window close を呼ぶ", async () => {
     const session = createSession();
     const storedSessions: Session[] = [session];
@@ -2748,16 +2507,6 @@ describe("SessionPersistenceService", () => {
     assert.equal(storedSessions.length, 0);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "active Auxiliaryが実行中の親SessionをdeleteSessionで削除できない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#deleteSession" }
-  // fault = "子turn実行中の親Sessionを削除し、継続中turnの保存対象を失う"
-  // observable = "deleteの拒否とstored parent sessionの保持"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-delete-running-parent-guard"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 親自身が非実行中でも active Auxiliary が実行中なら、単体削除を拒否し、親を保存先に残すことを確認する。 */
   it("deleteSession は active Auxiliary が実行中の親 Session を削除しない", async () => {
     const parentSession = createSession({ id: "parent" });

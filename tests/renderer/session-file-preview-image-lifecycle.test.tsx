@@ -491,18 +491,6 @@ async function renderPreview(
   return root;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常とGit履歴のMarkdown previewは許可された外部・絶対local画像の本文とlightboxから元resourceのcontextでcopy menuを開く"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling" }
-// fault = "Git履歴でlink操作の抑止と共に画像menuを止める、画像のbaseからcommit識別を落とす、または表示blobを元pathとして渡す"
-// observable = "本文・lightboxのmouse/keyboard eventのdefaultPreventedとnative menu APIのrequest"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreviewから共有Markdown画像copyへのconsumer接続"
-// lifecycle = "permanent"
-// impact = "履歴内で表示を認められた画像からもbitmapと元pathをcopyできる"
-// distinction = "MarkdownImage単体testではconsumerが画像contextを欠落させる不具合を検出できず、通常とcommitの実previewを同じ入力で比較する"
-// @end-test-value
 /** 通常ファイルと Git 履歴で、本文・拡大表示から開く画像メニューに同じ元リソースの文脈が渡ることを確かめる。履歴の識別子や元の画像 URL を失う退行を検出する。 */
 test("通常とGit履歴のMarkdown画像は本文とlightboxのcopy menuへcontextを渡す", async () => {
   for (const isCommit of [false, true]) {
@@ -639,18 +627,6 @@ test("通常とGit履歴のMarkdown画像は本文とlightboxのcopy menuへcont
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "file previewはheaderと本文の間の専用領域にroot・absolute・commit resourceの絶対パスをread-onlyで表示し、対象切替に追従する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 中央 file preview" }
-// fault = "表示pathを相対pathへ置換する、操作群と同じ領域へ戻す、編集可能にする、または別resourceへ旧pathを表示する"
-// observable = "Absolute file path欄のvalue・readOnly・全選択範囲、header/専用領域/本文のDOM順とcommit表示"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview absolute file path region"
-// lifecycle = "permanent"
-// impact = "利用者がプレビュー対象の実際の所在を取り違えず確認・copyできる"
-// distinction = "同じAPIでrequestだけを切り替え、Main側path解決と型検査だけでは検出できない専用領域への投影と対象切替を確認する"
-// @end-test-value
 /** ルート相対・絶対・履歴ファイルを切り替え、専用欄の順序、読み取り専用の絶対パスと選択範囲が現在の対象に一致することを確かめる。 */
 test("file preview は専用領域で絶対パスをread-only表示し対象切替へ追従する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -755,18 +731,6 @@ test("file preview は専用領域で絶対パスをread-only表示し対象切�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "画像IPC待機中にReloadとencodingを変えてもhost全体で4並列を守り、旧処理完了後は最新世代の全画像だけを表示する"
-// oracle = { type = "contract", ref = "docs/adr/026-shared-image-resource-loading.md" }
-// fault = "resolver世代ごとに実行枠を増やす、古い待機画像を開始する、または新しい画像の読込が停止する"
-// observable = "inspect/chunkの保留件数と最大同時数、API呼出し数、生成blob数、画像DOM"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview image loader lifecycle across reload and encoding"
-// lifecycle = "permanent"
-// impact = "遅い画像読込中の再操作でfilesystem負荷が増え続けることとstale画像混入を防ぐ"
-// distinction = "loaderやqueue単体testで観測できない実previewの世代変更を通し、inspectとchunkの各待機点を制御する"
-// @end-test-value
 /** 画像検査とチャンク読み込みをそれぞれ保留し、再読み込み・エンコーディング変更でも同時実行が四件を超えず、最新の画像だけが表示されることを確かめる。 */
 test("Markdown画像の4並列はReloadとencoding変更をまたいで維持される", async () => {
   for (const pendingStage of ["inspect", "chunk"] as const) {
@@ -891,18 +855,6 @@ test("Markdown画像の4並列はReloadとencoding変更をまたいで維持さ
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = ".mmdのFile PreviewはMermaid表示経路を既定で選び、Sourceへ切り替えると元のテキストを読める"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#中央-file-preview" }
-// fault = ".mmdを通常テキストとしてだけ表示する、またはSource切替で元の記述を失う"
-// observable = "Mermaid preview container、display mode、Sourceの本文"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.mermaid"
-// lifecycle = "permanent"
-// impact = "ファイルプレビューから図を確認できない、または失敗時に記述を調べられない"
-// distinction = "Mermaid code blockのtestでは独立した.mmdファイルのpreview経路と切替を確認できない"
-// @end-test-value
 /** 拡張子が .mmd のファイルでは Mermaid 表示が最初に選ばれ、Source へ切り替えても元の図の記述を読めることを確かめる。 */
 test("MMD File Preview はMermaid表示経路とSourceを切り替える", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -965,19 +917,10 @@ test("MMD File Preview はMermaid表示経路とSourceを切り替える", async
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HTMLとHTMのFile PreviewはPreviewを既定とし、同内容のReloadでも隔離viewを再生成し、Findで原文Sourceへ切り替えてPreviewへ戻れる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 中央 file previewのHTML" }
-// fault = "HTMLを通常textへ流す、Reload後も以前のJS実行状態を保持する、Findで隔離viewのDOMを検索しようとする、またはSource原文を変える"
-// observable = "HTML display mode、mount/disposeのIDとHTMLとresource出自、Sourceのcode本文、Find barとSource内一致件数"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreviewのHTML resourceからPreview/Sourceと検索への接続"
-// lifecycle = "permanent"
-// impact = "HTML成果物を表示できない、または表示失敗時に原文を調べて引用できない"
-// distinction = "隔離preview単体testではfile拡張子判定と既存Source・Find consumer接続を確認できない"
-// @end-test-value
-/** HTML と HTM の再読み込みで隔離ビューが作り直され、検索時は原文表示に切り替わり、元のプレビューモードにも戻れることを確かめる。 */
+/**
+ * HTML と HTM の再読み込みで隔離ビューが作り直され、検索時は原文表示に切り替わり、元のプレビューモードにも戻れることを確かめる。
+ * HTML の内容が同じでも、前の JavaScript の実行状態を引き継がないようにする。
+ */
 test("HTML File PreviewはReloadでviewを再生成し原文SourceとFindを保持する", async () => {
   for (const name of ["page.html", "page.HTM"]) {
     const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -1132,17 +1075,6 @@ test("HTML File PreviewはReloadでviewを再生成し原文SourceとFindを保�
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "rich previewの検索は最初のqueryと同件数のquery変更でも一致箇所へscrollする"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/763 完了条件: 拡大後も既存の検索を阻害しない" }
-// fault = "一致件数やcurrent indexが変わらないquery更新でscroll処理を省略し、画面外の一致箇所を表示できない"
-// observable = "検索UIの1/1表示とscrollIntoViewへ渡された一致段落"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreviewのrich text検索queryから一致箇所へのnavigation"
-// lifecycle = "permanent"
-// distinction = "検索modelのunit testと異なりquery state更新からDOM navigationまでを確認し、実際の座標・描画はbrowser確認へ分離する"
-// @end-test-value
 /** 検索結果の件数が同じでも検索語が変われば対象段落へ移動することを、初回検索と続く検索のスクロール先で確かめる。 */
 test("rich preview検索は最初のqueryと同件数のquery変更でも一致箇所へ移動する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -1222,17 +1154,6 @@ test("rich preview検索は最初のqueryと同件数のquery変更でも一致�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "File Previewはheaderを維持し、通常ファイルのinspectとcontent読込の両段階を可視説明なしのindicatorと対象付きbusyで示す"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込空失敗" }
-// fault = "読込中にheaderを消し、通常の読込量を本文として出し、または状態の対象名やaria-busyを欠落させる"
-// observable = "previewのaria-busy・title、本文のstatus名・aria-busy・共通spinner・textContent、取得後の本文"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.loading"
-// lifecycle = "permanent"
-// distinction = "jsdom上の利用者向けDOM/ARIA projectionを直接確認する"
-// @end-test-value
 /** ファイル情報の取得と本文の読み込みを別々に保留し、見出しを残したまま本文だけが対象名付きの待機表示から内容へ切り替わることを確かめる。 */
 test("File Preview はheaderを維持し本文だけをinspectionとcontent読込の状態表示へ切り替える", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -1357,18 +1278,6 @@ test("File Preview はheaderを維持し本文だけをinspectionとcontent読�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "File Previewのtoolbar actionは一つの実行中operationを保持し、完了まで他の対象操作を開始させない"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "Open中にRevealや別のtoolbar actionが開始され、busy表示が後発operationの完了で先に解除される"
-// observable = "Open中のbutton disabled、busy aria、Reveal API呼出し数、完了後の再操作可否"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.toolbar-action-busy"
-// lifecycle = "permanent"
-// impact = "同じpreview resourceへ重複したopen操作を送らず、利用者へ実行中の対象を継続して示す"
-// distinction = "同一DOM上でOpen保留中のRevealを試行し、request開始抑止とbusy解除境界を確認する"
-// @end-test-value
 /** Open が完了するまで Reveal を押しても API が呼ばれず、操作中の表示と無効状態が先に解除されないことを確かめる。 */
 test("File Previewのtoolbar actionは実行中operationを直列化する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -1473,18 +1382,6 @@ test("File Previewのtoolbar actionは実行中operationを直列化する", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "File Previewのcopy availability APIが有効な場合だけCopy Fileを表示し、結果を操作群と分離した共通通知overlayへ表示する"
-// oracle = { type = "contract", ref = "docs/features/windows-file-object-copy.md: 操作できる場所 / Copy結果の通知; docs/design/desktop-ui.md: Copy File / Copy Image結果通知" }
-// fault = "Copy Fileを利用可能時に表示しない、利用不可時に表示する、effect-unknownをsuccess toneまたはstatusとして表示する、copiedをerror toneまたはalertとして表示する、または操作群を構成する要素として表示する"
-// observable = "Copy Fileの表示可否、copied/effect-unknownのmessage、success/error class、role、aria-live、header notification layer包含関係、操作群からの分離、下部feedbackの不在"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview Copy File availability API and feedback"
-// lifecycle = "permanent"
-// impact = "利用者が操作直後にファイルコピー結果を確認でき、成功を失敗と誤認しない"
-// distinction = "copy serviceのstatus返却ではなく、File Previewの利用者向け配置・視認性・ARIA表示を直接検証する"
-// @end-test-value
 /** 利用可否で Copy File の表示を切り替え、成功と結果不明を異なる通知として操作群の外に表示することを確かめる。 */
 test("File Preview はcopy availability APIが有効な場合だけCopy Fileを表示しCopy Imageと別contractで結果を表示する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -1626,18 +1523,6 @@ test("File Preview はcopy availability APIが有効な場合だけCopy Fileを�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Markdownのroot外local file linkはcurrent resourceを基準にdetached preview navigationへ渡される"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "Markdown local linkがopenPathへ誤送信される、base resourceを失う、またはnavigation requestのtargetを誤る"
-// observable = "preview navigation requestのkind、sessionId、target、baseResource"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.markdown-local-link"
-// lifecycle = "permanent"
-// impact = "root外Markdown linkを現在のfile contextから安全にpreview navigationへ接続する"
-// distinction = "表示されたanchorの実clickからIPC navigation payloadを直接確認する"
-// @end-test-value
 /** ルート外にある Markdown のローカルリンクが、閲覧中のファイルを基準に別窓プレビューへ送られ、一般のパス起動へ流れないことを確かめる。 */
 test("Markdown preview の local file link は current resource を基準に detached Preview navigation へ戻す", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -1737,18 +1622,6 @@ test("Markdown preview の local file link は current resource を基準に det
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "commit-scoped file previewは通常previewを再利用し、working tree専用操作を表示しない"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "commit resourceにOpen、Show in Explorer、Copy fileなどのworking tree操作を表示する、またはcommit内容をpreviewしない"
-// observable = "commit title、本文、Open/Show in Explorer/Copy file buttonの表示有無、Reload表示"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.git-commit-resource"
-// lifecycle = "permanent"
-// impact = "commit snapshotをread-only resourceとして扱い、local working tree操作との混同を防ぐ"
-// distinction = "commit resourceの実render DOMで操作群と本文を確認する"
-// @end-test-value
 /** コミットのタイトルと本文を通常プレビューで読めても、作業ツリー専用の Open・Reveal・Copy File が表示されないことを確かめる。 */
 test("commit file preview は通常previewを再利用しworking tree操作を表示しない", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -1807,18 +1680,6 @@ test("commit file preview は通常previewを再利用しworking tree操作を�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "binary commit file previewのmetadataにもworking tree専用操作を表示しない"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "commit snapshotへOpen、Show in Explorer、Copy fileを表示し、通常file操作と誤認させる"
-// observable = "binary metadata、commit title、Open/Show in Explorer/Copy file buttonの表示有無"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.git-commit-binary-resource"
-// lifecycle = "permanent"
-// impact = "binary commit snapshotをread-onlyとして表示し、working tree操作を誤って実行させない"
-// distinction = "binary metadata previewの実DOMから操作群の非表示を確認する"
-// @end-test-value
 /** 履歴上のバイナリはメタデータだけを表示し、本文を読まず作業ツリー専用操作も提示しないことを確かめる。 */
 test("binary commit file preview はmetadata内にもworking tree操作を表示しない", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -2003,17 +1864,6 @@ test("Text preview の選択範囲は Copy と Quote の共通 action を表示�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Text previewのCtrl+Aは仮想化された全文を選択対象にし、Copy/Quoteの操作対象をその範囲へ限定する"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "全行をDOMへ展開する、selectionを未仮想化内容へ広げる、またはCopy/Quote対象を失う"
-// observable = "Ctrl+AのdefaultPrevented、activeElement、rendered line count"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.text-selection"
-// lifecycle = "permanent"
-// distinction = "仮想化surfaceのキーボード操作とDOM量を実描画で確認する"
-// @end-test-value
 /** 仮想化で DOM にない行も含め、Ctrl+A 後のコピーと引用がプレビュー全文だけを対象とすることを確かめる。 */
 test("Text preview の Ctrl+A は仮想化された全文だけを Copy と Quote の対象にする", async () => {
   const dom = new JSDOM(
@@ -2203,19 +2053,10 @@ function dispatchPointerEvent(
   target.dispatchEvent(event);
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mermaid単体とMarkdown内の図でzoomしても検索中の一致位置を保持し、本文変更では検索を再構築する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Previewの検索と図の拡縮" }
-// fault = "倍率表示だけのmutationで先頭一致へ戻る、または本文更新も除外して一致を見失う"
-// observable = "検索countとscrollIntoViewの対象文字列"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreviewとMermaidViewportのzoom・rendered検索の連携"
-// lifecycle = "permanent"
-// impact = "検索で見つけたノードを拡大して読む際に別ノードへ移動してしまう"
-// distinction = "単独の倍率testとquery変更testでは検出できない実component間のMutationObserver連携を確認する"
-// @end-test-value
-/** 単体 Mermaid と Markdown 内の図のどちらも、拡縮では検索位置を保持し、本文が更新されれば一致位置を再計算することを確かめる。 */
+/**
+ * 単体 Mermaid と Markdown 内の図のどちらも、拡縮では検索位置を保持し、本文が更新されれば一致位置を再計算することを確かめる。
+ * 倍率表示の変化も本文の変更とみなすと、図を拡大するたびに検索位置が先頭の一致へ戻ってしまう。
+ */
 test("rich previewは図の拡縮で検索位置を保持し本文更新には追従する", async () => {
   const mermaid = (await import("mermaid")).default;
   const originalRender = mermaid.render;
@@ -2370,18 +2211,6 @@ test("rich previewは図の拡縮で検索位置を保持し本文更新には�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = ".mmdとMarkdown内Mermaidのlinkはcurrent resourceをbaseとして送信し、失敗後も図と操作を保持して再試行できる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/768 受入条件: 相対基準・安全な経路・失敗通知と操作継続" }
-// fault = ".mmdへcallbackを注入しない、Markdown contextを失う、baseResourceを誤る、または失敗で図を置換する"
-// observable = "openSessionFilePreviewWindowのrequest、role=alertのfeedback、図DOM、成功後のerror解消"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreviewからMermaidDiagramとMermaidViewportを経由するrenderer navigation境界"
-// lifecycle = "permanent"
-// impact = "図内の相対linkが別directoryで解決されたり、失敗後に閲覧と再試行ができなくなる"
-// distinction = "SVG生成とMain応答だけをmockし、単体viewport testでは欠落するfile context注入とfailure feedbackの接続を確認する。実機の遷移と認可確認は代替しない"
-// @end-test-value
 /** 単体図と Markdown 内の図で、リンクに現在のリソースが渡り、起動失敗を表示しても図から再試行できることを確かめる。 */
 test("Mermaidのfile linkはpreview contextと失敗時の図を保持する", async () => {
   const mermaid = (await import("mermaid")).default;
@@ -2527,17 +2356,6 @@ test("Mermaidのfile linkはpreview contextと失敗時の図を保持する", a
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "encoding切替で表示済みlocal画像を新しいpreview世代へ読み直し旧blobを解放する"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "encoding切替でresolverを再実行しない、または旧blob resourceを保持する"
-// observable = "画像inspect回数、切替後img src、旧URLのrevoke呼出し"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview encoding image lifecycle"
-// lifecycle = "permanent"
-// distinction = "読込中の取消testとは異なり既に表示したresourceの置換と解放を確認する"
-// @end-test-value
 /** 表示済みのローカル画像はエンコーディング変更後に改めて検査され、表示 URL が更新されて古い URL が解放されることを確かめる。 */
 test("encoding 切替は表示済みの同一 local image を現行 generation へ再登録する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -2590,18 +2408,6 @@ test("encoding 切替は表示済みの同一 local image を現行 generation �
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionFilePreviewのReload操作はMarkdown画像resolverを現行generationへ再登録し、旧blob URLを解放する"
-// oracle = { type = "contract", ref = "Issue #714: 明示Reload後は現行resourceを再解決し古いresourceを表示しない" }
-// fault = "Reload後に同じMarkdown画像のresolverが再実行されない、旧画像が残る、または旧blob URLが解放されない"
-// observable = "Reload button、画像resolverのinspect回数、画像srcの変化、URL.revokeObjectURL呼出し"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreviewのMarkdown画像Reload lifecycle"
-// lifecycle = "permanent"
-// impact = "明示的な再読込で更新されたローカル画像を表示し、前世代の画像resourceを保持しない"
-// distinction = "encoding変更によるgeneration再登録とは別に、利用者が実際のReload操作を行った経路を観測する"
-// @end-test-value
 /** 同じパスの画像が更新されたとき、Reload 後に検査と表示 URL が更新され、旧 URL が解放されることを確かめる。 */
 test("Markdown File Preview のReloadは同一画像を現行generationへ再登録する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -2714,18 +2520,6 @@ test("Markdown File Preview のReloadは同一画像を現行generationへ再登
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同一ファイルのReloadはinspectと本文取得の間、操作列と選択済み配色を保持し、配色切替を無効にする"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "inspect中に配色ボタンや他の形式別操作を外す、待機中に切替が有効になる、または完了後に選択済み配色を失う"
-// observable = "inspectと本文取得の各待機中の操作列のDOMとdisabled/aria-busy、完了後の配色・操作の復帰"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.reload-busy"
-// lifecycle = "permanent"
-// impact = "再読込中の対象を継続して示し、古い本文への操作と重複requestを防ぐ"
-// distinction = "二回目inspectとその後のchunk readを別々に保留して各境界のbusyを観測する。型・API単体testではrendererの早期解除を検出できない"
-// @end-test-value
 /** 同じ対象の再取得中は配色ボタンと操作列を保ち、完了後に元の配色で切替を再開する。 */
 test("File PreviewのReloadは同一対象の配色と操作列を保持し処理中だけ無効にする", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -2846,17 +2640,6 @@ test("File PreviewのReloadは同一対象の配色と操作列を保持し処�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "encoding切替中でも同一local imageを現行generationへ再登録し表示を継続する"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "旧generationの画像を表示し続ける、または切替中画像の再登録を落とす"
-// observable = "previewのimg srcがblob URLへ切り替わることと現行generationの登録callback"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.local-image-generation"
-// lifecycle = "permanent"
-// distinction = "非同期encoding切替中のresource lifecycleをDOMとcallbackで確認する"
-// @end-test-value
 /** 画像検査の完了前にエンコーディングを変えても、新しい世代で同じ画像を登録し直して表示できることを確かめる。 */
 test("encoding 切替は実行中の同一 local image も現行 generation へ再登録する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -2926,18 +2709,6 @@ test("encoding 切替は実行中の同一 local image も現行 generation へ�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "inspection prefix後にbinaryと判明したMarkdownはrich rendererへ渡さず利用不可表示にする"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "binary contentをMarkdownとしてrenderし、誤った本文やunsafe previewを表示する"
-// observable = "Markdown rendererの不在とbinary unavailable message"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.binary-detection"
-// lifecycle = "permanent"
-// impact = "binary fileの誤解釈とpreview経路への不適切な入力を防ぐ"
-// distinction = "inspection後のrender選択と利用者向け表示を実DOMで確認する"
-// @end-test-value
 /** 検査済みの先頭部分の後でバイナリが見つかった場合、Markdown のリッチ表示を出さず、利用不可と表示することを確かめる。 */
 test("inspection prefix より後ろで binary と判明した Markdown は rich renderer へ渡さない", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -3064,18 +2835,6 @@ test("JSON preview は Formatted と原文を保持した Raw を切り替える
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "不正YAMLはRawを維持して短い失敗説明を表示し、整形診断の複数行原文を非modal詳細入口から提供する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "Rawを失う、診断を1行へ切り詰める、詳細入口とpopoverの関連を失う、またはtoggle通知後も開閉状態を誤って公開する"
-// observable = "Raw本文とFormatted disabled、短い説明、popover原文とrole、詳細buttonのtarget/aria-expanded/操作名"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview structured text formatting failure"
-// lifecycle = "permanent"
-// impact = "診断で本文を圧迫せず、支援技術の利用者も必要時に失敗原因へ到達できる"
-// distinction = "既存Raw切替testや型検査で保証しない診断原文と詳細入口のDOM接続を検証する。native dismissal・位置・実keyboardはbrowser確認で扱う"
-// @end-test-value
 /** YAML の構文エラーで Raw に戻り、原文と複数行の診断詳細を失わず詳細入口の開閉状態を公開することを確かめる。 */
 test("不正な YAML preview は parse error を示して Raw へ fallback する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -3202,17 +2961,6 @@ test("上限を超える JSON preview はformatせず既存Raw表示へ戻す", 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "寸法情報のあるSVGも初回画像表示ではFit modeを選択する"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "SVGだけ初回Fitを適用せず、画像がviewport外へはみ出す"
-// observable = "image elementのis-fit classと初回表示状態"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.image-fit"
-// lifecycle = "permanent"
-// distinction = "SVG metadataを含む実previewの初期表示classを確認する"
-// @end-test-value
 /** SVG に固有寸法があっても、初回表示では原寸ではなく Fit が選ばれることを画像の状態で確かめる。 */
 test("寸法情報のあるSVGも初回はFitで表示する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -3293,17 +3041,6 @@ test("寸法情報のあるSVGも初回はFitで表示する", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "画像previewはCtrl＋左dragのときだけscroll移動し、終了後は停止する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 共通previewのCtrl＋左drag移動" }
-// fault = "Ctrlなしの左dragを移動として奪う、Ctrl＋左dragで移動しない、または終了後も移動する"
-// observable = "scrollLeft／scrollTop、pointer capture、移動中class"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreviewの画像から共通pan hookへの接続"
-// lifecycle = "permanent"
-// distinction = "Mermaid側testでは検出できない画像consumerの接続とnative image drag無効化を確認する"
-// @end-test-value
 /** 拡大画像は Ctrl を押しながら左ドラッグした間だけスクロールし、終了後のポインター移動では位置が変わらないことを確かめる。 */
 test("拡大画像をCtrl＋左ドラッグするとスクロール位置を移動し、終了後は停止する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -3415,18 +3152,6 @@ test("拡大画像をCtrl＋左ドラッグするとスクロール位置を移�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "単体画像previewのCopy Image操作（buttonと右クリック）の成功結果は操作群と分離した共通通知overlayでsuccess toneとstatus roleを持って表示される"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Copy File / Copy Image結果通知" }
-// fault = "Copy Image操作の成功結果がsuccess tone・status role・polite announcementを持たない、下部のerror表示になる、または操作群を構成する要素として表示される"
-// observable = "Copy Image結果のmessage、success class、status role、aria-live、header notification layer包含関係、操作群からの分離、下部feedbackの不在"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview Copy Image feedback"
-// lifecycle = "permanent"
-// impact = "画像コピー直後の成功結果を操作位置の近くで確認できる"
-// distinction = "画像座標をcopy境界へ渡す既存検証に加え、rendererの結果通知DOM配置とARIA契約を直接検証する"
-// @end-test-value
 /** 画像のボタンと右クリックが現在の表示座標をコピー API へ渡し、成功を操作群外の通知に出すことを確かめる。 */
 test("単体画像previewはbuttonと右クリックから現在の画像座標をcopy境界へ渡す", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -3702,18 +3427,6 @@ test("画像previewは初回Fitの実効倍率を表示しZoom Inの基準にす
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "file切替後に旧fileのOpen結果を新previewへ表示しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/777#issuecomment-5971260656" }
-// fault = "旧fileのOpen完了が新fileのpreviewへfeedbackを表示する"
-// observable = "Open APIのrequest、切替後のpreview titleとOpen failure textの不在"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.async-generation"
-// lifecycle = "permanent"
-// impact = "別fileの操作失敗を現在fileの失敗と誤認させない"
-// distinction = "実DOMからOpenを開始して旧promiseを切替後に完了し、型検査では検出できない応答順の混入を確認する"
-// @end-test-value
 /** Open の応答を保留して対象を切り替え、旧対象の失敗通知が新しいプレビューに出ないことを確かめる。 */
 test("file切替後に完了したOpenの結果を新しいpreviewへ表示しない", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -3836,18 +3549,6 @@ test("file切替後に完了したOpenの結果を新しいpreviewへ表示し�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "file切替後の旧Open Diff完了は現在fileの本文とfeedbackへ混入せず、現在のDiff操作中状態を解除しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/777#issuecomment-5971260656" }
-// fault = "旧Diffのmessageが新previewへ表示される、または旧Diffの完了で新Diffのbusyが解除される"
-// observable = "各fileに紐づくonOpenDiffのscopeと呼出し数、titleと本文、feedback、aria-busyとbutton disabled"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.open-diff-generation"
-// lifecycle = "permanent"
-// impact = "別fileの失敗表示と、Diff処理中の再操作を防ぐ"
-// distinction = "Openと独立してDiffを開始し、新旧で異なる本文と制御した完了順を使う。型検査や通常のtoolbar testでは応答順の混入を検出できない"
-// @end-test-value
 /** 古い Open Diff が後で完了しても、新しい対象の本文・通知・実行中の Diff 操作が変わらないことを確かめる。 */
 test("file切替後に完了したOpen Diffは新しいpreviewと実行中操作を変更しない", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -3996,17 +3697,6 @@ test("file切替後に完了したOpen Diffは新しいpreviewと実行中操作
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "操作feedbackと後着したGit Diff利用不可理由を同時に表示し、後続operationで前者だけを更新する"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "後着のgit diff reasonが操作feedbackを消す、または同じerror表示へ混ぜる"
-// observable = "Open failure textとGit Diff unsupported textの同時表示"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.feedback"
-// lifecycle = "permanent"
-// distinction = "独立したasync feedback laneの同時表示を実DOMで確認する"
-// @end-test-value
 /** Open の失敗通知と後から届く Git Diff の利用不可理由が共存し、次の Open が前者だけを更新することを確かめる。 */
 test("操作feedbackと後着するGit Diff利用不可理由を両方表示する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -4098,17 +3788,6 @@ test("操作feedbackと後着するGit Diff利用不可理由を両方表示す�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Git Diff世代切替後の古いReload完了は現在世代のfeedbackを消さない"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "旧世代promiseが新世代のerror feedbackを消す、または誤って再表示する"
-// observable = "second reload failureの表示と旧reload完了後の表示状態"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.git-diff-generation"
-// lifecycle = "permanent"
-// distinction = "世代を跨ぐ非同期完了順とfeedback projectionを直接確認する"
-// @end-test-value
 /** 新しい Git Diff の再読み込みが失敗した後に旧世代の応答を完了させても、現在の失敗通知が消えないことを確かめる。 */
 test("Git Diff世代切替後に古いReloadが完了しても現在のfeedbackを消さない", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -4187,18 +3866,6 @@ test("Git Diff世代切替後に古いReloadが完了しても現在のfeedback�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Git Diffは新しい対象の初回取得だけ本文spinnerを表示し、既存patchのReload中は本文を維持しつつbusyを示す"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "対象切替後の初回取得で本文を残す、Reload中に既存patchを消す、またはreloadPendingのbusyを示さない"
-// observable = "初回loading共通spinner、title、patch本文の有無、reload button disabled、aria-busy"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.git-diff-loading-reload"
-// lifecycle = "permanent"
-// impact = "新しいdiff取得の待機と既存patchの再読込を区別し、操作対象のbusy状態を伝える"
-// distinction = "loading=trueとpatch保持/reloadPending=trueの2描画をDOMで比較する"
-// @end-test-value
 /** 新しい差分の取得中は本文を待機表示に置き換え、取得済み差分の再読み込み中は本文を保持して操作中と示すことを確かめる。 */
 test("Git Diffは新しい対象の初回取得だけ本文spinnerへ切り替えReload中は既存本文を維持する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -4281,17 +3948,6 @@ test("Git Diffは新しい対象の初回取得だけ本文spinnerへ切り替�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Git Diff reloadで一致件数が減ってもfind current indexを有効範囲へclampし、navigationと対象行表示を更新する"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "削減後の存在しないmatch indexを表示し、find navigationが範囲外になる"
-// observable = "find count表示、Previous/Next操作、current markと対象行の更新"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.git-diff-find"
-// lifecycle = "permanent"
-// distinction = "reload後のfind projectionをinput/button操作とDOM表示で確認する"
-// @end-test-value
 /** Git Diff の再読み込みで一致件数が減ったとき、検索位置が残った一致へ収まり、移動操作と強調表示が一致することを確かめる。 */
 test("Git Diff検索はReloadで一致件数が減っても現在位置を有効範囲へ収める", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -4420,18 +4076,6 @@ test("Git Diff検索はReloadで一致件数が減っても現在位置を有効
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "文書と構造化テキストの表示モードは現在の選択だけをpressedで公開し、切替後も視覚的選択・原文表示・focusと一致する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
-// fault = "pressed属性が欠落する、複数または古いモードをpressedにする、または無効なFormattedを選択状態として公開する"
-// observable = "Markdown/Mermaid/HTML/JSON/不正YAMLのgroup内buttonのaria-pressed、active class、disabled、focusとRaw/Source本文"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview display mode accessibility"
-// lifecycle = "permanent"
-// impact = "支援技術の利用者が現在の本文表現と切替結果を識別できる"
-// distinction = "既存の本文切替testや型検査では保証しない、各consumerの動的な選択状態公開を少数fixtureで検証する"
-// @end-test-value
 /** 各形式の表示モードで選択状態と押下状態、本文、フォーカスが整合し、不正 YAML は選択できない整形モードではなく Raw を示すことを確かめる。 */
 test("File Previewの選択モードをpressedで公開し切替・focus・利用不可状態と一致させる", async () => {
   for (const fixture of [
@@ -4569,17 +4213,6 @@ test("File Previewの選択モードをpressedで公開し切替・focus・利�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Git DiffはSplitを既定表示し、Inline切替でdiff surface・視覚的選択・pressed stateを一致させる"
-// oracle = { type = "contract", ref = "src/file-explorer/SessionFilePreview.tsx" }
-// fault = "既定modeがInline、切替後に両方のsurfaceを表示する、pressed stateが欠落または本文とずれる、またはOpen Preview callbackを失う"
-// observable = "Split/Inline surfaceの存在、active buttonとaria-pressed、Open Preview callback count"
-// observation_boundary = "component-behavior"
-// scope = "SessionFilePreview.git-diff-mode"
-// lifecycle = "permanent"
-// distinction = "mode切替と外部preview操作をDOM eventから確認する"
-// @end-test-value
 /** Git Diff は既定で Split を描画し、Inline 切替で本文と選択状態が揃って変わること、および Open Preview が呼ばれることを確かめる。 */
 test("Git DiffはSplitを既定表示にしてInlineへ切り替えられる", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {

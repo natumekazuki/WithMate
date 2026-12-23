@@ -57,18 +57,6 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitor snapshotは100親単位の全pageを連結し、失効した取得では後続pageを要求しない"
-// oracle = { type = "contract", ref = "GitHub Issue #876 専用Monitor queryのbounded paging" }
-// fault = "最初のpageだけ表示する、cursorを引き継がない、または失効後も追加取得を続ける"
-// observable = "API requestのcursor/limitと結合後の親ID、失効後のrequest数"
-// observation_boundary = "consumer"
-// scope = "Home Monitor snapshot paging"
-// lifecycle = "permanent"
-// impact = "履歴pageの外にいる実行中Sessionを監視から欠落させない"
-// distinction = "型checkや単一pageのHome描画testでは複数pageの取得制御と失効時の中断を確認できない"
-// @end-test-value
 /** 100件上限のカーソル取得で全ページを連結し、最初の応答待ちに無効化されたときは追加取得も結果適用もしない。 */
 test("Monitor snapshotは全pageを結合し、失効後の後続pageを止める", async () => {
   const requests: unknown[] = [];
@@ -109,18 +97,6 @@ test("Monitor snapshotは全pageを結合し、失効後の後続pageを止め�
   assert.deepEqual(discarded.entries, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitor hookはlive状態変化・Session無効化・open ID変更・focusでsnapshotを更新し、通知集中時の旧応答と同状態streamingを捨て、失敗時も既存行と再試行を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "古い応答を適用する、通知ごとに同時取得する、同状態streamingで再取得する、または取得失敗で既存行を消す"
-// observable = "hook公開snapshot/status/feedback、API取得数、購読解除数"
-// observation_boundary = "component-behavior"
-// scope = "Home Monitor hook query lifecycle"
-// lifecycle = "permanent"
-// impact = "実行監視の古い表示・取得増殖・失敗中のSession到達不能を防ぐ"
-// distinction = "pure projectionでは検出できないReact lifecycle・購読・非同期取得・再試行の結線を小さいhook consumerで観測する"
-// @end-test-value
 /** 初回取得中の通知をまとめて古い応答を捨て、同状態の通知で再取得しない。更新失敗後は既存行を保って再試行でき、終了時には購読を解除する。 */
 test("Monitor hookは更新を集約し、stale応答と同状態streamingを除外して失敗後に再試行する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {

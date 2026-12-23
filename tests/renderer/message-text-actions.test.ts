@@ -31,16 +31,6 @@ test("copyMessageTextToClipboard は空でない response text だけを書き�
   assert.deepEqual(writes, ["hello"]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "clipboard失敗の例外をfailure handlerから取得でき、空白入力ではhandlerを追加で呼ばない"
-// oracle = { type = "contract", ref = "src/chat/message-text-actions.ts" }
-// fault = "clipboard失敗の例外がhandlerへ届かない、または空白入力で追加通知する"
-// observable = "copy result, collected failure errors, and clipboard call count"
-// observation_boundary = "public-boundary"
-// scope = "message-copy-failure-handler"
-// lifecycle = "permanent"
-// @end-test-value
 /** 書込みが拒否されたときだけ失敗ハンドラーが呼ばれることを確認する。 */
 test("copyMessageTextToClipboardWithFailureHandler は失敗時だけ handler を呼ぶ", async () => {
   const failures: unknown[] = [];

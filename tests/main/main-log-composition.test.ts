@@ -5,18 +5,6 @@ import test from "node:test";
 
 import type { BrowserWindow } from "electron";
 
-// @test-value v2
-// kind = "contract"
-// claim = "各Windowの主要lifecycle・renderer異常イベントは数値windowIdで相関でき、payload本文やraw errorは含まれない"
-// oracle = { type = "contract", ref = "docs/design/app-log-base.md#log-format" }
-// fault = "WindowイベントがwindowIdを欠落または別WindowのIDで記録する、あるいは診断用にURLやraw error本文を記録する"
-// observable = "2つのWindowから実callbackで生成した7種のlog recordにあるwindowIdとserialized record"
-// observation_boundary = "component-behavior"
-// scope = "main-window-log-correlation"
-// lifecycle = "permanent"
-// impact = "複数Window稼働中にcrash/freeze/load異常の発生Windowを特定でき、診断ログに不要なユーザー由来情報を含めない"
-// distinction = "型検査ではoptionalなwindowIdの欠落も実event callbackのWindow間混同も検出できず、既存testにMainLogCompositionのevent出力を確認するものがない"
-// @end-test-value
 /** 七種類のイベントすべてを発生元の数値 Window ID へ結び付け、タイトル・URL・エラー本文をログへ出さないことを確認する。 */
 test("MainLogComposition は7種のWindow eventを数値windowIdで相関し、payloadを記録しない", async () => {
   Object.assign(globalThis, {

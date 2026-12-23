@@ -57,17 +57,6 @@ test("commit file previewのwindow titleは短縮commit hashを含む", () => {
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "独立file previewは設定を購読してpayloadをhydrateした後も対象ファイル名をdocument titleへ反映する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md" }
-// fault = "設定購読追加によってpreviewのhydrateが失敗するか、window titleが対象ファイルへ同期されない"
-// observable = "FilePreviewAppをmountして取得後のdocument.title"
-// observation_boundary = "component-behavior"
-// scope = "detached-file-preview-window-title"
-// lifecycle = "permanent"
-// distinction = "title解決関数の単体testでは検出できないWindow rootと非同期payload取得の接続を確認する"
-// @end-test-value
 /** 設定読込とpayload取得を含む初期化後、ウィンドウのdocument.titleが対象のファイル名に更新されることを確認する。 */
 test("FilePreviewApp は payload hydrate 後も document title を対象ファイル名に同期する", async () => {
   const previousActEnvironment = (
@@ -227,18 +216,6 @@ test("buildFileRootDiffPreviewWindowRequest は root resource と Git scope を 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "detached live Git DiffのOpen previewは同じresourceのfile previewへ戻り、初回diff取得中も回復導線を保持する"
-// oracle = { type = "contract", ref = "src/file-explorer/FilePreviewApp.tsx" }
-// fault = "diff取得中にOpen previewを利用できない、別resourceへ遷移する、またはdiff requestのresource identityを失う"
-// observable = "diff request payload、loading中のOpen Preview click後のinspect requestとfile preview表示、diff完了後も維持されるpreview"
-// observation_boundary = "component-behavior"
-// scope = "FilePreviewApp.detached-live-diff-navigation"
-// lifecycle = "permanent"
-// impact = "取得中のlive diffから同じfile previewへ復帰でき、detached windowのresource identityを保つ"
-// distinction = "detached payloadからproduction navigationを通し、未完了diffを残した操作と復帰resource identityをAPI requestとDOMで直接観測する"
-// @end-test-value
 /** Git diffの読込中もOpen Previewを使え、同じresourceのファイル表示へ切り替わった後は遅れて到着したdiffを表示し直さない。 */
 test("FilePreviewApp の live Git Diff は Open Preview で同じ detached Window の file preview へ戻る", async () => {
   const previousActEnvironment = (
@@ -500,18 +477,6 @@ test("FilePreviewApp の live Git Diff は Open Preview で同じ detached Windo
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "独立画像previewは設定未取得と失敗中も画像と倍率を保ち、Retry後の刻み20と保存通知の刻み1を次のCtrl＋wheelへ適用する"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md" }
-// fault = "設定失敗を既定値で成功扱いする、再試行できない、通知が画像倍率をリセットする、またはwheelが固定刻みを使う"
-// observable = "FilePreviewAppの画像DOM、alertとRetry、倍率buttonの表示、画像style.zoom、wheel.defaultPrevented"
-// observation_boundary = "component-behavior"
-// scope = "detached-image-preview-settings-load-retry-and-live-step"
-// lifecycle = "permanent"
-// impact = "独立Windowが設定を無視するか、設定取得失敗で閲覧中の画像を失う"
-// distinction = "subscription単体では確認できないWindow rootからproduction画像previewとnative wheelまでの接続を小さな画像fixtureで検証する"
-// @end-test-value
 /** 設定の初回取得に失敗しても画像と倍率を保持する。再試行の20刻みと保存通知の1刻みは、現在の倍率を変えず次のホイール操作から使う。 */
 test("FilePreviewAppの画像は設定Retryと通知で次のwheel刻みだけを更新する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -700,18 +665,6 @@ test("FilePreviewAppの画像は設定Retryと通知で次のwheel刻みだけ�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "独立Diff Windowはpayload取得後にDiff画面のshellを描画する"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md" }
-// fault = "Window rootとpayload取得の接続が切れてDiff画面が表示されない"
-// observable = "DiffAppをmountし非同期payload取得後のdiff-window-shell"
-// observation_boundary = "component-behavior"
-// scope = "detached-diff-window-render"
-// lifecycle = "permanent"
-// impact = "独立Windowで変更内容を確認できなくなる"
-// distinction = "payload APIをstubにした実Window rootの初期表示で、型検査やDiff行変換testとは異なる接続を確認する。実layoutとresizeは対象外"
-// @end-test-value
 /** 独立Diffのエントリーが取得済みpayloadを使って画面のshellを描画することを確認する。 */
 test("DiffApp は独立 Window の内容を描画する", async () => {
   const previousActEnvironment = (

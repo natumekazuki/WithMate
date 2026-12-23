@@ -18,16 +18,6 @@ function summary(id: string): SessionSummary {
   return { id } as SessionSummary;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Home summary queryはopen Session IDを100件単位で取得し重複を除く"
-// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts" }
-// fault = "open IDが一括送信される、分割数が誤る、または重複entryが残る"
-// observable = "open request sizes、open summaryの件数とID、検索条件"
-// observation_boundary = "public-boundary"
-// scope = "listOpenSessionSummaryEntries open paging"
-// lifecycle = "permanent"
-// @end-test-value
 /** 指定に重複する Session ID があっても、重複なしで 100 件ずつ問い合わせる。 */
 test("Home summary query は open Session ID を100件ずつ取得し、重複を除く", async () => {
   const openRequests: string[][] = [];
@@ -81,16 +71,6 @@ test("Home summary merge は pinned を先に置き、Session IDでdedupeする"
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Home summary background refreshは既存page数ぶんcursor chainを再取得する"
-// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts" }
-// fault = "cursor chainを欠落・重複取得し、loaded pageの表示順またはrequest cursorを壊す"
-// observable = "request cursor列と返却pageのrequestCursor列"
-// observation_boundary = "public-boundary"
-// scope = "fetchHomeSessionSummaryPages cursor chain"
-// lifecycle = "permanent"
-// @end-test-value
 /** バックグラウンド更新が保持済みのページ数だけカーソルを順にたどる。 */
 test("Home summary background refresh はloaded page数ぶんcursor chainを再取得する", async () => {
   const requests: Array<string | undefined> = [];
@@ -132,16 +112,6 @@ test("Home summary background refresh はloaded page数ぶんcursor chainを再�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "保持済みPinned/Recentと同じIDのopen summary更新が表示内容とMonitor分類へ反映され、page順序とcursorは保持される"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window: 同じSession IDのopen summaryとPinned／Recent pageの合成" }
-// fault = "先勝ちdedupeが古いidle rowを残し、成功したopen取得のtitleとrunning状態を捨てるか、保持pageの順序と内容を変える"
-// observable = "合成entryの順序・title、Running/StoppedのID、保持pageのcursorと内容"
-// observation_boundary = "public-boundary"
-// scope = "Home partial summary refresh projection"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同じ ID の新しい要約を Monitor に反映し、既存ページの順序やカーソルは保持する。 */
 test("Homeはpage順序を保持したまま成功open summaryの内容をMonitorへ反映する", () => {
   const stale = {
@@ -216,18 +186,6 @@ test("Homeはpage順序を保持したまま成功open summaryの内容をMonito
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "generation失効後はRecent/Pinnedの次pageとopenの次100件chunkを発行せず、open chunkの同時取得は1件に制限する"
-// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts queryの分離" }
-// fault = "失効pageを最後まで読み続けるか、open chunkを一括並列発行する"
-// observable = "listSessionSummaryPageのscope・cursor・ID列と同時発行数"
-// observation_boundary = "public-boundary"
-// scope = "Home summary queryの失効page停止とopen chunk admission"
-// lifecycle = "permanent"
-// impact = "古い検索・open集合のreadがbackendへ滞留し、最新一覧取得を遅らせる"
-// distinction = "generation helperの結果適用判定では検出できない次queryの発行境界を直接観測する"
-// @end-test-value
 /** 世代失効後は進行中の問い合わせから次のページや ID のまとまりに進まない。 */
 test("失効generationは次pageとopen chunkを発行しない", async () => {
   for (const scope of ["recent", "pinned", "open"] as const) {

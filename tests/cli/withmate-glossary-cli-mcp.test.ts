@@ -64,16 +64,6 @@ function echoRuntimeCall(calls: AgentRuntimeOperation[]) {
 
 /** MCP が公開する用語集ツールのスキーマと、既定セレクターで送る要求を確認する。 */
 describe("withmate-glossary MCP contract", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Glossary MCPがcanonical input schemaと明示repository selectorを公開する"
-  // oracle = { type = "contract", ref = "Glossary runtime contract" }
-  // fault = "Session IDによる権限自己申告を許可する、またはrepository selectorをschemaから落とす"
-  // observable = "SDK listToolsの公開schemaとget dispatch body"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-mcp"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** すべてのツール名と認可に関わる公開項目を正本に揃え、Session ID や任意パスの自己申告は許可しないことを確認する。 */
   it("全operationがcanonical schemaを公開しSession ID自己申告を持たない", async () => {
     const calls: AgentRuntimeOperation[] = [];
@@ -136,16 +126,6 @@ describe("withmate-glossary MCP contract", () => {
 
 /** CLI の引数、binding、出力と送出失敗時の効果分類を確認する。 */
 describe("withmate-glossary CLI contract", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Glossary CLIとMCPが同じrequest bodyを構築する"
-  // oracle = { type = "contract", ref = "Glossary runtime contract" }
-  // fault = "CLIだけが異なるdefault selectorを送信し、またはSession ID optionを受け入れる"
-  // observable = "CLI dispatch bodyと不正option時のexit code"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-cli"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 既定の get が MCP と同じ primary を送信し、未知のパス指定や Session ID の強制指定を使用エラーにする。 */
   it("MCPと同じdefault requestを構築し未知optionやSession ID optionを拒否する", async () => {
     const calls: AgentRuntimeOperation[] = [];
@@ -201,16 +181,6 @@ describe("withmate-glossary CLI contract", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "security"
-  // claim = "binding欠落時にGlossary dispatchを拒否する"
-  // oracle = { type = "contract", ref = "multi-instance-runtime-discovery" }
-  // fault = "provider executionがunboundへdowngradeする"
-  // observable = "binding欠落時のdispatch回数と返却code/effect/exit code"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-cli"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** プロバイダー実行中を示す環境で binding が欠けていれば、ランタイムへ送出せず、構造化された認可エラーを返す。 */
   it("provider execution markerにbindingがなければdispatchせずstructured authority errorを返す", async () => {
     let calls = 0;
@@ -246,17 +216,6 @@ describe("withmate-glossary CLI contract", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "dispatch済みwriteのresponse lossをeffect unknownへ分類する"
-  // oracle = { type = "contract", ref = "Glossary runtime contract" }
-  // fault = "保存結果を成功と誤認する"
-  // observable = "runtime envelopeのok/code/effect/retryableとdispatch回数"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-cli"
-  // lifecycle = "permanent"
-  // distinction = "HTTP statusだけでは検出できないresponse schema不一致のunknown分類を確認する"
-  // @end-test-value
   /** 書込みを送出した後に成功 HTTP 応答でも用語集の結果がなければ、効果不明とし自動再試行を許さない。 */
   it("dispatch済みwriteの非glossary responseはHTTP statusによらずeffect unknownにする", async () => {
     const result = await callGlossaryRuntime(
@@ -289,17 +248,6 @@ describe("withmate-glossary CLI contract", () => {
     assert.equal(result.retryable, false);
   });
 
-  // @test-value v2
-  // kind = "security"
-  // claim = "Glossary CLIのruntime dispatchが413応答をGLOSSARY_LIMIT_EXCEEDED/effect noneへ分類する"
-  // oracle = { type = "contract", ref = "src-electron/platform/mcp/withmate-glossary-runtime-client.ts" }
-  // fault = "runtimeから返された413を成功、transport error、またはretryableとして誤分類する"
-  // observable = "exchange path、turn capability、runtime dispatch call count、413 responseのenvelope分類"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-cli"
-  // lifecycle = "permanent"
-  // distinction = "実HTTP serverのbody受信・拒否ではなく、CLIとruntimeCallの公開dispatch境界に限定して413分類を確認する"
-  // @end-test-value
   /** 専用経路の容量制限による HTTP 413 は、効果なしで再試行不可の上限エラーとして返す。 */
   it("Glossary専用exchangeのruntime 413応答をeffect noneに分類する", async () => {
     let exchangePath = "";
@@ -351,18 +299,6 @@ describe("withmate-glossary CLI contract", () => {
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Glossary全9操作のCLIとSDK MCPは明示repositoryを同じbodyと同じ結果で扱う"
-// oracle = { type = "contract", ref = "docs/runbooks/repository-glossary.md#Managed Skill、MCP、CLI" }
-// fault = "CLIだけがrepository selectorやexplicit markerを落とし、操作結果や入力errorを異なる意味へ変える"
-// observable = "各entryのruntime dispatch body、認可option、JSON結果と入力失敗時のdispatch件数"
-// observation_boundary = "public-boundary"
-// scope = "glossary-cli-mcp-parity"
-// lifecycle = "permanent"
-// distinction = "個別schema testやstorage testで代替できない両transport実entryの9操作結線を確認する"
-// impact = "transport切替で別repositoryや異なる書込契約を使用することを防ぐ"
-// @end-test-value
 /** binding なしでリポジトリを指定した場合、九つの操作すべてで CLI・MCP の送出内容と結果を揃え、不正要求は送出しない。 */
 it("全9操作が無bindingの明示repositoryで同じdispatchと結果を返す", async () => {
   const selector = { kind: "repository", path: process.cwd() };

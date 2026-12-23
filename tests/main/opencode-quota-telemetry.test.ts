@@ -7,18 +7,6 @@ import type {
 import { OpenCodeAdapter } from "../../src-electron/providers/opencode/opencode-adapter.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeのnative取得はGoの3窓だけを投影し、正常な枠なしと取得失敗を区別して保存keyで認証を上書きしない"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "Console予算をGoへ混入、使用率を反転、月間を30日固定、枠なしを失敗または失敗を枠なしに変換、保存keyを注入する"
-// observable = "公開adapterのtelemetry/null/error、native取得のlocation/signal、transport環境とclose回数"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode Go quota取得と共通telemetryへの投影"
-// lifecycle = "permanent"
-// impact = "利用者がGo以外の予算や取得失敗を有効な残量と誤認する"
-// distinction = "SDK型はWithMateの認証引数・projection・失敗と適用外の写像を検査しない"
-// @end-test-value
 /** 保存キーを注入せずネイティブ環境で Go の三つの枠だけを取得し、枠なしの null と取得・検証失敗を区別することを確かめる。 */
 test("OpenCode quotaはnative認証でGo枠だけを返し枠なしと失敗を区別する", async () => {
   const appSettings = createDefaultAppSettings();
@@ -124,17 +112,6 @@ test("OpenCode quotaはnative認証でGo枠だけを返し枠なしと失敗を�
   assert.equal(closed, 6);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Go quotaはabortで取得を打ち切ってprocessを閉じ、cleanup未確認なら同workspaceの再起動を阻止する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "cancelを無視した結果を返すか、close失敗後のprocessを残して次の取得を起動する"
-// observable = "中断時のreject/close、cleanup完了前後の取得可否とtransport生成数"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode quota cancellation/owned process cleanup"
-// lifecycle = "permanent"
-// distinction = "transport単体ではadapterのsignal伝播、finallyとworkspace guardを確認できない"
-// @end-test-value
 /** 読取り中の取消で取得を拒否して終了を求め、終了を確認できない間は同じ Workspace で次の取得を開始しないことを確かめる。 */
 test("OpenCode quotaは中断と未完了cleanupを成功扱いしない", async () => {
   const controller = new AbortController();

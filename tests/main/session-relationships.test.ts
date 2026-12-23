@@ -16,16 +16,6 @@ import { projectSessionSummary } from "../../src-shared/session/session-state.js
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { DatabaseSync } from "node:sqlite";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session探索は保存済みCharacterのID・名前・公開descriptionをMain/Auxiliaryで返し、公開紹介で検索できる"
-// oracle = { type = "contract", ref = "docs/design/prompt-composition.md; docs/design/character-storage.md" }
-// fault = "summary経路で公開紹介やAuxiliaryの名前が落ちるか、自己定義全文を公開する"
-// observable = "再読したMain/Auxiliary summaryからのRelatedSession.characterと検索結果"
-// observation_boundary = "public-boundary"
-// scope = "session-character-discovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** Main と Auxiliary の関連 Session 探索へ、保存済みプロフィールの公開項目を投影し、説明を検索できても非公開の定義本文は出さない。 */
 it("保存snapshotの公開プロフィールをMainとAuxiliaryの探索へ渡す", async () => {
   const directory = await mkdtemp(
@@ -122,16 +112,6 @@ it("保存snapshotの公開プロフィールをMainとAuxiliaryの探索へ渡�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Crew探索は別枝と他Crewも列挙できるが、送信は直属親子、取消は直属親から子に限られる"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/834" }
-// fault = "同じRoleやCrewを直接親子の代わりに認可へ使う"
-// observable = "関連一覧のID、送信・取消の許可と例外"
-// observation_boundary = "component-behavior"
-// scope = "saved-session-relationships"
-// lifecycle = "permanent"
-// @end-test-value
 /** Crew 内で発見できる範囲と、直接の親子だけが送信・操作できる範囲を分離し、発見結果から操作権限を付与しない。 */
 it("separates Crew discovery from direct-parent operations", () => {
   const root = buildNewSession({
@@ -210,16 +190,6 @@ it("separates Crew discovery from direct-parent operations", () => {
   assert.throws(() => assertChildSessionRole("executor", "executor"));
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "保存関係は再openと古い全文保存で維持され、保存された親Roleに不適合な子作成は拒否される"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/834" }
-// fault = "全文保存でRole変更を戻すか、自己申告だけで子作成経路を拡大する"
-// observable = "再openしたSessionのRole・起点・親・作成元と不正作成の例外"
-// observation_boundary = "component-behavior"
-// scope = "saved-session-relationships"
-// lifecycle = "permanent"
-// @end-test-value
 /** Session の再保存で昇格を戻さず、実行担当からの孫作成を拒否し、再オープン後にルート・親・作成者の関係を維持する。 */
 it("persists relationships without granting a full-save Role mutation", async () => {
   const directory = await mkdtemp(

@@ -87,18 +87,6 @@ const item: SentDelivery = {
   text: `${"Saved instruction. ".repeat(40)}End of full message.`,
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "直接Steerの送信カードは保存宛先・全文と不明/未送信理由を示し、状態詳細はreceiptではなく正確な宛先messageで読む"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; https://github.com/natumekazuki/WithMate/issues/966" }
-// fault = "直接入力を通常受付として表示する、未確定を確認済みにする、または別の入力・Turnの状態を読む"
-// observable = "送信カードの全文・宛先・unknown/not-sent理由とget_executionのtarget/messageSeq、Delivery Detailsの項目"
-// observation_boundary = "consumer"
-// scope = "本番SentDeliveryRowと共通AdditionalInputStatus。execution応答はfixture"
-// lifecycle = "permanent"
-// impact = "訂正の宛先や受信状態を誤認し、未送信を完了した指示として扱う"
-// distinction = "型検査とstorage testでは実DOMの表示と詳細入口からの正確な照会を検証できない。4状態は同じ小型DOMで確認する"
-// @end-test-value
 /** 直接 Steer の全文と保存宛先を表示し、未確定・未送信の理由を区別して正確なメッセージの状態を照会することを確認する。 */
 test("direct Steer cards show the recorded input state and read the exact message", async () => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
@@ -204,18 +192,6 @@ test("direct Steer cards show the recorded input state and read the exact messag
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "受信指示は保存送信者・送信元Session・@宛先を区別して本文に結び付け、snapshotのない既存入力へ現在Characterを代用しない"
-// oracle = { type = "contract", ref = "src/chat/conversation/session-turn-queue-row.tsx: SessionTurnQueueRow; docs/design/desktop-ui.md#turn-input-details" }
-// fault = "受信rowの発言者と@宛先を取り違える、保存送信者名を失う、またはsnapshot欠落を現在identityで埋める"
-// observable = "受信rowの発言者名、@宛先と保存画像、送信元Sessionリンク、本文、Unknown SenderとUnknown Recipient表示"
-// observation_boundary = "component-behavior"
-// scope = "SessionTurnQueueRowの送信者snapshot投影"
-// lifecycle = "permanent"
-// impact = "利用者が誰からの指示か取り違える"
-// distinction = "保存testではrendererの送信者と受信者の取り違えを検出しない。小さなSSRで識別表示を検証する"
-// @end-test-value
 /** 受信カードの発言者と宛先には保存値を使い、旧データの欠落を現在の Character で補わないことを確認する。 */
 test("incoming rows use saved sender identity and retain unknown legacy identity", () => {
   /** 現在の宛先 Character を固定し、保存値の有無だけを変えて受信カードの DOM を得る。 */
@@ -300,18 +276,6 @@ test("incoming rows use saved sender identity and retain unknown legacy identity
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送受信とも@は保存宛先Characterを示し、独立したSessionリンクは送信側で宛先Auxiliary、受信側で送信元Auxiliaryを正確に開く"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; user: @キャラ名とSession名を分け、両セッションを揃える" }
-// fault = "@に発言者や現在Characterを使う、From/Toと実際の移動先を取り違える、または省略されたSession名の全文を失う"
-// observable = "@文字列、方向記号、Session buttonのtitleとaccessible name、click時のopenSession引数"
-// observation_boundary = "consumer"
-// scope = "SessionOriginRouteの保存snapshotから送受信ヘッダーとSession移動への接続"
-// lifecycle = "permanent"
-// impact = "同Characterの複数Sessionで誰への指示か・どの会話かを取り違える"
-// distinction = "storageや型検査では表示方向と移動先IDの接続を検証できない。小さな2方向fixtureで確認し、狭幅の省略描画は実画面で確認する"
-// @end-test-value
 /** メンションは送受信どちらも保存宛先を示し、独立した移動ボタンは方向に応じた Auxiliary を開くことを確認する。 */
 test("session address separates the shared recipient mention from directional Session links", async () => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
@@ -395,18 +359,6 @@ test("session address separates the shared recipient mention from directional Se
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信表示は保存宛先と全文を最初から示し、本文を保持したまま正確な宛先とreceiptの配送状態を通知と再展開で更新する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details" }
-// fault = "別宛先へ照会する、本文を切り詰める、状態更新で本文を置換する、または配送状態を初回値のまま固定する"
-// observable = "@宛先とTo表示、初期表示と状態更新後の全文、状態読取requestのtarget・receipt、通知と再展開後の配送とTurn状態"
-// observation_boundary = "consumer"
-// scope = "SentDeliveryRowの保存全文表示と共通execution状態読取への接続"
-// lifecycle = "permanent"
-// impact = "送信した指示の全文が欠落するか、別の送信内容を表示する"
-// distinction = "storage読取とhook testは全文のDOM表示と、独立した配送状態更新への接続を通らない"
-// @end-test-value
 /** 保存本文を省略せず保ち、対象受付の配送状態を通知と再展開・再試行から更新することを確認する。 */
 test("sent messages show full content while refreshing exact delivery state", async () => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
@@ -558,18 +510,6 @@ test("sent messages show full content while refreshing exact delivery state", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信通知は問いで識別できる正確な相談入口を持ち、別送本文と問い未記録の旧本文を一度だけ初期表示する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details: 相談の識別表示・当時本文・旧データ" }
-// fault = "別Session/相談を開く、問いの識別を失う、または別送本文/旧本文を隠す/Detailsと二重表示する"
-// observable = "plain textの問いとaccessible name、移動先identityと相談ID、送信本文の表示数と閉じた詳細外での可読性"
-// observation_boundary = "consumer"
-// scope = "SentDeliveryRowから保存済みCoordination表示・既存詳細navigationへの接続"
-// lifecycle = "permanent"
-// impact = "利用者が相談を読めず、対応先を取り違える"
-// distinction = "storage schemaや型検査では共通APIの投影が本文・詳細操作へ正しく接続されることを保証できない"
-// @end-test-value
 /** 保存した問いが正しい相談を開くことと、別送本文や問い未保存の旧本文を重複も欠落もなく表示することを確認する。 */
 test("Coordination notifications identify exact consultations and preserve separately sent and legacy content", async () => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });

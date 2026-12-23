@@ -39,18 +39,6 @@ function button(container: Element, label: string) {
   return result;
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "通常・成功は表示せず、作成未確認と窓起動失敗を区別し、保存通知がない場合も履歴を読み直して復旧できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #753" }
-// fault = "古い完了が新しいdialogを閉じる、feedbackやbusyを書き換える、二重作成を許す、作成済みSessionを失うか無断でWindowを開く"
-// observable = "HomeAppの入力・選択・フォーカス、ダイアログとHomeの失敗表示、復旧時の作成要求数・遷移先・起動ID"
-// observation_boundary = "component-behavior"
-// scope = "HomeApp Start→Cancel→再表示と遅延したSession作成の完了"
-// lifecycle = "permanent"
-// impact = "入力喪失、別試行の誤通知、二重Session作成とfocusの横取りを防ぎ、作成済みデータへの導線を保つ"
-// distinction = "同期的なaction testや型検査では検出できないReact再描画をまたぐ要求の所属とUI配線を、制御したPromiseだけで低コストに確認する"
-// @end-test-value
 /** Cancel 済みの作成結果は次のダイアログの入力・選択・フォーカス・進行状態を変えず、作成済み Session を Home から開けることを確認する。 */
 test("閉じたNewの結果と後続操作を分離する", async () => {
   const dom = new JSDOM(

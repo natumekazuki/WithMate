@@ -23,18 +23,6 @@ const flushPromises = () =>
     queueMicrotask(resolve);
   });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Sessionのworkspaceを要求しWindowsのslash・case・末尾区切り差を同一視し、別workspaceの通知は候補を上書きしない"
-// oracle = { type = "contract", ref = "Issue #879 workspace-scoped model discovery" }
-// fault = "path表記差のある同一workspaceを拒否する、または別workspace通知を反映し初回結果を破棄する"
-// observable = "getModelCatalog requestとapplyModelCatalogへ渡されたsnapshot"
-// observation_boundary = "public-boundary"
-// scope = "workspace-scoped model catalog subscription"
-// lifecycle = "permanent"
-// impact = "他workspaceの認証・設定に基づくモデル候補がSessionへ混入する"
-// distinction = "型検査ではworkspaceの実行時照合と通知・初回結果の競合を検出できない"
-// @end-test-value
 /** Windowsパスの表記差を同じ対象として扱い、別のワークスペースから届いた通知では候補を置き換えない。 */
 test("workspace catalog は他workspaceの通知を無視し初回cacheと同workspaceの更新を反映する", async () => {
   const updates: Array<ModelCatalogSnapshot | null> = [];
@@ -83,18 +71,6 @@ test("workspace catalog は他workspaceの通知を無視し初回cacheと同wor
   assert.deepEqual(updates, [cached, refreshed]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "workspace指定の初回応答もcontextを照合し、別workspaceのsnapshotは反映しない"
-// oracle = { type = "contract", ref = "Issue #879 workspace-scoped model discovery" }
-// fault = "初回応答だけworkspace照合を省略し別contextの候補を表示する"
-// observable = "初回応答と同workspace通知後にapplyModelCatalogへ渡るsnapshot列"
-// observation_boundary = "public-boundary"
-// scope = "initial model catalog workspace boundary"
-// lifecycle = "permanent"
-// impact = "別workspaceの認証・設定から得た候補が現在のSessionへ混入する"
-// distinction = "通知filterだけでは初回応答のcontext誤りを検出できない"
-// @end-test-value
 /** 初回応答でもワークスペースを照合し、別対象の応答ではなく同じ対象の通知だけを反映する。 */
 test("別workspaceの初回snapshotを拒否し同workspace通知を受け取る", async () => {
   const updates: Array<ModelCatalogSnapshot | null> = [];
@@ -177,16 +153,6 @@ test("startModelCatalogSubscription は disabled なら fetch / subscribe しな
   assert.deepEqual(updates, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "model catalog subscriptionは初回snapshotと購読更新を順序通り反映する"
-// oracle = { type = "contract", ref = "src/settings/model-catalog-subscription.ts" }
-// fault = "初回取得または購読更新が欠落し古いcatalogを表示する"
-// observable = "applied catalog snapshots and unsubscribe count"
-// observation_boundary = "public-boundary"
-// scope = "model-catalog-initial-and-update"
-// lifecycle = "permanent"
-// @end-test-value
 /** 初回キャッシュと購読通知を順番に反映し、後片付けで購読を一度解除する。 */
 test("startModelCatalogSubscription は初回取得と購読更新を反映する", async () => {
   const updates: Array<ModelCatalogSnapshot | null> = [];
@@ -227,16 +193,6 @@ test("startModelCatalogSubscription は初回取得と購読更新を反映す�
   assert.equal(unsubscribeCount, 1);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "購読したsnapshotは状態遷移を反映し、遅い初回取得で上書きしない"
-// oracle = { type = "contract", ref = "src/settings/model-catalog-subscription.ts" }
-// fault = "遅い初回取得が購読済snapshotを上書きする"
-// observable = "applied snapshot sequence"
-// observation_boundary = "public-boundary"
-// scope = "model-catalog-stale-initial"
-// lifecycle = "permanent"
-// @end-test-value
 /** 購読で状態が進んだ後、遅れて取得した初回キャッシュで状態を古い値に戻さない。 */
 test("startModelCatalogSubscription は購読更新後に遅い初回取得で古い状態へ戻さない", async () => {
   const updates: Array<ModelCatalogSnapshot | null> = [];
@@ -281,16 +237,6 @@ test("startModelCatalogSubscription は購読更新後に遅い初回取得で�
   assert.deepEqual(updates, [nextModelCatalogSnapshot, modelCatalogSnapshot]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "購読更新後の遅い初回nullは有効なcatalogを消去しない"
-// oracle = { type = "contract", ref = "src/settings/model-catalog-subscription.ts" }
-// fault = "初回nullが購読済みcatalogを空状態へ戻す"
-// observable = "applied catalog state after null initial result"
-// observation_boundary = "public-boundary"
-// scope = "model-catalog-null-initial"
-// lifecycle = "permanent"
-// @end-test-value
 /** 有効な購読通知の後に初回取得がnullを返しても、現在の候補を消去しない。 */
 test("startModelCatalogSubscription は購読更新後に遅い初回 null で catalog を消さない", async () => {
   const updates: Array<ModelCatalogSnapshot | null> = [];
@@ -330,16 +276,6 @@ test("startModelCatalogSubscription は購読更新後に遅い初回 null で c
   assert.deepEqual(updates, [nextModelCatalogSnapshot]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "購読更新後の遅い初回取得失敗は新しいcatalogをfallbackへ戻さない"
-// oracle = { type = "contract", ref = "src/settings/model-catalog-subscription.ts" }
-// fault = "初回取得失敗が購読済みsnapshotをfallbackで上書きする"
-// observable = "applied catalog and fallback invocation count"
-// observation_boundary = "public-boundary"
-// scope = "model-catalog-failed-initial"
-// lifecycle = "permanent"
-// @end-test-value
 /** 購読更新後に古い初回取得が失敗しても、エラー時のフォールバックを実行しない。 */
 test("startModelCatalogSubscription は購読更新後に遅い初回取得失敗 fallback を呼ばない", async () => {
   let errorCount = 0;
@@ -409,16 +345,6 @@ test("startModelCatalogSubscription は subscribe 無効なら初回取得だけ
   assert.deepEqual(updates, [modelCatalogSnapshot]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "model catalogの初回取得失敗はfallback error callbackへ通知する"
-// oracle = { type = "contract", ref = "src/settings/model-catalog-subscription.ts" }
-// fault = "初回取得失敗を握り潰し、fallback処理へ通知しない"
-// observable = "initial load error callback count and error"
-// observation_boundary = "public-boundary"
-// scope = "model-catalog-initial-load-error"
-// lifecycle = "permanent"
-// @end-test-value
 /** 購読更新で置き換えられていない初回取得が失敗したら、失敗理由をフォールバックに伝える。 */
 test("startModelCatalogSubscription は初回取得失敗時に fallback callback を呼ぶ", async () => {
   let errorCount = 0;

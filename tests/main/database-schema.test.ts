@@ -86,18 +86,6 @@ function createDatabaseWithEmptyRequiredTables(dbPath: string): void {
 
 /** 実SQLiteに対し、DBの初期定義と既存ファイルへの更新結果を確認する。 */
 describe("database-schema", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "新規DBの初期化後は、履歴の失敗情報をownerとmessage seqで索引検索し、追加sortなしで最新failed turnを取得する"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/857: A 履歴取得の性能回帰と既存データ保持" }
-  // fault = "schema適用後も失敗情報をphaseやownerだけで走査する、sortを要する、または既存turnとmessageを変更する"
-  // observable = "productionの履歴列SQLのquery plan、取得した失敗理由、ensure前後のturnとmessage行"
-  // observation_boundary = "component-behavior"
-  // scope = "Main/Auxiliary failure lookup schema initialization"
-  // lifecycle = "permanent"
-  // impact = "履歴が長い場合に全turn群の反復検索で会話の読込・保存が長時間占有されることを防ぐ"
-  // distinction = "既存の本文・Bookmark・page testは同じ結果を返す低速なplanを検出できない。小さいSQLite fixtureで時間閾値や索引名を固定せず検索範囲を確認する"
-  // @end-test-value
   /** 会話の所有者とメッセージ番号から最新の失敗を索引で引けることを確認する。 */
   it("履歴の失敗情報はownerとseqで索引検索する", () => {
     const db = createSchema();
@@ -179,16 +167,6 @@ describe("database-schema", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "検証は正しい名前/version/必須schemaだけを認め欠落・旧世代混在を拒否する"
-  // oracle = { type = "contract", ref = "src-electron/storage/app-database-bootstrap.ts" }
-  // fault = "不完全なDBをvalidと判定して保存先に選ぶ"
-  // observable = "synthetic各DBへのisValidAppDatabaseとreadDatabaseUserVersionの結果"
-  // observation_boundary = "public-boundary"
-  // scope = "runtime DBのdeep validation入口"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** として認めるには、ファイル名・版番号だけでなく必要な列を含むスキーマが揃うことを確かめる。 */
   it("isValidAppDatabase は filename、schema version、required tables を検証する", () => {
     const dirPath = mkdtempSync(join(tmpdir(), "withmate-schema-"));
@@ -245,17 +223,6 @@ describe("database-schema", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "DBのProject・会話・最小turnにはownerと排他的所有のSQLite制約が存在する"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md" }
-  // fault = "turn ownerのcascadeまたは排他的owner CHECKを失い、孤立turnや複数ownerを許す"
-  // observable = "実SQLite schemaのcolumns・foreign key・CHECK"
-  // observation_boundary = "declaration"
-  // scope = "project/session/turn schema"
-  // lifecycle = "permanent"
-  // distinction = "TypeScript型はSQLite owner制約を保証しない"
-  // @end-test-value
   /** 会話と実行の保存列、所有者への外部キー、削除時の動作を検証する。 */
   it("project scope と session/message/turn の最小 schema を固定する", () => {
     const db = createSchema();

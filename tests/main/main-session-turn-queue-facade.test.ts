@@ -28,18 +28,6 @@ import { executionOperationResultSchemas } from "../../src-shared/session/sessio
 
 const requestId = "13d5a026-53b0-4d79-94bc-a63b7733ab10";
 
-// @test-value v2
-// kind = "contract"
-// claim = "確定失敗の本文・添付・モデル等を復元し、現在の権限で一度だけ新規受付する。再送をやり直しても元送信者の記録とGUI編集した本文の帰属を分ける"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src-electron/app/main-session-turn-queue-facade.ts: retryFailedSessionTurn" }
-// fault = "採用されなかった原文を再生する、元actorや過去の権限で実行する、復元したモデル等を現設定で上書きする、要求IDを二重受付する、GUIの編集を元送信者の指示と見なす"
-// observable = "新receiptの本文、添付、GUI origin、元来歴、実行設定、受付回数と再実行の再試行で使う固定入力の来歴"
-// observation_boundary = "public-boundary"
-// scope = "MainSessionTurnQueueFacade.retryFailedSessionTurn"
-// lifecycle = "permanent"
-// impact = "異なる指示や権限で実行し、外部操作を重複する"
-// distinction = "queue storage単体では元の開始入力とGUI受付を組み合わせるfacadeを通らない"
-// @end-test-value
 /** 固定済みの内容と設定を復元し、受付主体と権限は現在のGUIのものを使う。 */
 test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度だけ捕捉する", async () => {
   for (const [kind, edit] of [
@@ -205,18 +193,6 @@ test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度�
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "送出前に失敗したSession入力も、保存済み捕捉入力で実行元を照合する。元の返信先が消えたら編集で明示解除でき、本文を変更してもOrchestrationの元送信者を変えない"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f" }
-// fault = "dispatchedがないだけで実行を拒否する、送信元消失を受付前に検出しない、編集の引用解除を無視する"
-// observable = "実行と共通の来歴解決、受付前の拒否、受付の返信参照、編集後の本文の帰属"
-// observation_boundary = "public-boundary"
-// scope = "GUIの失敗受付再送とSession送信元の解決"
-// lifecycle = "permanent"
-// impact = "やり直せない、または元送信者を確認せず実行する"
-// distinction = "受付のみの成功は、実行側が採用する保存入力を検証しない"
-// @end-test-value
 /** 固定前の失敗受付にも、実行できる来歴と編集後の有効な返信先を要求する。 */
 test("送出前の確定失敗を同じ保存元から実行でき、無効な返信先は外せる", async () => {
   const f = retryFixture("session");
@@ -312,19 +288,6 @@ test("送出前の確定失敗を同じ保存元から実行でき、無効な�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "失敗が不確定または開始receipt・owner・元来歴・添付が確認できない再実行は受付しない"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src-shared/session/session-turn-queue.ts: failedTurnRetryInput" }
-// fault = "cancelや結果不明、追加入力、別owner、不明な送信者や使用不能な添付を開始入力として受理する"
-// observable = "preflight拒否と新しいdurable receiptの受付件数"
-// observation_boundary = "public-boundary"
-// scope = "失敗Turn再実行のmain process検証"
-// lifecycle = "permanent"
-// impact = "別会話や結果不明の仕事を実行し外部に副作用を発生させる"
-// distinction = "表示制御と型検査はrendererを通さない偽造要求や保存内容の欠落を拒否できない"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 確定失敗の開始入力と正しいowner・来歴・添付を確認できない要求は、preflightだけで止める。 */
 test("不確定な失敗と来歴不一致や添付不能をmain側で拒否する", async () => {
   for (const condition of [
@@ -511,17 +474,6 @@ function retryFixture(kind: SessionTurnQueueOrigin["kind"]) {
   };
   return { ...f, source, retry };
 }
-// @test-value v2
-// kind = "contract"
-// claim = "Coordination配送準備はexact種別とincarnationの宛先に通常Send共通preflightを適用し、本文・添付の仮受付や独立enqueueを作らない"
-// oracle = { type = "contract", ref = "GitHub Issue #838: Coordinationと共通queueのatomic配送受付; GitHub Issue #832: 共通Application受付" }
-// fault = "Main-firstでAux宛先を取り違える、検証中の対象置換を許可する、独立enqueueでCoordination記録と受付を分離する"
-// observable = "exact resolverのkind/identity、捕捉設定、preview/enqueue呼出数、対象変更とdisabled modelの拒否"
-// observation_boundary = "public-boundary"
-// scope = "MainSessionTurnQueueFacade.prepareCoordinationDeliveryと通常Send共通preflight"
-// lifecycle = "permanent"
-// distinction = "通常Send testはcanonical Coordination本文のatomic保存前に行うcapture-only経路を通らない"
-// @end-test-value
 /** MainとAuxiliaryの宛先を識別して実行条件を用意するが、本文・添付を捕捉した受付は作らないことを確認する。 */
 test("Coordination配送準備はexact宛先へ共通preflightだけを実施する", async () => {
   const f = fixture();
@@ -595,17 +547,6 @@ test("Coordination配送準備はexact宛先へ共通preflightだけを実施す
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session送信の再試行は不変の受付入力と実actorに結び付き、編集後も一件へ収束し、actor失効は受付済み仕事を取消しない"
-// oracle = { type = "contract", ref = "GitHub Issue #832: 実行identityと認証寿命・受理済み実行寿命の分離" }
-// fault = "編集後payloadを再試行の正本にする、他actorのkey再利用を許可する、失効時に保存済み受付を消す"
-// observable = "receipt IDとcaptured/accepted、受付回数、異actorと失効actorの拒否"
-// observation_boundary = "public-boundary"
-// scope = "MainSessionTurnQueueFacadeのSession origin・retry・現行actor境界"
-// lifecycle = "permanent"
-// distinction = "GUI retry testは実actorと有効bindingの再検証を通らない"
-// @end-test-value
 /** GUIで受付内容を編集した後も元の入力と実actorで照合でき、失効しても既存受付を失わないことを確かめる。 */
 test("Session送信は編集後も受付原文と実actorで同じreceiptへ収束する", async () => {
   const f = fixture();
@@ -696,17 +637,6 @@ test("Session送信は編集後も受付原文と実actorで同じreceiptへ収�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非同期preflight中に失効したactorから新規受付を保存しない"
-// oracle = { type = "contract", ref = "GitHub Issue #832: 受付前と非同期検証後の実actor確認" }
-// fault = "最初の認可だけで非同期検証後に失効済みactorを受理する"
-// observable = "preflight拒否と受付mutation件数"
-// observation_boundary = "public-boundary"
-// scope = "MainSessionTurnQueueFacadeの非同期受付検証"
-// lifecycle = "permanent"
-// distinction = "storage型とGUI受付testはruntime binding失効の時点を再現しない"
-// @end-test-value
 /** 入力検証の待機中にactorが失効した場合、受付の永続化へ進まないことを確認する。 */
 test("preflight中のactor失効は保存前に拒否する", async () => {
   const f = fixture();
@@ -728,18 +658,6 @@ test("preflight中のactor失効は保存前に拒否する", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "順変更APIは現行の書込可能ownerだけを許可し、捕捉済み本文/添付を再解決せず競合結果を返す"
-// oracle = { type = "contract", ref = "GitHub Issue #912: incarnationと未開始列の照合、捕捉内容不変" }
-// fault = "旧incarnationやread-only ownerを順変更へ渡す、または順変更で本文/添付のpreflightを再実行する"
-// observable = "storeへのowner/ID列と呼出回数、返却conflict、preflight回数、旧owner/read-only拒否"
-// observation_boundary = "public-boundary"
-// scope = "MainSessionTurnQueueFacade.reorderQueuedSessionTurnsのowner境界"
-// lifecycle = "permanent"
-// impact = "再作成または参照専用会話の変更と受付済み指示の変質を防ぐ"
-// distinction = "storage testは公開facadeでのread-onlyと要求incarnation検証を通らない"
-// @end-test-value
 /** 現行ownerのまま並び替えを委譲し、本文と添付の再解決をせず、競合を返すことを確認する。 */
 test("順変更facadeはownerを照合して捕捉内容を再解決しない", async () => {
   const f = fixture();
@@ -940,18 +858,6 @@ function fixture() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "新規受付は現在のModel無効化設定で拒否し、既知要求の再確認は元receiptを返す"
-// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
-// fault = "preview中に無効化されたModelを受付するか、設定変更で既知要求の再確認を拒否する"
-// observable = "preflight拒否、永続受付件数、再確認時のreceipt identity"
-// observation_boundary = "public-boundary"
-// scope = "共通queue受付のModel無効化境界"
-// lifecycle = "permanent"
-// impact = "古いUIやMCPの指定で無効Modelが実行待ちに入り、再試行が重複受付になる"
-// distinction = "共有判定testは受付の非同期待機と既知要求の順序を通らない"
-// @end-test-value
 /** 受付直前で無効になったモデルは新規受付しないが、受付済み要求は設定変更後も再照会できることを確認する。 */
 test("受付は最新のModel無効化を適用し既知receiptは保持する", async () => {
   const f = fixture();
@@ -993,18 +899,6 @@ test("受付は最新のModel無効化を適用し既知receiptは保持する",
   await f.service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Aux targetのqueue受付はdraft incarnation/revisionとdisplay anchorを保存し既知receipt再照会でdraftを再消費しない"
-// oracle = { type = "contract", ref = "src-shared/session/runtime-state.ts RunSessionTurnRequest Auxiliary draft identity" }
-// fault = "facade正規化でAux draft identityを落とすか既知要求の再送を再受付する"
-// observable = "receipt captured.requestのAux fieldsと受付/preview件数"
-// observation_boundary = "public-boundary"
-// scope = "generic queue facade Auxiliary captured request"
-// lifecycle = "permanent"
-// impact = "保存済み下書きと予約が原子的に対応せず重複送信または下書き損失になる"
-// distinction = "storage testはpublic facadeによるAux fieldsの脱落を検出できない"
-// @end-test-value
 /** Auxiliaryのドラフト版と表示アンカーを受付に残し、既存要求の再送で再捕捉しないことを確かめる。 */
 test("Aux queue受付はdraft identityとanchorを保持する", async () => {
   const { facade, session, input, calls, service } = fixture();
@@ -1026,18 +920,6 @@ test("Aux queue受付はdraft identityとanchorを保持する", async () => {
   await service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ正規化requestの並行・後続再送は終了受付停止中も同じreceiptを返し再捕捉せず、新要求は拒否する"
-// oracle = { type = "contract", ref = "src-shared/session/session-turn-queue.ts SessionTurnQueueCapturedInput" }
-// fault = "ACK再照会を新規受付としてpreviewし添付pathや実行設定を差し替える"
-// observable = "再送のreceipt identityと保存payload、preview/provider/workspace/acceptance件数"
-// observation_boundary = "public-boundary"
-// scope = "Main queue facade durable receipt retry"
-// lifecycle = "permanent"
-// impact = "送信時と異なる入力で実行したり同じ送信を二重受付する"
-// distinction = "service/store testはfacadeの再preview・catalog検証省略を通らない"
-// @end-test-value
 /** 正規化後に同じ要求となる並行送信と後続再送を、受付停止時も既存の一件へまとめる。 */
 test("再送は正規化済みrequestのreceiptを返し再捕捉しない", async () => {
   const { facade, deps, input, calls, service, session } = fixture();
@@ -1106,17 +988,6 @@ test("再送は正規化済みrequestのreceiptを返し再捕捉しない", asy
   await service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "受付本文・実行設定・添付descriptorは送信要求から捕捉し後のcomposer編集で変えない"
-// oracle = { type = "contract", ref = "src-shared/session/session-execution-options.ts captureSessionExecutionOptions" }
-// fault = "preflight待機中のcomposer編集後の本文や設定を受付payloadへ混入する"
-// observable = "受付receiptの本文・executionOptions・attachment descriptor・provider/workspacePath"
-// observation_boundary = "public-boundary"
-// scope = "Main queue facade captured input"
-// lifecycle = "permanent"
-// distinction = "service/storeはfacadeがどの時点の入力を渡すか確認できない"
-// @end-test-value
 /** 非同期プレビューの間にコンポーザーを編集しても、送信時点の本文・設定・添付を保存する。 */
 test("受付は本文と設定と添付path descriptorを捕捉する", async () => {
   const { facade, deps, input, preview, session, service } = fixture();
@@ -1151,18 +1022,6 @@ test("受付は本文と設定と添付path descriptorを捕捉する", async ()
   await service.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "古いincarnationとpreflight中のowner/provider/workspace変更は受付しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md Session Delete" }
-// fault = "削除・再作成前の送信や別実行先への変更中要求を受付する"
-// observable = "受付rejectとdurable receipt件数"
-// observation_boundary = "public-boundary"
-// scope = "Main queue facade incarnation acceptance"
-// lifecycle = "permanent"
-// impact = "古いSessionの要求を新しいownerや別workspaceに実行する"
-// distinction = "storeは現ownerだけ検証しfacadeのpreflight前後のidentityを比較しない"
-// @end-test-value
 /** 古いownerや、検証途中で実行先が変わった要求を永続化しないことを確認する。 */
 test("旧incarnationとpreflight中の実行先変更を拒否する", async () => {
   const old = fixture();
@@ -1198,17 +1057,6 @@ test("旧incarnationとpreflight中の実行先変更を拒否する", async () 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "workspace/catalog/preview失敗はcanonical不在確認後の専用preflight reject型で返し、不正requestも未受付にする"
-// oracle = { type = "contract", ref = "AGENTS.md 失敗を成功に見せる救済を作らない" }
-// fault = "preflight失敗でもreceiptを保存し成功ACKを返す"
-// observable = "enqueue reject型とerror message、receipt件数・acceptance件数"
-// observation_boundary = "public-boundary"
-// scope = "Main queue facade preflight rejection"
-// lifecycle = "permanent"
-// distinction = "service/storeはworkspaceやcatalogやattachment previewを検証しない"
-// @end-test-value
 /** workspace、provider、プレビューや入力の検証で失敗した場合に、受付件数が増えないことを確認する。 */
 test("preflight失敗は全て未受付で返す", async () => {
   for (const stage of ["workspace", "catalog", "preview"] as const) {
@@ -1261,18 +1109,6 @@ test("preflight失敗は全て未受付で返す", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "lookup失敗とcommit後の返信失敗を未受付が確定した専用reject型へ変換しない"
-// oracle = { type = "contract", ref = "src-electron/app/main-session-turn-queue-facade.ts SessionTurnQueuePreflightRejectedError" }
-// fault = "存在照会や保存返信の不明結果をknown rejectとして返し要求再送を誘導する"
-// observable = "元errorの同一性とreject型でないこと、保存済みreceipt再照会と受付件数"
-// observation_boundary = "public-boundary"
-// scope = "Main queue facade uncertain acceptance result"
-// lifecycle = "permanent"
-// impact = "受付済み要求が未受付扱いとなり再実行や下書き復元を誤る"
-// distinction = "store/service testはfacadeの専用preflight型へのerror分類を通らない"
-// @end-test-value
 /** 照会エラーと保存後の応答エラーを未受付確定と区別し、後者は再照会で同じ受付に解決する。 */
 test("lookupとcommit返信の不明結果はknown rejectへ変換しない", async () => {
   for (const stage of ["lookup", "commit-reply"] as const) {

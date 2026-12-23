@@ -3,17 +3,6 @@ import { it } from "node:test";
 import { projectClaudeQuotaObservation } from "../../src-electron/providers/claude/claude-quota-telemetry.js";
 import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/session-operating-policy.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Claudeの既知利用窓とモデル窓を0..100の使用率として投影し、null resetを捏造しない"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "窓を落とす、使用率を逆転する、または不明resetを補完する"
-// observable = "projectClaudeQuotaObservationのtelemetry.rateLimitsとstatus"
-// observation_boundary = "component-behavior"
-// scope = "Claude control usage projection"
-// lifecycle = "permanent"
-// distinction = "SDK型検査ではruntime応答から共通型への値変換を保証できない"
-// @end-test-value
 /** プラン別・モデル別の利用枠の期間と使用率を投影し、未提供のリセット日時は補わない。 */
 it("projects Claude plan and model windows without invented reset dates", () => {
   const keys = [
@@ -70,17 +59,6 @@ it("projects Claude plan and model windows without invented reset dates", () => 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Claudeの未対応はnull、不正な利用可能応答は失敗として区別する"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "不正なusage応答を正常emptyや0%として公開する"
-// observable = "projectionのnull戻り値またはthrow"
-// observation_boundary = "component-behavior"
-// scope = "Claude quota malformed response boundary"
-// lifecycle = "permanent"
-// distinction = "外部SDKのruntimeデータはTypeScriptの型だけでは検証できない"
-// @end-test-value
 /** 利用枠が非対応なら null を返し、利用可能とされた枠で欠損・範囲外・形式不正の値があれば拒否する。 */
 it("distinguishes unsupported Claude accounts from malformed available limits", () => {
   assert.equal(

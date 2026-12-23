@@ -118,17 +118,6 @@ async function fixture(model?: string) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "失敗Turnの再実行は通常の待機中編集と取消ができ、元の失敗receiptと今回の受付時入力・実行設定を保持する。同じ要求IDの再試行では受付を増やさず、再実行はSteerにならない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Queued Message Edit; docs/design/session-run-lifecycle.md: GUI Turn Queue / Queue Editing" }
-// fault = "再実行の編集や取消を拒む、元の失敗receiptや今回の受付時入力・設定を上書きする、同じ要求IDで重複受付する、再実行を実行中Turnへの入力としてclaimする"
-// observable = "Main facadeで再実行・編集・同一ID再試行・取消をしたreceipt、SQLiteに残る元の失敗receiptと今回の固定入力、ServiceのSteer拒否"
-// observation_boundary = "public-boundary"
-// scope = "MainSessionTurnQueueFacadeとSessionTurnQueueServiceの再実行予約・SQLite保存"
-// lifecycle = "permanent"
-// distinction = "普通の予約編集と再実行受付を別々に調べる既存testでは、編集後に同じ要求IDで再試行した結果、元の失敗receipt、今回の固定入力をまとめて照合できない"
-// @end-test-value
 /** 失敗ターンの再実行は別の待機受付として編集・取消でき、元の受付を変更せずSteerにもならないことを確認する。 */
 test("待機中の再実行は元の失敗receiptを変えずに編集と取消ができ、Steerにはならない", async () => {
   const f = await fixture("test-model");
@@ -314,17 +303,6 @@ test("待機中の再実行は元の失敗receiptを変えずに編集と取消�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "後方queuedの編集は会話全体の開始を保留し、実行中と別ownerを継続させ、更新確定後は同じ識別子と設定を保って再開する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: GUI Turn Queue; docs/design/electron-session-store.md: Turn Queue編集" }
-// fault = "先行queuedを編集中にdispatchする、別ownerも停止する、編集で設定または受付識別子と順を置換する"
-// observable = "dispatch済み本文列、queued receiptのID/requestID/sequence/queuePosition/captured、編集対象cancelとSteer拒否"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueService編集とSQLite queue"
-// lifecycle = "permanent"
-// distinction = "既存queue drain/reorder testは編集pause中の実行継続と保存更新を扱わない"
-// @end-test-value
 /** 後方項目を編集中は同じ会話の待機列だけを止め、編集後も同じ受付で並べ替えた順に配送する。 */
 test("後方queued編集中は対象会話だけを保留して更新後に同じreceiptで再開する", async () => {
   const f = await fixture();
@@ -415,18 +393,6 @@ test("後方queued編集中は対象会話だけを保留して更新後に同�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Coordinationの配送は通常入力の編集・Steerで変更せず、拒否後に通常queueの実行を保留しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/838" }
-// fault = "Coordinationを編集holdへ取り込み、storage拒否後もqueueの開始を止めるか追加入力としてclaimする"
-// observable = "serviceの編集とSteer拒否、保持されたqueued状態と後続通常入力の編集成功"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueServiceのCoordination受付操作境界"
-// lifecycle = "permanent"
-// impact = "相談回答の保存本文と配送本文の不一致や、通常送信の停止を防ぐ"
-// distinction = "storage拒否だけのtestではserviceが先に取得する編集holdやclaimを観測しない"
-// @end-test-value
 /** Coordination受付を編集・Steerの両方で拒否し、後続の通常項目を編集できることを確認する。 */
 test("Coordination edit and Steer reject before acquiring an edit hold or dispatch claim", async () => {
   const f = await fixture();
@@ -471,18 +437,6 @@ test("Coordination edit and Steer reject before acquiring an edit hold or dispat
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ受付の原文とclaim採用入力を別保存し、編集後も原文の再試行だけを受け付け、不明な過去原文を現在値で補わない"
-// oracle = { type = "contract", ref = "GitHub Issue #832: 待機中の指示編集と再試行" }
-// fault = "編集で再試行照合元を置換する、claim後に採用入力を失う、過去行の現在値を原文として返す"
-// observable = "再open後のaccepted/dispatched/captured、再試行receipt ID、競合例外とID照会結果"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueStorageDBのSQLite受付・編集・claim・終端・過去行読取"
-// lifecycle = "permanent"
-// impact = "再送による二重実行と送信原文の誤表示を防ぐ"
-// distinction = "既存編集testのplanned本文とdispatch順だけでは不変原文と固定採用入力の永続性を検出できない"
-// @end-test-value
 /** 編集後も同一要求の再試行は元の本文と照合し、再読時に採用入力を受付原文と取り違えない。 */
 test("受付原文とclaim採用入力は編集・取消・再open後も取り違えない", async () => {
   const f = await fixture();
@@ -556,18 +510,10 @@ test("受付原文とclaim採用入力は編集・取消・再open後も取り�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同ms内の複数queue編集でも既存updatedAtを厳密前進させ、入力分割readが別の本文を混在させない変更検出値を持つ"
-// oracle = { type = "contract", ref = "GitHub Issue #836: queue指示差分の分割取得中の変更検出" }
-// fault = "同ms再編集で同じupdatedAtを返し古いcursorの続きに新本文を混ぜる"
-// observable = "時刻固定下の2編集のreceipt.updatedAtとcaptured本文"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueStorage.updateQueuedの既存更新時刻"
-// lifecycle = "permanent"
-// distinction = "通常の編集永続化testは同ms複数保存の更新識別を検証しない"
-// @end-test-value
-/** 時刻が進まない条件でも連続編集の更新時刻が厳密に進み、本文の版を識別できることを確認する。 */
+/**
+ * 時刻が進まない条件でも連続編集の更新時刻が厳密に進み、本文の版を識別できることを確認する。
+ * 分割取得の途中で更新時刻が変わらないと、古い本文の続きに編集後の本文が混ざってしまう。
+ */
 test("同msのqueue編集でもupdatedAtは厳密に前進する", async () => {
   const f = await fixture();
   try {
@@ -591,17 +537,6 @@ test("同msのqueue編集でもupdatedAtは厳密に前進する", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "編集失敗は停止を保持し、編集保存後も受付時入力の再試行は同じreceiptへ収束し、変更後入力でkeyを再利用できない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: GUI Turn Queue編集の停止と再開; docs/design/electron-session-store.md: Turn Queue本文添付更新" }
-// fault = "失敗時にqueueを再開する、取消で本文を消す、添付を旧本文のまま保存する、旧incarnation/read-onlyを更新する"
-// observable = "保存receipt payload、dispatch本文列、保存呼出回数、preview引数、旧owner/read-only/state拒否"
-// observation_boundary = "public-boundary"
-// scope = "MainSessionTurnQueueFacade編集、Service pause、SQLite queued条件"
-// lifecycle = "permanent"
-// distinction = "受付preflight testは保存済みqueuedの本文添付更新と編集停止の解除条件を扱わない"
-// @end-test-value
 /** プレビューや保存の失敗では配送を止めたままにし、取消または確実な保存成功後に再開する。 */
 test("編集失敗は停止を保持し取消と成功時だけ再開する", async () => {
   const f = await fixture();
@@ -805,17 +740,6 @@ test("編集失敗は停止を保持し取消と成功時だけ再開する", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Worker経由の編集は同じreceiptを更新し、SQLite書込失敗では本文添付がrollbackされ、他ownerと開始済み項目は更新しない"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: Turn Queue本文添付の同一transaction更新" }
-// fault = "Worker methodが未公開、部分的に本文だけ保存、他ownerまたはstarting receiptの編集を保存する"
-// observable = "Worker更新replyとSQLite正本のcaptured、ID/requestID/sequence/queuePosition、失敗後payload、owner/state拒否"
-// observation_boundary = "public-boundary"
-// scope = "StorageWorkerBundle.stores.queue.updateQueued"
-// lifecycle = "permanent"
-// distinction = "直接storageやservice fixtureはWorker allowlistと実SQLite失敗時の原子性を保証しない"
-// @end-test-value
 /** ワーカー経由でも本文と添付を同じ受付に保存し、書込失敗や対象外の受付には部分変更を残さない。 */
 test("Worker queue編集は本文添付を同じreceiptへ原子的に保存する", async () => {
   const f = await fixture();

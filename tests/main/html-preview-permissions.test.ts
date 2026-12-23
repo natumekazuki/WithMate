@@ -149,18 +149,6 @@ async function harness(
   };
 }
 
-// @test-value v2
-// kind = "security"
-// claim = "許可したカメラだけがpermission checkを通り、拒否したマイクとnavigation中・mount終了後の保留要求は許可されず、その確認signalがabortされる"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "media許可を全機器へ拡大する、またはnavigation・mount終了後に古い承認を適用する"
-// observable = "Electron permission request callbackとpermission checkの真偽、promptの要求元と権限名、確認signalのaborted"
-// observation_boundary = "public-boundary"
-// scope = "mount専用Sessionのpermission handler"
-// lifecycle = "permanent"
-// impact = "意図していないカメラ・マイク利用や遷移先への許可移転を防ぐ"
-// distinction = "型検査は非同期承認とnavigationの競合やmedia種別の承認範囲を検出できず、小さなhandler testで直接確認する"
-// @end-test-value
 /** カメラだけの許可がマイクへ波及せず、遷移やマウント終了後に古い回答が効かないことを確かめる。 */
 test("permission approval remains frame- and media-specific and expires with the mount", async () => {
   const h = await harness();
@@ -198,19 +186,10 @@ test("permission approval remains frame- and media-specific and expires with the
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "mock Electron境界で画面共有とUSB選択callbackは選んだsource/deviceだけを返し、遷移中の選択と確認signalを取消する。serial確認はpageとembedded originを表示する"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "先頭source/deviceを自動選択する、利用者の選択を別documentへ渡す、またはserial requesterを誤ったframe originと断定する"
-// observable = "mock Electron display callbackのvideo id、USB callbackのdevice idと取消値、確認signalのaborted、serial promptのpage・embedded origin表示"
-// observation_boundary = "public-boundary"
-// scope = "mount専用Sessionの画面共有・device chooser handler"
-// lifecycle = "permanent"
-// impact = "意図していない画面の漏えい・機器アクセスを防ぐ"
-// distinction = "型検査や一般permission testではsource選択とnavigation後のcallback値を検出できない"
-// @end-test-value
-/** 画面と機器を利用者の選択どおりに返し、遷移後の選択は無効にすることを確かめる。 */
+/**
+ * 画面と機器を利用者の選択どおりに返し、遷移後の選択は無効にすることを確かめる。
+ * シリアルポートの選択イベントは要求元フレームを示さないため、ページ本体と埋め込み先の両方を表示する。
+ */
 test("display and device handlers require explicit selection and cancel stale choices", async () => {
   const h = await harness();
   try {
@@ -308,18 +287,6 @@ test("display and device handlers require explicit selection and cancel stale ch
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "要求元contentsの終了はpermission確認signalをabortし、遅いAllowを許可へ変換しない"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "終了済みdocumentの確認をhostに残す、または終了後の回答をpermission許可にする"
-// observable = "確認signalのaborted、mock Electron permission callbackの結果と呼出回数"
-// observation_boundary = "public-boundary"
-// scope = "mount専用Sessionのpermission handlerと確認取消signal"
-// lifecycle = "permanent"
-// impact = "終了済みdocumentの確認が後続操作を遮ったり不要な許可を与えることを防ぐ"
-// distinction = "型検査はcontents終了と非同期Allowの競合を検出できず、小さなmock handler testで取消通知を直接確認する"
-// @end-test-value
 /** 要求元が破棄された時点で一度だけ拒否し、後から承認しても結果が変わらないことを確かめる。 */
 test("destroying requesting contents aborts its permission prompt and settles once", async () => {
   const h = await harness();
@@ -346,18 +313,6 @@ test("destroying requesting contents aborts its permission prompt and settles on
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "画面共有sourceの取得中に文書が遷移した場合、callbackは取消となり、source取得後も確認を作らない"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "取消済みのsource取得後に古いdocumentの画面共有確認をqueueへ追加する"
-// observable = "mock Electron display callbackの空streamと呼出回数、askの呼出件数"
-// observation_boundary = "public-boundary"
-// scope = "mount専用Sessionの非同期画面共有handler"
-// lifecycle = "permanent"
-// impact = "利用できない古い確認によるhost確認queueの閉塞を防ぐ"
-// distinction = "通常の選択取消testはsource取得完了後であり、非同期取得前の取消を観測できない。遅延Promiseのみで安価に確認する"
-// @end-test-value
 /** 候補の列挙中に遷移したら、候補が届いても古い画面共有確認を作らない。 */
 test("canceled display source discovery cannot enqueue a stale prompt", async () => {
   let resolveSources!: (sources: { id: string; name: string }[]) => void;
@@ -389,18 +344,6 @@ test("canceled display source discovery cannot enqueue a stale prompt", async ()
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "null contentsのUSB/HID chooser checkはmount内の有効な所有frameの非opaque originだけ許可し、遷移後は現在origin、終了後は拒否を返す"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "native chooser入口を常時拒否する、または無関係・opaque・detached・終了済みoriginにも開放する"
-// observable = "mock Electron permission check handlerのUSB/HID・Serial・fileSystemの真偽値"
-// observation_boundary = "public-boundary"
-// scope = "mount専用Sessionのnull contents chooser入口。native device grantの保存・再利用はmockの対象外"
-// lifecycle = "permanent"
-// impact = "USB/HID選択を利用可能に保ちながら、他mount・終了済みpageへchooser入口を開放しない"
-// distinction = "型検査とframe付き選択testではnativeのnull contents経路を検出できない。小さなhandler呼出のみでorigin境界を継続確認する"
-// @end-test-value
 /** 要求元コンテンツが渡らない機器選択でも、現に所有するフレームの有効なオリジンだけを許可する。 */
 test("null device chooser checks require a live owned mount origin", async () => {
   const h = await harness();

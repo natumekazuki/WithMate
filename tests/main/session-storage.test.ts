@@ -209,18 +209,6 @@ function listSessionTurnThreadIds(dbPath: string): string[] {
 
 /** DB の構造化ストレージで、Session の投影、履歴と成果物の保持、所有者付き更新、削除連動を扱う。 */
 describe("SessionStorage", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "ClaudeのApproval・Reviewer・Speedと明示Sandboxは checkpointから再読込しても失われない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-storage.ts; docs/design/provider-adapter.md#approval-modes" }
-  // fault = "新しいClaude modeやFast選択が保存後に既定値へ戻り次turnの権限が変わる"
-  // observable = "setSessionExecutionOptions後のgetSessionが返すapprovalMode・codexReviewer・codexSpeed"
-  // observation_boundary = "public-boundary"
-  // scope = "Claude runtime options persistence"
-  // lifecycle = "permanent"
-  // impact = "再起動やWindow再表示で選択した権限・速度が失われる"
-  // distinction = "normalizerとAdapter testは実SQLite checkpointの書込・読取を通らない"
-  // @end-test-value
   /** Claude の対応する承認モードと速度を checkpoint に保存し、読み直したときの Reviewer を含む実行設定を照合する。 */
   it("roundtrips Claude approval, speed and explicit sandbox through execution checkpoints", async () => {
     const tempDirectory = await mkdtemp(
@@ -288,19 +276,10 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Session summary のID指定読取は会話テーブルを参照せず、対象行の表示・実行metadataだけを返す"
-  // oracle = { type = "contract", ref = "src-electron/session/session-storage.ts" }
-  // fault = "summary読取がgetSessionを経由してmessage履歴まで走査する"
-  // observable = "会話テーブルが利用不能でも取得できる対象summaryと、存在しないIDのnull"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage"
-  // lifecycle = "permanent"
-  // impact = "長い会話の復元前にSessionのshellとfile/contextを表示できない"
-  // distinction = "型検査と既存の全Session読取testではDB会話テーブルへのアクセスを検出できない"
-  // @end-test-value
-  /** メッセージテーブルを読めない状態にしても ID 指定で本文なしの summary が返り、存在しない ID は null になる。 */
+  /**
+   * メッセージテーブルを読めない状態にしても ID 指定で本文なしの summary が返り、存在しない ID は null になる。
+   * 長い会話を復元し終える前に、Session の画面や関連ファイルを表示できるようにする。
+   */
   it("ID指定のsummary読取はmessage tableに依存しない", async () => {
     const tempDirectory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-session-summary-"),
@@ -347,16 +326,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Main SessionのReviewerは新規作成でUserになり、 runtime policyでroundtripし未知値はUserへ正規化される"
-  // oracle = { type = "contract", ref = "CODEX-AUTO-REVIEW-AR-2" }
-  // fault = "Auto-review選択が再起動で消える、新規値がUser以外になる、または未知値がAuto-reviewへ昇格する"
-  // observable = "保存後・再読込後のcodexReviewer値"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** runtime policy で明示保存した Reviewer と速度は再読込後も保持し、新規・未知 Reviewer を User として読む。 */
   it("Reviewerを runtime policyでroundtripし新規・未知値をUserとして読む", async () => {
     const tempDirectory = await mkdtemp(
@@ -424,18 +393,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Sessionのpin操作はupdatedAtと本文を変えず、古いSessionの保存や再読込後もpinを保持し、解除できる"
-  // oracle = { type = "contract", ref = "SessionStorage.setSessionPinned / upsertSession のpin独立更新契約" }
-  // fault = "pin操作で本文や更新日時を変える、古いSession保存でpinを巻き戻す、または再読込時にpinを失う"
-  // observable = "setSessionPinnedの返却summaryとgetSessionが返すisPinned・messages、存在しないIDの例外"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-pin"
-  // lifecycle = "permanent"
-  // impact = "Homeのpin選択が保存で失われるか、pin操作だけで会話の更新順や本文が変わる"
-  // distinction = "型検査やsummary pageのquery確認では検出できない、pin専用更新と通常保存・再接続の組合せを実DBで確認する"
-  // @end-test-value
   /** pin の有効化・解除で日時や本文は更新せず、有効化を再読込しても維持し、存在しない Session の変更を拒む。 */
   it("pin stateだけを更新し、updatedAtと本文を維持して再読込できる", async () => {
     const tempDirectory = await mkdtemp(
@@ -491,18 +448,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = " Main Session message は bookmark state を JSON projection と再起動後の読込で保持する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-storage.ts: 永続化" }
-  // fault = " message JSON projectionからbookmark stateを落とし、再起動後に解除する"
-  // observable = "SessionStorageDBのgetSessionが返すmessagesのisBookmarked"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-message-bookmark"
-  // lifecycle = "permanent"
-  // impact = "通常Sessionの本文状態とMessages filterが再起動後に食い違う"
-  // distinction = "既存のruntime policy確認とは別に、message JSONの保存と再読込を直接確認する"
-  // @end-test-value
   /** 一件に付けたブックマークを再度開いても保持し、他のメッセージへ波及させない。 */
   it("message bookmark は DB の再読込後も保持する", async () => {
     const tempDirectory = await mkdtemp(
@@ -552,18 +497,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Session title・bookmark・実行オプションの個別更新は既存message履歴と別incarnationの保存状態を壊さない"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md: Sessionとmessageの個別保存境界" }
-  // fault = "個別更新をSession全体の再保存へ戻し、本文または別incarnationへ影響させる"
-  // observable = "実DBの対象Session再読込、保存専用catalogRevision、message本文、旧incarnation更新拒否"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-narrow-updates"
-  // lifecycle = "permanent"
-  // impact = "選択変更やbookmark操作で会話履歴が消える、または削除再作成後の別Sessionへ更新が流入する"
-  // distinction = "通常の全Session upsertではなく、個別metadata・message行更新とincarnation境界を実DBで確認する"
-  // @end-test-value
   /** タイトル・実行設定・ブックマークを独立に更新して履歴を維持し、同 ID を再作成した後は旧 incarnation で上書きできない。 */
   it("個別metadata更新は履歴とincarnation境界を保持する", async () => {
     const tempDirectory = await mkdtemp(
@@ -651,18 +584,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = " summary pageはkeyset境界、検索条件、pinned/open projection、Character usageをboundedに処理する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-storage.ts#listSessionSummaryPage" }
-  // fault = "cursorとqueryの不一致やopen ID件数制約を受け入れる、projectionへ詳細を混ぜる、またはusageを誤る"
-  // observable = "summary page entries/hasMore/nextCursor、validation error、open projection keys、Character usage"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-summary-page"
-  // lifecycle = "permanent"
-  // impact = "HomeのSession一覧が別queryの結果やprovider内部情報を表示する"
-  // distinction = "keyset、literal search、scope別projection、invalid cursor/limitを実DBで横断確認する"
-  // @end-test-value
   /** 同時刻をまたぐ限定ページの重複、文字通りの検索、開いた項目の軽量投影、pin と Character 利用順をそれぞれ照合する。 */
   it("summary page は keyset境界、検索、pinned/open projection、Character usageをboundedに扱う", async () => {
     const tempDirectory = await mkdtemp(
@@ -839,18 +760,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Homeの検索は保存済みMain Character表示名をmetadataとOR検索し、表示と同じsnapshot優先・owner検証を守ってpage化する"
-  // oracle = { type = "issue", ref = "GitHub Issue #860: 保存済みMain Character名の部分一致検索" }
-  // fault = "Character名の検索がcatalogや不一致snapshotを参照する、runtime名を優先する、または検索結果のcursor境界を誤る"
-  // observable = "実DBに対するsummary pageのID・character・hasMore・nextCursor"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-saved-character-search"
-  // lifecycle = "permanent"
-  // impact = "利用者が一覧に表示されているCharacter名で過去Sessionを発見できない、または表示と一致しないSessionを開く"
-  // distinction = "既存のtitle検索とparser確認では検出できないsnapshot・runtime・catalogの境界と検索後pagingを実DBで確認する"
-  // @end-test-value
   /** 部分一致検索は保存済み表示名でページ分割と pin 絞り込みができ、現行カタログ名や不一致 snapshot の名前は検索対象にならない。 */
   it("summary検索は保存済みMain Characterの表示名で部分一致し、catalog名に追従しない", async () => {
     const tempDirectory = await mkdtemp(
@@ -954,16 +863,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Character authoring Sessionのruntime snapshot修復は非同期resolverの解決済みSessionを返す"
-  // oracle = { type = "contract", ref = "src-electron/character-authoring-service.ts#resolveCharacterAuthoringRuntimeSessionForTurn" }
-  // fault = "非同期Character resolverを待たずPromise由来の未解決値をruntime Sessionへ設定する"
-  // observable = "resolver完了後に返されたSessionのcharacterId・snapshot・character"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-character-authoring"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** snapshot なしの Authoring Session を再読込しても対象 ID は残り、その ID を使う実行時の修復で正しい snapshot を再生成できる。 */
   it("snapshot を作れない Character authoring Session も修復対象 ID を round-trip する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1236,18 +1135,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Character IDとruntime snapshot ownerが異なるSessionはDBへ保存されず、既存データも作成されない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-storage.ts#insertSession" }
-  // fault = "owner不一致のSessionを保存し、Character authoring runtimeの所有境界を壊す"
-  // observable = "validation error and subsequent getSession result"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-character-owner-validation"
-  // lifecycle = "permanent"
-  // impact = "別Characterのruntime snapshotがSessionへ紐づく"
-  // distinction = "異なるownerを持つSessionを実DBへinsertし、拒否とrow不在を確認する"
-  // @end-test-value
   /** Session の Character ID と snapshot の owner が異なる入力は insert で拒み、DB に行を作らない。 */
   it("Character ID と runtime snapshot owner が異なる Session は保存しない", async () => {
     const tempDirectory = await mkdtemp(
@@ -1294,16 +1181,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "既存rowのruntime snapshot owner不一致時は非同期修復後もrelational ownerとthread無効化を維持する"
-  // oracle = { type = "contract", ref = "src-electron/character-authoring-service.ts#resolveCharacterAuthoringRuntimeSessionForTurn" }
-  // fault = "非同期Character resolverを待たずowner不一致のPromiseをsnapshotへ保存する"
-  // observable = "修復後characterRuntimeSnapshotのownerとthreadId"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-runtime-snapshot-owner"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 保存済み snapshot の owner が relational owner と異なるときは、後者を維持して snapshot と thread を空にし、修復も誤った thread を再利用しない。 */
   it("既存 row の runtime snapshot owner が不一致なら relational owner を維持して snapshot と thread を無効化する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1473,18 +1350,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = " insertSessionは別connectionからの同一ID createを拒否し、先に保存されたSessionを保持する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-storage.ts#insertSession" }
-  // fault = "同一IDの再createで既存Sessionを上書きするか、collision errorを成功扱いする"
-  // observable = "collision error and original Session taskTitle/workspacePath"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-session-id-collision"
-  // lifecycle = "permanent"
-  // impact = "既存Sessionの本文・workspaceが別createで失われる"
-  // distinction = "2つのstorage connectionから同一IDをinsertし、既存rowの値を直接再読込する"
-  // @end-test-value
   /** 別接続が同じ ID を作成しようとしたら拒否し、先に保存したタイトルと workspace を上書きしない。 */
   it("insertSession は別 connection からの同一 ID create を拒否して既存 Session を保持する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1645,16 +1510,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "親Sessionのdelete/replace/clear経路は関連するAuxiliary rowを一貫してcleanupする"
-  // oracle = { type = "contract", ref = "src-electron/session-storage.ts" }
-  // fault = "親Session削除後にAuxiliary rowを孤立させるか、replace/clearで古いrowを残す"
-  // observable = "auxiliary_sessions parent IDs after delete, replace, and clear"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage auxiliary cleanup"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 親を置換や削除で取り除く経路でも、その親の Auxiliary 行だけを消し、存続中の親の子は保護する。 */
   it("親 Session の削除経路で auxiliary_sessions を cleanup する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1715,16 +1570,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "SessionとAuxiliaryの削除経路は関連session_turns payloadをcleanupし、保持対象を残す"
-  // oracle = { type = "contract", ref = "src-electron/session-storage.ts" }
-  // fault = "削除した親またはAuxiliaryのturn payloadを孤立させるか、保持対象のpayloadまで削除する"
-  // observable = "session_turns rows after parent delete, replace, and clear"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage session turn cleanup"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** Main と Auxiliary を消した場合に対応する turn 行が残らず、対象外の thread は後続削除まで維持される。 */
   it("Session / Auxiliary 削除経路で session_turns payload を cleanup する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1804,18 +1649,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "遅延artifact読取は正常な旧本文埋込artifactを維持し、専用artifactの破損と正常未記録を区別する"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md" }
-  // fault = "不正JSONやnonobject専用artifactを空artifactへ変換する、本文へfallbackする、または正常な旧artifactを失う"
-  // observable = "getSessionMessageArtifactの詳細・null・破損例外"
-  // observation_boundary = "public-boundary"
-  // scope = "Main delayed artifact read"
-  // lifecycle = "permanent"
-  // impact = "DetailsとLatest Commandで取得失敗を正常未記録として表示しない"
-  // distinction = "type/schema checkでは保存済みJSONの破損と本文fallback境界を検証できない"
-  // @end-test-value
   /** artifact_body が NULL の旧行は本文から詳細を復元し、明示的な破損列は隠さず、成果物や行自体がなければ null を返す。 */
   it("artifact_body がない既存 row でも getSessionMessageArtifact は body から復元する", async () => {
     const tempDirectory = await mkdtemp(
@@ -1956,18 +1789,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "summary が同じでも full artifact 更新は新しい artifact_body として保存する"
-  // fault = "summary 一致だけを理由に、更新された full artifact 本文を既存本文で上書きする"
-  // observable = "再読込した artifact_body の更新済み詳細と差分"
-  // observation_boundary = "component-behavior"
-  // scope = "session-artifact-summary-deduplication"
-  // oracle = { type = "contract", ref = "src-electron/session/session-storage.ts" }
-  // lifecycle = "permanent"
-  // impact = "大きな artifact 本文の破損または不要な再書込みが発生する"
-  // distinction = "metadata-only updateではなく、summaryが同じfull artifactの内容更新を実DBで確認する"
-  // @end-test-value
   /** 概要が同じでも全文の差分・操作詳細を明示更新した場合は、新しい詳細が古い artifact_body によって失われない。 */
   it("summary が同じ full artifact 更新は既存 artifact_body で上書きしない", async () => {
     const tempDirectory = await mkdtemp(
@@ -2031,18 +1852,6 @@ describe("SessionStorage", () => {
       await removeDirectoryWithRetry(tempDirectory);
     }
   });
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "terminal appendは未変更の履歴message行と作成時刻を保ち、bookmarkとartifact detailを失わない"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md: Session message保存" }
-  // fault = "terminal全体保存が全messageを削除再挿入し、既存行ID・時刻・bookmark・artifact detailを失う"
-  // observable = "session_messagesの既存行id/created_at/body/artifact_body、追加行、再読込bookmarkとartifact detail"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-terminal-message-diff"
-  // lifecycle = "permanent"
-  // impact = "長い履歴の無用な書込みが増え、既存会話のブックマークと詳細artifactが消える"
-  // distinction = "running開始のappend専用経路でなく、terminal full Session保存時の実DB行同一性を確認する"
-  // @end-test-value
   /** 終了時の append は既存二行をそのまま残して時刻付きの一行だけを足し、既存 bookmark と成果物の詳細を保持する。 */
   it("terminal appendで既存message行とbookmark・artifact detailを保持する", async () => {
     const tempDirectory = await mkdtemp(
@@ -2154,18 +1963,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "実行中の確定Main messageのBookmark追加と解除は古いruntime snapshotの実行中・終端保存後も保持される"
-  // oracle = { type = "contract", ref = "src-electron/session/session-storage.ts: 実行結果保存時の最新Bookmark保持" }
-  // fault = "runtimeの古いmessage配列を再保存してbookmarkの追加または解除を巻き戻す"
-  // observable = "upsertSessionとupsertTerminalSessionの返却値および実DB再読込のmessage bookmark値"
-  // observation_boundary = "public-boundary"
-  // scope = "main-running-message-bookmark"
-  // lifecycle = "permanent"
-  // impact = "実行中に行ったBookmark操作がturn進行または完了で消える"
-  // distinction = "単独のbookmark更新testでは古いruntime snapshotによる後続保存を検出できない"
-  // @end-test-value
   /** Main 開始後に変更した bookmark を古い実行 snapshot で戻さず、実行中と終了後の実 DB が直近操作を反映する。 */
   it("Main実行中Bookmarkは古いruntime snapshotの保存で巻き戻らない", async () => {
     const directory = await mkdtemp(
@@ -2258,18 +2055,6 @@ describe("SessionStorage", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "SessionStorage runtime metadata CAS は対象metadataだけを更新し、本文とpinを保持してstale patchを拒否する"
-  // oracle = { type = "contract", ref = "src-electron/session-storage.ts#updateSessionRuntimeMetadataIfMatches" }
-  // fault = "runtime metadata CAS がsession全体を書き戻し、本文・pin・並行metadataを上書きする"
-  // observable = "getSession の更新済みruntime metadata、messages、isPinned、CAS結果"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-runtime-metadata-cas"
-  // lifecycle = "permanent"
-  // impact = "会話本文やpinの消失、別revisionのruntime threadの誤無効化につながる"
-  // distinction = "SettingsCatalogServiceのmigration flowではなく、storage層の対象列・expected metadata一致を実DBで確認する"
-  // @end-test-value
   /** 期待値の一致した CAS で runtime metadata を差し替えても本文と pin は変えず、旧期待値を使う二度目の更新を拒む。 */
   it("runtime metadata CAS は本文と pin を保持し stale patch を拒否する", async () => {
     const tempDirectory = await mkdtemp(

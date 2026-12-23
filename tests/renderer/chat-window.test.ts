@@ -52,18 +52,6 @@ function createChatDom(...args: ConstructorParameters<typeof JSDOM>) {
   return dom;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main一覧は自分の実行中Turnの確定所属だけにリングを出し、別枠閲覧・子だけの実行・予約・完了では移動や残留をしない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#main-conversation-switcher" }
-// fault = "子のrunStateまたは閲覧先でリングを出す、ALLにも出す、受付や完了を処理中と数える"
-// observable = "実ChatWindowの候補行の処理中リングと状態名、閲覧選択、Main入力・応答の可視本文"
-// observation_boundary = "component-behavior"
-// scope = "Main自身のlive Turnとキュー受付を人工IPCへ与えたSession Window"
-// lifecycle = "permanent"
-// impact = "利用者が応答中の会話を誤認して別スレッドの続きを送る"
-// distinction = "共有Switcherの外観や並び順の単体確認ではMain実行・受理・表示所属の接合を検知できない"
-// @end-test-value
 /** 表示先や子セッションの状態とは独立に、実行する Main の発言所属だけへ処理中のリングを付ける。 */
 test("Main switcher rings only the executing Main frame independently of selection and child state", async () => {
   const dom = createChatDom("<!doctype html><div id='root'></div>", {
@@ -382,18 +370,6 @@ test("Main switcher rings only the executing Main frame independently of selecti
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queue対応Composerは実行中も次依頼の作成操作と設定選択を使え、read-only/close凍結なら変更を拒否する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dockの次依頼編集と実行設定" }
-// fault = "runningだけで入力作成を抑止する、または凍結・read-onlyでも設定やtoolbar操作を許す"
-// observable = "実Composerのbutton/select disabled、toolbar callback、Approvalの選択callback"
-// observation_boundary = "component-behavior"
-// scope = "queue Composer preparation controls"
-// lifecycle = "permanent"
-// impact = "実行待ちに次依頼を準備できなくなるか、終了処理中やread-onlyの入力を変更できる"
-// distinction = "backend selection testsではComposerのnative control抑止とcallback到達を検出できない"
-// @end-test-value
 /** 実行中は次の依頼を準備でき、閲覧専用や凍結時は同じ操作を無効化する。 */
 test("実行中のqueue Composerで次依頼を準備し、read-onlyと凍結は編集を止める", async () => {
   const dom = createChatDom(
@@ -530,18 +506,6 @@ test("実行中のqueue Composerで次依頼を準備し、read-onlyと凍結は
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Prompt/Terminal切替はPreview/Sourceの右に置かれ、非表示入力をinertにしてdraft・selection・Terminal subtreeを保持し、compactから同じPromptを選んでもfocusし、quota入口を表示中の操作列へ1件だけ配置し、Attachとエラー詳細は非表示化で閉じ、Main/Auxiliary切替はAttachとModelを閉じる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock Prompt / Terminal切替" }
-// fault = "mode切替で入力やTerminal subtreeを再mountする、非表示入力を操作可能に残す、Prompt復帰時にfocus・selectionを失う、quota入口を非表示面へ置くか複数mountする、非表示または別ownerのComposerのpickerや診断を開いたまま残すか診断内容を失う"
-// observable = "switchのDOM順序・aria-pressed、入力surfaceのinert、textarea同一性・値・selection・focus、Terminal subtreeの同一性、quota入口の所属surfaceと件数、Attachのaria-expandedとmenuの有無、Model comboboxの有無、エラー詳細dialogの有無と再open時の本文"
-// observation_boundary = "component-behavior"
-// scope = "chat-window-action-dock-mode"
-// lifecycle = "permanent"
-// impact = "切替で作業中の入力を失うか、見えていない入力先を操作する。pickerの閉鎖は非表示または別会話の設定・添付先を操作しないための継続契約である"
-// distinction = "registry testとは異なり実ChatWindowのmode button操作と保持境界を確認し、pointer外側dismissを通さず非表示化によるAttach閉鎖を確認する。PTY process自体の保持は主張しない"
-// @end-test-value
 /** ドックを切り替えても入力と Terminal の要素を保持し、表示に合わせてフォーカスと補助操作を切り替える。 */
 test("Prompt/Terminal切替は両入力を保持し、Promptへfocusを戻す", async () => {
   const dom = createChatDom(
@@ -952,16 +916,6 @@ test("ChatWindowStatusScreen は Session 共通 shell で状態表示をレン�
   assert.doesNotMatch(html, /session-plain/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "中央Preview中のcompact ActionDockでも前回依頼のResend/EditをDock内に提供する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: terminal state 後の再送導線" }
-// fault = "Previewかcompact表示で回復操作を隠すかDock外へ切り離す"
-// observable = "Previewとcompact Dock内の対象付きaccessible nameを持つResend/Edit button"
-// observation_boundary = "component-behavior"
-// scope = "chat-window-compact-preview-recovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** 中央にプレビューを開いてドックを畳んでも、前回依頼の再送と編集を利用できる。 */
 test("ChatWindow は preview と compact ActionDock 内に recovery actions を維持する", () => {
   const props = createChatWindowProps();
@@ -1001,18 +955,6 @@ test("ChatWindow は preview と compact ActionDock 内に recovery actions を�
   dom.window.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "会話が隠れている間の会話通知は、Prompt展開・compact・Terminal展開と実行中・停止中のどの組合せでも、表示中の操作列の先頭に1つだけ全状態を含む名前で描画され、読み上げは単一のlive regionに限られ、会話表示中は可視通知を出さない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/896: 表示場所・状態の扱いを共通化する; 支援技術への通知を一元化する" }
-// fault = "停止中のTerminal展開など特定のDockモードで通知が欠落する、モードや実行状態で通知の位置が変わる、非表示の行にも通知を重複描画する、代表表示で別の状態を名前から落とす、live regionを複数置く、または会話が見えているのに通知を出す"
-// observable = "各組合せのChatWindow静的DOMにおける会話通知buttonの件数・所属する表示中Dock行・操作列内の先頭位置・accessible name・title、通知用live regionの件数と文言"
-// observation_boundary = "component-behavior"
-// scope = "chat-window conversation attention placement"
-// lifecycle = "permanent"
-// impact = "Graph全体表示やPreview中に承認・質問を見落とす、またはDockの状態で通知の探し場所が変わる"
-// distinction = "SessionActionDockCompactRow単体testではChatWindowが表示中の行だけへ通知を渡すことと停止中Terminal展開の経路を観測できない"
-// @end-test-value
 /** 会話が非表示のときだけ、全ドックモードで統合通知を操作列の先頭と単一のライブ領域へ配置する。 */
 test("ChatWindow は会話非表示時の通知を全Dockモードで表示中の操作列の先頭に1つだけ置く", () => {
   const label = "Main: Approval required, New messages. Show Chat";
@@ -1089,18 +1031,6 @@ test("ChatWindow は会話非表示時の通知を全Dockモードで表示中�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ChatWindowはcompact ActionDock時にも共通error領域と関連controlを描画する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/731: validation・回復説明を保持し、pendingとerrorを混同しない" }
-// fault = "compact ActionDock時にerror surfaceまたはtextareaのinvalid関連付けが欠落するか、busy表示を誤って混ぜる"
-// observable = "chat-error-surface、alert、textarea aria-describedby/aria-invalidとbusy不在、ActionDockのDOM順序"
-// observation_boundary = "component-behavior"
-// scope = "chat-window-error-surface"
-// lifecycle = "permanent"
-// impact = "path validation errorの原因と回復位置を利用者・支援技術へ伝えられなくなる"
-// distinction = "単一のerror message表示ではなく、関連controlとlayout順序を同時に検証する"
-// @end-test-value
 /** ドックを畳んでも共通のエラーを入力欄の説明へ結び付け、待機状態とは区別する。 */
 test("ChatWindow は compact ActionDock 時も共通エラー領域を描画する", () => {
   const props = createChatWindowProps();
@@ -1159,18 +1089,6 @@ test("ChatWindow は compact ActionDock 時も共通エラー領域を描画す�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ChatWindowは送信待機中にSendのspinnerとcomposerのbusy statusを示し、errorとして表示しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/731" }
-// fault = "送信中をerrorとして表示するか、Sendのspinner・busy statusを欠落させる"
-// observable = "Send spinner、textarea aria-busy、status announcement、error surfaceの不在"
-// observation_boundary = "component-behavior"
-// scope = "chat-window-submit-pending"
-// lifecycle = "permanent"
-// impact = "利用者が送信処理中と失敗を区別できず、重複操作や誤った再試行を招く"
-// distinction = "error surface testと異なり、送信中のspinnerと非表示statusを同一renderで確認する"
-// @end-test-value
 /** 送信待機にはボタンのスピナーと読み上げ用の状態を使い、エラーを描画しない。 */
 test("ChatWindow は submit pending を非表示の busy status として通知し、エラー表示しない", () => {
   const props = createChatWindowProps({ messages: [] });
@@ -1229,18 +1147,6 @@ test("ChatWindow の共通エラー領域は owner が指定したdismissと回�
   assert.match(html, /aria-label="Workspaceエラーを閉じる"/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ChatWindowはAdditional Directories一覧の開閉状態と対象Directoryを表示へ接続する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: Additional Directories一覧をtoggleで開閉する" }
-// fault = "一覧の入力をChatWindowへ接続せず、開いた一覧が表示されないか閉じた一覧が残る"
-// observable = "開閉それぞれのrenderにおける一覧sectionの有無と対象Directory名"
-// observation_boundary = "component-behavior"
-// scope = "chat-window-additional-directories"
-// lifecycle = "permanent"
-// impact = "利用者が追加したDirectory一覧を確認または閉じられなくなる"
-// distinction = "一覧component単体では検出できないChatWindowからのprops接続を確認する"
-// @end-test-value
 /** 追加ディレクトリの開閉を反映し、開いたときだけディレクトリ名と親パスを表示する。 */
 test("ChatWindow は追加Directory一覧の開閉と対象を表示へ接続する", () => {
   const props = createChatWindowProps();
@@ -1286,18 +1192,6 @@ test("ChatWindow は追加Directory一覧の開閉と対象を表示へ接続す
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "追加Directory一覧は削除可能項目とreadonly項目を区別し、interaction disabledを各controlへ投影する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: AgentのFile Explorerと追加済みDirectory一覧の認可境界" }
-// fault = "readonly項目を削除可能にするか、disabled状態とaccessible labelを失う"
-// observable = "remove buttonのdisabled属性と対象付きaria-label、削除不可itemにbuttonがないこと"
-// observation_boundary = "component-behavior"
-// scope = "chat-additional-directory-list"
-// lifecycle = "permanent"
-// impact = "ユーザーが許可されないdirectoryを削除したり状態を判断できなくなる"
-// distinction = "item単位のcanRemoveと一覧全体のinteraction disabledを同時に確認する"
-// @end-test-value
 /** 削除可能なディレクトリにのみボタンを出し、操作無効時はそのボタンも無効にする。 */
 test("ChatAdditionalDirectoryList は削除可否とdisabled状態を投影する", () => {
   const props: React.ComponentProps<typeof ChatAdditionalDirectoryList> = {
@@ -1378,18 +1272,6 @@ test("ChatWindow は Skill 候補を中央 work surface overlayとして描画�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Skill pickerはloadingとerrorを別の状態表示として描画する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗: 読込spinner/status/busyと取得失敗を分離する" }
-// fault = "読み込み中を空状態またはerrorと誤表示し、spinner・busy state・error labelを失う"
-// observable = "status aria-busy、spinner、error state classのDOM"
-// observation_boundary = "component-behavior"
-// scope = "chat-skill-picker-state"
-// lifecycle = "permanent"
-// impact = "候補取得の進行状況と失敗理由を利用者へ正しく伝えられなくなる"
-// distinction = "同一panelのloadingとerrorをrenderして状態境界を確認する"
-// @end-test-value
 /** スキル一覧の取得中には busy の状態を、取得失敗には個別のエラーを描画する。 */
 test("ChatSkillPickerPanel は loading・error状態を区別する", () => {
   const commonProps = {
@@ -1447,18 +1329,6 @@ test("Skill候補検索はnameとdescriptionを対象にしsource labelを対象
   assert.equal(filterChatSkillItems(items, "missing").length, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Skill panelは同じ候補の再取得でfocusを保持し、矢印で候補を移動しEnterで選択、Escapeで取消し、閉じると起点へfocusを戻す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock Skill picker; docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "候補のkeyboard操作または終了後のfocus復帰が機能しないか、同じ候補の再取得で候補が消えてfocusを失う"
-// observable = "候補callback、開閉状態、検索入力値とactiveElement"
-// observation_boundary = "component-behavior"
-// scope = "ChatWindow Skill picker keyboard interaction"
-// lifecycle = "permanent"
-// impact = "keyboard利用者がSkillを選択または取消して入力へ戻れなくなる"
-// distinction = "候補filterのunit testではChatWindow内のfocus移動とcallback接続を確認できない"
-// @end-test-value
 /** 候補の再取得中もフォーカスを保持し、選択または取消で起点のボタンに戻す。 */
 test("ChatWindow の Skill panel は矢印・Enter・Escapeとfocus復帰を扱う", async () => {
   const previousActEnvironment = (
@@ -1694,18 +1564,6 @@ test("ChatWindow の Skill panel は矢印・Enter・Escapeとfocus復帰を扱�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "compact dockの空白clickは展開し、内包する操作ボタンとexpanded dockのclickは展開を併発しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock" }
-// fault = "Cancel予約領域や操作間の余白から展開できない、またはCancel・target・表示切替等の操作にも展開が混入する"
-// observable = "dock各領域と内包buttonのclick後のcallback列、表示modeのaria-pressed"
-// observation_boundary = "component-behavior"
-// scope = "ChatWindow compact dock click routing"
-// lifecycle = "permanent"
-// impact = "クリック位置によって余白が反応しない、または別操作でdockが開き会話表示領域が変わる"
-// distinction = "単体の展開button testでは検出できないdock外周のevent伝播と内包操作の優先を実際のChatWindowで検証する"
-// @end-test-value
 /** コンパクトドックの空白は展開し、内包ボタンのクリックはそのボタン固有の操作だけを行う。 */
 test("ChatWindow はcompact dockの空白全体から展開し内包する操作を優先する", async () => {
   const previousActEnvironment = (
@@ -1916,18 +1774,6 @@ test("ChatWindow はcompact dockの空白全体から展開し内包する操作
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Preview/Sourceのbuttonとshortcutはdock間で選択と本文表現を共有し、切替時に旧文字選択を解除する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock Preview / Source" }
-// fault = "buttonとshortcutで異なるmodeを保持するか、旧本文の文字選択を保持する"
-// observable = "本文のlinkまたはsource文字列、dock buttonのaria-pressed、selection rangeCount"
-// observation_boundary = "component-behavior"
-// scope = "ChatWindow共有本文modeの操作routing"
-// lifecycle = "permanent"
-// impact = "選択した表現と読む本文が一致しないか、古い選択からCopy/Quoteしてしまう"
-// distinction = "transition hook単体ではdockのbuttonとshortcut registryの接続を検証できない"
-// @end-test-value
 /** 表示切替ボタンとショートカットで共有表示モードを更新し、変更前の選択範囲を残さない。 */
 test("ChatWindow は button とshortcutで共有表示modeを双方向に切り替える", async () => {
   const previousActEnvironment = (
@@ -2204,18 +2050,6 @@ test("ChatDockSplitter は resize handler がない場合に静的 splitter を�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "resize handlerがあるChatDockSplitterは操作可能なbuttonとしてedgeを示す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 左右paneのサイズ調整" }
-// fault = "操作可能splitterを静的なdivへ落とし、edgeのaccessible labelやtitleを失う"
-// observable = "button type、edge class、aria-label、titleのrender結果"
-// observation_boundary = "component-behavior"
-// scope = "chat-dock-splitter-resize"
-// lifecycle = "permanent"
-// impact = "paneのサイズ変更操作がkeyboard・pointer双方で発見できなくなる"
-// distinction = "resize handler有りのinteractive状態を静的splitter testと分離して確認する"
-// @end-test-value
 /** ドラッグ可能なスプリッターを操作ボタンとして認識できる属性を描画する。 */
 test("ChatDockSplitter は resize handler がある場合に操作可能 splitter をレンダリングする", () => {
   const html = renderToStaticMarkup(
@@ -2235,18 +2069,6 @@ test("ChatDockSplitter は resize handler がある場合に操作可能 splitte
   assert.match(html, /title="Drag to resize Right pane"/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ChatDockSplitterはedgeごとのcollapse/expand状態とdrag affordanceをaccessible属性へ投影する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: Header・ActionDock・左右paneの開閉と再表示affordance" }
-// fault = "expanded stateとaria-expanded/controlsまたはchevron directionが不一致になる"
-// observable = "各edgeのaria-label、aria-controls、aria-expanded、direction class、drag hint"
-// observation_boundary = "component-behavior"
-// scope = "chat-dock-splitter-affordance"
-// lifecycle = "permanent"
-// impact = "paneの表示状態を理解・切り替えられず、操作対象を誤る"
-// distinction = "right・bottom・topの異なる状態を一つの表示結果に縮約せず確認する"
-// @end-test-value
 /** 各辺でパネルを開く・閉じる案内と、ドラッグ可能かどうかの情報を出す。 */
 test("ChatDockSplitter は各辺の表示状態を切り替える affordance を示す", () => {
   const expandedHtml = renderToStaticMarkup(
@@ -2305,16 +2127,6 @@ test("ChatDockSplitter は各辺の表示状態を切り替える affordance を
   assert.doesNotMatch(fixedHeaderHtml, /Drag to resize/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionChatScreenの閉じたdockは非表示かつ操作不可で、選択中のmainContentとcomposerは保持される"
-// oracle = { type = "contract", ref = "session dock visibility and main content selection" }
-// fault = "閉じたdockが操作可能、またはファイル表示への切替でcomposerやpane内容が失われる"
-// observable = "render済みHTMLのaria-hidden/inert属性とmainContent、composer、pane内容"
-// observation_boundary = "component-behavior"
-// scope = "SessionChatScreen visibility"
-// lifecycle = "permanent"
-// @end-test-value
 /** 左右パネルを閉じても要素は残し、中央選択と Composer を変えず操作対象からだけ外す。 */
 test("SessionChatScreen は左右ペインを mounted のまま非表示・操作不可にする", () => {
   const html = renderToStaticMarkup(
@@ -2371,17 +2183,6 @@ test("SessionChatScreen は左右ペインを mounted のまま非表示・操�
   assert.match(html, /Latest Command/);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionChatScreenは左ペインのCollapseと再表示で同じchild instanceとstateを保持する"
-// oracle = { type = "contract", ref = "accepted behavior: preserve the complete left pane state while collapsed in the same Window" }
-// fault = "左ペインのCollapseでchildがunmountされ、再表示時にtab、tree、Git結果などのlocal stateが初期化される"
-// scope = "SessionChatScreen left pane visibility lifecycle"
-// lifecycle = "permanent"
-// distinction = "Sessionやroot ownerの変更ではなく、同じWindow内の表示切替だけを検証する"
-// observable = "同じchildのstate値とmount回数"
-// observation_boundary = "component-behavior"
-// @end-test-value
 /** 左パネルを畳んで再び開く間も、子を再作成せず内部状態を維持する。 */
 test("SessionChatScreen は左ペインのCollapse後もchild stateを保持する", async () => {
   const previousActEnvironment = (
@@ -2515,18 +2316,6 @@ test("SessionChatScreen は左ペインのCollapse後もchild stateを保持す�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "未選択Auxiliaryの通常空labelはblankを保ちつつ、switcherと作成入口のaccessible nameを維持する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗: 正常0件の本文は空にし、操作とaccessible nameを残す" }
-// fault = "Auxiliary未選択時に通常空の可視labelを表示するか、switcherまたはAdd Auxiliaryの識別名を失う"
-// observable = "未選択switcherの可視text、current buttonのaria-label、Add Auxiliary buttonのaria-labelと表示記号"
-// observation_boundary = "component-behavior"
-// scope = "chat-window-auxiliary-empty-switcher"
-// lifecycle = "permanent"
-// impact = "空のAuxiliary paneが説明文で埋まり、または支援技術から作成操作を識別できなくなる"
-// distinction = "空labelの表示だけでなく、同じDOM上のswitcher識別名と作成入口を同時に確認する"
-// @end-test-value
 /** Auxiliary 未選択時は可視名を表示せず、支援技術向けの切替・作成名は維持する。 */
 test("ChatWindow は未選択Auxiliaryの可視labelを空にして作成入口の識別名を保つ", () => {
   const props = createChatWindowProps({ messages: [] });
@@ -2570,19 +2359,10 @@ test("ChatWindow は未選択Auxiliaryの可視labelを空にして作成入口�
   dom.window.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "splitterはpointerdownでfocusを取得し、resize handlerが既定動作を取消してもfocusを元の入力へ残さず、activate callbackを通知する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: dockのpointer・keyboard操作と端末入力の独立" }
-// fault = "resizeのpreventDefaultによってsplitterへfocusが移らず、その後のkeyboard操作が元の入力へ配送される"
-// observable = "pointerdown後のdocument.activeElementとpointerdown・click時のactivate callback"
-// observation_boundary = "component-behavior"
-// scope = "ChatDockSplitter pointer focus"
-// lifecycle = "permanent"
-// impact = "端末からsplitterへ操作対象を変えた後のEnterや矢印キーがshell入力になる"
-// distinction = "型検査や静的button markupは、pointer操作で既定focusが取消された場合のfocus移動を保証しない。JSDOMの軽量なfocus検証を既存test内に保持する"
-// @end-test-value
-/** ポインターによる既定動作を停止してもスプリッターがフォーカスを得て、活性化を通知する。 */
+/**
+ * ポインターによる既定動作を停止してもスプリッターがフォーカスを得て、活性化を通知する。
+ * フォーカスが端末に残ると、仕切りを操作するつもりで押した矢印キーや Enter がシェルに届く。
+ */
 test("ChatDockSplitter はpointer操作でfocusを取得してactivateを通知する", async () => {
   const previousActEnvironment = (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -2696,16 +2476,6 @@ test("ChatDockSplitter はpointer操作でfocusを取得してactivateを通知�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Concurrent chat columns は保存幅が最小領域を下回っても実幅に合わせて補正し、利用可能幅不足では単体表示へ切り替え、比率の両端では送信先と独立して片側を全幅表示する"
-// oracle = { type = "contract", ref = "issue-710-concurrent-column-minimums" }
-// fault = "保存されたAuxiliary幅がMain/Auxiliaryの最小幅を侵食する、または両方を表示できない幅で通常レイアウトを維持する"
-// observable = "columnsのgridTemplateColumnsとis-single-chat class"
-// observation_boundary = "component-behavior"
-// scope = "SessionChatScreen concurrent columns"
-// lifecycle = "permanent"
-// @end-test-value
 /** 二列の幅を最小領域に合わせ、総幅が足りなければ単列にし、両端の比率では明示した片側を開く。 */
 test("SessionChatScreen はConcurrent columnsの実幅不足を補正する", async () => {
   const previousActEnvironment = (
@@ -2887,16 +2657,6 @@ test("SessionChatScreen はConcurrent columnsの実幅不足を補正する", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Concurrent chat shell は実行状態によらずMain/Auxiliaryのラベル・accessible nameと選択対象を維持し、対象切替、本文のある非対象Main列のoverlay、空列でのoverlay不在、Auxiliary一覧を同じWindowへ投影する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Main / Auxiliaryのtarget切替button; docs/design/auxiliary-session.md: UI flow" }
-// fault = "実行状態によって操作対象の名前や選択状態が変わる、対象切替や一覧が中央列へ接続されない、または空列が不要に暗くなる"
-// observable = "Main/Auxiliaryの実行状態4通りと選択対象2通りでのexpanded/compact操作対象ボタンのラベル・accessible name・aria-pressedとcallback、本文のある非対象Main列内のoverlayと空列での不在、一覧triggerと会話列"
-// observation_boundary = "component-behavior"
-// scope = "concurrent-chat-shell"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同時表示中の対象会話と両方のラベルを保持し、本文がある非対象列に切替入口を表示する。 */
 test("ChatWindow は concurrent chat shell の操作対象と切り替え導線を描画する", async () => {
   const props = createChatWindowProps();
@@ -3215,18 +2975,6 @@ test("ChatWindow は concurrent chat shell の操作対象と切り替え導線�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Concurrent ChatのCollapseは折りたたみ対象がない間はdisabledで、Auxiliary追加は切り替えUI内に表示され既存Auxiliaryの有無に関係なく作成不可ならdisabledになり、対象messageが追加されるとCollapseがenabledになって対象messageを縮小する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 表示言語・操作・状態; Home Window" }
-// fault = "対象messageがない状態でCollapseを操作できる、Auxiliary追加が切り替えUIから欠落する、作成不可でも追加buttonが有効になる、対象追加後もCollapseがdisabledのままになる、またはクリックしても対象messageが縮小されない"
-// observable = "Collapse buttonのdisabled状態、Auxiliary切り替えUI内の追加buttonの表示・disabled状態とclick callback、click後のmessage card縮小状態とExpand label"
-// observation_boundary = "component-behavior"
-// scope = "ChatWindow concurrent collapse and Auxiliary switcher add action"
-// lifecycle = "permanent"
-// impact = "利用可能な操作だけを有効化し、Main/Auxiliaryの表示内容をActionDockから一貫して操作できる"
-// distinction = "静的render確認では列側の非同期control projectionとclick後のmessage縮小状態を同時に確認できない"
-// @end-test-value
 /** 折りたためる発言があるときだけ Collapse を有効にし、Auxiliary の作成制限を切替一覧に反映する。 */
 test("ChatWindowのCollapseは対象messageの有無に応じてdisabledを切り替え、クリックで縮小する", async () => {
   const previousActEnvironment = (
@@ -3479,18 +3227,6 @@ test("ChatWindowのCollapseは対象messageの有無に応じてdisabledを切�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryは幅0でgrid trackと表示領域を閉じ、switcherと追加操作を隠し、splitterの再展開導線を残す"
-// oracle = { type = "contract", ref = "issue-710-zero-width-auxiliary" }
-// fault = "Auxiliaryを幅0にしてもgrid trackや操作可能な表示領域が残る、switcherまたは追加buttonが表示される、またはsplitterの再展開導線が提示されない"
-// observable = "Auxiliary grid trackの0fr、Auxiliary columnのaria-hidden/inert、shell内のswitcherと追加buttonの不在、Auxiliary splitterのaria-expanded"
-// impact = "幅0でもAuxiliaryの表示や操作が残ると、Mainの全幅化とAuxiliaryの操作不可という公開UI契約に反し、誤操作可能な導線を残す"
-// distinction = "typecheck/buildやsplitter単体testでは、ChatWindow経由の0幅DOMとAuxiliary操作要素の不在を同時に確認できない"
-// observation_boundary = "component-behavior"
-// scope = "concurrent-chat-shell"
-// lifecycle = "permanent"
-// @end-test-value
 /** Auxiliary が幅ゼロなら列の内容と操作を隠し、スプリッターから再表示できるようにする。 */
 test("ChatWindow はAuxiliaryを幅0で完全に閉じsplitterの再展開導線を残す", () => {
   const props = createChatWindowProps();
@@ -3546,16 +3282,6 @@ test("ChatWindow はAuxiliaryを幅0で完全に閉じsplitterの再展開導線
   dom.window.close();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryの読込エラー中もsummary switcherが使え、取得済み本文は同じ会話の再取得中・失敗後も保持される"
-// oracle = { type = "contract", ref = "src/chat/chat-window.tsx; docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "Auxiliaryの読込エラーでswitcherを失うか、取得済み本文を待機表示・エラーと差し替えて閲覧位置を失う"
-// observable = "switcherと別Auxiliary選択、対象ボタン、各状態のerror region、取得済み本文DOMの同一性"
-// observation_boundary = "component-behavior"
-// scope = "concurrent-chat-shell"
-// lifecycle = "permanent"
-// @end-test-value
 /** Auxiliary の詳細取得に失敗しても選択肢を維持し、既に取得した同じ会話の本文は読み直しで消さない。 */
 test("ChatWindow はAuxiliary detail error中もsummary switcherを維持する", async () => {
   const props = createChatWindowProps();
@@ -3771,18 +3497,6 @@ test("ChatWindow はAuxiliary detail error中もsummary switcherを維持する"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryの末尾移動button・別々のshortcutは指定列だけ追従へ戻し、入力focusと送信対象を保つ。取得済みAuxiliaryの再取得中・失敗後は使え、非表示・未取得列やPreview・Terminal・IME・repeatでは実行しない。送信は列ごとのcaptureから受付完了通知まで移動を待つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Auxiliary Session; docs/features/keyboard-shortcuts.md: command scope; docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "末尾移動先を送信対象で決める、非表示列に配送する、またはfocus・送信対象・送信時追従を変更する"
-// observable = "両列のscrollTop、button clickとkeydownの結果、activeElement、target変更callback、composer送信callback"
-// observation_boundary = "component-behavior"
-// scope = "concurrent-chat-shell"
-// lifecycle = "permanent"
-// impact = "利用者が意図した列の最新messageへ戻れないか、別列の閲覧位置や入力先を失う"
-// distinction = "registryのキー設定testでは実ChatWindowの指定列routing・scroll owner・focusを検証できない。既存button/送信fixtureを共用する"
-// @end-test-value
 /** 各列の末尾移動を独立に配送し、隠れた列や他モードでは発火させず、送信時は受付完了まで待つ。 */
 test("ChatWindow はMain/Auxiliaryの末尾移動buttonとshortcutを独立して配送する", async () => {
   const props = createChatWindowProps({
@@ -4266,18 +3980,6 @@ test("ChatWindow はMain/Auxiliaryの末尾移動buttonとshortcutを独立し�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ChatWindowのMain/Auxiliary会話経路はcomposer入力による親更新後も表示済み画像のDOMとready状態を保持する"
-// oracle = { type = "contract", ref = "src/chat/chat-window.tsx" }
-// fault = "composer入力でConversationMessageColumnが既存画像を再mountし、画像DOMまたはready状態が失われてloadingへ戻る"
-// observable = "Main/Auxiliaryのmessage-image HTMLElement identity、画像buttonのdisabled状態、親draft state marker、message-image-loadingの不在"
-// observation_boundary = "component-behavior"
-// scope = "ChatWindowのMain/Auxiliary ConversationMessageColumn会話経路"
-// lifecycle = "permanent"
-// impact = "入力中に表示済み会話が点滅せず、画像の再読込と周辺レイアウトの揺れを防ぐ"
-// distinction = "getter評価回数やstable boundary単体ではなく、ChatWindowからMain/Auxiliary両列を通した実画像DOMとload後の状態を親draft更新前後で観測する"
-// @end-test-value
 /** Composer の入力が親を再描画しても、両列の表示済み画像を再マウントせず、読み込み済み状態を維持する。 */
 test("ChatWindow はcomposer入力後もMain/Auxiliaryの表示済み画像DOMとready状態を保持する", async () => {
   const props = createChatWindowProps({
@@ -4621,16 +4323,6 @@ test("ChatWindow はcomposer入力後もMain/Auxiliaryの表示済み画像DOM�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Concurrent splitterはドラッグ中の表示幅を局所更新し、pointer完了時だけ最小幅で補正した幅を通知する。両端の片側全幅、cancel確定、クリックとの分離を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Auxiliary Session (Issue #710)" }
-// fault = "drag中に保存ownerへ中間値を通知する、表示幅が更新されない、最小幅を割る、片側全幅へ切り替わらない、またはpointer完了を確定callbackへ伝えない"
-// observable = "drag中のcolumnsのgridTemplateColumns、onWidthRatioChangeの値とpointer完了callback回数"
-// observation_boundary = "component-behavior"
-// scope = "concurrent-chat-shell"
-// lifecycle = "permanent"
-// @end-test-value
 /** ドラッグ中は幅表示だけを変え、終了・取消で補正済み比率を確定し、クリックの開閉操作とは分ける。 */
 test("ConcurrentChatSplitter は drag と collapse click を分離する", async () => {
   const previousWindow = globalThis.window;
@@ -4838,16 +4530,6 @@ test("ConcurrentChatSplitter は drag と collapse click を分離する", async
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Concurrent splitterは幅0からのドラッグやキーで開かず、左右どちらを閉じてもクリックで両側表示へ戻し、変更確定をcallbackへ伝える"
-// oracle = { type = "contract", ref = "issue-710-zero-width-splitter-drag" }
-// fault = "幅0のAuxiliaryがpointer dragやキーで意図せず開く、クリックで既定幅へ戻らない、または変更確定を伝えない"
-// observable = "幅0からのpointer drag／keyboard操作／clickによる比率とcommit callback回数"
-// observation_boundary = "component-behavior"
-// scope = "concurrent-chat-shell"
-// lifecycle = "permanent"
-// @end-test-value
 /** 左右の折りたたみ幅からはクリックだけで既定比率に戻し、ドラッグやキー入力では開かない。 */
 test("ConcurrentChatSplitter は幅0をclickだけで既定幅へ戻す", async () => {
   const previousWindow = globalThis.window;
@@ -5059,16 +4741,6 @@ test("ConcurrentChatSplitter は幅0をclickだけで既定幅へ戻す", async 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "共通switcherは実行と未読を選択と独立して示し、検索中の矢印・IME入力、検索0件、候補確定・outside click・Escape後のfocus復帰と候補消滅時のpopover閉鎖を扱う"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#main-conversation-switcher; docs/design/auxiliary-session.md: UI flow" }
-// fault = "実行リングや未読を未表示にする、未読をタイトル以外や選択状態と混同する、非視覚的な状態が欠ける、または検索・選択・取消・focus復帰を壊す"
-// observable = "リングの所属と状態説明、タイトルの未読マーカーとoptionのaria-selected、検索0件時のDOM、空labelのaccessible name、選択callback、popoverの表示状態、document.activeElement"
-// observation_boundary = "component-behavior"
-// scope = "session-switcher"
-// lifecycle = "permanent"
-// @end-test-value
 /** 選択・未読・処理中を区別し、絞り込み・確定・取消・候補消滅の後の表示とフォーカスを確かめる。 */
 test("SessionSwitcher は検索・確定・取消操作とfocus復帰を扱う", async () => {
   const previousWindow = globalThis.window;
@@ -5510,18 +5182,6 @@ test("SessionSwitcher は検索・確定・取消操作とfocus復帰を扱う",
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "確定高さの変更と局所的なdock高さ更新のどちらでも、中央の残余高さが160px未満なら非表示・操作不可とし、160pxへの復帰で会話stateとscroll位置を保つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 中央表示最低高" }
-// fault = "最低高境界が逆転する、局所高さ更新を監視せず古い中央表示を使う、または非表示時のunmountで会話stateやscroll位置を失う"
-// observable = "prop変更と局所CSS属性変更前後のaria-hidden、child instance、state、scrollTop、局所変更したCSS高さ"
-// observation_boundary = "component-behavior"
-// scope = "SessionChatScreen central visibility lifecycle"
-// lifecycle = "permanent"
-// impact = "ActionDockを広げた後の会話継続位置と操作可能状態を守る"
-// distinction = "CSS描画寸法は対象外とし、寸法通知やprop確定なしの局所CSS更新を実componentへ渡す。native MutationObserverを通る表示判定と会話state保持は型検査やCSSのstatic checkで代替できず、小規模なJSDOM操作で確認する"
-// @end-test-value
 /** 中央の高さが 160px を下回ると操作対象から外し、復帰したときも子とスクロール位置を保持する。 */
 test("SessionChatScreen は中央160px境界で非表示と復帰を切り替えて状態を保持する", async () => {
   const previousActEnvironment = (
@@ -5722,16 +5382,6 @@ test("SessionChatScreen は中央160px境界で非表示と復帰を切り替え
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "管理サブエージェント閲覧中は target の向きに関係なく閲覧していない側のペイン本文だけを暗くし、幅不足の単列表示でも閲覧中の子と Back to Caller を可視・操作可能に保ち、閉じると元の送信先の列へ戻る"
-// oracle = { type = "contract", ref = "src/chat/chat-window.tsx; src/chat/conversation/session-message-column.tsx" }
-// fault = "管理サブエージェント閲覧時に反対側の非アクティブ列が暗くならない、閲覧側が誤って暗くなる、または幅不足の単列表示で閲覧中の管理子と Back to Caller が inert/aria-hidden・非表示になって戻れなくなる"
-// observable = "Main/Auxiliary 各本文領域直下の .concurrent-chat-target-overlay 有無、.session-central-surface の concurrent-target-* クラス、単列表示時の各列 inert/aria-hidden、および Back to Caller 操作後の復帰列"
-// observation_boundary = "component-behavior"
-// scope = "managed-subagent-pane-selection-overlay"
-// lifecycle = "permanent"
-// @end-test-value
 /** 管理サブエージェント閲覧時に反対側の非アクティブ列だけが暗くなり、単列表示でも閲覧中の子と戻る操作を維持したまま元の送信先列へ復帰することを検証する。 */
 test("ChatWindow は管理サブエージェント閲覧中に反対側の非アクティブ列だけを暗くし単列表示でも閲覧列から戻れる", async () => {
   const props = createChatWindowProps();

@@ -34,16 +34,6 @@ class TestWindow {
   }
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "glossary window subscriptionはstarting中のwindow交代後もcurrent windowだけへwatchを確立する"
-// oracle = { type = "contract", ref = "glossary window subscription ownership" }
-// fault = "旧windowへ購読を残すか新windowへの購読確立を失う"
-// observable = "subscription/disposal counts across window replacement"
-// observation_boundary = "public-boundary"
-// scope = "glossary-window-subscription-ownership"
-// lifecycle = "permanent"
-// @end-test-value
 /** 開始途中の旧購読を破棄し、新ウィンドウに一つだけ購読を引き継ぐ。 */
 it("Session Windowをstarting中に開き直してもcurrent windowへwatchを確立する", async () => {
   const windowA = new TestWindow(1);

@@ -6,18 +6,6 @@ import test from "node:test";
 
 import { listIdentityBoundDirectory } from "../../src-electron/files/identity-bound-directory-listing.js";
 
-// @test-value v2
-// kind = "security"
-// claim = "directory workerはbindしたcwdのidentityを精度を保って返し、path差替後も元directoryの一覧だけを返す"
-// oracle = { type = "contract", ref = "src-electron/files/identity-bound-directory-listing.ts: IdentityBoundDirectorySnapshot" }
-// fault = "workerのidentityをNumber経由で丸める、またはpath差替で別directoryのentriesを返す"
-// observable = "snapshotのbigint device/inodeと元directoryのみのentry名"
-// observation_boundary = "public-boundary"
-// scope = "identity-bound directory workerのcwdとidentity transport"
-// lifecycle = "permanent"
-// impact = "認可したdirectoryとworker結果の照合を誤り、差替先の内容を返すことを防ぐ"
-// distinction = "serviceのmockでは別processのcwd固定とJSON transportの精度を検証できない"
-// @end-test-value
 /** 名前で指定したパスが取得中に差し替わっても、最初に束縛したディレクトリのデバイス・inode と内容だけを返す。 */
 test("listIdentityBoundDirectory は path が差し替えられても bound cwd の一覧だけを返す", async () => {
   const basePath = await mkdtemp(
@@ -94,18 +82,6 @@ test("listIdentityBoundDirectory は entry metadata の並列取得数を制限�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "応答しないdirectory listing workerはdeadline後に終了し、呼び出し元へtimeoutを返してsettleする"
-// oracle = { type = "contract", ref = "src-electron/files/identity-bound-directory-listing.ts#listIdentityBoundDirectory" }
-// fault = "workerの応答待ちが無期限に残るか、timeout後もworkerのsettle通知が失われる"
-// observable = "timeout error、worker start/settle callbacks、処理時間"
-// observation_boundary = "public-boundary"
-// scope = "identity-bound directory listing timeout"
-// lifecycle = "permanent"
-// impact = "ファイル一覧処理が呼び出し元を停止させ、後続のSession操作へ進めない"
-// distinction = "応答しないworkerを明示的に起動し、deadline後の拒否とsettleを同時に観測する"
-// @end-test-value
 /** 準備後に応答しない Worker をタイムアウトで終わらせ、開始・終了を各一回だけ通知して呼び出しを拒否する。 */
 test("listIdentityBoundDirectory は応答しない worker を deadline 後に終了して settle する", async () => {
   const basePath = await mkdtemp(

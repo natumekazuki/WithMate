@@ -90,16 +90,6 @@ test("startSessionContextTelemetrySubscription は api 不在なら null telemet
   assert.deepEqual(updates, [{ ownerSessionId: "session-1", telemetry: null }]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "disabled sessionのcontext telemetry subscriptionはfetchせずnull telemetryを反映する"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-context-telemetry-subscription.ts" }
-// fault = "disabled sessionでもcontext telemetry取得を実行する、または初期状態をnullとして通知しない"
-// observable = "getSessionContextTelemetry呼び出し回数と適用telemetry state"
-// observation_boundary = "public-boundary"
-// scope = "session-context-telemetry-subscription disabled session"
-// lifecycle = "permanent"
-// @end-test-value
 /** 無効な会話のコンテキストは取得を行わず空にする。 */
 test("startSessionContextTelemetrySubscription は disabled session では fetch せず null telemetry を反映する", () => {
   const updates: SessionOwnedContextTelemetry[] = [];
@@ -127,16 +117,6 @@ test("startSessionContextTelemetrySubscription は disabled session では fetch
   assert.deepEqual(updates, [{ ownerSessionId: "session-1", telemetry: null }]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "session context telemetryは初回取得と対象session更新を反映する"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-telemetry-subscription.ts" }
-// fault = "別sessionのtelemetryが表示状態へ混入する"
-// observable = "owner session telemetry update sequence"
-// observation_boundary = "public-boundary"
-// scope = "session-context-telemetry-subscription"
-// lifecycle = "permanent"
-// @end-test-value
 /** 対象会話の初回値と通知だけを反映し、解除後の通知を無視する。 */
 test("startSessionContextTelemetrySubscription は初回取得と対象 session の購読更新を反映する", async () => {
   const subscribedTelemetry: SessionContextTelemetry = {
@@ -185,16 +165,6 @@ test("startSessionContextTelemetrySubscription は初回取得と対象 session 
   assert.equal(unsubscribeCount, 1);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "session telemetry購読更新後の遅い初回取得は新しいtelemetryを巻き戻さない"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-telemetry-subscription.ts" }
-// fault = "遅い初回nullが購読済みsession telemetryを消去する"
-// observable = "applied session telemetry sequence"
-// observation_boundary = "public-boundary"
-// scope = "session-telemetry-stale-initial"
-// lifecycle = "permanent"
-// @end-test-value
 /** 会話コンテキストの通知が先に届いたら、遅れて取得した空値は反映しない。 */
 test("startSessionContextTelemetrySubscription は購読更新後に遅い初回取得で telemetry を巻き戻さない", async () => {
   const subscribedTelemetry: SessionContextTelemetry = {
@@ -243,16 +213,6 @@ test("startSessionContextTelemetrySubscription は購読更新後に遅い初回
   ]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "session telemetry購読更新後の遅い初回失敗は有効なtelemetryをnullへ戻さない"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-telemetry-subscription.ts" }
-// fault = "初回取得失敗が購読済みsession telemetryをnullで上書きする"
-// observable = "applied telemetry after failed initial fetch"
-// observation_boundary = "public-boundary"
-// scope = "session-telemetry-failed-initial"
-// lifecycle = "permanent"
-// @end-test-value
 /** 有効な会話コンテキストの通知後に初回取得が失敗しても、表示を空に戻さない。 */
 test("startSessionContextTelemetrySubscription は購読更新後に遅い初回取得失敗で telemetry を null に戻さない", async () => {
   const subscribedTelemetry: SessionContextTelemetry = {

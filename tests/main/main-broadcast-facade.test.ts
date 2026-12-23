@@ -6,16 +6,6 @@ import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catal
 import type { AppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { MainBroadcastFacade } from "../../src-electron/app/main-broadcast-facade.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainBroadcastFacade は payload を組み立てて WindowBroadcastService へ委譲する"
-// oracle = { type = "contract", ref = "src-electron/app/main-broadcast-facade.ts" }
-// fault = "現行catalogや設定を取得せず、Session更新やWindow一覧のbroadcastを欠落させる"
-// observable = "broadcast先に渡されたSession ID、catalog全体、設定全体、template配列、Window ID配列"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/main-broadcast-facade.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** ファサードが現行カタログや設定を取得し、各ウィンドウ通知へ正しい内容を渡すことを確かめる。 */
 test("MainBroadcastFacade は payload を組み立てて WindowBroadcastService へ委譲する", () => {
   return (async () => {
@@ -94,16 +84,6 @@ test("MainBroadcastFacade は payload を組み立てて WindowBroadcastService 
   })();
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainBroadcastFacade は invalidation ID の上限超過を all に収束させる"
-// oracle = { type = "contract", ref = "src-electron/app/main-broadcast-facade.ts" }
-// fault = "多数IDを途中で切り詰めて更新通知を失うか、空指定で全体更新を通知しない"
-// observable = "257 IDおよび空配列から生成されたscope=allの通知payload"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/main-broadcast-facade.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 通知上限を超える ID 群と空の指定を、どちらも全体無効化として配信する。 */
 test("MainBroadcastFacade は invalidation ID の上限超過を all に収束させる", () => {
   const payloads: SessionSummaryInvalidation[] = [];
@@ -133,19 +113,10 @@ test("MainBroadcastFacade は invalidation ID の上限超過を all に収束�
   assert.deepEqual(payloads, [{ scope: "all" }, { scope: "all" }]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainBroadcastFacade.broadcastMonitorSessions は会話 Window 経路を呼ばず監視専用経路へ detailChanged=false で委譲する"
-// oracle = { type = "contract", ref = "src-electron/app/main-broadcast-facade.ts" }
-// fault = "監視一覧の更新で会話 Window を含む broadcastSessionInvalidation を呼び、本文再取得を誘発する"
-// observable = "monitor専用経路と一般経路の呼び出し回数・正規化後 payload"
-// observation_boundary = "public-boundary"
-// scope = "tests/main/main-broadcast-facade.test.ts"
-// lifecycle = "permanent"
-// impact = "復元や一覧除外で開いている会話 Window へ不要な再取得が走る"
-// distinction = "WindowBroadcastService 単体テストだけではファサードの経路振り分けと上限超過収束を保証できない"
-// @end-test-value
-/** 監視一覧向けの通知が一般経路へ流れず、ID 正規化と上限超過の全体収束を保って監視専用経路へ渡ることを確かめる。 */
+/**
+ * 監視一覧向けの通知が一般経路へ流れず、ID 正規化と上限超過の全体収束を保って監視専用経路へ渡ることを確かめる。
+ * 一般経路で通知すると、開いている会話ウィンドウまで本文を再取得してしまう。
+ */
 test("MainBroadcastFacade は broadcastMonitorSessions を監視専用経路へ委譲する", () => {
   const monitorPayloads: SessionSummaryInvalidation[] = [];
   const sessionPayloads: SessionSummaryInvalidation[] = [];

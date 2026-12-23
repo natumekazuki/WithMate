@@ -32,18 +32,6 @@ function parentSession(
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "DirectoryはMainだけに保存され、Aux行を変更せず全Auxの実行contextが現在の親一覧を使用し、古いAux保存と再起動でも親の変更を維持する"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage.ts; src-electron/auxiliary/auxiliary-session-service.ts: allowedAdditionalDirectories" }
-// fault = "AuxへDirectoryを重複保存する、古い実行snapshotの保存で親設定を戻す、別親の許可を混入する、または次turnが古い一覧を使用する"
-// observable = "実DBのDirectory列配置、Aux保存行、Service実行context、CAS結果、再起動後の親設定と本文/draft/thread"
-// observation_boundary = "public-boundary"
-// scope = " Main/Aux storageと実行contextのDirectory所有者"
-// lifecycle = "permanent"
-// impact = "取消済みのファイル権限の復活や別Sessionへの権限混入を防ぐ"
-// distinction = "projectionやtypeだけでは実DBの二重保存と実行context解決を検証できない"
-// @end-test-value
 /** ディレクトリ許可を Main にだけ保存し、Auxiliary の保存や再接続を経ても現在の親の値を使うことを確認する。 */
 test("DirectoryはMainにだけ保存し全Auxの実行contextで参照する", async () => {
   const directory = await mkdtemp(

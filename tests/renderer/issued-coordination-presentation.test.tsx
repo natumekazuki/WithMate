@@ -362,18 +362,6 @@ test("command acceptance appears on its originating Turn before the result", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "チャットは起票元応答に相談入口をまとめ、receipt本文が未取得でも重複させず、当時の別送受信本文を読み、正確な詳細導線・collapseを保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details: 相談入口・当時本文・起票表示; docs/design/ui-design-guidelines.md#読込空失敗" }
-// fault = "未取得を正常0件に見せる、別rowへ起票を置く、receipt取得で重複させる、受信本文を閉じた詳細へ隠す/現在回答で置換する、またはcollapse後も本文を表示する"
-// observable = "実chat columnの読込status、起票rowとリンク数、初期表示の当時本文、openCoordination引数、失敗表示とcollapse preview"
-// observation_boundary = "consumer"
-// scope = "起票/送信/受信readから本番SessionMessageColumnへの接続。IPCはfixture"
-// lifecycle = "permanent"
-// impact = "ユーザーが相談の対象Turn・対応先・送信済み内容を取り違える"
-// distinction = "SQLiteと個別row testでは起票receipt統合・本文開閉・非同期readの表示接続を検査できない"
-// @end-test-value
 /** 相談入口は起票元の応答に付き、後から取得する送信記録でも重複しない。受信時点の本文は初期表示で読め、縮小後は相談文の要約に切り替わる。 */
 test("issued chat notices align with their source response and preserve exact received content", async () => {
   let sent: SentDelivery[] = [];
@@ -612,18 +600,6 @@ test("issued chat notices align with their source response and preserve exact re
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "表示済みの起票入口はlive終了と正本取得の間も同じ応答に一度だけ残り、別Turnへ移らない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details: receiptなし起票の実行中/保存の配置; src-electron/coordination/coordination-dispatch.ts" }
-// fault = "目録のscope変更・空の中間snapshot・追加ページが残った時点で起票入口を落とすか、次のlive応答へ付け替える"
-// observable = "対話列の同一応答内にある起票buttonの件数・DOM・focus、保存済み本文、後続ページ取得後に更新される起票本文、openCoordinationの既存IDとtarget"
-// observation_boundary = "consumer"
-// scope = "receiptなし起票のliveから保存への表示継続。read APIは固定入力"
-// lifecycle = "permanent"
-// impact = "表示済みの相談が再表示まで操作不能になったり、次Turnの相談と見間違えたりする"
-// distinction = "通常の一時点の起票表示や受信本文と異なり、live・保存seq・目録更新の独立した到着を検証する"
-// @end-test-value
 /** 次のturnへ進み応答が保存済みになっても、該当ページを読むまでは元の相談入口とフォーカスを保持し、取得後に同じボタンのラベルを更新する。 */
 test("an issued notice stays actionable in the same response until its saved scope is read", async () => {
   const opened: unknown[] = [];
@@ -762,18 +738,6 @@ test("an issued notice stays actionable in the same response until its saved sco
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同一起票者の通知だけを直列に集約し、閲覧範囲、取得失敗時の内容と再試行、消去、旧owner応答の排除を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details: 起票と消去済み; docs/design/ui-design-guidelines.md#読込空失敗" }
-// fault = "別起票者で再取得する、取得中の通知ごとに要求を増やすか最後の変更を捨てる、失敗で内容を消す、または旧ownerの遅延応答を適用する"
-// observable = "owner/cursor付きread回数、hook consumerのID/本文・error、非表示時の購読数と遅延応答後の表示"
-// observation_boundary = "consumer"
-// scope = "useIssuedCoordinationsのページング・通知refresh・owner lifetime。read APIはfixture"
-// lifecycle = "permanent"
-// impact = "閲覧中の相談が消えるか、削除済みや別会話の相談を誤認する"
-// distinction = "DB pagingと型検査ではrendererの閲覧範囲と応答寿命を検証できない"
-// @end-test-value
 /** 起票者・世代の一致する通知だけを集約し、ページ範囲を保って再取得する。失敗時は表示を維持して再試行でき、切替前の応答は適用しない。 */
 test("issued notices coalesce matching changes across pagination and recover without obsolete responses", async (t) => {
   let records: IssuedCoordination[] = Array.from(

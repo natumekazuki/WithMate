@@ -150,18 +150,6 @@ const sampleMentions: HomeUnreadUserMentionItem[] = [
   },
 ];
 
-// @test-value v2
-// kind = "contract"
-// claim = "HomeHeaderのMentionsアイコンは未読0件でバッジを出さず1件以上で未読回答数を表示し、HomeMentionsPanelは親Mainごとに1カードと合計件数へまとめ、各Auxは既存Auxiliaryアイコンと会話名で識別し1行省略と返信単位遷移を行う"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "同じ親のMainとAuxが別カードへ分裂する、Aux単独未読で親見出しにならない、またはAuxiliary文字バッジや親名重複が残る"
-// observable = "描画されたバッジDOM・親カード単位と合計件数・Auxアイコンと読み上げ名・返信単位ボタン押下"
-// observation_boundary = "component-behavior"
-// scope = "HomeサイドバーのMentionsバッジと親Main単位のMentionsタブ表示・操作"
-// lifecycle = "permanent"
-// impact = "親ごとの未読状況が一覧で把握できず、重複表示で視認性が落ちる"
-// distinction = "projection単体ではバッジ表示・既存Auxiliaryアイコンと読み上げ名・親名重複削除・返信ボタン押下を検証できない"
-// @end-test-value
 /** サイドバーの未読数バッジ（0件非表示）と、親 Main 単位の Mentions カード・Aux アイコン識別・個別押下を検証する。 */
 test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個別回答一覧", async () => {
   const groups = buildHomeMentionGroups(sampleMentions);
@@ -553,18 +541,6 @@ test("Homeサイドバーの未読数バッジとMentionsタブの親Main別個�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MonitorカードのSession名は既存要素のクラスだけでメンション強調され、普通の未読が消えても未読メンションがあれば強調を維持する"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "普通のMonitor未読が消えた時にメンション強調まで消える、または欄やマークを増やしてレイアウトを壊す"
-// observable = "HomeSessionCard の既存ボタンの has-unread-result / has-unread-mention クラスと aria-label"
-// observation_boundary = "component-behavior"
-// scope = "Monitorカードにおける通常未読と未読メンションの独立した強調表示"
-// lifecycle = "permanent"
-// impact = "Home Monitorで未読メンションの見落としが生じる"
-// distinction = "service単体では通常未読と未読メンションのクラス共存・維持を検証できない"
-// @end-test-value
 /** Monitor カードで普通の未読が消えても未読メンションがあれば名前の強調が維持されることを検証する。 */
 test("Monitorカードは普通の未読が消えても未読メンションがあればSession名の強調を維持する", async () => {
   const baseSession: HomeSessionSummary = {
@@ -702,18 +678,6 @@ test("Monitorカードは普通の未読が消えても未読メンションが�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "useHomeUserMentionsはMonitor一覧に依存せず専用IPCから未読を購読し、遷移失敗時にエラー表示と一覧再取得を行う"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "Monitor一覧に存在しない閉じたSessionのメンションが出ない、または遷移失敗時に古い行が残りエラーが消える"
-// observable = "専用IPC呼出、通知による一覧更新、遷移失敗時のopenErrorと再取得回数"
-// observation_boundary = "component-behavior"
-// scope = "Home Mentions専用hookの独立取得・購読・失敗回復"
-// lifecycle = "permanent"
-// impact = "閉じたチャットのメンション表示漏れや、削除済みメンション押下後の無反応が生じる"
-// distinction = "表示コンポーネント単体では専用IPCの購読更新と失敗時再取得を検証できない"
-// @end-test-value
 /** 専用 hook が Monitor に依存せず専用 IPC を購読し、遷移失敗時にエラー保持と再取得を行うことを検証する。 */
 test("useHomeUserMentionsは専用IPCで購読更新し遷移失敗時はエラー表示と再取得を行う", async () => {
   let currentItems = sampleMentions.slice(0, 3);

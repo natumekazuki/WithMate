@@ -14,18 +14,6 @@ import {
 } from "../../src/chat/composer/session-composer-paths.js";
 import type { WorkspaceDirectoryValidationResult } from "../../src-shared/window/workspace-directory-validation.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Additional Directoryの選択は親Session IDと入力pathを検証APIへ渡して返し、path未指定時だけ従来pickerの選択・取消を返す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Add Directory / Add Directory By Path" }
-// fault = "入力pathでpickerを開く、検証を省く、親Session IDや空白を含むpathを破損する、pickerのbaseまたは取消を失う"
-// observable = "選択結果、検証APIへ渡す親Session IDとpath、pickerのbaseと呼出回数"
-// observation_boundary = "consumer"
-// scope = "Main／Auxiliaryが共用するAdditional Directoryの選択"
-// lifecycle = "permanent"
-// impact = "pickerを使えない利用者のpath入力と既存pickerの双方を維持する"
-// distinction = "filesystem検証testと異なり、入力方式によるAPI選択とpath転送を軽量な純粋adapter testで検出する"
-// @end-test-value
 /** 明示パスを親 Session の検証へ渡し、指定されていないときだけピッカーで選択または取消を扱う。 */
 test("Additional Directoryは入力pathを検証し、未指定時はpickerを使う", async () => {
   const validated: Array<[string, string]> = [];
@@ -78,18 +66,6 @@ test("Additional Directoryは入力pathを検証し、未指定時はpickerを�
   assert.equal(validated.length, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "空入力、相対path、不存在、file、利用不可と検証API失敗はDirectory選択成功にならず、利用者向けの理由を伝播する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Add Directory By Path; src-shared/window/workspace-directory-validation.ts" }
-// fault = "無効な入力を返す、検証失敗をpicker選択へ救済する、検証理由またはtransport errorを消す"
-// observable = "選択Promiseのreject messageとpickerの呼出回数"
-// observation_boundary = "consumer"
-// scope = "入力path選択の失敗境界"
-// lifecycle = "permanent"
-// impact = "誤ったdirectoryの登録と検証失敗の成功扱いを防ぎ、再入力に必要な理由を渡す"
-// distinction = "Main validatorのfilesystem判定でなく、判定結果とAPI失敗が登録前にrejectとして届くことを低コストに確認する"
-// @end-test-value
 /** 無効パスの理由と検証失敗をそのまま伝え、失敗してもピッカーへ切り替えない。 */
 test("Additional Directoryは無効pathと検証API失敗を理由付きで拒否する", async () => {
   let picked = 0;
@@ -231,18 +207,6 @@ test("buildSelectedPathReferenceInsertionState は選択 path を解決して挿
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "additional directoryは正規化されたdisplay pathとroot/relative labelを作り、削除可否を保持する"
-// oracle = { type = "contract", ref = "src/chat/composer/session-composer-paths.ts: buildAdditionalDirectoryItems" }
-// fault = "trailing separatorやroot pathを誤表示するか、readonly一覧を削除可能として投影する"
-// observable = "directory itemのkey、path、primary/secondary/title、canRemove"
-// observation_boundary = "public-boundary"
-// scope = "composer-additional-directory-items"
-// lifecycle = "permanent"
-// impact = "workspace補助directoryの識別と削除操作を誤る"
-// distinction = "普通のexternal pathとroot path、remove allowed/readonlyを同時に確認する"
-// @end-test-value
 /** 追加ディレクトリを表示項目に変換し、利用可能な項目に削除操作を対応付ける。 */
 test("buildAdditionalDirectoryItems は additional directory display と remove state を作る", () => {
   assert.deepEqual(

@@ -20,17 +20,6 @@ import { readPdfSelection } from "../../src/pdf-reader/pdf-reader-selection.js";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-// @test-value v2
-// kind = "invariant"
-// claim = "PDF extension and signature select the PDF reader instead of text or binary preview"
-// oracle = { type = "contract", ref = "Issue #853: PDF rendering via the common File Preview" }
-// fault = "PDF bytes are classified as text or binary and never reach the reader"
-// observable = "detected resource kind and MIME type"
-// observation_boundary = "public-boundary"
-// scope = "file content classification"
-// lifecycle = "permanent"
-// distinction = "Runtime byte classification is not checked by the resource-kind union type"
-// @end-test-value
 /** 拡張子が大文字の場合や識別子のないファイル名でも、拡張子またはデータの署名でPDFを判定することを確認する。 */
 test("PDF files are classified by extension or signature", () => {
   for (const [name, bytes] of [
@@ -49,19 +38,10 @@ test("PDF files are classified by extension or signature", () => {
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Each reader accepts only its own frame proposals; fixed host controls act on a live selection response correlated to a host click"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: PDF Copy Text/Quote; docs/design/window-architecture.md#pdf-readerの隔離境界" }
-// fault = "A forged or stale frame message invokes clipboard, quote, or navigation callbacks without host user confirmation"
-// observable = "host callback calls, confirmation target, and transfer messages"
-// observation_boundary = "component-behavior"
-// scope = "PdfFilePreview frame message boundary and host controls"
-// lifecycle = "permanent"
-// risk_tags = ["security", "authorization"]
-// distinction = "Type checking cannot enforce message origin/source identity or absence of automatic host side effects"
-// @end-test-value
-/** 現在のPDFフレームからの通知だけを受け付け、ホスト側の操作には利用者の明示選択を求めることを確認する。 */
+/**
+ * 現在のPDFフレームからの通知だけを受け付け、ホスト側の操作には利用者の明示選択を求めることを確認する。
+ * 選択の通知からボタンを押すまでに範囲が変わり得るので、コピーや引用には押下後の要求に対応する回答を使う。
+ */
 test("PDF frame proposals require matching identity and explicit host actions", async () => {
   const dom = new JSDOM(
     "<!doctype html><body><header id='actions'></header><div id='root'></div></body>",
@@ -286,17 +266,6 @@ test("PDF frame proposals require matching identity and explicit host actions", 
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Changing the saved wheel step reaches the existing reader without reloading bytes, and host Find targets that reader"
-// oracle = { type = "contract", ref = "Issue #853: saved preview wheel step applies from the next wheel action and common File Preview Find remains available" }
-// fault = "A setting update resets the load handshake or host Find never reaches the PDF reader"
-// observable = "messages sent to the same reader frame after a setting change and host Find command"
-// observation_boundary = "component-behavior"
-// scope = "PDF host live settings and Find command"
-// lifecycle = "permanent"
-// distinction = "Runtime context updates and the imperative host-to-frame command are not enforced by message types"
-// @end-test-value
 /** ズーム設定と検索要求が既存フレームへ届き、表示するPDFを再転送しないことを確認する。 */
 test("PDF settings and host Find reach the existing frame without retransferring bytes", async () => {
   const dom = new JSDOM("<!doctype html><body><div id='root'></div></body>", {
@@ -368,19 +337,10 @@ test("PDF settings and host Find reach the existing frame without retransferring
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Reader startup without an authenticated ready ends in a terminal error, while ready cancels only the startup deadline and a recreated reader is independent of old timers and messages"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: PDF startup failure, Reload and reader lifetime" }
-// fault = "Missing ready leaves Loading indefinitely, a late ready revives a failed reader, or an old startup deadline or message corrupts the replacement reader"
-// observable = "Loading and aria-busy, error text, iframe visibility, messages transferred to the reader, and state after keyed recreation or unmount"
-// observation_boundary = "component-behavior"
-// scope = "PdfFilePreview initial handshake and error lifetime"
-// lifecycle = "permanent"
-// impact = "Users can distinguish a failed viewer startup from ongoing work and explicitly retry without stale failures or a false PDF corruption diagnosis"
-// distinction = "Existing identity and settings tests deliver ready immediately; fake time detects absent or late ready and cleanup without real-time waits, which type checks and normal rendering cannot cover"
-// @end-test-value
-/** リーダー起動の待機期限とエラーを確認し、失敗または終了した旧リーダーの通知が交換後に反映されないことを確かめる。 */
+/**
+ * リーダー起動の待機期限とエラーを確認し、失敗または終了した旧リーダーの通知が交換後に反映されないことを確かめる。
+ * 起動期限は ready を待つためのもので、PDF 自体の読み込みに時間がかかっても起動失敗とはみなさない。
+ */
 test("PDF startup waits finitely and a failed or removed reader cannot affect its replacement", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const dom = new JSDOM("<!doctype html><body><div id='root'></div></body>", {
@@ -531,18 +491,6 @@ test("PDF startup waits finitely and a failed or removed reader cannot affect it
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Host PDF text actions read only the current visible PDF range, not a cleared range, hidden document, toolbar or another document"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: PDF current selection; docs/design/window-architecture.md#pdf-readerの隔離境界" }
-// fault = "A non-PDF or hidden document range is returned as current selected PDF text"
-// observable = "text read from native DOM selection"
-// observation_boundary = "component-behavior"
-// scope = "reader-side selection used by both selection updates and explicit host requests"
-// lifecycle = "permanent"
-// impact = "Copy/Quote can reuse unrelated or obsolete text"
-// distinction = "Host message mocks cannot validate which native range the actual reader reports; type checks do not enforce DOM selection scope"
-// @end-test-value
 /** 単一の可視PDF内にある選択だけを読み取り、ツールバーや別文書にまたがる選択は無視することを確認する。 */
 test("PDF selection reads only a range within one visible PDF document", () => {
   const dom = new JSDOM(

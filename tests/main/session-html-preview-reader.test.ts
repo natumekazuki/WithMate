@@ -65,18 +65,6 @@ function createExplorer(bytes = new TextEncoder().encode("<p>hello</p>")) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "HTMLリンクは既存resolverの相対baseとroot外absolute file契約を保ち、元ファイルのUTF-16本文を復号する"
-// oracle = { type = "contract", ref = "issue #849: self-contained local HTML preview; SessionFileExplorerService.resolvePreviewTarget" }
-// fault = "workspaceを固定baseとして別fileを読む、root外fileを拒否する、またはUTF-16を文字化けさせる"
-// observable = "実filesystemからreadSessionHtmlPreviewが返すhtmlとfileName"
-// observation_boundary = "public-boundary"
-// scope = "HTML readerとSessionFileExplorerServiceの結合"
-// lifecycle = "permanent"
-// impact = "チャットにリンクされたローカルHTMLを正しい文字と内容で表示する"
-// distinction = "resolver単体testではHTML readerからのbase引継ぎと復号の結合を確認しない"
-// @end-test-value
 /** 相対リンクと絶対パスが同じ UTF-16 の HTML 本文とファイル名に解決されることを確認する。 */
 test("HTML reader は相対baseとroot外absolute HTMLを既存resolverで読む", async () => {
   const directory = await mkdtemp(
@@ -125,18 +113,6 @@ test("HTML reader は相対baseとroot外absolute HTMLを既存resolverで読む
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HTML readerは複数chunkの全バイトを順序通り読み、chunk境界を跨ぐUTF-8文字も保持する"
-// oracle = { type = "contract", ref = "issue #849: original HTML content preview" }
-// fault = "先頭chunkだけを返す、chunkを欠落させる、またはchunkごとの復号で文字を壊す"
-// observable = "返されたhtml全文と末尾の日本語文字"
-// observation_boundary = "public-boundary"
-// scope = "HTML reader chunk assembly and decoding"
-// lifecycle = "permanent"
-// impact = "大きなHTMLでもscriptと本文を欠落せず表示できる"
-// distinction = "型検査と短いfileのtestではchunk境界による破損を検出しない"
-// @end-test-value
 /** UTF-8 の複数バイト文字がチャンク境界をまたいでも、本文を欠落させずに復号する。 */
 test("HTML reader は複数chunkを結合してから復号する", async () => {
   const html = "a".repeat(1024 * 1024 - 1) + "日本語<p>end</p>";
@@ -152,18 +128,6 @@ test("HTML reader は複数chunkを結合してから復号する", async () => 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HTML readerは外部URL・directory・非HTML・binary・上限超過fileを本文として返さない"
-// oracle = { type = "contract", ref = "issue #849: bounded local HTML-only reader contract" }
-// fault = "リンク先の種類やsize制約を無視して本文を返す"
-// observable = "各不適格targetのreadSessionHtmlPreview拒否と本文read回数"
-// observation_boundary = "public-boundary"
-// scope = "HTML reader eligibility and size boundary"
-// lifecycle = "permanent"
-// impact = "HTMLでない対象の誤表示と上限を超えるメモリ消費を防ぐ"
-// distinction = "resolverはdirectoryと外部URLも正常な解決結果として返すためreader固有の制限を実行時に確認する"
-// @end-test-value
 /** 適格性とサイズの条件を満たさない対象を拒否し、メタデータで判定可能なら本文を読まない。 */
 test("HTML reader はlocal HTML textと50 MiB上限に制限する", async () => {
   const request = { sessionId: "session-1", target: "sample.html" };
@@ -203,18 +167,6 @@ test("HTML reader はlocal HTML textと50 MiB上限に制限する", async () =>
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HTML readerはrevision・offset・size・終端の不整合chunkからHTMLを返さない"
-// oracle = { type = "contract", ref = "SessionFileChunkResult revision-stable exact-byte contract" }
-// fault = "読み込み途中の更新や欠落を成功したHTMLとして返す"
-// observable = "不整合chunkを返すreadSessionHtmlPreviewの拒否"
-// observation_boundary = "public-boundary"
-// scope = "HTML reader revision and chunk validation"
-// lifecycle = "permanent"
-// impact = "別revisionのscriptや欠損本文を混在させずreload可能な失敗として扱う"
-// distinction = "型では保証できないchunkの値の対応をservice境界で検証する"
-// @end-test-value
 /** チャンクの位置・サイズ・リビジョンや終端が不一致なら、部分本文を成功扱いしない。 */
 test("HTML reader は不整合chunkと途中更新を拒否する", async () => {
   for (const change of [

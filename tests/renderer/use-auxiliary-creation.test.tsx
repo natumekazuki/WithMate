@@ -157,18 +157,6 @@ function apiWith(overrides: Partial<Api> = {}): Api {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary作成待ちでdialog自体にfocusが退避してもTab/Shift+Tabは利用可能な取消操作へ移り、取消待ちの全無効時にもfocusとEscapeをdialog内に保つ"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
-// fault = "dialog自身からのTab移動を捕捉せず、背景へfocusが抜けて取消とEscapeに到達できなくなる"
-// observable = "実hook/dialogのactiveElement、TabのdefaultPrevented、Escapeのclose callback回数"
-// observation_boundary = "component-behavior"
-// scope = "Auxiliary dialogの作成待ち・取消待ち・取消失敗後のkeyboard操作"
-// lifecycle = "permanent"
-// impact = "keyboard利用者が作成待ちの取消やdialogを閉じる操作へ到達できなくなる"
-// distinction = "既存busy testや型検査では扱わない非同期control無効化後のfocus境界を同じ軽量DOM harnessで検証する"
-// @end-test-value
 /** 作成と取消で操作ボタンの有効状態が変化しても、TabとEscapeをダイアログ内で扱えることを確認する。 */
 test("Auxiliary dialog keeps Tab and Escape inside while creation controls change", async (t) => {
   const pendingCreate = deferred<AuxiliarySession>();
@@ -277,18 +265,6 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
   assert.equal(fixture.closes, 2);
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "親切替後のcontextまたはcreate応答は新しい親の要求・表示を上書きしない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#ui-flow" }
-// fault = "旧contextから作成を発行するか、旧create応答で別親のUIへSessionを追加する"
-// observable = "実React hookのcreate呼出し、starting/status、適用Session一覧"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-creation-renderer-lifecycle"
-// lifecycle = "permanent"
-// impact = "別Sessionへの誤表示と処理中表示の上書きを防ぐ"
-// distinction = "request比較だけの単体testと異なりrender/effectと非同期応答の順序を制御する"
-// @end-test-value
 /** 親切替前のコンテキストや作成応答が、切替後の画面や作成先を変更しないことを確認する。 */
 test("Auxiliary creation rejects old parent responses across context and create waits", async (t) => {
   const pendingContext = deferred<typeof context>();
@@ -338,18 +314,6 @@ test("Auxiliary creation rejects old parent responses across context and create 
   assert.equal(fixture.state.status, null);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "再表示したunknown要求は同じIDで照会し、詳細適用まで開始を無効にして一度だけ回復しpollを止める"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#ui-flow" }
-// fault = "status更新effect cleanupが回復結果を捨てるか、確定後も定期照会でSessionを再適用する"
-// observable = "照会ID列、create呼出し数、実dialogの開始button.disabled、適用Session数、localStorageのhint、確定後query数"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-creation-renderer-recovery"
-// lifecycle = "permanent"
-// impact = "応答を失った作成結果を二重作成せず回復し、利用者の現在画面を繰り返し変更しない"
-// distinction = "実hookのeffectと仮想timerを通し、DB応答待ちの再描画とpoll終了を観測する"
-// @end-test-value
 /** 結果不明の作成が画面を開き直した後で一度だけ回復され、再作成もポーリングの継続もないことを確認する。 */
 test("Auxiliary reopen recovers unknown commit once and stops polling", async (t) => {
   const pendingSession = deferred<AuxiliarySession>();
@@ -419,18 +383,6 @@ test("Auxiliary reopen recovers unknown commit once and stops polling", async (t
   assert.equal(fixture.applied.length, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "cancelがcommitに負けた場合は作成結果を一度だけ適用し、遅いcreate失敗でunknownへ戻さない"
-// oracle = { type = "contract", ref = "src/chat/use-auxiliary-creation.ts" }
-// fault = "取消意図がcommit済み結果を隠す、または古いcreate finally/catchが確定後の状態を破壊する"
-// observable = "cancel APIの要求、遅いcreate失敗とpoll tick後のhook status・busy、適用Session数"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-creation-renderer-cancel"
-// lifecycle = "permanent"
-// impact = "作成済みAuxiliaryを取消済み・失敗と誤表示して再送することを防ぐ"
-// distinction = "backend cancel応答とcreate promiseの先後を実React hook経由で検証する"
-// @end-test-value
 /** 取消が作成確定と競合した場合、遅れて作成エラーが届いても確定結果を適用することを確認する。 */
 test("Auxiliary commit wins over cancel and late create failure", async (t) => {
   const pendingCreate = deferred<AuxiliarySession>();
@@ -475,18 +427,6 @@ test("Auxiliary commit wins over cancel and late create failure", async (t) => {
   assert.equal(fixture.applied.length, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "作成中は選択と再開始を止め、取消応答待ちは状態更新後も取消buttonのbusyで通知し、取消失敗・結果不明・失敗確定に応じて操作を戻す"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#ui-flow" }
-// fault = "取消待ちを非表示または開始busyだけで表すか、応答待ちにproviderや同一操作を再実行できるか、結果不明で再開始を許可する"
-// observable = "実hookとdialogのbutton disabled/aria-busy/accessible name、provider選択、API呼出し数、feedback、終端後の操作可否"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-creation-dialog-busy-transitions"
-// lifecycle = "permanent"
-// impact = "利用者が取消応答待ちを認識し、送信済みproviderとの不一致や二重作成を起こさず失敗から回復できる"
-// distinction = "状態helperやmarkupだけの検査と異なり実hookのpoll・保留API・取消失敗をdialogへ結線し、操作と通知の契約を短いDOM testで保持する"
-// @end-test-value
 /** ポーリングで進行状態が変わっても取消処理中を維持し、取消に失敗すれば操作を再開できることを確認する。 */
 test("Auxiliary dialog keeps cancellation busy through polling and recovers controls after failure", async (t) => {
   const pendingCreate = deferred<AuxiliarySession>();

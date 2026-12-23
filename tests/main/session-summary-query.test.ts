@@ -8,18 +8,6 @@ import {
 } from "../../src-electron/session/session-summary-query.js";
 import { normalizeSessionSummaryInvalidation } from "../../src-shared/session/session-summary-invalidation.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session summary parserはpage、search query、open IDの上限とscope固有の入力制約を守る"
-// oracle = { type = "contract", ref = "src-electron/session/session-summary-query.ts" }
-// fault = "上限超過やopen queryの不正な組合せを受け入れ、正規化済みscope・query・IDを返さない"
-// observable = "parsed page request and thrown validation errors"
-// observation_boundary = "public-boundary"
-// scope = "Session summary page request parser"
-// lifecycle = "permanent"
-// impact = "Session一覧のpaging・検索・open ID取得が誤った対象や件数を返す"
-// distinction = "正常な正規化結果と各上限・scope制約の拒否を一つの公開parserで確認する"
-// @end-test-value
 /** 検索語やIDが正規化され、上限超過やopen取得と検索の併用が拒否されることを確認する。 */
 test("Session summary parser は page / query / open ID の上限を守る", () => {
   assert.deepEqual(
@@ -99,18 +87,6 @@ test("Session summary parser は page / query / open ID の上限を守る", () 
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Session summary cursorは発行時のscopeとnormalized queryが一致する場合だけ復元できる"
-// oracle = { type = "contract", ref = "src-electron/session/session-summary-query.ts" }
-// fault = "別scopeまたは別queryのcursorを受け入れ、異なるSession summary結果へpagingする"
-// observable = "decoded cursor or validation error"
-// observation_boundary = "public-boundary"
-// scope = "Session summary cursor scope and query binding"
-// lifecycle = "permanent"
-// impact = "一覧pagingが別の検索条件へ越境し、表示対象が不正になる"
-// distinction = "同じcursorをscope違いとquery違いで検証し、両方の拒否を確認する"
-// @end-test-value
 /** 発行時と同じ一覧範囲・検索語だけがカーソルの位置を復元できることを確認する。 */
 test("Session summary cursor は scope / normalized query の世代を跨がない", () => {
   const cursor = encodeSessionSummaryCursor(

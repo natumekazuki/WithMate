@@ -15,17 +15,6 @@ import { PreviewWheelZoomStepContext } from "../../src/settings/preview-zoom-set
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-// @test-value v2
-// kind = "contract"
-// claim = "画像のCtrl＋wheelは既定5ポイントと設定変更後の刻みを使い、設定変更だけでは倍率を変えず、buttonの10ポイント刻みと10〜800%の限界、低倍率Fitを守る"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 共通previewのCtrl＋wheel操作" }
-// fault = "連続wheelが古い倍率を使って取りこぼされる、限界を超える、低倍率Fitで縮小すると拡大へ反転する、または通常wheelもcancelする"
-// observable = "倍率buttonのtextとFit状態、画像のstyle.zoom、wheelのdefaultPrevented"
-// observation_boundary = "component-behavior"
-// scope = "共有ImageViewportの画像load・wheel入力から表示倍率への反映"
-// lifecycle = "permanent"
-// distinction = "既存のFit計算とbutton testが確認しないnative wheelの接続・連続入力・上下限を小さいDOM fixtureで確認する"
-// @end-test-value
 /** 画像への Ctrl＋ホイールが通常スクロールと区別され、連続入力、設定した刻み、倍率の上下限と低倍率 Fit を守ることを表示とイベントから確かめる。 */
 test("画像のCtrl＋wheelはFitから拡縮し連続入力と上下限を守る", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');

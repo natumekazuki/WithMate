@@ -101,16 +101,6 @@ async function cli(
   return { exit, value: JSON.parse(output) as Record<string, unknown> };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "配布CLIとMCPは子Main・管理SubagentのCharacterを自動選定し、指名できないことを同じ内容で案内する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
-// fault = "Characterの指名可否が案内から消えるか、配布CLIとMCPで案内が食い違う"
-// observable = "配布CLIのhelp出力とSDKのtools/listに含まれる公開説明"
-// observation_boundary = "public-boundary"
-// scope = "child-creation-character-help"
-// lifecycle = "permanent"
-// @end-test-value
 /** 配布CLIとMCPで、指名できないことが子の作成前に分かるようにする。 */
 test("bundled CLI and MCP describe automatic Character assignment", async () => {
   const bundle = (await import(
@@ -157,18 +147,6 @@ test("bundled CLI and MCP describe automatic Character assignment", async () => 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "配布CLIとMCPは同じMainの確定スレッドで保存メッセージ・実行・操作を絞り、無効な相手や世代を全履歴へ戻さない"
-// oracle = { type = "contract", ref = "docs/design/session-history.md#通常sessionの保存実行読取" }
-// fault = "配布側だけthreadを失う、他枠や所属不明のログを混ぜる、相手自身の履歴に置き換える、または相手が不一致でも全履歴を返す"
-// observable = "配布CLIとSDK MCPの成功結果、total・元のseq、失敗コードとCLI exit"
-// observation_boundary = "public-boundary"
-// scope = "合成SQLite → Session管理runtime／application → 配布bundleとSDK MCP（HTTP exchangeのみfixture）"
-// lifecycle = "permanent"
-// impact = "会話の文脈に無関係な本文を取得したり、要求した枠の履歴を読めなくなる"
-// distinction = "storage単体と操作schema比較だけでは配布bundleのparser・実application・両入口の失敗出力を一緒に検証しない"
-// @end-test-value
 /** 配布 CLI と SDK MCP は保存済み Main の同じ会話スレッドを絞り込み、世代が古いスレッドを全履歴へ拡大せず同じ失敗を返す。 */
 test("bundled CLI and MCP read the same Main thread through the persisted runtime", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-thread-api-"));
@@ -849,19 +827,10 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session MCPは運用設定の置換・解除と、ホストコマンドの即時実行と予約を、各操作の作用に応じてtools/listで通知する"
-// oracle = { type = "contract", ref = "GitHub #944; https://modelcontextprotocol.io/specification/2025-11-25/schema#toolannotations" }
-// fault = "設定の置換・解除を追加のみと通知する、または設定とquotaの照会を更新操作として通知する"
-// observable = "SDK clientのtools/list応答に含まれるreadOnlyHint、destructiveHint、openWorldHint"
-// observation_boundary = "public-boundary"
-// scope = "Session MCP運用設定7操作の公開注釈"
-// lifecycle = "permanent"
-// impact = "MCP clientが既存設定を失い得る操作を追加のみと誤認する"
-// distinction = "入力・結果のparityや型検査では、SDKを介したtools/listの操作属性を検出できない"
-// @end-test-value
-/** 照会や方針の更新だけでなく、予約からも生じ得るホストコマンドの作用を示す。 */
+/**
+ * 照会や方針の更新だけでなく、予約からも生じ得るホストコマンドの作用を示す。
+ * 設定の置換や解除では既存の値が失われるため、単なる追加とは区別する。
+ */
 test("MCP tools list distinguishes read-only queries, policy replacement, and host command effects", async () => {
   const server = createWithMateSessionMcpServer({ env, connection });
   const client = new Client({
@@ -911,18 +880,6 @@ test("MCP tools list distinguishes read-only queries, policy replacement, and ho
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "CLIとMCPは全操作で同じ公開入力スキーマを示し、子作成・通常送信ではModel・Depthを受け付ける閉じた入力契約を示す"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "一方の入口だけで入力項目が増減する、Model・Depthの指定を公開しなくなる、または未宣言項目を許容すると通知する"
-// observable = "SDK MCPのtools/listとCLI schemaの入力項目・必須項目、およびadditionalProperties"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCPのtools/listとbound CLIのschema"
-// lifecycle = "permanent"
-// impact = "入口によって送信・作成の入力が変わるか、未対応の指定を有効な入力と誤認する"
-// distinction = "実Storageの受付テストは実行結果を確認するが、利用者へ公開される入力の一致と閉じた境界までは確認しない"
-// @end-test-value
 /** 全操作の公開入力スキーマを揃え、子作成と通常送信には Model・Depth を示しつつ未宣言フィールドを許容しない。 */
 test("CLI and MCP publish the same input schemas for all Session operations", async () => {
   /** スキーマを調べただけで Session 操作へ進む回帰を検出する。 */
@@ -1007,17 +964,6 @@ test("CLI and MCP publish the same input schemas for all Session operations", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session MCPとbound CLIは保存実行設定・Coordination自然文投影・送信全文を含む同一binding/turn付き操作と結果・拒否を共有し、queue requestIdはUUIDのみ受け付け、送信応答喪失を未適用と偽らない"
-// oracle = { type = "contract", ref = "GitHub #835 MCPとbound CLIの入力・結果・拒否の同一契約" }
-// fault = "CLIが別actorで実行する、保存実行設定や送信本文を落とす、非UUIDをdispatchするかenqueue通信失敗をeffect noneとして返す"
-// observable = "SDK MCPとCLIのstructured結果と保存実行設定・Coordination自然文投影・送信全文、dispatch identity、非UUIDの拒否とdispatch未実行、enqueue effect unknown"
-// observation_boundary = "public-boundary"
-// scope = "session-cli-mcp"
-// lifecycle = "permanent"
-// distinction = "schemaやapplication単体では実CLIとSDK MCPの接続契約と応答喪失を検出できない"
-// @end-test-value
 /** CLI と MCP が全操作の binding・Turn・結果を揃え、非 UUID を送信前に拒み、更新応答の喪失を未適用と取り違えないことを確認する。 */
 test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", async () => {
   const calls: unknown[] = [];
@@ -1999,17 +1945,6 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MCPと配布CLIはenqueueの明示配送タイミングと本文の正規化を維持し、不正値は共通エラーで送信前に拒否し、遅延receiptの送信元状態を返す"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "片側入口がdeliveryTimingを削除または不正値をdispatchし、sourceTurnPhaseを欠落させる"
-// observable = "両入口のdispatch body、receipt.sourceTurnPhase、不正値の構造化エラーとdispatch件数不変、公開schemaとhelp"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCPとbound CLIのenqueue/get_receipt入力・結果・利用説明"
-// lifecycle = "permanent"
-// distinction = "型検査だけでは外部JSONの不正値や実入口によるfield欠落を検出できない"
-// @end-test-value
 /** 両入口で明示の配信タイミングと送信元 Turn の状態を保持し、未定義の値を runtime に渡さない。スキーマと CLI ヘルプにも有効な候補が載ることを確認する。 */
 test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", async () => {
   const { runWithMateSessionCli: runBundled } = (await import(
@@ -2155,18 +2090,6 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "bound CLIとMCPは実保存の自己・直属子Directoryを同じ契約で追加・読取・解除し、無効pathと無関係Sessionを拒否する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api; docs/runbooks/development-workflow.md MCPとCLIの機能・操作契約" }
-// fault = "片入口が別Sessionを操作する、追加・解除がDBへ届かない、無効pathを受け入れる、または実ファイルを削除する"
-// observable = "両入口の結果と拒否、DBから再読込したMain別一覧、解除後の実ファイル"
-// observation_boundary = "public-boundary"
-// scope = "SessionStorage → directory management → Session runtime → SDK MCP/bound CLI"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// distinction = "手製の全操作parity fixtureやservice単体では実保存と両入口の結合を確認できない"
-// @end-test-value
 /** 両入口で自分と直属の子の追加ディレクトリを保存・参照・解除し、無関係な Session と相対パスを拒否する。解除後も実ファイルは残る。 */
 test("directory management crosses persisted Session runtime, MCP and CLI", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-directory-api-"));
@@ -2420,17 +2343,6 @@ test("directory management crosses persisted Session runtime, MCP and CLI", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実保存のCoordination詳細はMCPとbound CLIで同じtargetと回答を返し、起票元だけの取得で回答を確定する"
-// oracle = { type = "contract", ref = "src-electron/coordination/coordination-dispatch.ts; docs/runbooks/development-workflow.md MCPとCLIの機能・操作契約" }
-// fault = "片方の入口で取得を確定しない、他Sessionの取得で確定する、またはAuxiliary所属Main identityを失う"
-// observable = "両入口の成功結果・record ID・initiatorTarget・取得済み状態、MCPの操作属性"
-// observation_boundary = "public-boundary"
-// scope = "CoordinationStorageV7 → CoordinationApplicationService → SessionManagementRuntimeService → SDK MCP/bound CLI（HTTP exchangeのみin-process adapter）"
-// lifecycle = "permanent"
-// distinction = "全操作parityの手製成功fixtureでは実保存projectionと公開success schemaの不一致を検出できない"
-// @end-test-value
 /** 実保存された相談を CLI と MCP で同じ形で読み、Auxiliary の所属 Main を失わず、起票元自身の取得だけが回答を取得済みにすることを確認する。 */
 test("saved Coordination details cross the real application and both public schemas", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-coordination-api-"));
@@ -2724,16 +2636,6 @@ test("saved Coordination details cross the real application and both public sche
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "配布Session CLIのバンドルと公開schema出力にGUI固有の実行読取・会話スレッド操作やフィールドが混入しない"
-// oracle = { type = "contract", ref = "src-shared/session/session-execution-window-contract.ts; src-shared/session/session-execution-read.ts; src-shared/session/conversation-threads.ts" }
-// fault = "GUI専用の実行読取・会話スレッドスキーマが公開契約側へ戻り、GUI項目変更が配布CLIに波及する"
-// observable = "resources/cli/withmate-session.mjsの本文と配布CLIのschemaコマンド出力"
-// observation_boundary = "public-boundary"
-// scope = "session-cli-window-contract-separation"
-// lifecycle = "permanent"
-// @end-test-value
 /** GUI固有の操作名と結果フィールドが配布CLIバンドルや公開操作一覧へ漏れ込まないことを検査する。 */
 test("bundled Session CLI excludes GUI-only execution read definitions", async () => {
   const bundlePath = new URL(

@@ -118,18 +118,6 @@ test("Monitor Clear は別窓や世代のない要求と Auxiliary を拒否す�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitorのcontext menu IPCはHomeの実Window identityからのAgent strict requestを変換せずdelegateへ渡し、それ以外のsenderや不正requestを拒否する"
-// oracle = { type = "contract", ref = "Session Monitor context menu IPC request boundary" }
-// fault = "Home Windowが存在するだけで許可される、許可外senderや不正なkind、Session ID、座標、nested/top-level余分なfieldがnative menu delegateへ到達する、または公開channelにhandlerが登録されない"
-// observable = "登録handlerの存在、sender-bearing eventから解決されたWindowの認可、delegateへ渡されたrequest、invalid requestのTypeError"
-// observation_boundary = "public-boundary"
-// scope = "Main IPC Session Monitor context menu handler"
-// lifecycle = "permanent"
-// impact = "Monitorから対象外Windowを閉じる入力をMainのmenu処理へ通さない"
-// distinction = "native menu itemのkind dispatchやpreload channel変換とは分離してMainのrequest validationを検証する"
-// @end-test-value
 /** HomeのMonitorからの要求を変換せずメニュー処理へ渡し、別Windowと不正な要求を拒否する。 */
 test("Session Monitor context menu IPCはstrict requestをdelegateへ渡す", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
@@ -184,16 +172,6 @@ test("Session Monitor context menu IPCはstrict requestをdelegateへ渡す", as
   assert.deepEqual(unauthorizedRequests, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HomeのMonitorから管理子を開くと正しい親と子の世代を渡し、同じ指定を他のWindowから送っても開かない"
-// oracle = { type = "contract", ref = "Issue #658 B: Home Monitorの操作と送信元照合を維持" }
-// fault = "Monitor整理時に認可を外して他のWindowから管理子を開けるか、Homeから親子を区別した遷移ができなくなる"
-// observable = "公開channelから受け取った親ID・子ID・世代と、非Homeからのrejection"
-// observation_boundary = "public-boundary"
-// scope = "Main IPC Homeからの管理子の表示先選択"
-// lifecycle = "permanent"
-// @end-test-value
 /** 通常の Session オープンと分岐する管理子の表示先選択も、Home の所有元照合を通る。 */
 test("管理子の表示先選択はHomeからだけ開ける", async () => {
   const selection = {

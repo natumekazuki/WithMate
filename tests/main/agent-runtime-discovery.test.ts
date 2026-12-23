@@ -87,18 +87,6 @@ async function registryFixture(t: TestContext) {
   };
 }
 
-// @test-value v2
-// kind = "security"
-// claim = "共有registryのfreshな複数候補はcredential欠損を含めてambiguousになり、唯一の候補でもcredential欠損なら選択しない"
-// oracle = { type = "adr", ref = "docs/adr/023-multi-instance-runtime-discovery.md: credential欠損を含むactive集合と選択; docs/adr/036-memory-affect-removal.md: 共有runtime維持" }
-// fault = "credential欠損entryを候補から除外して他instanceを暗黙選択するか、利用可能credentialなしで選択する"
-// observable = "resolveAgentRuntimeApiのerror codeとactive候補のapplication/generation identity集合"
-// observation_boundary = "public-boundary"
-// scope = "agent-runtime canonical registryのunbound候補選択（synthetic file fixture、実通信なし）"
-// lifecycle = "permanent"
-// distinction = "registry列挙testと異なりresolverの候補集合・選択判定を実行する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 新しい候補はcredentialを欠いても候補集合に残し、曖昧なときに別候補を選ばないことを確認する。 */
 test("fresh候補はcredential欠損でも選択集合に残してfail-closedにする", async (t) => {
   for (const scenario of [
@@ -165,18 +153,6 @@ test("fresh候補はcredential欠損でも選択集合に残してfail-closedに
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "bound resolverはenvのapplication/generationへ固定し、別instance・旧generation・selector欠落でoperator選択へdowngradeしない"
-// oracle = { type = "adr", ref = "docs/adr/023-multi-instance-runtime-discovery.md: binding-required exact selection; docs/adr/036-memory-affect-removal.md: 共有認可維持" }
-// fault = "bound owner不在や旧generationで別ownerへrebindするか、selector欠落をunboundとして受理する"
-// observable = "resolverのinstance mismatch・generation changed・selector invalid codeとchallenge呼出数0"
-// observation_boundary = "public-boundary"
-// scope = "agent-runtime binding-required registry解決（operation dispatchは実行しない）"
-// lifecycle = "permanent"
-// distinction = "発行済みtokenの失効testではなく、接続先選択前のenv selectorを確認する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** bindingの識別子が未指定または不一致の場合、CLI引数や別候補への通信で補わないことを確認する。 */
 test("bound selectorの不一致と欠落は別ownerへfallbackしない", async (t) => {
   const fixture = await registryFixture(t);
@@ -239,18 +215,6 @@ test("bound selectorの不一致と欠落は別ownerへfallbackしない", async
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "expired leaseは指定instanceだけをowner challengeし、成功なら同ownerを選択、失敗ならstaleとし非対象instanceへchallengeしない"
-// oracle = { type = "adr", ref = "docs/adr/023-multi-instance-runtime-discovery.md: leaseと明示selector; docs/adr/036-memory-affect-removal.md: instance/generation照合維持" }
-// fault = "非対象ownerへchallengeするか、lease期限だけで接続を拒否するか、失敗したchallengeをactiveにする"
-// observable = "challenge先URL集合、選択されたapplication/generation、stale codeと候補active値"
-// observation_boundary = "public-boundary"
-// scope = "canonical registry expired候補の選択とowner HMAC判定（fetch応答のみ注入）"
-// lifecycle = "permanent"
-// distinction = "単一正常ownerのhost testでは区別できないselector外通信と期限切れ候補の再判定を扱う"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 期限切れ候補のうちselectorに合う一件だけを照会し、応答の検証成功時だけactiveにする。 */
 test("expired候補はselector内だけをchallengeし結果からactiveを判定する", async (t) => {
   const fixture = await registryFixture(t);

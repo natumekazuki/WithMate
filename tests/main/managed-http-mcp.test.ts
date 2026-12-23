@@ -7,19 +7,6 @@ import {
   mergeDefinedProviderEnv,
 } from "../../src-electron/providers/provider-agent-runtime-binding.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "HTTP MCP credentialはCodexの当turnだけに環境注入され、背景envへ継承されず、provider投影の文字列とobject keyから除去される"
-// oracle = { type = "contract", ref = "docs/adr/027-shared-localhost-http-mcp-turn-identity.md" }
-// fault = "親envのtokenを再利用する、別providerへ追加envを注入する、またはtokenを投影本文とobject keyに残す"
-// observable = "生成されたforegroundとbackgroundのenv、およびredactorの文字列とobject出力"
-// observation_boundary = "component-behavior"
-// scope = "managed HTTP MCP credential process env and output projection"
-// lifecycle = "permanent"
-// impact = "別actorのcredentialが背景実行へ流用されるか、短命credentialが監査と利用者表示へ漏れる"
-// distinction = "型検査と既存binding testはHTTP tokenの独立したenv名や秘匿化を検証しない。通信なしの小さな固定入力で境界を継続確認する"
-// risk_tags = ["privacy", "authentication"]
-// @end-test-value
 /** 当該Codexターンの環境だけにHTTP MCPトークンを渡し、継承した旧値と表示用の値・キーには残さない。 */
 it("HTTP MCP tokenのenv ownershipと投影秘匿化を保つ", () => {
   const binding: ProviderAgentRuntimeBindingProjection = {

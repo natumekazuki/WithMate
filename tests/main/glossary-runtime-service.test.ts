@@ -264,18 +264,6 @@ describe("GLOSSARY-CHECKOUT-AUTHORITY runtime service", () => {
 
 /** 用語集更新に必要な実行中ターン、明示依頼、登録枠の扱いを検証する。 */
 describe("Glossary runtime mutation policy", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "explicit MCP createはcurrent turn capability付きで保存しupdateは明示依頼marker欠落を拒否する"
-  // oracle = { type = "adr", ref = "docs/adr/027-shared-localhost-http-mcp-turn-identity.md; docs/adr/022-repository-glossary-boundary.md" }
-  // fault = "current turn capabilityのあるcreateを拒否する、または明示依頼markerなしにupdateする"
-  // observable = "createのapplied結果とupdateのinvalid request応答"
-  // observation_boundary = "public-boundary"
-  // scope = "Glossary runtime explicit mutation authority"
-  // lifecycle = "permanent"
-  // impact = "正当な明示変更を妨げるかユーザー未承認の用語変更を許可する"
-  // distinction = "schema単体testはruntime turnとapplication保存の組込みを通らない"
-  // @end-test-value
   /** 有効ターンの明示登録は適用し、明示依頼を示さない更新要求は入力検証で拒否する。 */
   it("explicit createをapplication serviceへ委譲し、update/deleteの明示依頼markerをschemaで要求する", async () => {
     const root = await createRepository();
@@ -310,18 +298,6 @@ describe("Glossary runtime mutation policy", () => {
     runtime.endProviderTurn(turn.handle);
   });
 
-  // @test-value v2
-  // kind = "security"
-  // claim = "actor解決待ちで終了したturnのGlossary createは次turnへ再帰属せずeffect noneで拒否する"
-  // oracle = { type = "adr", ref = "docs/adr/027-shared-localhost-http-mcp-turn-identity.md" }
-  // fault = "非同期actor解決後にcurrent turnを再取得し旧requestへ新turn権限を与える"
-  // observable = "旧requestの拒否effectとglossary file不在、新turn createのapplied結果"
-  // observation_boundary = "public-boundary"
-  // scope = "GlossaryRuntimeServiceの非同期actor authorizerとcaptured turn境界"
-  // lifecycle = "permanent"
-  // impact = "終了済みproviderが次turnの権限でrepository用語を変更することを防ぐ"
-  // distinction = "静的stale capability testではauthorizer待ち中のturn切替を再現しない"
-  // @end-test-value
   /** 主体照会の途中で終わった要求は書き込まず、後続ターンの正規要求だけが適用される。 */
   it("actor解決中に終了したGlossary turnは次turnへ付け替えない", async () => {
     const root = await createRepository();
@@ -374,18 +350,6 @@ describe("Glossary runtime mutation policy", () => {
     runtime.endProviderTurn(next.handle);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "proactive createは非同期Settings値が欠落・不正ならfallbackせず拒否する"
-  // oracle = { type = "contract", ref = "docs/adr/022-repository-glossary-boundary.md; docs/adr/024-provider-common-memory-mcp-boundary.md" }
-  // fault = "非同期Settings値を待たずにfallbackまたはmutationを許可する"
-  // observable = "proactive createの拒否結果とglossary fileの不在"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-runtime-mutation-policy"
-  // lifecycle = "permanent"
-  // impact = "不正なSettings値でGlossary mutationを許可するとprovider turnのquota契約を迂回する"
-  // distinction = "型検査ではなく実runtimeの拒否statusと永続化不在を確認する"
-  // @end-test-value
   /** 自発登録の上限を判定できない場合に既定枠での登録を許さず、ファイルも作らない。 */
   it("proactive createはSettings値が欠落・不正ならfallbackせず拒否する", async () => {
     const root = await createRepository();
@@ -415,18 +379,6 @@ describe("Glossary runtime mutation policy", () => {
     runtime.endProviderTurn(turn.handle);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "同じturnでは完全同一retryだけを許し、複数proactive callでSettings上限を迂回させない"
-  // oracle = { type = "contract", ref = "docs/adr/022-repository-glossary-boundary.md; docs/adr/024-provider-common-memory-mcp-boundary.md" }
-  // fault = "同一turnの異なるproactive requestを重複適用してSettings上限を迂回する"
-  // observable = "各proactive responseのoutcome/statusと保存済みglossary entries"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-runtime-mutation-policy"
-  // lifecycle = "permanent"
-  // impact = "retry判定を誤ると同一turnのquota上限を超えて副作用を重複適用する"
-  // distinction = "単一mutationの成功ではなくretry収束と複数callのquota境界を確認する"
-  // @end-test-value
   /** 同一要求の再試行は収束させ、別要求や分割送信で同じターンの登録枠を超えない。 */
   it("同じturnでは完全同一retryだけを許し、複数proactive callでSettings上限を迂回させない", async () => {
     const root = await createRepository();
@@ -527,18 +479,6 @@ describe("Glossary runtime mutation policy", () => {
     runtime.endProviderTurn(rejectedTurn.handle);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "前turnの遅延proactive requestを次turnのquotaへ誤帰属させない"
-  // oracle = { type = "contract", ref = "docs/adr/022-repository-glossary-boundary.md; docs/adr/024-provider-common-memory-mcp-boundary.md" }
-  // fault = "失効したturn capabilityを次turnの非同期quotaへ誤帰属してmutationを許可する"
-  // observable = "遅延requestの拒否とcurrent turn requestの適用結果"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-runtime-mutation-policy"
-  // lifecycle = "permanent"
-  // impact = "失効turnのrequestを次turnへ帰属すると権限外のGlossary mutationが実行される"
-  // distinction = "同一turn内quotaではなくturn capabilityの世代境界を確認する"
-  // @end-test-value
   /** 後着の旧ターン要求を拒否し、新ターンの正規要求に割り当てた枠を残す。 */
   it("前turnの遅延proactive requestを次turnのquotaへ誤帰属させない", async () => {
     const root = await createRepository();
@@ -589,18 +529,6 @@ describe("Glossary runtime mutation policy", () => {
 
 /** CLIとMCPからの実交換における認証・権限・保存の共通境界を検証する。 */
 describe("Glossary authenticated runtime exchange", () => {
-  // @test-value v2
-  // kind = "security"
-  // claim = "認証済みCLI/MCPはbindingなしの明示repositoryで9操作を実行し、認証・binding scope・明示依頼・CASを迂回しない"
-  // oracle = { type = "contract", ref = "docs/runbooks/repository-glossary.md#Managed Skill、MCP、CLI" }
-  // fault = "repository指定を無認証で許可する、無効bindingを捨てる、または既存fileの競合を上書きする"
-  // observable = "実HTTP exchangeのstatus/code/outcomeと保存fileのentry値"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-authenticated-explicit-repository"
-  // lifecycle = "permanent"
-  // distinction = "mock parityでは検出できない実認証とruntime認可からapplication/file commitまでを両adapterで確認する"
-  // impact = "Sessionを持たない利用の権限逸脱と意図しないrepository上書きを防ぐ"
-  // @end-test-value
   /** 明示リポジトリに対する両アダプターの操作が、認証・バインディング・更新時の版照合を維持する。 */
   it("CLIとMCPは明示repositoryで同じ保存契約を使い認証とscopeを維持する", async () => {
     const root = await createRepository();
@@ -818,18 +746,6 @@ describe("Glossary authenticated runtime exchange", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Glossaryのauthenticated exchangeはMCP/CLI adapterへ同じapplication routeをdispatchし、direct HTTPを公開しない"
-  // oracle = { type = "contract", ref = "docs/adr/022-repository-glossary-boundary.md; docs/adr/024-provider-common-memory-mcp-boundary.md" }
-  // fault = "MCP/CLI routeのauthorityを迂回してdirect HTTPへGlossary operationを公開する"
-  // observable = "MCP・CLI・direct HTTP・extension exchangeのstatusと保存結果"
-  // observation_boundary = "public-boundary"
-  // scope = "glossary-authenticated-runtime-exchange"
-  // lifecycle = "permanent"
-  // impact = "公開境界を誤るとbinding/turn capabilityを経由しないGlossary mutationが実行される"
-  // distinction = "単なるschema検証ではなくtransportごとのdispatch可否とpayload上限を実観測する"
-  // @end-test-value
   /** 認証済みCLIとMCPは同じ用語集処理に到達するが、直接のHTTPパスは公開されない。 */
   it("MCPとCLI adapterを同じschema・authority・application serviceへdispatchし、direct HTTPは公開しない", async () => {
     const root = await createRepository();

@@ -10,18 +10,6 @@ import {
 } from "../../src-shared/session/session-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "実行中Mainでも次送信用の設定を変更でき、読み取り専用、非対応、同一選択では保存しない"
-// oracle = { type = "contract", ref = "src/chat/runtime/main-session-mutation-operations.ts" }
-// fault = "実行中の選択を拒否する、元Sessionを書き換える、非対応の自動審査を受け付ける"
-// observable = "保存した実行設定、変更前の捕捉値、拒否時の戻り値と保存件数"
-// observation_boundary = "public-boundary"
-// scope = "main runtime option running selection"
-// lifecycle = "permanent"
-// impact = "次依頼を準備できず、または現在Turnの条件が予期せず変わる"
-// distinction = "service testではRenderer helperのrunning拒否とprovider別分岐を通らない"
-// @end-test-value
 /** 実行中のTurnに捕捉された設定を保持しつつ、次送信用の設定変更に許可条件が適用されることを確認する。 */
 test("実行中Mainは次送信用の対応設定を編集できる", async () => {
   const session: Session = {
