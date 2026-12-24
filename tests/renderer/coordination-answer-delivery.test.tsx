@@ -116,18 +116,6 @@ function harness(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "保存回答の実receiptを起票元へ照会し、初回は照会だけをbusyと示し、再照会では取得済み配送状態を保つ。配送完了を受信Turn完了や回答利用と混同しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Coordinationの保存・配送・利用; docs/design/ui-design-guidelines.md 読込・空・失敗" }
-// fault = "別のSessionやreceiptを読む、配送照会で回答本文や取得済み配送を隠す、または受付完了をTurn完了や回答利用として表示する"
-// observable = "実paneの配送statusとexact target/receiptの読取、初回待ちのaccessible statusと回答本文、再照会の保持状態、pane非表示中の購読解除"
-// observation_boundary = "consumer"
-// scope = "CoordinationPaneの最新保存回答からexecution読取まで。storageとIPCはfixture"
-// lifecycle = "permanent"
-// impact = "利用者が別の応答を確認する、または未完了の処理を完了と誤認する"
-// distinction = "保存serviceと型検査だけではrendererのtarget固定と表示を確認できない"
-// @end-test-value
 /** 初回照会中も回答本文が読め、取得した配送済み状態は再照会中も残ることを、起票元の正確な受領票・受信 Turn の状態・非表示時の購読解除と合わせて確認する。 */
 test("saved answer reads the exact delivery without claiming the recipient turn is complete", async () => {
   let turnState = "running";
@@ -247,18 +235,6 @@ test("saved answer reads the exact delivery without claiming the recipient turn 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "回答配送を確認できない時は不明と示し、同じreceiptの再読取で失敗を判別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Coordinationの保存・配送・回復" }
-// fault = "取得失敗を配送成功に見せる、または再確認時に別のSessionやreceiptへfallbackする"
-// observable = "Delivery Unknown/Failedと明示retry後のexact target/receiptへの読取"
-// observation_boundary = "consumer"
-// scope = "保存回答の配送状態の読取と再試行。storageとIPC認可はfixture"
-// lifecycle = "permanent"
-// impact = "未確認の配送を成功と誤認し、相談を放置する"
-// distinction = "共通reader単体はCoordination回答からの宛先固定と利用者向け不明表示を確認しない"
-// @end-test-value
 /** 保存済み受領票を読めない場合は配送不明とし、同じ宛先と受領票を明示再試行した結果で配送失敗と区別することを確認する。 */
 test("answer delivery preserves unknown and failure for the exact receipt", async () => {
   let unavailable = true;
@@ -310,17 +286,6 @@ test("answer delivery preserves unknown and failure for the exact receipt", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ開始入力とTurnが表す失敗を一度だけ表示し、追加配送自身の失敗、配送結果不明、確定した成功は潰さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Coordinationの最新回答と配送状態" }
-// fault = "保存された同じTurnの失敗を配送と二重に表示する、または追加配送の独立した失敗・結果不明をTurn失敗へ読み替える"
-// observable = "正確なreceiptの読取応答ごとに実CoordinationAnswerDeliveryが表示する一つのstatus"
-// observation_boundary = "consumer"
-// scope = "Coordinationの保存回答に付く開始・追加配送およびTurnの表示。IPC応答だけを置換"
-// lifecycle = "permanent"
-// distinction = "既存の取得Retryテストと異なり、同じphaseでも開始と追加の意味が違う場合を検証する"
-// @end-test-value
 /** 失敗の重複表示を省くのは開始入力と保存 Turn が一致する場合だけで、別の配送の失敗や結果不明は独立して示すことを確認する。 */
 test("only the matching start input shares its failure with the saved turn", async () => {
   const start = { kind: "start", inputSeq: 10 };

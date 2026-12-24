@@ -57,8 +57,8 @@ import { LocalPrOverviewService } from "../../src-electron/local-pr/local-pr-ove
 import { resolveGitRepository } from "../../src-electron/repository/git-repository.js";
 import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { excludeLocalPrReviewActor } from "../../src-electron/local-pr/local-pr-review.js";
 
 const actor = {
@@ -1062,7 +1062,7 @@ async function fixture(
   const root = path.join(folder, "repo");
   const source = path.join(folder, "source");
   await mkdir(root);
-  let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let worker: ReturnType<typeof createStorageWorkerBundle> | undefined;
   let activeService: LocalPrService | undefined;
   /** 一時リポジトリを削除する前に、実 SQLite を所有する Worker を閉じる。 */
   t.after(async () => {
@@ -1122,7 +1122,7 @@ async function fixture(
     completion: LocalPrCiCompletion;
     savedState: string | undefined;
   }> = [];
-  const dbPath = path.join(folder, APP_DATABASE_V6_FILENAME);
+  const dbPath = path.join(folder, APP_DATABASE_FILENAME);
   let overrideSave:
     | ((save: LocalPrStore["saveLocalPr"]) => LocalPrStore["saveLocalPr"])
     | undefined;
@@ -1253,7 +1253,7 @@ async function fixture(
   /** 同じ一時 DB を新しい Worker で開き、永続化を再起動越しに確認できるようにする。 */
   const restart = async () => {
     await worker?.client.close();
-    worker = createV6StorageWorkerBundle({ dbPath, userDataPath: folder });
+    worker = createStorageWorkerBundle({ dbPath, userDataPath: folder });
     await worker.initialize();
   };
   await restart();
@@ -1532,18 +1532,6 @@ async function startChatTurn(f: Awaited<ReturnType<typeof fixture>>) {
   return { target, turn, session };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "確定したAgent操作だけが実行元Turnに残り、PR保存と分離しない"
-// oracle = { type = "contract", ref = "src-electron/local-pr/local-pr-store.ts#LocalPrStorage" }
-// fault = "失敗やGUI操作も記録する、別Turnへ出す、リンク失敗時にPR状態だけ保存する"
-// observable = "実SQLite WorkerのPR詳細と実行元・別実行元でのリンク読取"
-// observation_boundary = "consumer"
-// scope = "実GitとSQLite Workerを通るAgent操作と会話リンクの読取"
-// lifecycle = "permanent"
-// impact = "会話から保存済み結果に到達できないか、誤った会話へ誘導される"
-// distinction = "PR詳細の既存テストだけでは、同時保存と実行元への帰属を検査できない"
-// @end-test-value
 /** 実PRの保存と同時に、確定した操作だけを実行元の会話へ残す。 */
 test("Local PR saves only committed agent chat links for the exact source turn", async (t) => {
   const f = await fixture(t);

@@ -113,16 +113,6 @@ test("only a Session link entry authorizes its exact normal reload URL", async (
   assert.equal(loader.isAppDocument(window, reloaded), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "WindowEntryLoader は dev server 使用時に loadURL する"
-// oracle = { type = "contract", ref = "src-electron/window-entry-loader.ts" }
-// fault = "dev serverの各画面URLを誤り、Session IDやtokenをURL encodeせず別targetを開く"
-// observable = "loadURLへ渡されたHome、Session、Diff、File Preview、Boot、Character EditorのURL一覧"
-// observation_boundary = "public-boundary"
-// scope = "scripts/tests/window-entry-loader.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 開発時は各画面のエントリーを URL で開き、ID とトークンを符号化する。 */
 test("WindowEntryLoader は dev server 使用時に loadURL する", async () => {
   const stub = createWindowStub();
@@ -164,16 +154,6 @@ test("WindowEntryLoader は dev server 使用時に loadURL する", async () =>
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "buildChatEntrySearchはagent SessionとAuxiliary IDをsession.html queryへ組み立てる"
-// oracle = { type = "contract", ref = "src-electron/window-entry-loader.ts" }
-// fault = "Session IDまたは任意のAuxiliary IDをqueryから落とすかURL encodeを誤る"
-// observable = "Session単独およびAuxiliary付きのquery文字列"
-// observation_boundary = "public-boundary"
-// scope = "scripts/tests/window-entry-loader.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 親セッションだけの場合と補助セッションを選ぶ場合の検索文字列を照合する。 */
 test("buildChatEntrySearch は chat mode ごとの session.html query を組み立てる", () => {
   assert.equal(
@@ -190,17 +170,6 @@ test("buildChatEntrySearch は chat mode ごとの session.html query を組み�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "新規Session Windowのdev/prod session.html load経路は、親Session IDとAuxiliary Session IDをqueryへ保持する"
-// oracle = { type = "contract", ref = "ChatEntryMode and session.html location contract" }
-// fault = "devまたはproductionのsession.html load経路でAuxiliary Session IDをqueryへ渡さず、対象Auxiliaryの初期選択情報を失う"
-// observable = "WindowEntryLoaderのloadURL/loadFileへ渡したsession.html URLまたはquery"
-// observation_boundary = "public-boundary"
-// scope = "window-entry-auxiliary-navigation"
-// lifecycle = "permanent"
-// distinction = "通常のchat mode query testとは分離し、新規Windowのentry loaderがdev/prod共通queryを保持することを専用に検証する"
-// @end-test-value
 /** URL 読み込みとファイル読み込みのどちらでも補助セッションの初期選択を保つ。 */
 test("WindowEntryLoader はAuxiliary対象のagent queryをdev/prodで保持する", async () => {
   const devStub = createWindowStub();
@@ -242,16 +211,6 @@ test("WindowEntryLoader はAuxiliary対象のagent queryをdev/prodで保持す�
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "WindowEntryLoader は production build で loadFile する"
-// oracle = { type = "contract", ref = "src-electron/window-entry-loader.ts" }
-// fault = "productionのdist内entryを誤り、画面選択やtokenをloadFileのsearchから落とす"
-// observable = "loadFileへ渡されたHTML pathとsearchの一覧"
-// observation_boundary = "public-boundary"
-// scope = "scripts/tests/window-entry-loader.test.ts"
-// lifecycle = "permanent"
-// @end-test-value
 /** 配布時は出力先の HTML を開き、画面モードやトークンを検索文字列として渡す。 */
 test("WindowEntryLoader は production build で loadFile する", async () => {
   const stub = createWindowStub();

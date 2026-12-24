@@ -185,18 +185,6 @@ test("embedded copies of one file keep independent colors and reopen white", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HTML previewは可視世代の出自・partitionをguestへ渡し、旧完了を無視してready・失敗・keyboardの状態を現在世代へ反映する"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation; docs/design/ui-design-guidelines.md#読込空失敗" }
-// fault = "旧URLを表示する、画面外や失敗後もguestを実行する、画面外の未取得を読込中として表示する、誤ったsource/partitionを渡す、またはfocus/Findを接続しない"
-// observable = "webviewのsrc/title/partition、mountのsourceとdispose、busy・alert・status、activeElementとFind callback"
-// observation_boundary = "component-behavior"
-// scope = "HtmlPreviewの可視性・非同期mount登録からwebviewとrenderer状態へのlifecycle"
-// lifecycle = "permanent"
-// impact = "画面外HTMLの実行継続、誤った本文の実行、親画面へのアクセス、keyboardでappへ戻れない状態を防ぐ"
-// distinction = "配信service testや型検査ではrendererの世代・guest属性・focus接続を観測できない。実際の重なりとprocess隔離はruntimeで確認する"
-// @end-test-value
 /** 現在の可視世代だけを guest として表示し、旧世代の応答やエラーは破棄する。出自・partition と読込、失敗、Find、フォーカスの接続を検査する。 */
 test("HTML previewは可視世代のguestと状態・focusを維持する", async () => {
   const h = setup();
@@ -325,18 +313,6 @@ test("HTML previewは可視世代のguestと状態・focusを維持する", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HTML browser requests are shown in trusted host UI with target details, explicit choices, keyboard cancellation and reload recovery"
-// oracle = { type = "contract", ref = "user request: risky browser actions require explicit host confirmation; docs/design/ui-design-guidelines.md keyboard and recovery requirements" }
-// fault = "guest remains interactive while confirmation is open, choice responds to the wrong request, Escape approves, or rendering failure has no recovery"
-// observable = "dialog text and focus, guest inertness and preserved DOM, respond IPC arguments, Reload mount generation"
-// observation_boundary = "component-behavior"
-// scope = "HtmlPreview host prompt and error recovery"
-// lifecycle = "permanent"
-// impact = "users retain control of permission/external actions and can restart a failed guest"
-// distinction = "main policy tests cannot observe trusted renderer controls or focus; this short DOM interaction checks prompt-to-IPC wiring while real composition is verified in Electron"
-// @end-test-value
 /** guest の確認要求はホストで明示選択させ、Escape は取消として返す。障害後の Reload は旧世代を破棄して新規登録する。 */
 test("HTML preview prompts require explicit choices and support Escape and Reload", async () => {
   const h = setup();

@@ -90,18 +90,6 @@ function createHarness() {
   };
 }
 
-// @test-value v2
-// kind = "security"
-// claim = "Main/Aux ownerはHTMLと通常fileを読み、detached Previewは現在のbaseだけを利用できる"
-// oracle = { type = "contract", ref = "src-electron/ipc/shared.ts: assertSessionFileLinkSender and assertSessionFileResourceSender" }
-// fault = "Auxのparent mappingを落とす、通常fileをroot外として拒否する、またはdetached Previewへ他fileの読込を許す"
-// observable = "ownerのHTMLと通常fileの応答、detached Previewの不一致file拒否とservice呼出回数"
-// observation_boundary = "public-boundary"
-// scope = "registered HTML link IPC and generic file read IPC"
-// lifecycle = "permanent"
-// impact = "ユーザーのfile閲覧とdetached Previewの対象所有境界を維持する"
-// distinction = "reader testと型検査ではIPC sender認可とgeneric readとの差を確認できない"
-// @end-test-value
 /** 所有ウィンドウでは両種の読み込みを許可し、専用プレビューでは現在対象との対応を要求する。 */
 test("HTMLと通常fileのIPCはownerと現在のPreview対象を区別する", async () => {
   const harness = createHarness();
@@ -146,18 +134,6 @@ test("HTMLと通常fileのIPCはownerと現在のPreview対象を区別する", 
   assert.equal(harness.state.reads, 3);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "HTML link IPCはforeign window・subframe・不正request・不一致preview baseをreader呼出前に拒否する"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-query.ts: READ_SESSION_HTML_PREVIEW sender and request boundary" }
-// fault = "未認可frameまたは他session/current resource以外からHTML readerを実行する"
-// observable = "各requestの拒否Errorとreader呼出回数ゼロ"
-// observation_boundary = "public-boundary"
-// scope = "HTML link IPC pre-read authorization"
-// lifecycle = "permanent"
-// impact = "HTML documentや別windowからローカルfileを読み出す権限逸脱を防ぐ"
-// distinction = "reader自身はwindow/frameの権限情報を持たないためIPCでの実行検証が必要"
-// @end-test-value
 /** 許可されない送信元または無効な要求では、HTML リーダーを呼ばずに拒否する。 */
 test("HTML link IPC はforeign sender・subframe・不正baseを読込前に拒否する", async () => {
   const harness = createHarness();
@@ -200,18 +176,6 @@ test("HTML link IPC はforeign sender・subframe・不正baseを読込前に拒�
   assert.equal(harness.state.reads, 0);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "HTML link IPCはreader実行中のowner失効・current base変更・sender window/frame変更後に本文を返さない"
-// oracle = { type = "contract", ref = "src-electron/ipc/session-query.ts: READ_SESSION_HTML_PREVIEW post-read authorization" }
-// fault = "await後にsenderとcontextを再認可せず失効済みwindowへHTML本文を返す"
-// observable = "reader一回実行後のhandler拒否Error"
-// observation_boundary = "public-boundary"
-// scope = "HTML link IPC post-read lifetime boundary"
-// lifecycle = "permanent"
-// impact = "読み込み中に権限や表示対象が変わったwindowへの本文漏えいを防ぐ"
-// distinction = "事前認可だけのtestではawait境界の権限失効を検出できない"
-// @end-test-value
 /** 読み込み中に表示先の有効性が変わる場合、取得済みでも本文を返さない。 */
 test("HTML link IPC は読込中にowner・base・window・frameが変わると本文を返さない", async () => {
   for (const mutation of ["owner", "base", "window", "frame"] as const) {

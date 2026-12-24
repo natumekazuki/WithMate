@@ -9,16 +9,6 @@ import {
   startEventLoopDelayMonitoring,
 } from "../../src-electron/storage/storage-operation-diagnostics.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "明示したstorage operationの相関IDはAsyncLocalStorageでasync await境界をまたいでも保持される"
-// oracle = { type = "contract", ref = "src-electron/storage-operation-diagnostics.ts#runWithStorageOperationCorrelation" }
-// fault = "async処理へ相関IDが伝播せず、同一処理内で別IDが生成される"
-// observable = "getStorageOperationCorrelationIdとcreateStorageOperationDiagnosticContextのcorrelationId"
-// observation_boundary = "public-boundary"
-// scope = "storage-operation-diagnostics"
-// lifecycle = "permanent"
-// @end-test-value
 /** 非同期処理に入っても、現在の相関 ID と新しく組み立てた診断コンテキストの ID が一致する。 */
 test("storage operation correlation は async 境界をまたいで保持される", async () => {
   const context = await runWithStorageOperationCorrelation(
@@ -32,16 +22,6 @@ test("storage operation correlation は async 境界をまたいで保持され�
   assert.equal(context.correlationId, "correlation-test");
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "event loop delay監視helperは実測済みの有限な要約値だけをcallbackへ渡し、停止後にcallbackを発生させない"
-// oracle = { type = "contract", ref = "src-electron/storage-operation-diagnostics.ts#startEventLoopDelayMonitoring" }
-// fault = "空histogramを診断値として出力するか、stop後もtimer callbackが残る"
-// observable = "helper callbackのp50/p99/max/mean値とstop後のcallback回数"
-// observation_boundary = "public-boundary"
-// scope = "event-loop-delay-monitoring"
-// lifecycle = "permanent"
-// @end-test-value
 /** 最初の要約通知で例外が起きても後続の有限な遅延統計を取得でき、停止後は通知が増えないことを確認する。 */
 test("event loop delay monitor は停止可能な要約callbackを提供する", async () => {
   const reports: Array<{

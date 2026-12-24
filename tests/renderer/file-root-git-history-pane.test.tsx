@@ -313,18 +313,6 @@ const unusedHistoryComparison =
     message: "unused",
   });
 
-// @test-value v2
-// kind = "contract"
-// claim = "commit detailの失敗はiconから原文の非modal popoverを開閉でき、Retryで同じ対象へ復帰し、再失敗後も操作とfocusを保つ"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "詳細を開閉できないか原文が変わる、popoverが操作を遮断する、Retryが別対象を取得する、busy中に再実行する、または回復操作やfocusを失う"
-// observable = "詳細toggleのaria-expanded/aria-controls、dialogの原文・portal配置・開閉とactiveElement、detail API request、RetryのDOM identity/disabled/aria-busy、成功後のchanged file tree"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane detail recovery"
-// lifecycle = "permanent"
-// impact = "一時的な取得失敗から同じcommitへ復帰できず、keyboard利用者が操作位置を失う"
-// distinction = "既存の正常detail/refresh testでは扱わない、失敗応答・例外・再成功とRetryの継続性を遅延APIで確認する。描画寸法は別途実描画で確認する"
-// @end-test-value
 /** 詳細エラーの原文を非モーダルで確認し、同一コミットの再試行が再失敗・成功してもフォーカスと操作を保つ。 */
 test("History detailは同じ対象をRetryでき再失敗と成功後のfocusを扱う", async () => {
   const { dom, restore } = installDom();
@@ -551,18 +539,6 @@ test("History detailは同じ対象をRetryでき再失敗と成功後のfocus�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "詳細取得とDiff操作の失敗は対象別に原文を確認でき、各操作の再実行は他方の失敗状態を消さない"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "詳細取得の失敗がDiffの失敗を隠す、一方の再実行で他方の診断を失う、またはDiffだけの失敗へ詳細取得Retryを表示する"
-// observable = "各失敗のalert、error入口とdialogのaccessible name・診断原文、詳細取得request、Retryの有無、成功後のchanged file tree"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane detail and diff failure feedback"
-// lifecycle = "permanent"
-// impact = "直前のDiff操作が失敗した理由を確認できず、無関係な詳細取得Retryへ誘導される"
-// distinction = "既存Retry testはDiff callback失敗を通らず、型検査では独立した失敗状態の描画と回復を観測できない。単一componentで両操作の失敗・再実行を確認する"
-// @end-test-value
 /** 詳細取得エラーとDiffエラーをそれぞれ開き、他方を失わずに再実行できることを確かめる。 */
 test("History detailとDiff操作の失敗は互いを隠さず独立して回復する", async () => {
   const { dom, restore } = installDom();
@@ -747,18 +723,6 @@ test("History detailとDiff操作の失敗は互いを隠さず独立して回�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じcommitの詳細Retryが成功しても進行中のDiffは完了までbusyを保ち、遅れて失敗した理由を原文で確認できる"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "同じcommitの詳細RetryがDiff要求を失効させ、完了前に再操作を許すか遅延した失敗を捨てる"
-// observable = "Open All ChangesのdisabledとHistory paneのaria-busy、Diff失敗のalert、エラーpopoverの診断原文、成功した詳細のchanged file tree"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane concurrent detail Retry and commit Diff"
-// lifecycle = "permanent"
-// impact = "Diff取得中の再操作と失敗理由の消失により、要求の進行と結果を正しく確認できなくなる"
-// distinction = "逐次失敗testでは検出できない、詳細Retry成功後に保留中のDiff失敗が到着する順序を単一componentで確認する"
-// @end-test-value
 /** 詳細の再試行が同じ対象で成功しても、進行中の差分を止めず、遅延した差分失敗を個別に表示する。 */
 test("History detailの同一commit Retryは進行中のDiffと遅延失敗を保持する", async () => {
   const { dom, restore } = installDom();
@@ -891,18 +855,6 @@ test("History detailの同一commit Retryは進行中のDiffと遅延失敗を�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Retry中にHistoryへ戻るかcommit/repositoryを切り替えた後は旧対象の成功・失敗・例外が現在の表示やbusyへ反映されない"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "旧Retryの遅延結果が一覧や新しいdetailを上書きし、旧errorを表示するか新requestのbusyを解除する"
-// observable = "現在の一覧/detail DOM、alert、エラーdialog、aria-busy、changed file tree"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane retry request invalidation"
-// lifecycle = "permanent"
-// impact = "別repository/commitの内容や失敗を現在の対象として誤認させる"
-// distinction = "初回detailの遅延成功だけを扱う既存testに対し、失敗後のRetryを保留してBack/別commit/別repositoryと成功/失敗/例外の各分岐を確認する"
-// @end-test-value
 /** 再試行中にBackや対象切替を行ったら、旧対象の成功・失敗・例外で現在の表示を更新しない。 */
 test("History detailのRetry結果はBackとcommitまたはrepository切替後へ混入しない", async () => {
   for (const scenario of ["back", "commit", "repository"] as const) {
@@ -1077,17 +1029,6 @@ test("History detailのRetry結果はBackとcommitまたはrepository切替後�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "History paginationは専用scroll rootのsentinelから次pageを一度だけ取得し、完了後sentinelを隠す"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "Load more buttonへの依存、scroll rootの誤り、同じcursorの重複取得、またはhasMore false後もsentinelが残る"
-// observable = "DOMのLoad more button・sentinel・IntersectionObserver rootとobserved sentinel、public listFileRootGitHistoryCommits request"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane pagination"
-// lifecycle = "permanent"
-// distinction = "intersection triggerを連続して与え、in-flight guardとnextCursor、完了時のDOMを同時に観測する"
-// @end-test-value
 /** 追加ページをボタンではなく、専用スクロール領域に置いたセンチネルの監視から一度だけ取得する。 */
 test("History pagination は Load more buttonを出さず sentinel と専用scroll rootで次pageを一度だけ取得する", async () => {
   const { dom, restore } = installDom();
@@ -1229,17 +1170,6 @@ test("History pagination は Load more buttonを出さず sentinel と専用scro
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Historyの追加page失敗は既存commit一覧を保持し、sentinelから同じcursorを再試行できる"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "追加pageの失敗で既存一覧を消す、再試行できない、または同じcursorを重複せず誤ったcursorで取得する"
-// observable = "commit list DOM、error message、sentinel DOM、public listFileRootGitHistoryCommits cursor request"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane pagination failure recovery"
-// lifecycle = "permanent"
-// distinction = "追加pageの失敗後に既存commitとエラーを同時に保持し、同じsentinel triggerの再試行で次pageを一度だけ反映することをDOMとpublic requestで確認する"
-// @end-test-value
 /** 追加ページの取得に失敗しても、読めていた一覧を残し、同じカーソルで再試行できる。 */
 test("History 追加pageの失敗は既存一覧を維持し、sentinelから再試行できる", async () => {
   const { dom, restore } = installDom();
@@ -1337,17 +1267,6 @@ test("History 追加pageの失敗は既存一覧を維持し、sentinelから再
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "History repository切替は古いpageを破棄し、選択repositoryのcurrent branchから取得する"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "古い非同期pageが新repository一覧に混入する、またはrepository切替後も古い一覧を表示する"
-// observable = "repository select value、commit list、public listFileRootGitHistoryCommits request"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane repository selection"
-// lifecycle = "permanent"
-// distinction = "初回pageを表示した後、同じrepositoryのrefresh中に別repositoryを選択し、旧page表示を即時破棄するとともに遅延した旧page結果を無視して新repositoryのcursor nullから始めることを確認する"
-// @end-test-value
 /** リポジトリ切替の後で旧ページを反映せず、新しいリポジトリの現在ブランチの先頭から読む。 */
 test("History repository切り替えは古いpageを捨てて新repositoryの先頭から開始する", async () => {
   const { dom, restore } = installDom();
@@ -1509,17 +1428,6 @@ test("History repository切り替えは古いpageを捨てて新repositoryの先
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "History repositoryの再読込開始時は旧Compare表示とcallback対象を即時に失効させ、再読込失敗を現在のpaneに反映する"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "repository再読込中も旧Compare表示やcallback対象を保持し、失敗した再読込のmessageを表示しない"
-// observable = "onRepositoryChange callback value、repository request count、History pane DOM state"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane repository reload invalidation"
-// lifecycle = "permanent"
-// distinction = "初回repository選択後にCompareを開き、rootsRevisionを変え、再読込がpendingの間にcallbackへnullを渡してCompare表示を失効させ、失敗messageを表示することを観測する"
-// @end-test-value
 /** リポジトリを再取得し始めた時点で、以前の比較表示と外側の選択対象を失効させる。 */
 test("History repository一覧の再読込開始時に旧Diffを即座に失効させる", async () => {
   const { dom, restore } = installDom();
@@ -1638,18 +1546,6 @@ test("History repository一覧の再読込開始時に旧Diffを即座に失効�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Historyは対象rootのcurrent branchを初期選択し、明示したbranchの選択を同一rootのrefreshで保持し、root変更で新repositoryのcurrent branchへ戻す"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "全branchの履歴を表示する、normal refreshや再描画で選択branchをcurrent branchへ戻す、root変更でbranches先頭を誤選択する、または削除された選択branchを別branchとして成功表示する"
-// observable = "History branch selectのvalue・current branch label、commit list、listFileRootGitHistoryCommits request"
-// observation_boundary = "consumer"
-// scope = "FileRootGitHistoryPane branch selection"
-// lifecycle = "permanent"
-// impact = "利用者が見ているbranchの履歴がnormal refreshやroot切替のたびに別branchへすり替わらない"
-// distinction = "serviceのbranch到達性検証とは別に、非先頭のcurrentBranchを含むcomponentのcurrentBranch、user selection、refresh、root変更、削除branchの表示をどう投影するかをDOMとpublic API requestで確認する"
-// @end-test-value
 /** 現在ブランチを初期選択にし、同じルートでは明示選択を維持し、別ルートでは新しい現在ブランチに戻す。 */
 test("History branch選択は同一rootのrefreshで保持しroot変更でcurrent branchへ戻す", async () => {
   const { dom, restore } = installDom();
@@ -1934,17 +1830,6 @@ test("History branch選択は同一rootのrefreshで保持しroot変更でcurren
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "History detailはref種別、commit metadata、changed file tree、file diffとOpen All Changesを同じpane状態で利用できる"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "detail headerのref種別やcommit metadataが欠落する、changed file treeを開けない、またはOpen All Changesが選択commitのdiff callbackへ渡らない"
-// observable = "detail header DOM、ref badge markerとaccessible label、changed file tree DOM、diff request、Open All Changes callback"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane commit detail"
-// lifecycle = "permanent"
-// distinction = "単一commitをdetailへ開き、headerのref/metadata、changed file、通常のOpen All Changes requestを同時に観測する"
-// @end-test-value
 /** 一覧の経過時間と詳細の作成日時を区別し、詳細から同じコミットの差分を開けることを確かめる。 */
 test("History detail はref種別、commit metadata、changed file tree、file diffとOpen All Changesを同じ状態で開く", async () => {
   const { dom, restore } = installDom();
@@ -2118,19 +2003,10 @@ test("History detail はref種別、commit metadata、changed file tree、file d
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HistoryのCompareは履歴entryとbranch toolbarから同じpane内で起動し、pickerのlabel・focus・closeを保ったままbranch/remote refとmodeを固定comparisonのdiff callbackへ渡す"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Compare" }
-// fault = "Compare用の別tabを増やす、履歴entryから起動できない、endpoint labelのないpicker、外側クリックやEscapeで閉じないpicker、focusを失うpicker、branch/remote refを選べない、modeを失う、またはCtrl+clickをcentralへ固定する"
-// observable = "Compare trigger、picker ARIA label、ArrowDown option focus、outside pointer close、Escape focus restore、picker options、mode select、comparison request、resolved OID header、changed file DOM、onOpenDiff openInWindow"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane comparison"
-// lifecycle = "permanent"
-// impact = "履歴画面から比較条件を指定して、detached diff callbackへ同じcomparisonを渡せる"
-// distinction = "履歴entryのCompare起動後に戻り、toolbarからbase/targetをpicker keyboard操作と外側クリック・Escapeを含めて選択し、direct modeとfileのCtrl+clickでpublic callback requestを観測する"
-// @end-test-value
-/** 履歴行とツールバーの両方から比較を起動し、候補のフォーカスを扱って固定OIDを独立ウィンドウのDiffへ渡す。 */
+/**
+ * 履歴行とツールバーの両方から比較を起動し、候補のフォーカスを扱って固定OIDを独立ウィンドウのDiffへ渡す。
+ * 比較後にブランチが進んでも、変更一覧と差分が同じコミットを指すようにする。
+ */
 test("History Compareはentryとtoolbarから起動し、固定comparisonをdetached diff callbackへ渡す", async () => {
   const { dom, restore } = installDom();
   const comparisonRepository: FileRootGitHistoryRepository = {
@@ -2419,17 +2295,6 @@ test("History Compareはentryとtoolbarから起動し、固定comparisonをdeta
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Historyは古いcommit detail結果を、Back後に選択された現在のcommitへ反映しない"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "前のcommit detailの遅延結果が新しく選択したcommitのchanged file treeへ混入する"
-// observable = "changed file tree DOMに表示されるold.ts/new.ts"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane commit detail request invalidation"
-// lifecycle = "permanent"
-// distinction = "first commit detailをpendingのままBackしてsecond commitを選び、first response後もold pathが表示されずsecond responseだけが表示されることを観測する"
-// @end-test-value
 /** Back後の別コミットの詳細に、遅れて届いた旧コミットの変更ファイルを混ぜない。 */
 test("History は古いcommit detail結果を現在のcommitへ混入させない", async () => {
   const { dom, restore } = installDom();
@@ -2542,17 +2407,6 @@ test("History は古いcommit detail結果を現在のcommitへ混入させな�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Historyは古いfile Diff結果を、Back後に選択された現在のcommitへ反映しない"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "前のcommitの遅延Diff結果がBack後に選択したcommitのchanged file treeへ混入する"
-// observable = "diff result messageのDOMと現在commitのchanged file tree DOM"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane file diff request invalidation"
-// lifecycle = "permanent"
-// distinction = "first commitのfile diff callbackをpendingにしてBack後にsecond commitを開き、遅延したstale diffが表示されずsecond commit pathだけが残ることを観測する"
-// @end-test-value
 /** 旧コミットのファイル差分から遅れて届いたメッセージを、Back後に開いた別コミットへ混ぜない。 */
 test("History は古いfile Diff結果をBack後のcommitへ混入させない", async () => {
   const { dom, restore } = installDom();
@@ -2669,18 +2523,6 @@ test("History は古いfile Diff結果をBack後のcommitへ混入させない",
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Historyはvisible期間だけrefreshとpaginationを開始し、集中したrefreshを一つの後続取得へ集約し、失敗しても読む行とfocusを保つ"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "hidden状態で取得する、refresh要求ごとに並行取得する、またはrefresh中と失敗時に既読行をunmountする"
-// observable = "repository/page API呼出数、commit rowのDOM identityとactiveElement、失敗alert"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane visibility and refresh queue"
-// lifecycle = "permanent"
-// impact = "会話や他tabへ移っている間の不要な取得と、閲覧復帰時の読む位置やkeyboard focusの喪失を防ぐ"
-// distinction = "既存pagination testでは扱わないvisibilityと遅延refreshの重なりをpublic APIとDOMで検証する"
-// @end-test-value
 /** 表示中だけ履歴を更新し、集中した通知を後続一回にまとめ、更新失敗でも閲覧している行とフォーカスを維持する。 */
 test("History refreshはvisibilityとqueueを守り失敗時も読む行を保持する", async () => {
   const { dom, restore } = installDom();
@@ -2813,18 +2655,6 @@ test("History refreshはvisibilityとqueueを守り失敗時も読む行を保�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "History refreshはcommit detailと選択file、Compareのdraftと固定結果を保持し、一覧は戻った時点で更新する"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "refreshでdetailやCompareを初期化し、ref移動後のcommitへ固定結果を暗黙に変更する"
-// observable = "detail/file DOM identity、focus、selected file、Compare picker値と固定OID、diff callback request、一覧API呼出数"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane immutable reading snapshots"
-// lifecycle = "permanent"
-// impact = "利用者が見ているcommitと比較対象が自動refreshで別の内容へすり替わらない"
-// distinction = "既存detailとCompareの操作testに対し、同一repositoryの外部refreshを挟んだsnapshot継続性を検証する"
-// @end-test-value
 /** 詳細と選択したファイル、比較の編集中の選択や解決済みOIDを保ち、一覧の更新は復帰時に行う。 */
 test("History refreshはdetailとCompare snapshotを保持する", async () => {
   const { dom, restore } = installDom();
@@ -3008,19 +2838,10 @@ test("History refreshはdetailとCompare snapshotを保持する", async () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Historyは既読page範囲をfresh cursorだけで一括更新し、途中page失敗では既読範囲を維持する"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "新しい先頭pageと古いoffset pageを混在させる、既読pageを捨てる、または更新失敗で部分結果を適用する"
-// observable = "public page API cursor列、commit list DOM、scrollTopとfocus"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane loaded extent refresh"
-// lifecycle = "permanent"
-// impact = "追加commitのあるrepositoryでも読みかけの履歴範囲を失わず一貫した一覧を閲覧できる"
-// distinction = "既存pagination testと異なり既読2pageのrefreshと2page目の失敗を扱い、旧offsetの混在を検出する"
-// @end-test-value
-/** 既読ページの範囲を新しいカーソル列でまとめて置換し、途中ページの失敗で既読一覧を失わない。 */
+/**
+ * 既読ページの範囲を新しいカーソル列でまとめて置換し、途中ページの失敗で既読一覧を失わない。
+ * 先頭にコミットが増えると、更新前のオフセットは別の行を指してしまう。
+ */
 test("History refreshは既読page範囲をatomicに置換し失敗時は保持する", async () => {
   const { dom, restore } = installDom();
   const cursors: Array<string | null> = [];
@@ -3138,18 +2959,6 @@ test("History refreshは既読page範囲をatomicに置換し失敗時は保持�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Historyは初回discoveryがrepositoryなし・branchなし・detachedでも、取得中の複数通知を後続discovery一回へ集約し、通知なしでは再取得しない"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "page取得を開始しない初回応答で通知を捨てる、通知数だけ再取得する、または通知がないのに再取得する"
-// observable = "repositoryとcommit API呼出数、branch selectorの選択値、取得したcommit row"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane initial no-page refresh queue"
-// lifecycle = "permanent"
-// impact = "初回取得中のGit初期化やref更新を取りこぼさず、detached時の明示的なbranch選択も保つ"
-// distinction = "既存のpage取得後のqueue testでは通らない三種類のno-page初回応答を遅延させ、通知の有無を比較する"
-// @end-test-value
 /** 最初の探索で一覧を読めるブランチがなくても、探索中に届いた複数通知は一回だけの後続探索にまとめる。 */
 test("Historyはpageのない初回discovery中の通知を後続一回へ集約する", async () => {
   const initialRepositories: FileRootGitHistoryRepository[][] = [
@@ -3267,18 +3076,6 @@ test("Historyはpageのない初回discovery中の通知を後続一回へ集約
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Historyの初回discovery中に通知があっても、非表示またはsession切替後の旧応答は後続取得を開始しない"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "旧ownerのtrailing通知を新ownerへ引き継ぐ、またはhiddenのまま後続discoveryを開始する"
-// observable = "session別repository API呼出列とcommit API呼出数"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane initial no-page queue invalidation"
-// lifecycle = "permanent"
-// impact = "閲覧していないHistoryの不要取得と、別sessionへの旧通知の漏出を防ぐ"
-// distinction = "初回pageなし応答を非表示・owner切替後まで保留し、非表示からの復帰だけが新取得を開始することを確認する"
-// @end-test-value
 /** 初回探索が保留中に非表示化または所有者変更を行うと、旧応答から後続取得を開始しない。 */
 test("Historyは初回pageなし応答後もhiddenと旧ownerの取得を止める", async () => {
   for (const changeOwner of [false, true]) {

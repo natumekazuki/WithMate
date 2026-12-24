@@ -1186,18 +1186,6 @@ for (const [order, source, destination] of [
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常予約と失敗Turnの再実行はMain/Auxiliaryの既存textareaから編集し、通常下書きを保持する。失敗時は編集入力と保留を残し、更新待機中の重複操作と通常送信・Steerへの誤配送を防ぐ。再実行の予約はCancelを提示しSteerは提示しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Queued Message Edit; docs/design/session-run-lifecycle.md: Queue Editing" }
-// fault = "再実行の予約を編集・取消不能にするかSteerを提示する、通常下書きを編集本文で上書きする、編集を新規受付やSteerへ送る、失敗で本文を消す、または保存済みの編集後に受付時の古い本文をカードへ表示する"
-// observable = "対象予約のCancel/Steer表示、実SessionWindowのEdit/Submit/Cancel Edit操作、textarea値、ボタンdisabled、更新API要求、同じカードの保存後の本文と変更前のaccepted snapshot、通常下書き復帰、失敗時の保留とエラー表示"
-// observation_boundary = "component-behavior"
-// scope = "SessionWindowApp queue edit wiring across Main and Auxiliary"
-// lifecycle = "permanent"
-// impact = "予約と通常下書きの混同、別経路への誤送信、未保存の入力消失を防ぐ"
-// distinction = "Main側storage/service testや型検査では実ActionDockの入力owner・ボタン・shortcutの接続と下書き復帰を検出できない"
-// @end-test-value
 /** Main と Auxiliary の予約編集で通常草稿を保持し、保存待ちと失敗時の入力を新規送信・Steer から分離できることを確認する。 */
 test(
   "Session Windowのキュー編集は通常下書きと送信経路を分離する",
@@ -1315,18 +1303,6 @@ test(
   },
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainの予約編集は起点枠に限定し、別枠のSendは別受付にする。起点の読取失敗では編集を移さず、確定消失後はALLから取消できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#queued-message-edit" }
-// fault = "別枠で編集本文を表示・更新する、別枠からの新規受付で保留を解く、または起点消失後の編集を回収できない"
-// observable = "Mainの枠切替後の入力と操作、更新対象receipt、新規受付の所属・本文、編集保留と取消"
-// observation_boundary = "component-behavior"
-// scope = "SessionWindowApp queue edit across Main frames, with a synthetic API"
-// lifecycle = "permanent"
-// impact = "閲覧中の相手とは別の予約を書き換えるか、見つからない編集が次の予約を止める"
-// distinction = "既存のMain/Auxiliary切替とstorage testは同じSession内の複数Main枠で異なるdraftと送信先を使う動作を通らない"
-// @end-test-value
 /** 編集を起点の会話枠に留め、別枠の送信や取得失敗で移動させず、起点消失が確定した場合だけ ALL で取り消せることを確認する。 */
 test(
   "Mainの予約Editは起点枠でだけ再開し、消失確定後はALLで回収する",

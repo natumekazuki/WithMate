@@ -82,17 +82,6 @@ function directoryEntry(name: string): SessionDirectoryEntry {
   };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "File Explorer root revisionはactive Session、workspace path、Additional Directory集合の組を一意に表す"
-// oracle = { type = "contract", ref = "accepted behavior invariant 2: root change invalidates pending insertion" }
-// fault = "同じSession IDのworkspace pathだけが変わったときに旧rootのmenu結果を新rootへ挿入する"
-// observable = "session ID、workspace path、Additional Directory変更ごとのroot revision値"
-// observation_boundary = "public-boundary"
-// scope = "buildSessionFileExplorerRootsRevision"
-// lifecycle = "permanent"
-// distinction = "Additional Directory変更だけでなくMain rootの対応先であるworkspace path変更もrevisionへ反映する"
-// @end-test-value
 /** Session ID、作業場所、追加ディレクトリをそれぞれ変更し、旧ルートの操作を識別できる別のリビジョンになることを検査する。 */
 test("File Explorer root revisionはworkspace path変更を検出する", () => {
   const initial = buildSessionFileExplorerRootsRevision({
@@ -129,18 +118,6 @@ test("File Explorer root revisionはworkspace path変更を検出する", () => 
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Files treeはpath操作と展開状態を伝え、更新中は既存treeとbusyを保ち、Files/Pin失敗では診断詳細の開閉・focus回復とRetryを提供する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md AgentのFile Explorer; docs/design/ui-design-guidelines.md 操作とアクセシビリティ・ボタン・読込・空・失敗" }
-// fault = "path操作・展開状態が壊れる、更新中のtreeが消える、busyが誤る、失敗の診断原文に到達できない、詳細を閉じてfocusが失われる、またはRetryで回復できない"
-// observable = "path menu/open callback、aria-expanded、tree identity、Refreshのdisabled/aria-busy/spinner、loading/alert、詳細dialogの原文・focus・開閉状態とRetry後の表示"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane Files tree interaction and roots state"
-// lifecycle = "permanent"
-// impact = "展開階層と取得待ちを伝え、重複実行を防ぎ、失敗後も診断と回復操作へkeyboardで到達できる"
-// distinction = "型検査では検出できない遅延取得・詳細開閉・focus・再試行のDOM状態を既存のcomponent testで観測する。位置とclipは実描画で確認する"
-// @end-test-value
 /** フォルダー取得の失敗を空のフォルダーやルートの失敗と区別し、操作位置を保って回復できることを確かめる。 */
 test("SessionFileExplorerPane は path menu対象と既存tree操作をowner単位に保つ", async () => {
   const previousActEnvironment = (
@@ -886,15 +863,6 @@ test("SessionFileExplorerPane は path menu対象と既存tree操作をowner単�
   }
 });
 
-// @test-value v1
-// kind = "invariant"
-// claim = "path insertion resultはaction確定時にも同じactive owner・root revisionかつ書き込み可能なcomposerだけへ渡る"
-// oracle = { type = "contract", ref = "accepted behavior: File Explorer path insertion owner revalidation" }
-// failure_mode = "menu表示後のowner・root切替またはcomposer無効化後にstale pathを別ownerや書き込み不可draftへ挿入する"
-// scope = "SessionFileExplorerPane path insertion result boundary"
-// lifecycle = "permanent"
-// distinction = "menu request時の状態ではなくresult適用時の最新owner、root revision、capabilityを観測する"
-// @end-test-value
 /** メニュー結果を適用する時点で、Session・ルートの改訂・書込可否を再確認し、一致する場合だけパスを挿入する。 */
 test("SessionFileExplorerPane は path insertion result適用時にowner・root・capabilityを再確認する", async () => {
   const { applySessionFileTreePathInsertionResult } =
@@ -956,17 +924,6 @@ test("SessionFileExplorerPane は path insertion result適用時にowner・root�
   assert.deepEqual(inserted, ["C:\\workspace\\docs\\report.md"]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "非同期menu結果はReactへcommit済みのowner snapshotだけを参照してpathを挿入する"
-// oracle = { type = "contract", ref = "accepted behavior invariant 2: insertion targets the current active writable composer" }
-// fault = "concurrent renderが中断されたとき、未commit renderのcallbackをcurrent ownerとしてpath挿入へ使う"
-// observable = "確定renderと未確定renderそれぞれの挿入callbackに届いたpath集合"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane committed insertion owner snapshot"
-// lifecycle = "permanent"
-// distinction = "通常のowner切替ではなく、同じowner identityの中断renderがrefだけを先行更新する競合を観測する"
-// @end-test-value
 /** 同じ所有者へ再描画を開始してもコミット前に中断した場合、旧メニュー結果を未確定のコールバックへ渡さない。 */
 test("SessionFileExplorerPane は中断renderのowner callbackへpathを挿入しない", async () => {
   const previousActEnvironment = (
@@ -1252,17 +1209,6 @@ test("SessionFileExplorerPane は中断renderのowner callbackへpathを挿入�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionFileExplorerPaneはowner単位でtabをlazy mountし、tab切替では保持してowner変更時に破棄する"
-// oracle = { type = "contract", ref = "accepted behavior: in-window File Explorer tab state retention" }
-// fault = "tab切替で取得結果が失われるか、Sessionまたはroot集合の変更後も旧panel stateが残る"
-// observable = "各tab panelのmount有無、buttonのlocal counter、Sessionとroot変更後のcounter初期化"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane tab panel lifecycle"
-// lifecycle = "permanent"
-// distinction = "同一owner内のtab切替と、Session・root集合によるowner変更を一つのlifecycleとして扱う"
-// @end-test-value
 /** 未訪問のタブはマウントせず、訪問後は同じ所有者内で状態を保ち、ルートか Session の切替で初期化する。 */
 test("SessionFileExplorerPane は訪問済みtab panelを保持する", async () => {
   const previousActEnvironment = (

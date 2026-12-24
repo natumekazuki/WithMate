@@ -140,16 +140,6 @@ test("managed children classify their monitored owner without replacing Main or 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Monitor queryは履歴pageやWindowの有無に依存せず監視対象を100件ずつ取得し、Mainと全Auxiliaryへ現在の取消・入力待ちを反映する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "閉鎖済み保持Sessionを除外する、page上限で対象を失う、またはAuxiliaryのlive状態を落とす"
-// observable = "queryの親ID境界とcursor、応答のMain/Auxiliary状態"
-// observation_boundary = "public-boundary"
-// scope = "session-monitor-query"
-// lifecycle = "permanent"
-// @end-test-value
 /** 100件のページ境界を越えた保持Sessionについて、親の入力待ちとAuxiliaryの取消を最新状態で返すことを確認する。 */
 test("監視対象をbounded pageで取得し閉じた親のMain/Auxiliary状態を返す", async () => {
   const ids = [

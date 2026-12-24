@@ -6,8 +6,8 @@ import path from "node:path";
 import { describe, it, mock } from "node:test";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import {
@@ -614,17 +614,6 @@ function createWindowCancelFixture(
   return async (request: CancelSessionRunRequest) => invoke(event, request);
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Aに対する古いGUI Cancelは、同じSessionで後から開始したBの実行・承認・質問を取り消さない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/975 — 項目4と受入条件" }
-// fault = "Main runtimeのSession読取待ち、またはAuxの所有Window照合待ちの後で対象TurnをSession内の最新実行へ付け替える"
-// observable = "BのAbortSignal、live Turn ID・Session世代・取消状態、承認・質問の要求ID、Providerが受け取る個別決定、Bの保存本文"
-// observation_boundary = "consumer"
-// scope = "Main/Aux GUI Cancel IPCから本番Session runtimeとProvider callbackまで"
-// lifecycle = "permanent"
-// distinction = "runtimeの親子exact stop単体検査ではGUI IPCが操作時の対象を捨てる欠陥を検出できない"
-// @end-test-value
 /** 古い Cancel IPC が再開しても、同じ Session で後から始まった Turn のシグナル・承認・質問・保存を変更しないことを Main と Auxiliary の双方で確かめる。 */
 it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests intact", async () => {
   const results: unknown[] = [];
@@ -795,19 +784,6 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "新しいSafety FocusedではProviderから届いた実承認をread/write問わず拒否し、手動UIを開かない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
-// fault = "実承認を許可するか手動UIへ流す"
-// observable = "Providerの実承認callbackに返るread/writeの判断とsource、会話結果"
-// observation_boundary = "consumer"
-// scope = "4 Providerの実承認callbackから共通SessionRuntimeServiceへの判断境界（Provider fixture）"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "承認を拒否する設定で操作が実行されたり、判断待ちで実行が停止したりする"
-// distinction = "Adapterごとの設定testでは実承認と手動・審査への分岐を観測できない"
-// @end-test-value
 /** Safety Focused はプロバイダーの実承認要求を UI へ送らず拒否する。 */
 it("Safety Focused rejects real approval callbacks without opening the GUI", async () => {
   for (const provider of ["codex", "claude", "copilot", "opencode"]) {
@@ -868,17 +844,6 @@ it("Safety Focused rejects real approval callbacks without opening the GUI", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "指定WithMate Turn停止は同incarnationの現在Turnだけに適用し、Provider Turn IDや後続Turnへ対象を付け替えない"
-// oracle = { type = "contract", ref = "GitHub Issue #832: 取消・Turn停止の権限と対象" }
-// fault = "Provider IDで停止する、古いTurnの停止が後続Turnを止める、非同期認可中に変化した対象へ停止を適用する"
-// observable = "stopSessionTurn outcomeとProvider AbortSignal、Turn完了後の停止結果"
-// observation_boundary = "public-boundary"
-// scope = "SessionRuntimeService指定Turn停止と非同期認可の競合"
-// lifecycle = "permanent"
-// distinction = "既存cancelRunはSession単位であり指定WithMate Turnとの一致を検証しない"
-// @end-test-value
 /** 停止要求の WithMate Turn ID と owner を固定し、古い要求は次の Turn を止めず、正しい要求だけがシグナルを中断することを確かめる。 */
 it("指定Turn停止はWithMate identityを固定し後続へ適用しない", async () => {
   const session = createSession();
@@ -956,17 +921,6 @@ it("指定Turn停止はWithMate identityを固定し後続へ適用しない", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "直接SteerはProvider呼出前にpendingと固定された返信参照を保存し、通常Turnの会話枠を再提示せず、未送信・結果不明・保存ACK喪失を区別する"
-// oracle = { type = "contract", ref = "GitHub Issue #832: 新規Steerの送信前記録と未送信・不明結果の区別; docs/design/prompt-composition.md#metadataと必要時取得" }
-// fault = "記録前にProviderへ送る、Steerに通常開始用の所属を足す、未送信を不明にする、または不明送信を再送する"
-// observable = "adapter呼出時のpendingと返信参照、Provider入力の返信IDと所属欄、配送状態、呼出件数、terminal後の本文と参照"
-// observation_boundary = "public-boundary"
-// scope = "SessionRuntimeService直接Steerとfixture永続portの故障注入"
-// lifecycle = "permanent"
-// distinction = "SQLite testはProvider dispatch境界・取消・ACK喪失時のruntime count回復を通らない"
-// @end-test-value
 /** 直接 Steer の保存・送信境界に障害を注入し、未送信と結果不明を区別しながら追加入力・返信先・途中回答を重複なく保存することを確認する。 */
 it("直接Steerは未送信と不明結果を保存しACK喪失でも自動再送しない", async () => {
   for (const mode of [
@@ -1269,16 +1223,6 @@ function assembleBackgroundEventRuntime(
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Antigravity の resume 失敗後も Main と Auxiliary は保存済み ID を保持し、次の入力も同じ native Session の resume に限定する"
-// oracle = { type = "contract", ref = "src-electron/providers/antigravity/antigravity-adapter.ts: session/resume; src-electron/session/session-runtime-service.ts" }
-// fault = "再開できなかった既存会話を暗黙に新規化して後続入力を別会話へ送る"
-// observable = "失敗 Turn の返却と保存、次の Turn を含む実 adapter の ACP request"
-// observation_boundary = "public-boundary"
-// scope = "Main/Auxiliary runtime assembly and Antigravity ACP adapter"
-// lifecycle = "permanent"
-// @end-test-value
 /** agy が会話を見つけられなくても、返り値と保存を通じて後続入力の送り先を維持する。 */
 it("keeps the saved Antigravity ACP resume target for Main and Auxiliary", async () => {
   for (const kind of ["main", "auxiliary"] as const) {
@@ -1386,7 +1330,7 @@ it("orchestration off preserves direct Standalone and Auxiliary Turns without ch
     path.join(tmpdir(), "withmate-off-auxiliary-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const mainStorage = new SessionStorageV6(dbPath);
+  const mainStorage = new SessionStorage(dbPath);
   const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   const settings = normalizeAppSettings({
     codingProviderSettings: {
@@ -1484,7 +1428,7 @@ it("keeps the saved managed Subagent role across Turns without a provider bindin
     path.join(tmpdir(), "withmate-runtime-role-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const mains = new SessionStorageV6(dbPath);
+  const mains = new SessionStorage(dbPath);
   const auxiliaries = new AuxiliarySessionStorage(dbPath);
   try {
     const parent = mains.insertSession(
@@ -1702,7 +1646,7 @@ it("受付照会から再開した子の終了後に保存済みの報告を親�
   const directory = await mkdtemp(
     path.join(tmpdir(), "withmate-parent-report-"),
   );
-  const bundle = createV6StorageWorkerBundle({
+  const bundle = createStorageWorkerBundle({
     dbPath: path.join(directory, "withmate.sqlite"),
     userDataPath: directory,
   });
@@ -2078,17 +2022,6 @@ it("受付照会から再開した子の終了後に保存済みの報告を親�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ世代のMain/Aux Cancelは開始claimから確定Turnまで同じ実行を取り消し、別Window・別世代・別receiptでは実行を変更しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/975 — 項目4と受入条件; docs/design/session-run-lifecycle.md#session-run-cancel" }
-// fault = "Turn IDのないclaimを止められない、実行へpromoteした同じreceiptを見失う、または別Windowや別世代の要求を適用する"
-// observable = "受付時のstartingとnull Turn ID、所有違反、入力fence、live取消待ち、Providerの呼出し・AbortSignal、receipt/Turnの終端"
-// observation_boundary = "public-boundary"
-// scope = "Main/Aux本番Cancel IPC・queue claim・runtime admission・Provider実行"
-// lifecycle = "permanent"
-// distinction = "旧StopのA→B競合とは別に、正当なclaim取消のruntime前・admission・開始保存中・同一receipt確定後と通常Turn取消を、保存境界のgateで検証する"
-// @end-test-value
 /** Cancel IPC が所有する開始中の受付または現在の Turn だけを各競合段階で停止し、別の対象や所有者の失効後には適用しないことを確かめる。 */
 it("GUI Cancel IPC accepts only the owned starting receipt or current Turn", async () => {
   for (const kind of ["main", "auxiliary"] as const)
@@ -2322,18 +2255,6 @@ it("GUI Cancel IPC accepts only the owned starting receipt or current Turn", asy
     }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "GUIが選んだ失敗Turnの固定開始入力はruntime dispatchを通って元Session来歴と共にProviderへ届く"
-// oracle = { type = "contract", ref = "src-electron/providers/provider-prompt.ts: composeProviderInput" }
-// fault = "receiptに保存したretrySourceをruntimeが落とす、本文をGUI新規指示として分類する"
-// observable = "実runtimeからadapterに渡るprovenanceと組み立てたProvider入力"
-// observation_boundary = "consumer"
-// scope = "SessionRuntimeService.runQueuedSessionTurnの失敗Turn再実行"
-// lifecycle = "permanent"
-// impact = "Agentが元Session指示をGUIユーザー自身の新規指示と誤解する"
-// distinction = "prompt単体testはqueueからruntime経由でretrySourceが渡ることを検証しない"
-// @end-test-value
 /** GUI 再実行の受付が保持する元 Session と送信来歴を Provider が受け取ることを確認する。 */
 it("queue runtimeはGUI再実行と元Session来歴をProviderへ渡す", async () => {
   const session = createSession();
@@ -2401,17 +2322,6 @@ it("queue runtimeはGUI再実行と元Session来歴をProviderへ渡す", async 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queue runtimeは予定入力でなくclaim固定本文と添付を実行し、受付時originと原文変更有無を実Provider compositionへ渡す"
-// oracle = { type = "contract", ref = "GitHub Issue #832: claim時固定入力; GitHub Issue #837: Provider入力の実送信元" }
-// fault = "captured本文を実行へ流す、固定添付を予定添付へ差し替える、originや原文変更値をadapter呼出で落とす"
-// observable = "開始保存user本文、Provider RunSessionTurnInput本文/添付/provenance、共通compose結果と元receiptの不変値"
-// observation_boundary = "public-boundary"
-// scope = "SessionRuntimeService.runQueuedSessionTurnからProviderCodingAdapterまで"
-// lifecycle = "permanent"
-// distinction = "prompt単体testとstorage claim testの間にあるruntime入力配線を確認する"
-// @end-test-value
 /** 配送用の固定入力と実際の送信元だけを Provider に渡し、監査用に保存された受付原文を上書きしないことを確認する。 */
 it("queue runtimeは固定入力と実送信元をProviderへ渡し受付原文を変更しない", async () => {
   const session = createSession();
@@ -2479,18 +2389,6 @@ it("queue runtimeは固定入力と実送信元をProviderへ渡し受付原文�
   assert.deepEqual(receipt, original);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "runtimeの取消・reset・turn終端はProviderが発行した全承認callbackをdenyで完了し後続を公開しない"
-// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
-// fault = "runtime cleanupが先頭だけを解決してProvider callbackを残すか終了時に後続を通知する"
-// observable = "Provider callback全件のdecision、通知要求列、turn完了とlive承認解除"
-// observation_boundary = "consumer"
-// scope = "SessionRuntimeServiceからSessionApprovalServiceへの全件取消接続"
-// lifecycle = "permanent"
-// impact = "取消受付後もturnが承認を待ち続けるか終了後の要求が操作可能になる"
-// distinction = "queue単体では保証しないrun lifecycleのcleanup呼出しを実行する"
-// @end-test-value
 /** 取消・リセット・終端の各経路で承認コールバックを解決し、非表示の二件目を UI に発行しないことを確認する。 */
 it("runtimeは取消・reset・終端で全approval callbackを回収する", async () => {
   for (const action of ["cancel", "reset", "terminal"] as const) {
@@ -2565,19 +2463,10 @@ it("runtimeは取消・reset・終端で全approval callbackを回収する", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "承認は受信時の本文位置を保持し、後続progress・重複要求・FIFOの先頭交代で挿入位置を取り直さない"
-// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
-// fault = "表示時の本文長で位置を上書きし、待機中または重複した承認が後続本文の末尾へ移動する"
-// observable = "実runtimeから承認serviceを通って取得したlive snapshotのrequest IDとtextPosition、および各callbackのdecision"
-// observation_boundary = "consumer"
-// scope = "SessionRuntimeServiceの承認受信とSessionApprovalServiceのFIFO保持"
-// lifecycle = "permanent"
-// impact = "承認操作と発生時の説明の対応を利用者が読み違える"
-// distinction = "描画testの手製位置では受信時の捕捉を保証できず、既存FIFO testは本文更新を扱わない。2要求の固定列で確認する"
-// @end-test-value
-/** 次の承認を FIFO で発行するときも、本文内の挿入位置を要求到着時の値で保持することを確認する。 */
+/**
+ * 次の承認を FIFO で発行するときも、本文内の挿入位置を要求到着時の値で保持することを確認する。
+ * 表示時の本文長を使うと、待機中に届いた別の説明に承認要求が結び付いて見える。
+ */
 it("承認の本文位置を受信時に固定してFIFOの交代まで保持する", async () => {
   const session = createSession();
   const owner = new SessionObservabilityService({
@@ -2656,18 +2545,6 @@ it("承認の本文位置を受信時に固定してFIFOの交代まで保持す
   assert.equal(result.messages.at(-1)?.text, continued);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex・Claude・OpenCode・Antigravityの正常・失敗turn終端で3秒後のquota更新を依頼し、Copilotでは予約しない"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "対象providerの終端で更新予約が欠けるかCopilotでも更新を予約する"
-// observable = "provider実行後にMainへ渡されるprovider IDとdelay配列"
-// observation_boundary = "consumer"
-// scope = "session runtime terminal quota refresh"
-// lifecycle = "permanent"
-// impact = "turnで消費した後の残量更新が周期取得まで遅れる"
-// distinction = "cache単体testはturn終端を通らず、この少数のfake turnでruntime接続を検査する"
-// @end-test-value
 /** プロバイダーごとに、成功・失敗のどちらの終端でも所定間隔の利用枠再取得が一度だけ予約されることを確認する。 */
 it("turn終端でprovider別のquota更新を予約する", async () => {
   for (const provider of [
@@ -2723,19 +2600,10 @@ it("turn終端でprovider別のquota更新を予約する", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "runtimeはsnapshotなしprogressの追加・同ID更新・削除を順序付き完全状態へ統合し、無変更controlで本文・usage・pending要求と操作を保持しsnapshot取得へ返す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Streaming Policy / Codex projection owner" }
-// fault = "空の配送stateで既存操作を消す、更新を末尾へ移動する、removeを無視する、またはpending要求を上書きする"
-// observable = "runtime callback後の実SessionObservabilityService snapshotのID順・Details・本文/usage・approval/elicitation・inputAvailable"
-// observation_boundary = "consumer"
-// scope = "SessionRuntimeService incremental progress to Main complete snapshot owner"
-// lifecycle = "permanent"
-// impact = "再接続したWindowで取得済みDetailsが消えるか制御待ちを誤認する"
-// distinction = "projection testはMain consumerを通らず、snapshot付きprovider testは変更配送からの再構築を検査しない。固定更新列のみでCI負担を抑える"
-// @end-test-value
-/** 差分の更新・削除を Main の完全なステップ一覧へ統合し、制御だけの更新では既存の投影を失わないことを確認する。 */
+/**
+ * 差分の更新・削除を Main の完全なステップ一覧へ統合し、制御だけの更新では既存の投影を失わないことを確認する。
+ * 再接続した Window は、それまでに配信された差分を持っていない。
+ */
 it("変更progressをMainの完全snapshotへ統合しcontrolでも保持する", async () => {
   const session = createSession();
   const owner = new SessionObservabilityService({
@@ -2871,19 +2739,10 @@ it("変更progressをMainの完全snapshotへ統合しcontrolでも保持する"
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "runtimeは現在Turnに固定設定を渡し、失敗後も次queued Turnには新しい捕捉値を適用する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: 次送信用設定と現在Turnのcapture分離" }
-// fault = "現在Turnの設定と次queued Turnで既に捕捉した新設定を取り違える"
-// observable = "失敗Turn/次queued Turnの状態、Providerへの設定/追加directory、runtime認可の設定"
-// observation_boundary = "public-boundary"
-// scope = "session runtime current capture and next queued execution"
-// lifecycle = "permanent"
-// impact = "実行中Turnの権限を無断で広げるか次依頼が利用者の選択を使わない"
-// distinction = "単一Turnのadapter/testでは実行中の設定変更と失敗保存後の次queue入力が交差しない"
-// @end-test-value
-/** 実行中に変更した次回の設定と追加ディレクトリが旧 Turn の失敗保存で戻らず、次のキューへ渡ることを確認する。 */
+/**
+ * 実行中に変更した次回の設定と追加ディレクトリが旧 Turn の失敗保存で戻らず、次のキューへ渡ることを確認する。
+ * 次回向けの変更で実行中の Turn の権限まで広げてはならない。
+ */
 it("実行中の次設定とdirs変更は現在Turnの失敗後も次queueへ適用する", async () => {
   const session = createSession({
     provider: "copilot",
@@ -3002,19 +2861,10 @@ it("実行中の次設定とdirs変更は現在Turnの失敗後も次queueへ適
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queued実行は保存済みTurn・入力seqとprovider native IDを区別する。明示返信の参照は開始保存とProviderへ同じ値を渡す"
-// oracle = { type = "contract", ref = "src-electron/providers/provider-prompt.ts#composeProviderPrompt; docs/design/desktop-ui.md: Main／Auxiliaryの通常応答はrequest／turnの表示identityを保つ" }
-// fault = "保存Turn/receiptの対応をlive stateで失うか、保存・実行の一方で返信参照を失う"
-// observable = "開始通知のTurn ID、Main/Auxiliaryのlive state、開始保存とProviderのreplyTo"
-// observation_boundary = "public-boundary"
-// scope = "SessionRuntimeServiceのqueued開始とprovider進捗合流"
-// lifecycle = "permanent"
-// impact = "実行中の本文・質問・承認を受付済み要求へ対応付けられず、native IDを使うsteerが失敗する"
-// distinction = "renderer fixtureや型検査はruntimeが保存IDとprovider IDを別々に配信することを検証しない"
-// @end-test-value
-/** Main・Auxiliary のキューが起動した後、追加入力可否の投影に保存 ID とプロバイダー固有 ID を別々に保持することを確認する。 */
+/**
+ * Main・Auxiliary のキューが起動した後、追加入力可否の投影に保存 ID とプロバイダー固有 ID を別々に保持することを確認する。
+ * 進捗と受付の照合には保存 ID を使い、Provider に追加入力を渡すときは固有 ID を使う。
+ */
 it("queued runtimeは保存turn IDとnative turn IDをlive stateで区別する", async () => {
   for (const auxiliary of [false, true]) {
     const session = createSession({ incarnationId: "owner" });
@@ -3106,18 +2956,6 @@ it("queued runtimeは保存turn IDとnative turn IDをlive stateで区別する"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queued実行は捕捉設定で原子的開始しterminal ACK後だけ確定しcleanup実解放までexact保存Turn IDと再送guardを保持する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md Session Run Cancel; src-electron/session/session-running-turn-start.ts" }
-// fault = "本文を再previewするか捕捉設定を現在選択で置換し、開始を分割保存するかterminal応答でcleanup guardやexact Turn IDを解放する"
-// observable = "atomic開始payload・Provider request・onStarted identity・terminal待機中の返却と実guard/release通知・getUnreleasedTurnIds"
-// observation_boundary = "public-boundary"
-// scope = "queued runtime captured start terminal and real guard"
-// lifecycle = "permanent"
-// impact = "受付時と異なる入力を実行し、旧provider cleanup中に後続を二重開始する"
-// distinction = "store/service testだけではruntimeのProvider request構築とterminal保存ACK境界を通らない"
-// @end-test-value
 /** キュー実行が捕捉済み入力を使って開始を atomic に保存し、終端の ACK と実際の後片付けを終えてから Run を解放することを確認する。 */
 it("queued runtimeは捕捉入力・atomic開始・terminal ACK・実cleanup解放を守る", async () => {
   const session = createSession({
@@ -3233,18 +3071,6 @@ it("queued runtimeは捕捉入力・atomic開始・terminal ACK・実cleanup解�
   assert.deepEqual(receipt.captured.request.executionOptions, capturedOptions);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queued開始前にowner/provider/workspace/添付が無効または捕捉modelが空なら未開始の確定failedを返す"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md Session Delete; src-shared/session/session-execution-options.ts validateSessionExecutionOptions" }
-// fault = "変更されたowner/実行先や失われた添付を実行するか空modelを既定値へ自動切替する"
-// observable = "failed返却、atomic開始とProviderの呼出し件数0"
-// observation_boundary = "public-boundary"
-// scope = "queued runtime pre-provider capture validation"
-// lifecycle = "permanent"
-// impact = "古いownerへの送信や受付と異なるpath/modelの外部実行を防ぐ"
-// distinction = "受付時facadeとstore検査では実行開始時の現在認可とcatalogを検証できない"
-// @end-test-value
 /** owner・provider・workspace・添付・モデルのいずれかが無効化された受付を、開始保存と Provider 呼出しの前に失敗させる。 */
 it("queued runtimeは無効になった捕捉入力を開始前にfailedで返す", async () => {
   for (const stage of [
@@ -3304,18 +3130,6 @@ it("queued runtimeは無効になった捕捉入力を開始前にfailedで返�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "開始準備中に解決された子のライブ要求通知は親Turnを開始しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/716" }
-// fault = "待機通知を受付時だけ検査し、解決された後も通常Turnに渡す"
-// observable = "通常実行の取消結果と開始保存・Provider呼び出しなし"
-// observation_boundary = "public-boundary"
-// scope = "通常キューから送る管理下の子のライブ要求通知"
-// lifecycle = "permanent"
-// impact = "解決済みの要求について親がユーザーに判断を求め直す"
-// distinction = "受付時の検査では開始準備中の解決を検知できない"
-// @end-test-value
 /** 開始準備中にユーザーが子の要求を解決したら、親側に通知の Turn を保存しない。 */
 it("子の要求が解決されたら通知の親Turnを開始しない", async () => {
   const session = createSession({ incarnationId: "caller" });
@@ -3344,18 +3158,6 @@ it("子の要求が解決されたら通知の親Turnを開始しない", async 
   assert.equal(runtime.isRunInFlight(session.id), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queue待ち後や開始準備の待機中にModelまたは接続先が無効なら捕捉IDを保持したまま開始前に失敗する"
-// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
-// fault = "受付時の設定だけで実行し、後から無効化された接続先やModelを起動する"
-// observable = "queued実行のfailed理由、開始保存とProvider呼出し件数0、捕捉Model不変"
-// observation_boundary = "public-boundary"
-// scope = "共通Runtimeのqueued Model/サービス無効化"
-// lifecycle = "permanent"
-// impact = "無効化済みサービスへの課金と送信が発生する"
-// distinction = "受付testは待機後の設定変更を検出できない"
-// @end-test-value
 /** キュー待機中にモデルまたはサービスを無効にした場合、捕捉済み選択を別モデルへ差し替えず開始前に拒否する。 */
 it("queue待ち後のModelとサービス無効化を開始前に拒否する", async () => {
   for (const reason of ["model", "service"] as const) {
@@ -3418,19 +3220,10 @@ it("queue待ち後のModelとサービス無効化を開始前に拒否する", 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "atomic開始前に実終了したqueued取消だけcanceledへ収束し、setup生存中のtimeoutと開始保存の結果不明はthrowを維持する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md GUI Turn Queue / Session Run Cancel" }
-// fault = "確定した未開始取消をinterruptedへ変換するか、未終了setupや開始commit不明を既知canceledとして後続を許可する"
-// observable = "queued実行の返却state/throw、atomic開始・Provider呼出し件数、取消後のguardと空のlive状態の世代・解放"
-// observation_boundary = "public-boundary"
-// scope = "SessionRuntimeService.runQueuedSessionTurn pre-start cancellation"
-// lifecycle = "permanent"
-// impact = "副作用未開始の取消でFIFOが停止することと結果不明の要求の誤った自動継続を防ぐ"
-// distinction = "Provider開始後の取消testとqueue単体ではatomic前のruntime取消分類と未終了guardを検証できない"
-// @end-test-value
-/** 開始前の取消・準備タイムアウトと、atomic 開始応答が不明になった場合を区別し、実行中状態を残さないことを確かめる。 */
+/**
+ * 開始前の取消・準備タイムアウトと、atomic 開始応答が不明になった場合を区別し、実行中状態を残さないことを確かめる。
+ * 取消の猶予が切れても準備が続いていれば、後続の実行と重なるおそれがある。
+ */
 it("queued runtimeはatomic前の確定取消と結果不明を区別する", async () => {
   for (const mode of [
     "before-start",
@@ -3541,19 +3334,10 @@ it("queued runtimeはatomic前の確定取消と結果不明を区別する", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queued atomic開始またはterminal保存の結果不明はgeneric throwのまま伝播し別failed保存で救済しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md Decision" }
-// fault = "commit返信喪失を確定failedへ変換し後続を自動dispatch可能にする"
-// observable = "元error同一性、terminal保存phase列、Provider呼出し件数"
-// observation_boundary = "public-boundary"
-// scope = "queued runtime unknown persistence boundary"
-// lifecycle = "permanent"
-// impact = "保存済みか不明な要求を再実行したり後続を誤って進める"
-// distinction = "store testではruntimeの保存失敗catchとfailed保存への変換を観測できない"
-// @end-test-value
-/** atomic 開始と終端保存のどちらで応答が失われても、保存結果を推測した再処理や代替保存を行わない。 */
+/**
+ * atomic 開始と終端保存のどちらで応答が失われても、保存結果を推測した再処理や代替保存を行わない。
+ * 応答がなくても書き込みは済んでいる可能性があり、失敗と決めつけると後続の配送まで進んでしまう。
+ */
 it("queued runtimeは開始とterminal保存の不明結果を救済しない", async () => {
   for (const stage of ["start", "terminal"] as const) {
     const session = createSession({ incarnationId: "owner" });
@@ -3592,17 +3376,6 @@ it("queued runtimeは開始とterminal保存の不明結果を救済しない", 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "queued失敗は空または部分本文をそのまま保持して失敗理由を分離し、取消はfailedと区別する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Error Handling; docs/design/desktop-ui.md: 確定した送信・実行失敗" }
-// fault = "本文へ通知を追記する、空本文の理由を落とす、または取消をfailedとして保存・返却する"
-// observable = "appendTerminalのphaseとassistant text/runFailure、dispatch返却state、onStarted minimum turn ID"
-// observation_boundary = "public-boundary"
-// scope = "queued runtime confirmed failure and cancellation"
-// lifecycle = "permanent"
-// distinction = "serviceのfake dispatch resultではruntimeの実terminal phaseとの対応を保証できない"
-// @end-test-value
 /** 通常の失敗と取消をキュー結果と終端 phase で区別し、途中本文および取消注記を対応する形式で保存する。 */
 it("queued runtimeは保存済みfailedとcanceledを区別する", async () => {
   for (const [canceled, partial] of [
@@ -3656,16 +3429,6 @@ it("queued runtimeは保存済みfailedとcanceledを区別する", async () => 
 
 /** 古いスレッドの再試行判定と、途中結果がある場合の再試行抑止を検証する。 */
 describe("SessionRuntimeService stale retry helpers", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "stale classifierはnarrowなthread/session系errorだけをretry対象にする"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: isRetryableStaleThreadSessionError" }
-  // fault = "無関係なprovider errorをstale扱いしてretryする、またはstale errorを見逃す"
-  // observable = "isRetryableStaleThreadSessionErrorのthread/session文字列・codeに対するtrueと汎用not_found/model_incompatible/接続errorに対するfalse"
-  // observation_boundary = "component-behavior"
-  // scope = "SessionRuntimeService stale error classifier"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 明示的なスレッド・セッション不在だけを対象とし、接続切断などの曖昧な障害では古いスレッドと判定しない。 */
   it("stale classifier は narrow な thread / session 系だけを対象にする", () => {
     assert.equal(
@@ -3720,16 +3483,6 @@ describe("SessionRuntimeService stale retry helpers", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "meaningful partial判定はassistantTextまたは通常artifactの情報を観測する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: hasMeaningfulPartialRunResult / hasMeaningfulArtifact" }
-  // fault = "利用者に返せるpartial情報を空扱いし、不要なretryまたは破棄を行う"
-  // observable = "hasMeaningfulPartialRunResultの空結果=false、本文・operationTimeline・changedFilesあり=true"
-  // observation_boundary = "component-behavior"
-  // scope = "SessionRuntimeService partial response classification"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 空の途中結果と、本文や通常成果物を既に取得した途中結果を区別する。 */
   it("meaningful partial 判定は assistantText と通常artifactを見る", () => {
     assert.equal(hasMeaningfulPartialRunResult(createPartialResult()), false);
@@ -3779,18 +3532,6 @@ describe("SessionRuntimeService stale retry helpers", () => {
 });
 /** 受付から Provider 実行・ライブ表示・保存・終了までの Session 契約を検証する。 */
 describe("SessionRuntimeService", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "４Providerの通常質問は送信を確認した回答だけを終端履歴へ保存し、未確認の回答を保存しない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms; docs/design/database-schema.md: 質問formの記録" }
-  // fault = "送信確認前の値を保存するか、確認済みの選択と自由回答を再読込時に失う"
-  // observable = "各Providerの送信通知前後のlive recordと終端messageの回答"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService question reply history"
-  // lifecycle = "permanent"
-  // impact = "送られていない回答を送信済みと誤認するか、送信内容を後から確認できない"
-  // distinction = "adapter単体は共通serviceからterminal保存までの回答の伝播を検証しない"
-  // @end-test-value
   /** 各プロバイダーの通常質問について、選択回答を実際に送信した通知がある場合だけ終端履歴へ残す。 */
   it("各Providerの質問回答は送信通知後だけ履歴に残す", async () => {
     for (const providerId of [
@@ -3915,18 +3656,6 @@ describe("SessionRuntimeService", () => {
       }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "async質問の回答はACK前に表示用回答を確定せず、ACKと終端が競合しても回答本文と全質問の最終状態を同じturnに保存する"
-  // oracle = { type = "contract", ref = "Issue #823; Issue #780 explicit same-turn input" }
-  // fault = "通常steerで質問を回答済みにする、provider progressで質問を消す、ACK前に回答済みへ進める、または終端保存が回答ACKを追い越して質問履歴を失う"
-  // observable = "実SessionElicitationServiceのlive要求・record、adapter steer入力、保存Sessionのuser本文とterminal elicitationRecords"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionElicitationServiceとSessionRuntimeServiceのasync質問・同turn入力・正常取消失敗終端の統合"
-  // lifecycle = "permanent"
-  // impact = "利用者の回答が未送信のまま回答済み表示になるか、受理済み回答と未回答質問を履歴から失う"
-  // distinction = "service単体ではruntimeのACK待機・progress合流・terminal保存順を検出できない。短いfake providerの3終端ケースで実service接続を検証する"
-  // @end-test-value
   /** Codex の非同期質問に対する ACK が終端と競合しても、完了・失敗・取消で回答と全質問履歴が確定し、遅い再回答を拒否することを確認する。 */
   it("Codex async質問のACKと終端の競合でも回答と全質問履歴を保存する", async () => {
     for (const outcome of ["completed", "canceled", "failed"] as const) {
@@ -4226,18 +3955,6 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "streamのdelta数にかかわらず最小turnは開始と終端だけ保存し、取得済み本文と個別操作結果は通常履歴へ保持する"
-  // oracle = { type = "contract", ref = "docs/design/provider-adapter.md: 通常履歴と最小turn; src-electron/session/session-runtime-service.ts: runSessionTurnInternal" }
-  // fault = "deltaごとにcreate/updateSessionTurnを呼ぶか、失敗・取消の返却履歴からpartial artifactを捨ててturn phaseから操作結果を生成する"
-  // observable = "create/updateSessionTurn入力のphase列とcreatedAt/completedAt、返却Session最終messageの本文とoperationTimeline"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService minimal turn and history persistence"
-  // lifecycle = "permanent"
-  // impact = "長い応答で保存量が増幅するか、取得済み操作結果を失う"
-  // distinction = "storage型検査だけではruntimeのstream配送とterminal history保存を接続できない"
-  // @end-test-value
   /** デルタ件数を変えても開始・終端だけを保存し、完了・失敗・取消すべてで取得済み本文と通常操作履歴を保持する。 */
   it("delta数が異なっても開始と終端だけ保存し、全phaseの通常artifactを保持する", async () => {
     for (const outcome of ["completed", "failed", "canceled"] as const)
@@ -4311,19 +4028,10 @@ describe("SessionRuntimeService", () => {
       }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Codex失敗時はSessionの保存threadと最小turnの実行threadを維持し、terminal保存後の通知が失敗してもcleanupする"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: runSessionTurnInternal catch / notifySessionTurnTerminalBestEffort / invalidateProviderSessionThreadBestEffort; docs/design/provider-adapter.md: Error Handling" }
-  // fault = "保存threadをlive threadで上書きする、partial threadId欠如でturnのlive情報を失う、または通知失敗でcleanupを止める"
-  // scope = "session-runtime-failed-terminal-notification"
-  // observable = "SessionとturnのthreadId、通知回数と保存・cleanup順序"
-  // observation_boundary = "public-boundary"
-  // lifecycle = "permanent"
-  // impact = "失敗後の会話継続先や実行先を失い、終了処理が止まる"
-  // distinction = "復帰失敗の単体testはlive progressと保存threadが異なる場合のturn・Session分離を確認しない"
-  // @end-test-value
-  /** 失敗の部分結果にスレッドがない場合もライブ進捗のスレッドを最小 Turn に保存し、失敗保存・終端通知・掃除の順を保つ。 */
+  /**
+   * 失敗の部分結果にスレッドがない場合もライブ進捗のスレッドを最小 Turn に保存し、失敗保存・終端通知・掃除の順を保つ。
+   * 失敗した Turn の実行先と、次回の会話を続けるスレッドは必ずしも同じではない。
+   */
   it("failed 最小turn は partial threadId が無くても live progress の threadId を維持する", async () => {
     const session = createSession({
       provider: "codex",
@@ -4410,18 +4118,6 @@ describe("SessionRuntimeService", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "終端保存の例外は自動再保存やfailedへの置換をせず呼出元へ返す"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: appendTerminalSession / runSessionTurnInternal; docs/design/provider-adapter.md: 通常履歴と最小turn" }
-  // fault = "終端保存例外をprovider失敗と扱い別のterminalを書き、未確定結果を成功またはfailedに隠す"
-  // observable = "公開run APIのreject、terminal保存とProvider・通知の呼出数"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService terminal persistence failure boundary"
-  // lifecycle = "permanent"
-  // impact = "保存結果が不明な会話の重複や、完了済み応答の結果改変を防ぐ"
-  // distinction = "Storage Workerのunknown outcome testはruntimeのcatchから二つ目の終端を保存する経路を通らない"
-  // @end-test-value
   /** 終端保存から例外を受けた場合に、二度目の保存や通知を行わず、例外を呼び出し元へ伝えて Run を解放する。 */
   it("終端保存の例外を再保存せず返し、terminal通知をしない", async () => {
     const session = createSession();
@@ -4460,19 +4156,10 @@ describe("SessionRuntimeService", () => {
     assert.equal(service.isRunInFlight(session.id), false);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Main/Auxの実行は終端保存中に当該Turnの送信位置検証用scopeを保持し、保存成否に関わらずreleaseする"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/974#受入条件検証" }
-  // fault = "scopeの解放を保存成功側へ置くか、Main/Auxの片方でscopeを接続しない"
-  // observable = "終端保存時のscopeのSession・incarnation・Turn、run終了後のscope解放回数"
-  // observation_boundary = "component-behavior"
-  // scope = "Main and Auxiliary runtime assembly / source-display scope lifetime"
-  // lifecycle = "permanent"
-  // impact = "照合前の本文破棄、または終了済みTurnの本文の長期残留を防ぐ"
-  // distinction = "既存の終端保存失敗testは送信位置用scopeやMain/Auxのassemblyを通らない"
-  // @end-test-value
-  /** Main と Auxiliary の送信位置用スコープを、終端保存中は有効に保ち、保存の成功と失敗のどちらでも一度だけ解放する。 */
+  /**
+   * Main と Auxiliary の送信位置用スコープを、終端保存中は有効に保ち、保存の成功と失敗のどちらでも一度だけ解放する。
+   * 終端の照合には送信時の本文が必要だが、保存が失敗した場合にも本文を保持し続けてはならない。
+   */
   it("Main/Auxの送信位置用scopeを終端保存の成否に関わらず解放する", async () => {
     for (const kind of ["main", "auxiliary"] as const) {
       const session = createSession({
@@ -4528,19 +4215,10 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "取消deadlineで取得済みlive本文と操作を通常artifactへ保存し、未完了の操作statusをcanceledへ改変しない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: buildCanceledPartialResult / waitForProviderTurnWithCancelDeadline; docs/design/provider-adapter.md: Error Handling / 通常履歴と最小turn" }
-  // fault = "deadline partialを本文だけ保存するか、turnの取消を個別操作の確定結果として補完する"
-  // observable = "返却Sessionの本文とoperationTimeline、最小turnのphase"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService cancellation deadline artifact"
-  // lifecycle = "permanent"
-  // impact = "途中出力と操作の実際の確定状態を保持する"
-  // distinction = "Provider正常応答のpartial testではdeadlineのlive projection経路を通らない"
-  // @end-test-value
-  /** 取消期限を超えても、受け取り済みのライブ操作と途中本文を最終の通常成果物に退避する。 */
+  /**
+   * 取消期限を超えても、受け取り済みのライブ操作と途中本文を最終の通常成果物に退避する。
+   * 終了を確認できないまま期限を迎えても、個々の操作まで取り消されたとは限らない。
+   */
   it("取消deadlineは取得済みlive操作を通常artifactに保存する", async () => {
     const session = createSession();
     let progressSeen = false;
@@ -4596,18 +4274,6 @@ describe("SessionRuntimeService", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Renderer死亡後の再openと保存待ち中closeでもMainの既存Provider実行は一度だけ継続し、Sessionの最終応答保存を待ってrun結果を返す"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: Session Window Close; src-electron/session/session-runtime-service.ts: appendTerminalSession / runSessionTurnInternal" }
-  // fault = "表示の復旧で既存turnをcancelまたは再実行するか、壊れたRendererへの通知例外でterminal応答保存を失う"
-  // observable = "provider呼出し数、abort状態、保存gate前後のstoredSession/run結果の本文・runStateと保存待ち中のisRunInFlight"
-  // observation_boundary = "public-boundary"
-  // scope = "session-runtime-renderer-recovery-persistence"
-  // lifecycle = "permanent"
-  // impact = "provider応答を失うか、同じ作業を再実行して結果が二重化する"
-  // distinction = "bridge単体のcloseとruntime単体の保存testを実際のrun Promiseで接続し、表示障害とterminal保存待ちの独立性を一つのturnで検証する"
-  // @end-test-value
   /** Renderer が再開し、次いで保存中に Window を閉じられても、同じプロバイダー応答を一度だけ確定することを確認する。 */
   it("Rendererの再openと保存待ちcloseを越えてprovider応答を一度だけ保存する", async () => {
     let stored = createSession();
@@ -4874,19 +4540,10 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "completed結果はcleanup待機で失敗へ変わらず、process実終了の通知までruntimeの再送と未確認quitを保護する"
-  // oracle = { type = "contract", ref = "docs/adr/002-provider-turn-terminal-and-cancellation.md#現在の適用範囲" }
-  // fault = "adapterのcleanup completionをMainへ接続せず、completed保存後にadmission guardとquit保護を解放する"
-  // observable = "返却SessionとTurn phase、isRunInFlight/hasInFlightRuns、空のlive状態のSession世代と取消状態、再送拒否、quit確認とDB close回数"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService adapter cleanup admission and quit boundary"
-  // lifecycle = "permanent"
-  // impact = "生存中のproviderと再送が競合し、未終了processを残したまま未確認終了する"
-  // distinction = "transportやadapter単体testはMain callback結線とcompleted保存後のruntime/AppLifecycle保護を通らない。単一の遅延completionで結線を維持する"
-  // @end-test-value
-  /** Provider から完了が届いた後も、実際の後片付けを終えるまで同じ Session への再送とアプリ終了を保護する。 */
+  /**
+   * Provider から完了が届いた後も、実際の後片付けを終えるまで同じ Session への再送とアプリ終了を保護する。
+   * 応答が完了した後も Provider のプロセスが残り、次の実行と競合することがある。
+   */
   it("completed後もprovider cleanupの実終了まで再送とquitを保護する", async () => {
     let stored = createSession({ incarnationId: "run-cleanup-incarnation" });
     let live: LiveSessionRunState | null = null;
@@ -5060,18 +4717,6 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Antigravityの追加入力を同じ実行中Turnへ一度だけ送り、確定した本文を終端保存に残す"
-  // oracle = { type = "contract", ref = "Issue #987; docs/design/session-run-lifecycle.md" }
-  // fault = "追加入力を重複送信する、または終端保存が受理済み本文を上書きする"
-  // observable = "adapter steer要求と回数、公開API結果、保存済みmessage列、重複要求のreject"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService Antigravity steer admission and terminal persistence"
-  // lifecycle = "permanent"
-  // impact = "入力が別作業へ適用されるか受理済み会話を失う"
-  // distinction = "adapter単体testではruntime排他とterminal保存の競合を検出しない"
-  // @end-test-value
   /** Steer 配送後に元の Turn が終了しても、確定した追加入力を履歴に残す。 */
   it("Antigravity Steer retains delivered input through turn completion", async () => {
     let stored = createSession({
@@ -5227,19 +4872,10 @@ describe("SessionRuntimeService", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "queued steerは固定添付・実送信元・返信先を渡すが予約の会話枠を渡さず、append返信喪失でも本文と参照を維持する"
-  // oracle = { type = "contract", ref = "docs/design/prompt-composition.md#metadataと必要時取得; GitHub Issue #801: current-turn queued input atomic commit and captured attachments" }
-  // fault = "queued本文を再previewする、通常開始用の予約所属をSteerで出す、参照を予定値に差し替えるかcommit済み追加を終端で失う"
-  // observable = "Provider入力内の添付・来歴・返信先・所属欄、重複拒否、appendへ届くqueue contextと返信先、terminalの未装飾本文・参照"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService.steerQueuedSessionTurn and terminal persistence"
-  // lifecycle = "permanent"
-  // impact = "保存済み入力が別pathへ変わるか終端履歴が失われる"
-  // distinction = "通常steerとstorage単体testはqueued append返信喪失後のactive runtimeを確認できない"
-  // @end-test-value
-  /** キュー Steer は捕捉添付を使用し、追記 ACK を失っても確定済み本文と返信先を終端に一度だけ残すことを確認する。 */
+  /**
+   * キュー Steer は捕捉添付を使用し、追記 ACK を失っても確定済み本文と返信先を終端に一度だけ残すことを確認する。
+   * Steer は進行中の Turn に加わるため、新しい Turn 用に予約した会話枠は使わない。
+   */
   it("queued steerは捕捉添付とcommit済み入力をterminalへ維持する", async () => {
     let stored = createSession({ threadId: "thread-existing" });
     let live: LiveSessionRunState | null = null;
@@ -5507,18 +5143,6 @@ describe("SessionRuntimeService", () => {
     assert.deepEqual(completed.messages[1]?.replyTo, replyTo);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "添付解決中に取消されたCodex steerはproviderへ送信せず会話本文へ追加しない"
-  // oracle = { type = "contract", ref = "Issue #780 same-turn input cancellation fence" }
-  // fault = "添付解決前だけturnを照合し、取消後に遅延inputをdispatchする"
-  // observable = "steer公開APIのreject、adapter steer呼出回数、terminal message列"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService steer preparation cancellation"
-  // lifecycle = "permanent"
-  // impact = "取消後の入力が実行されるか送信未確定の本文を会話へ追加する"
-  // distinction = "adapter単体testはruntimeの非同期添付解決を通らない"
-  // @end-test-value
   /** 添付解決中に実行を取り消した場合、完了後の再照合で Codex への送信を止め、未送信本文を履歴に残さない。 */
   it("Codex steerは添付解決後も取消を照合し未送信本文を追加しない", async () => {
     let stored = createSession({ threadId: "thread-existing" });
@@ -5647,18 +5271,6 @@ describe("SessionRuntimeService", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Codexのthread復帰失敗は同じ保存threadを保持して一度の失敗として返し、自動新規threadへ切り替えない"
-  // oracle = { type = "contract", ref = "Issue #780 no silent session replacement" }
-  // fault = "stale errorでthreadを消すか、新規threadを作るため再試行する"
-  // observable = "provider呼出回数、thread reset回数、失敗SessionのthreadとrunFailure"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService Codex resume failure"
-  // lifecycle = "permanent"
-  // impact = "既存のprovider会話を黙って別の会話へ置換する"
-  // distinction = "adapter単体testでは上位runtimeによるretryを検出しない"
-  // @end-test-value
   /** Codex の明示復帰が失敗した場合に、保存済みスレッドを維持し、スレッドリセットや自動再試行を行わないことを確かめる。 */
   it("Codex復帰失敗では保存threadを保持し自動retryしない", async () => {
     let stored = createSession({ threadId: "thread-existing" });
@@ -5750,18 +5362,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(result.runState, "error");
     assert.equal(result.messages.at(-1)?.runFailure, "thread not found");
   });
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Claude個別要求取消は共通pending表示とresolverを解放してから後続を表示し、古い回答を拒否する"
-  // oracle = { type = "contract", ref = "docs/design/provider-adapter.md; Issue #751 F751-1" }
-  // fault = "SDKのみ取消してpendingを残す、queueを先に進めて上書きする、または旧requestIdへの回答を新要求へ適用する"
-  // observable = "共通serviceのlive要求IDと解除通知列、古い回答の例外、SDK判断、turn完了"
-  // observation_boundary = "public-boundary"
-  // scope = "ClaudeAdapter through SessionRuntimeService and shared pending services"
-  // lifecycle = "permanent"
-  // impact = "回答待ちの後続承認・質問が停止する、または取消済み操作の回答が別操作へ誤適用される"
-  // distinction = "adapter単独mockはMainのsignal接続と実pending cleanupを迂回するためこの軽量統合testで検査する"
-  // @end-test-value
   /** Claude の個別 AbortSignal が保留承認・質問だけを解除し、後続要求を処理できる一方、Turn 全体の取消では残りを回収することを確認する。 */
   it("Claude個別取消は共通pendingを解除し、後続要求とturn全体取消を区別する", async () => {
     let stored = createSession({
@@ -5990,18 +5590,6 @@ describe("SessionRuntimeService", () => {
     assert.ok(!displayed.includes("queued"));
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "送信開始時に更新されたCharacter定義snapshotはClaudeの継続・明示resume appendへ反映する"
-  // oracle = { type = "contract", ref = "docs/design/prompt-composition.md; Issue #775; Issue #751 T751-3" }
-  // fault = "runtimeが更新前Sessionをadapterへ渡す、またはClaudeが前turnのsystem appendを使い続ける"
-  // observable = "SDK queryのresume値・append内のturn固有Character定義、および保存snapshot identityとmetadata"
-  // observation_boundary = "public-boundary"
-  // scope = "Main runtime send-time refresh through Claude SDK query boundary"
-  // lifecycle = "permanent"
-  // impact = "Character編集が継続会話へ反映されず、ユーザーの設定に反する応答になる"
-  // distinction = "canonical snapshot更新単体testとadapter単体testの間にあるruntime配線を、実composerとSDK query captureで確認する"
-  // @end-test-value
   /** 次の送信時に取得した Character 定義が Claude プロンプトへ反映され、明示復帰では新しい定義を append しつつ保存済み公開プロフィールを維持することを確認する。 */
   it("送信時Character更新をClaudeの次turn・明示resume appendへ接続する", async () => {
     let stored = createSession({
@@ -6143,18 +5731,6 @@ describe("SessionRuntimeService", () => {
       );
     }
   });
-  // @test-value v2
-  // kind = "contract"
-  // claim = "取消はsetup・provider・終端保存の終了待ちをliveへ投影し、保存済みexact Turn IDを実解放まで保持してから次Turn IDへ切り替える"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-run-cancel" }
-  // fault = "取消連打で通知を二重化する、未終了中にSendやexact Turn ID解放を許可する、終了通知が欠ける、または次turnへ旧応答/IDを混入する"
-  // observable = "live取消状態とbroadcast、Send結果、provider呼出件数、保存message列、getUnreleasedTurnIdsの保持・解放・次ID"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService cancellation lifecycle"
-  // lifecycle = "permanent"
-  // impact = "取消済み表示なのにSendを拒否する状態や、履歴欠損・同一会話の二重実行を防ぐ"
-  // distinction = "既存deadline testのguard確認に加え、live解除通知・連打の冪等性・実Send再開をdeferred境界で確認する"
-  // @end-test-value
   /** 受付・準備・実行・終端の各取消を連打や遅い成否と競合させ、実際の解放までは取消状態を表示して次の送信を止める。 */
   it("取消待ちを実終了まで投影し、単発・連打後の次Sendを安全に再開する", async () => {
     for (const phase of [
@@ -6439,19 +6015,10 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "保存済みSessionのProviderが未対応なら、Codexでも有効なmodelでも実行開始・保存・binding発行前に拒否する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts#SessionRuntimeService" }
-  // fault = "保存ProviderをcatalogまたはAdapterでCodexへ置き換えてturnを開始する"
-  // observable = "runSessionTurnのreject、adapter呼出し回数、保存とbinding発行回数"
-  // observation_boundary = "public-boundary"
-  // scope = "session-runtime-provider-identity"
-  // lifecycle = "permanent"
-  // impact = "誤った契約へのprompt送信・課金・Session履歴変更を防止する"
-  // distinction = "resolverとlaunchの単体testだけでは保存済みSessionからの本番Facade経由の実行を保証できない"
-  // @end-test-value
-  /** 保存済みで有効化されていても未対応の Provider を開始前に拒否し、実アダプター・書込み・バインディングのいずれにも進まない。 */
+  /**
+   * 保存済みで有効化されていても未対応の Provider を開始前に拒否し、実アダプター・書込み・バインディングのいずれにも進まない。
+   * モデル名が同じでも、Codex に代替させると別の契約先へ入力を送ってしまう。
+   */
   it("未対応Providerの保存Sessionは実Adapterを呼ばずturn開始前に拒否する", async () => {
     const session = createSession({ provider: "custom", model: "gpt-5.4" });
     let adapterCalls = 0;
@@ -6542,17 +6109,10 @@ describe("SessionRuntimeService", () => {
     assert.equal(bindingIssues, 0);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "terminal保存ACK後に通知して次turnを受け付ける"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: runSessionTurnInternal / notifySessionTurnTerminalBestEffort" }
-  // fault = "永続化前の通知により通知先が未保存状態を読むか、次turnを受付できない"
-  // observable = "terminal保存ACK前後の通知数と呼出し順、次turn受付時のrun状態"
-  // observation_boundary = "public-boundary"
-  // scope = "session-runtime-terminal-completion-order"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 各送信が直前の保存を使い、終端書込みの確定後に通知してから呼び出し元へ返り、次の Turn を受け付けることを確認する。 */
+  /**
+   * 各送信が直前の保存を使い、終端書込みの確定後に通知してから呼び出し元へ返り、次の Turn を受け付けることを確認する。
+   * 通知を受けた側は、すぐに履歴を読み直して結果を参照する。
+   */
   it("各turnの保存済み状態を用い、terminal commit後に通知して次turnを受け付ける", async () => {
     let storedSession = createSession();
     let turnId = 0;
@@ -6733,16 +6293,6 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "character-authoring turnは開始時の最新Character snapshotを使用し、通常のユーザー宛て完了通知を出さない"
-  // oracle = { type = "contract", ref = "Character authoring Session runtime and user address scope" }
-  // fault = "古いCharacter snapshotで実行・保存する、または通常Session以外をユーザー宛てに通知する"
-  // scope = "session-runtime-character-authoring"
-  // observable = "Providerへ渡したCharacter、保存したSession、終端通知の有無"
-  // observation_boundary = "public-boundary"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** Character authoring では最新のスナップショットを使い、通常のユーザー宛て完了通知の対象にはしない。 */
   it("character-authoring session は turn 開始時の最新 Character snapshot を使う", async () => {
     const staleSession = createSession({
@@ -6908,16 +6458,6 @@ describe("SessionRuntimeService", () => {
     assert.deepEqual(notifications, []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "resolveSessionCharacter未提供でもprovider turnを実行できる"
-  // oracle = { type = "contract", ref = "Session runtime optional character resolver contract" }
-  // fault = "任意依存の未提供を理由にprovider turnを中断する"
-  // observable = "provider turn resultと保存されたSession state"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService provider turn setup"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** Character 読取依存先が未提供でも Run を開始・完了し、Provider コールに character キーを付けないことを確認する。 */
   it("resolveSessionCharacter 未提供でも provider turn まで進む", async () => {
     const session = createSession();
@@ -7040,16 +6580,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(result.runState, "idle");
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "turn setup失敗時もlive stateを掃除する"
-  // oracle = { type = "contract", ref = "Session runtime cleanup contract" }
-  // fault = "setup例外後にin-flight/live stateを残し、再送やUI表示を阻害する"
-  // observable = "live state、in-flight判定、cleanup呼び出し"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService setup failure cleanup"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 最小 Turn の作成が失敗して Provider に達しなくても、保留中の対話とライブ状態を掃除して in-flight を解放する。 */
   it("setup 失敗でも live state を掃除する", async () => {
     const session = createSession();
@@ -7178,16 +6708,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(service.isRunInFlight(session.id), false);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "成功turnはrunningからidleを保存し、最小turnのcompletedと本文位置を記録してlive stateを解放する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: runSessionTurnInternal; docs/design/provider-adapter.md: Session Flow 9-10 / 通常履歴と最小turn" }
-  // fault = "runningからidleへの2回のSession保存を失う、completed turnのphase/本文位置を誤る、またはReasoning/taskがない成功turnのlive stateとin-flightを残す"
-  // observable = "保存runState、completed turnのphaseとassistantMessageSeq、live stateの解放"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService successful turn completion"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 成功した Run が running から idle を順に保存し、最終応答の位置を Turn に記録してライブ状態を解放する。 */
   it("成功時に running -> idle を保存し、完了後に live state を解放する", async () => {
     const session = createSession();
@@ -7350,16 +6870,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(service.isRunInFlight(session.id), false);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "成功時のfinally処理でも保存済みcompleted SessionのthreadIdをlive projectionへ反映し、backgroundTasksを失わない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: pickPreferredThreadId / runSessionTurnInternal finally; docs/design/provider-adapter.md: Streaming Policy" }
-  // fault = "background task保持処理がliveまたは旧threadIdでcompleted sessionを上書きする"
-  // observable = "保存SessionのthreadIdとfinally後のlive projectionに保持されたthreadId/backgroundTasks"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService completed thread persistence"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 成功後も背景処理を引き継ぐ finally が、旧スレッドでなく完了済み Session の新しいスレッド ID でライブ表示を保存する。 */
   it("成功時に backgroundTasks を保持する finally でも completed session の threadId を使う", async () => {
     const session = createSession({
@@ -7502,16 +7012,6 @@ describe("SessionRuntimeService", () => {
     assert.deepEqual(liveStates.at(-1)?.backgroundTasks, backgroundTasks);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "成功後のReasoningはlive stateに保持し、次turn開始時のlive stateでは空に初期化する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: buildEmptyLiveSessionRunState / runSessionTurnInternal finally; docs/design/provider-adapter.md: Streaming Policy" }
-  // fault = "reasoningをlive stateから失う、または次turnへ古いreasoningを持ち越す"
-  // observable = "各turnのlive reasoningText"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService reasoning lifecycle"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 成功後も推論が表示に残り、次のプロンプトの実行では前回分を引き継がないことを確かめる。 */
   it("成功後も Reasoning は live state に保持し、次の prompt 用 state で空にする", async () => {
     const session = createSession({
@@ -7583,19 +7083,10 @@ describe("SessionRuntimeService", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "全終端のlive snapshotはReasoning/taskを保持してもterminal runStateでstepsを空にし、終了後の履歴復元を妨げない"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: runSessionTurn finally; docs/design/desktop-ui.md: 操作履歴" }
-  // fault = "終了済みsnapshotをrunningのまま保持するか、Reasoning/taskを消す、または古いlive stepsを残す"
-  // observable = "production runtime終了後のlive runState、steps、reasoningText、backgroundTasksと保存artifact"
-  // observation_boundary = "public-boundary"
-  // scope = "session-runtime-terminal-retained-live"
-  // lifecycle = "permanent"
-  // impact = "Rendererが実行中と終了後の表示保持を区別できず履歴復元またはReasoning/task表示を失う"
-  // distinction = "Renderer fixtureのみではMainが配信するterminal stateとpartial artifact保存を確認できない"
-  // @end-test-value
-  /** 成功・失敗・キャンセルのいずれでも、終了後は推論とタスクを残して進行ステップを空にすることを確かめる。 */
+  /**
+   * 成功・失敗・キャンセルのいずれでも、終了後は推論とタスクを残して進行ステップを空にすることを確かめる。
+   * 終了後の画面では、操作の表示元がライブ進捗から保存済みの履歴に切り替わる。
+   */
   it("全terminal後のretained liveはReasoning/tasksを保持してstepsを空にする", async () => {
     for (const outcome of ["completed", "failed", "canceled"] as const) {
       const session = createSession();
@@ -7671,16 +7162,6 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "利用者cancelはidle Sessionを保存し、failed terminal通知を依頼しない"
-  // oracle = { type = "contract", ref = "accepted contract: user cancel is not a failure notification" }
-  // fault = "利用者cancelをfailed通知して意図した中止をエラーと誤認させる"
-  // scope = "session-runtime-terminal-cancel"
-  // observable = "cancel時の保存status/runStateとterminal通知呼び出し"
-  // observation_boundary = "public-boundary"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 利用者によるキャンセルを、失敗として通知しないことと Session を待機状態に戻すことを確かめる。 */
   it("利用者cancel時は idle session を保存し、failed通知を依頼しない", async () => {
     const baseSession = createSession();
@@ -7894,16 +7375,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(notificationCount, 0);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "実行中sessionはin-flightとして見え、完了後に解放される"
-  // oracle = { type = "contract", ref = "Session runtime in-flight contract" }
-  // fault = "実行中判定がfalseになる、または完了後もin-flightを保持する"
-  // observable = "hasInFlightRuns/isRunInFlightの値"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService in-flight tracking"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** アダプターが未完了の間だけ Session が実行中として見えることを確かめる。 */
   it("実行中の session は in-flight として見え、完了後に解放される", async () => {
     const session = createSession();
@@ -8031,16 +7502,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(service.isRunInFlight(session.id), false);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "setup dependency停止時もcancel deadlineで呼び出しを収束させ、実終了まで再送を拒否する"
-  // oracle = { type = "contract", ref = "Session runtime cancellation deadline contract" }
-  // fault = "cancelが無期限に待機する、またはdependency実行中に再送を許可する"
-  // observable = "cancel completion、再送拒否、dependency終了後のin-flight state"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService cancellation deadline"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 準備処理が停止した場合もキャンセル期限で呼び出しを終了し、準備処理が実際に終わるまで再送を拒否することを確かめる。 */
   it("setup dependency が停止しても cancel deadline で呼び出しを収束させ、dependency の実終了まで再送を拒否する", async () => {
     const session = createSession();
@@ -8190,17 +7651,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(service.hasInFlightRuns(), false);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "quitはproviderを先にcancelし、非協力providerの猶予満了後もterminal保存を待ってDBを閉じ、実終了までは再送を拒否する"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#app-quit" }
-  // fault = "cancelより先に送信結果を待つか、cancel猶予と同時にquitがtimeoutするか、terminal保存前にDBを閉じる"
-  // observable = "provider abort、保存gate中のDB close回数、quit完了、再送拒否、provider実終了後のin-flight解除"
-  // observation_boundary = "public-boundary"
-  // scope = "runtime-bridge-lifecycle-quit"
-  // lifecycle = "permanent"
-  // distinction = "実runtimeの非協力providerとbridge・lifecycleを接続し、復元保存単体では検出できない停止順序と待機期限を確認する"
-  // @end-test-value
   /** キャンセル済みの Session でも、Provider が解放される前の再送は拒否し、終端の保存後に終了することを確かめる。 */
   it("provider が cancel 後も生存する間は terminal session への再送を拒否する", async () => {
     const session = createSession();
@@ -8464,17 +7914,6 @@ describe("SessionRuntimeService", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "regression"
-  // claim = "利用者cancelとprovider成功が競合してもterminal通知を依頼しない"
-  // oracle = { type = "contract", ref = "accepted contract: user cancel is not a failure notification" }
-  // fault = "cancel後に到着したprovider成功をcompleted通知し、利用者の中止操作と矛盾する"
-  // scope = "session-runtime-terminal-cancel-race"
-  // observable = "terminal通知呼び出し回数と保存済みrunState"
-  // observation_boundary = "public-boundary"
-  // lifecycle = "permanent"
-  // distinction = "通常のprovider canceled errorではなく、cancel後にproviderがgrace内で成功する競合を扱う"
-  // @end-test-value
   /** キャンセル後の猶予内に Provider が成功しても、結果を残して完了通知を出さないことを確かめる。 */
   it("cancel 後に provider が grace 内で成功しても完了通知しない", async () => {
     const session = createSession();
@@ -8603,17 +8042,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(notificationCount, 0);
   });
 
-  // @test-value v2
-  // kind = "regression"
-  // claim = "利用者cancel後にproviderがgrace内でnoncanceled errorを返してもfailed terminal通知を依頼しない"
-  // oracle = { type = "contract", ref = "accepted contract: user cancel is not a failure notification" }
-  // fault = "adapterがcancel前にcanceled=falseを確定して遅延rejectすると、abort済みturnをfailed通知して利用者に失敗と誤認させる"
-  // scope = "session-runtime-terminal-cancel-race"
-  // observable = "failed terminal通知呼び出し回数と保存済みrunState"
-  // observation_boundary = "public-boundary"
-  // lifecycle = "permanent"
-  // distinction = "cancel後のprovider成功ではなく、grace内にcanceled=falseのProviderTurnErrorがrejectする経路を扱う"
-  // @end-test-value
   /** キャンセル後の猶予内に Provider がキャンセル以外のエラーを返しても、失敗通知を出さないことを確かめる。 */
   it("cancel 後に provider が grace 内で noncanceled error を返しても失敗通知しない", async () => {
     const session = createSession();
@@ -8746,17 +8174,10 @@ describe("SessionRuntimeService", () => {
     assert.equal(notificationCount, 0);
   });
 
-  // @test-value v2
-  // kind = "regression"
-  // claim = "adapter呼出後のstaleエラーはpartialがなくても再実行せず、元の開始入力に一度だけFailedを保存・通知する"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#persistence-expectations" }
-  // fault = "履歴やpartialが空のstaleエラーで、入力を新しいProvider threadへ自動送信する"
-  // scope = "SessionRuntimeService adapter failure and terminal persistence"
-  // observable = "adapter呼出のthread、保存済みuser/assistant、Turn phaseとterminal通知回数"
-  // observation_boundary = "public-boundary"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** アダプターの実行後に古いスレッドのエラーが発生した場合は、途中結果がなくても同じ Turn を再実行しないことを確かめる。 */
+  /**
+   * アダプターの実行後に古いスレッドのエラーが発生した場合は、途中結果がなくても同じ Turn を再実行しないことを確かめる。
+   * 途中結果が空でも、呼び出し後は入力が未実行だったと判断できない。
+   */
   it("adapter呼出後のstale errorはpartialがなくても再実行しない", async () => {
     const session = createSession({
       provider: "copilot",
@@ -8988,16 +8409,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(currentDateCount, 1);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "usage_limit reasonは最小turnと応答の失敗理由へ利用制限と再開可能時刻を保存する"
-  // oracle = { type = "contract", ref = "docs/design/provider-adapter.md: Error Handling" }
-  // fault = "usage limitを通常provider failureとして表示し、利用者の制限理由を隠す"
-  // observable = "turn error fieldsとassistant runFailure"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService usage limit failure mapping"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 割当量制限エラーの理由を Turn 履歴と保存された応答に残し、途中のテキストも保持することを確かめる。 */
   it("usage_limit reason は最小turnと応答の失敗理由に保存する", async () => {
     const session = createSession({
@@ -9137,16 +8548,6 @@ describe("SessionRuntimeService", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Codexのstale失敗は再実行せず取得済みpartial本文をerror Sessionへ保持する"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: runSessionTurnInternal catch; docs/design/provider-adapter.md: Error Handling / 通常履歴と最小turn" }
-  // fault = "Codexの失敗を自動再実行する、取得済み本文を返却履歴から落とす、またはerror Session保存とthread invalidationを省く"
-  // observable = "Codex adapter呼出数、返却SessionのrunState/最終本文、Session保存数とinvalidation対象"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService stale error partial handling"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 表示可能な途中応答を伴うスレッド失効では、再実行せず対象スレッドを無効化することを確かめる。 */
   it("meaningful partial が出た stale error は internal retry しない", async () => {
     const session = createSession({
@@ -9283,16 +8684,6 @@ describe("SessionRuntimeService", () => {
     assert.equal(storedSessions.length, 2);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "not_foundを返したCodex/OpenCode turnは再送せず、既知threadを保持したerror Sessionとして返る"
-  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts: runSessionTurnInternal catch / invalidateProviderSessionThreadBestEffort; docs/design/provider-adapter.md: Error Handling" }
-  // fault = "汎用not_found errorで入力を自動再送する、既知threadを消す、またはerror Session保存やinvalidationを省く"
-  // observable = "adapter呼出数、返却SessionのthreadId/runState/runFailure、Session保存数とinvalidation対象"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService provider error classification"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** Codex と OpenCode で `not_found` だけのエラーを受けても実行を再試行せず、対象スレッドを無効化することを確かめる。 */
   it("not_found 単独 code の provider error では internal retry しない", async () => {
     for (const providerId of ["codex", "opencode"]) {
@@ -9436,16 +8827,6 @@ describe("SessionRuntimeService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "成功turnの通知には保存されたcompleted Sessionと同じ内容を渡し、通知Promise rejectionはturn成功を変更しない"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "保存結果と異なるSessionを通知するか、通知Promise rejectionでcompleted turnをfailedへ変更する"
-  // scope = "session-runtime-completed-terminal-notification"
-  // observable = "通知へ渡される保存済みSessionとturn結果"
-  // observation_boundary = "public-boundary"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 成功通知が保存した応答を含み、通知自体の失敗では成功した Turn が失敗に変わらないことを確かめる。 */
   it("Session success の保存内容を通知し、通知 failure は turn を失敗させない", async () => {
     const session = createSession();

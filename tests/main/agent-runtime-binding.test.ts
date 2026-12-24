@@ -130,17 +130,6 @@ describe("AgentRuntimeBindingRegistry", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "security"
-  // claim = "runtime binding解決は期限切れ・unknown・binding不在をdispatch前に区別する"
-  // oracle = { type = "contract", ref = "src-electron/providers/agent-runtime-binding.ts: resolve" }
-  // fault = "無効なbindingを有効としてservice dispatchへ渡し、権限外のruntime操作を許可する"
-  // observable = "resolve結果のok/codeと各失敗分類"
-  // observation_boundary = "public-boundary"
-  // scope = "agent-runtime-binding-resolution"
-  // lifecycle = "permanent"
-  // distinction = "binding発行の成功確認では検出できない解決時の失敗分類を検証する"
-  // @end-test-value
   /** 期限ちょうどで失効し、未提示だけを無効な参照とは別のコードで拒むことを確かめる。 */
   it("期限切れ、unknown、bindingなしをservice dispatch前に区別する", () => {
     const registry = new AgentRuntimeBindingRegistry();
@@ -336,16 +325,6 @@ describe("AgentRuntimeBindingRegistry", () => {
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Runtime owner selector is projected only into the provider client environment and changes cache identity without exposing credentials in cache keys"
-// oracle = { type = "contract", ref = "multi-instance-runtime-discovery" }
-// fault = "provider projection mutates process.env, exposes binding credentials in cache keys, or omits runtime generation from cache identity"
-// observable = "returned environment, unchanged process.env values, and cache key contents and equality across turn/runtime generations"
-// observation_boundary = "component-behavior"
-// scope = "provider-agent-runtime-binding"
-// lifecycle = "permanent"
-// @end-test-value
 /** 実行先へ渡す環境だけで古い値を差し替え、キャッシュは資格情報を露出せず世代別に分ける。 */
 it("provider envはbindingとruntime owner selectorを投影しcache keyやglobal envへsecretを混ぜない", () => {
   const registry = new AgentRuntimeBindingRegistry();

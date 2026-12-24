@@ -3,9 +3,9 @@ import {
   characterPublicProfileSchema,
   conversationParticipantSchema,
 } from "../character/character-participant.js";
-import { mainConversationThreadSchema } from "./conversation-threads.js";
 import { sessionReplySchema } from "./session-reply.js";
 import {
+  mainConversationThreadSchema,
   mainSessionTargetSchema,
   sessionTargetSchema,
 } from "./session-target.js";

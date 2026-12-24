@@ -98,16 +98,6 @@ test("resolveSessionRunErrorMessage は message 付き object でも非 Error �
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "optimistic session updateはrunning sessionとowner付きpending live runを整合して生成する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: 送信直後の共通反映" }
-// fault = "user message、running state、background taskが不整合なownerへ反映される"
-// observable = "running session and pending live run snapshots"
-// observation_boundary = "public-boundary"
-// scope = "optimistic-session-run-update"
-// lifecycle = "permanent"
-// @end-test-value
 /** 送信本文付きの running Session から Pending を作り、同じ owner のタスクだけを引き継ぐことを確認する。 */
 test("共通のrunning生成とPending生成は送信本文と同じownerのbackground taskを保持する", () => {
   const session: TestSession = {
@@ -212,17 +202,6 @@ test("共通のrunning生成とPending生成は送信本文と同じownerのback
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "共通の送信反映は送信本文を含むSessionをownerへ渡してから同じ会話のPendingを開始する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: 送信直後の共通反映" }
-// fault = "Session適用を省略するかPendingを先行させ、送信本文がない実行中表示を通知する"
-// observable = "Pending通知時点の適用済Session、Sessionとlive runのownerおよび本文"
-// observation_boundary = "public-boundary"
-// scope = "optimistic-session-application"
-// lifecycle = "permanent"
-// distinction = "owner接続の統合testとは別に、共通適用関数の同期通知境界を小さい入力で検証する"
-// @end-test-value
 /** 送信本文を含む Session が先に適用され、次に同じ owner の Pending が通知されることを確認する。 */
 test("applyOptimisticSessionRunUpdate は送信本文を適用してからPendingを開始する", () => {
   const session: TestSession = {

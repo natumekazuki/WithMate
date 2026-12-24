@@ -20,18 +20,6 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 
 /** キャラクター単位の直列化と全体保守時の受付制御を検査する。 */
 describe("CharacterWorkspaceOperationCoordinator", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "送信snapshotのrefreshは同一Characterの定義編集とarchiveに対して直列化される"
-  // oracle = { type = "contract", ref = "src-electron/character/character-workspace-operation-coordinator.ts" }
-  // fault = "serviceがrefreshをworkspace admission外で実行して編集またはarchiveを追い越す"
-  // observable = "refresh中と解放後に取得したcanonical本文・catalog stateとrefreshの結果"
-  // observation_boundary = "public-boundary"
-  // scope = "character-service-refresh-admission"
-  // lifecycle = "permanent"
-  // impact = "app内編集と送信の競合で定義の選択が不定になることを防ぐ"
-  // distinction = "coordinator単体testではCharacterServiceのrefreshと編集の共有admissionを確認できない"
-  // @end-test-value
   /** スナップショット更新が確定するまでは同じキャラクターの編集とアーカイブを開始しない。 */
   it("refreshが完了するまで同一Characterの定義編集とarchiveを待機させる", async () => {
     const temporaryRoot = await mkdtemp(
@@ -52,7 +40,7 @@ describe("CharacterWorkspaceOperationCoordinator", () => {
       }
     }
     const storage = new PausedRefreshStorage(
-      path.join(temporaryRoot, "withmate-v4.db"),
+      path.join(temporaryRoot, "withmate.sqlite"),
       temporaryRoot,
     );
     try {
@@ -100,18 +88,6 @@ describe("CharacterWorkspaceOperationCoordinator", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "同じ Character key のworkspace operationを直列化し、別keyは並行受付する"
-  // oracle = { type = "contract", ref = "src-electron/character-workspace-operation-coordinator.ts#runExclusive" }
-  // fault = "同一keyのoperationが重なり、別keyのoperationまで不要に待機する"
-  // observable = "同一 key の後続 operation が先行 operation の解放まで実行されないこと"
-  // observation_boundary = "public-boundary"
-  // scope = "character-workspace-admission"
-  // lifecycle = "permanent"
-  // impact = "Character単位のworkspace operation順序を保つ"
-  // distinction = "同一 key は待機し、別 key は待機しないため、全体 provider lock ではなく Character 単位の admission を確認する"
-  // @end-test-value
   /** 別キャラクターは先に完了できる一方、同じキャラクターの後続処理は先行処理の終了を待つ。 */
   it("同じ Character key は直列化し、別 key は並行できる", async () => {
     const coordinator = new CharacterWorkspaceOperationCoordinator();
@@ -146,18 +122,6 @@ describe("CharacterWorkspaceOperationCoordinator", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "maintenance は新規workspace operationを拒否し、既存operationのdrain後に実行する"
-  // oracle = { type = "contract", ref = "src-electron/character-workspace-operation-coordinator.ts#runMaintenance" }
-  // fault = "reset が workspace write と並行して実行されるか、maintenance 後の新規 authoring write が silently queue される"
-  // observable = "maintenance 中の新規受付拒否、既存 operation の完了後の maintenance 実行、完了後の再受付"
-  // observation_boundary = "public-boundary"
-  // scope = "character-workspace-maintenance"
-  // lifecycle = "permanent"
-  // impact = "maintenanceとworkspace operationの順序を保証する"
-  // distinction = "maintenance 開始後に呼んだ write は待機せず拒否され、完了後だけ再び受け付ける"
-  // @end-test-value
   /** 保守開始後の新規書き込みは拒否し、受理済みの書き込みが終わってから保守を実行する。 */
   it("maintenance は既存 write を drain してから実行し、完了後に再受付する", async () => {
     const coordinator = new CharacterWorkspaceOperationCoordinator();

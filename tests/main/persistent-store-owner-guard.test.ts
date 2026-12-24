@@ -32,19 +32,10 @@ function createSession(id: string): Session {
 
 /** 永続ストアの所有者が交代した後の更新の扱いを検証する。 */
 describe("persistent store owner guard", () => {
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "永続storeのowner切替後に、旧Session mutation queueの遅延応答が新storageまたは新cacheへ反映されない"
-  // oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
-  // fault = "旧ownerのstorage応答後に新ownerのcacheへSessionを投影する"
-  // observable = "旧storageのwrite数、新storageのwrite数、cacheのSession一覧、mutation promiseの拒否"
-  // observation_boundary = "public-boundary"
-  // scope = "session-persistence-generation-boundary"
-  // lifecycle = "permanent"
-  // impact = "DB reset/recreate中の遅延writeによる新generationデータ汚染と表示不整合を防ぐ"
-  // distinction = "通常のSessionPersistenceService testではowner切替後の旧queueとlate acknowledgementを観測しない"
-  // @end-test-value
-  /** 旧ストアへの保存と次の更新を保留したまま所有者を替えると、両方が拒否され、旧応答も新ストアやキャッシュへ反映されない。 */
+  /**
+   * 旧ストアへの保存と次の更新を保留したまま所有者を替えると、両方が拒否され、旧応答も新ストアやキャッシュへ反映されない。
+   * DB を作り直した後にも、前の DB への書き込みが完了したという応答は届き得る。
+   */
   it("rejects late old-owner acknowledgements without projecting into the new owner", async () => {
     const oldOwner = { id: "old" };
     const newOwner = { id: "new" };

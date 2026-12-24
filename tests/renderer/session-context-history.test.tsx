@@ -26,18 +26,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Latest Commandは同ownerの再取得中・失敗時も取得済みcommandと詳細を保持し、errorとRetryを表示し、新turnでは旧commandを表示しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 表示言語・操作・状態 / Latest Command" }
-// fault = "通知・Session revision・Retryで取得済みturnかartifactを消す、保持したcommandでerror/Retryを隠す、または新turnへ旧commandを持ち越す"
-// observable = "実ContextFeatureのcommand・Command Details・busy/status・alert・Retryと新turnへの表示切替"
-// observation_boundary = "consumer"
-// scope = "latest-command-same-owner-refresh-and-recovery"
-// lifecycle = "permanent"
-// impact = "一時読取障害だけで既知の実行結果と回復導線を失い、旧結果を新turnの結果と誤認する"
-// distinction = "同期projectionやowner切替testでは再取得状態との共存、live/Sessionで新turnを認識した後の読取障害を観測できない。短いdeferred API応答で実feature境界を検証する"
-// @end-test-value
 /** 同じ処理の再取得失敗では取得済みコマンドを残し、新規ターンでだけ旧履歴を消す。 */
 test("ContextFeature retains acquired commands through refresh failures and exposes Retry", async () => {
   const dom = new JSDOM("<div id='root'></div>");
@@ -328,18 +316,6 @@ test("ContextFeature retains acquired commands through refresh failures and expo
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "ContextFeatureは終了後のReasoning/task保持を実行中と誤認せず最新turn操作を復元し、実行中・取消待ちでは前turnを表示しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 操作履歴/Latest Command; src-electron/session/session-runtime-service.ts: runSessionTurn finally" }
-// fault = "retained liveが非nullのため終了後artifactを抑止する、または復元のためReasoning/tasksを消す"
-// observable = "実ContextFeatureのLatest Command status/exit/error/truncationとReasoning/Tasks、再mount後の表示、active/cancel中の保存command非表示"
-// observation_boundary = "consumer"
-// scope = "context-feature-terminal-retained-history"
-// lifecycle = "permanent"
-// impact = "正常完了・失敗・取消後に取得済み操作を読めないか、前turnの結果を実行中の結果と誤認する"
-// distinction = "hookへ手動のhistory gateを渡さず実ContextFeatureのsubscriptionからterminal保持snapshotを供給する"
-// @end-test-value
 /** 終了時にコマンド履歴を復元し、残った Reasoning や Tasks と、実行中・取消中の表示を区別する。 */
 test("ContextFeature restores terminal history while retaining reasoning and tasks", async () => {
   const dom = new JSDOM("<div id='root'></div>");

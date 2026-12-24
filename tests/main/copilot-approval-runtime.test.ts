@@ -224,17 +224,6 @@ function createCopilotReadRuntime(workspacePath: string) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Copilotの通常ReadとGUIでの確認を区別し、実際のユーザー判断だけを人の応答としてSDKへ返す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: CopilotAdapterのon-requestとSDK応答" }
-// fault = "通常ReadまでGUI確認に回す、またはユーザー判断をSDKの人の応答に写さない"
-// observable = "live承認欄と公開通知hook、SDKのpending permission RPC本文"
-// observation_boundary = "consumer"
-// scope = "合成native通知から固定SDK、CopilotAdapter、SessionRuntime、実承認キューを経由してSDK応答まで"
-// lifecycle = "permanent"
-// distinction = "callback単体ではSDKによる出所転送や、実Turnでの手動公開を観測できない"
-// @end-test-value
 /** 確認が必要なReadだけをGUIへ公開し、手動判断をSDKへ返す。 */
 it(
   "Copilotの合成Readは実SDKと共通runtimeを通り決着主体を維持する",

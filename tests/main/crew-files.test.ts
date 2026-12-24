@@ -10,18 +10,6 @@ import {
 } from "../../src-electron/files/session-files.js";
 import { SessionFileExplorerService } from "../../src-electron/files/session-file-explorer-service.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ保存済みCrew起点を使う別MainはProvider rootとFilesで同じ共有fileを読み、各SessionFolderを保持する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md#crew-folder" }
-// fault = "Main IDごとに共有folderを分離する、FilesとProviderへ別pathを返す、または再準備で共有内容を消す"
-// observable = "Provider許可root、Files rootのpath、file descriptorと共有fileの内容"
-// observation_boundary = "public-boundary"
-// scope = "Crew managed directoryとFiles rootの共有"
-// lifecycle = "permanent"
-// impact = "異なるWorkspace間の資料引継ぎが成立しなくなる"
-// distinction = "型検査や単独SessionFolder testでは複数Mainと実filesystemの同一共有先を確認できない"
-// @end-test-value
 /** エージェントに渡した Crew Folder とファイル一覧の共有ルートが一致し、親と子のどちらからも同じ保存済み資料に到達できる。 */
 test("CrewのProviderとFilesは同一の共有先を使い継続する", async () => {
   const temporaryPath = await mkdtemp(

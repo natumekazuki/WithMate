@@ -11,11 +11,11 @@ import type {
 } from "../../src-shared/session/session-state.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { MainQueryService } from "../../src-electron/app/main-query-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { resolveV6FreshDatabasePath } from "../../src-electron/storage/database-schema-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { resolveAppDatabasePath } from "../../src-electron/storage/database-schema.js";
 import {
-  createV6StorageWorkerBundle,
-  type V6StorageWorkerBundle,
+  createStorageWorkerBundle,
+  type StorageWorkerBundle,
 } from "../../src-electron/storage/storage-worker-bundle.js";
 
 /** 一覧と詳細の射影を比較するため、実行設定・メッセージ・ストリームを持つセッションを組み立てる。 */
@@ -64,16 +64,6 @@ function createSessionSummary(
   return summary;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Skills、Custom Agents、添付preview、Terminalは準備完了した対象Sessionのworkspaceだけを使い、全一覧を取得しない"
-// oracle = { type = "contract", ref = "src-electron/app/main-query-service.ts" }
-// fault = "単体操作で全件取得するか、未準備・不在のSessionのworkspaceを使う"
-// observable = "実SQLiteを使う操作の対象引数、未準備・不在時の拒否、全件およびdetail取得回数"
-// observation_boundary = "public-boundary"
-// scope = "main query service"
-// lifecycle = "permanent"
-// @end-test-value
 /** 利用可能なセッションのワークスペースに技能検出・別エージェント・入力プレビュー・端末を結び付け、未準備と未登録の ID を拒否し、詳細の取得は明示要求だけに限定する。 */
 test("MainQueryService は session skills/custom agents と preview/terminal を解決する", async (t) => {
   const calls: string[] = [];
@@ -88,9 +78,9 @@ test("MainQueryService は session skills/custom agents と preview/terminal を
   const directory = mkdtempSync(
     path.join(os.tmpdir(), "withmate-main-query-exact-"),
   );
-  const dbPath = resolveV6FreshDatabasePath(directory);
-  const storage = new SessionStorageV6(dbPath);
-  let worker: V6StorageWorkerBundle | undefined;
+  const dbPath = resolveAppDatabasePath(directory);
+  const storage = new SessionStorage(dbPath);
+  let worker: StorageWorkerBundle | undefined;
   /** テスト終了後にワーカーを閉じ、閉鎖に失敗しても DB と一時フォルダーを処分する。 */
   t.after(async () => {
     try {
@@ -110,7 +100,7 @@ test("MainQueryService は session skills/custom agents と preview/terminal を
     input: {},
     targets: [{ id: "pending" }],
   });
-  worker = createV6StorageWorkerBundle({ dbPath, userDataPath: directory });
+  worker = createStorageWorkerBundle({ dbPath, userDataPath: directory });
   await worker.initialize();
   const { stores } = worker;
   let fullListRequests = 0;
@@ -212,16 +202,6 @@ test("MainQueryService は session skills/custom agents と preview/terminal を
   assert.equal(fullListRequests, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Home summary pageとCharacter usageは取得結果を複製し内部stateを外部から変更させない"
-// oracle = { type = "contract", ref = "src-electron/app/main-query-service.ts MainQueryService public query contracts" }
-// fault = "取得stateを参照共有したまま返すかHomeへprovider/thread情報を混入する"
-// observable = "pageとusageの値、オブジェクト同一性、Home field"
-// observation_boundary = "public-boundary"
-// scope = "main query service"
-// lifecycle = "permanent"
-// @end-test-value
 /** カーソル付きの概要ページは Home 向けに実行情報を除いて返り、ページ項目と Character 使用情報は元オブジェクトを共有しない。 */
 test("MainQueryService は bounded summary page と Character usage を clone して返す", async () => {
   const entry = createSessionSummary({ id: "page-session" });
@@ -279,16 +259,6 @@ test("MainQueryService は bounded summary page と Character usage を clone �
   assert.notEqual(usages[0], usage);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "添付参照のないdraftのpreviewは空の正常previewで追加discoveryを要求しない"
-// oracle = { type = "contract", ref = "src-electron/app/main-query-service.ts" }
-// fault = "添付参照のないdraftをdiscoveryへ流して不要な失敗を引き起こす"
-// observable = "空previewとSession summary取得回数"
-// observation_boundary = "public-boundary"
-// scope = "main query service"
-// lifecycle = "permanent"
-// @end-test-value
 /** パス参照のない入力では、全一覧も個別概要も取得せず、プレビュー解決を始めないまま空の結果を返す。 */
 test("MainQueryService は path 参照なし draft の preview を早期 return する", async () => {
   let getSessionSummariesCalls = 0;
@@ -342,16 +312,6 @@ test("MainQueryService は path 参照なし draft の preview を早期 return 
   assert.equal(getReadySessionSummaryCalls, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じworkspaceでもproviderごとのSkill rootをdiscoveryへ渡す"
-// oracle = { type = "contract", ref = "src-electron/app/main-query-service.ts MainQueryService public query contracts" }
-// fault = "CopilotとCodexのskill root設定を取り違える"
-// observable = "discoveryへ渡されたworkspacePath/skillRootPath"
-// observation_boundary = "public-boundary"
-// scope = "main query service"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同じワークスペースの Codex と Copilot でも、それぞれのファイル領域にあるスキルディレクトリを探索先に渡す。 */
 test("MainQueryService は session provider ごとの skill directory を discovery に渡す", async () => {
   const providerSkillRoots: Array<{
@@ -437,16 +397,6 @@ test("MainQueryService は session provider ごとの skill directory を discov
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session一覧には会話詳細を持たないsummaryだけを返す"
-// oracle = { type = "contract", ref = "src-electron/app/main-query-service.ts MainQueryService public query contracts" }
-// fault = "一覧結果へmessage/stream本文を混入し全履歴を常駐させる"
-// observable = "一覧結果のmessages/stream keyの有無"
-// observation_boundary = "public-boundary"
-// scope = "main query service"
-// lifecycle = "permanent"
-// @end-test-value
 /** 全件一覧が詳細のメッセージやストリームを含まない概要を返すことを確認する。 */
 test("MainQueryService は一覧を summary に射影して detail payload を含めない", async () => {
   const service = new MainQueryService({
@@ -491,16 +441,6 @@ test("MainQueryService は一覧を summary に射影して detail payload を�
   assert.deepEqual(Object.keys(summaries[0] ?? {}).includes("stream"), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session詳細は指定Sessionだけを取得してcloneで返す"
-// oracle = { type = "contract", ref = "src-electron/app/main-query-service.ts MainQueryService public query contracts" }
-// fault = "別Sessionを取得するか取得objectをそのまま渡し永続stateへの変更を許す"
-// observable = "取得要求ID、返却Session IDと同一性"
-// observation_boundary = "public-boundary"
-// scope = "main query service"
-// lifecycle = "permanent"
-// @end-test-value
 /** 指定した ID だけを詳細の保存元に問い合わせ、同じ ID を持つ別オブジェクトを返す。 */
 test("MainQueryService は対象 session detail だけを clone して返す", async () => {
   const targetSession = createSession();

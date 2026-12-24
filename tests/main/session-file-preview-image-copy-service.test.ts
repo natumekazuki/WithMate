@@ -106,17 +106,6 @@ test("画像copyは指定座標を同じwebContentsへ渡し、破棄済みtarge
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "画像menuのCopy Pathは選択後に元resourceを再解決しsenderを前後確認してcanonical pathだけを一度copyする"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling" }
-// fault = "表示用blobや未解決相対pathをcopyする、解決前にclipboardを変更する、またはnative dismiss callbackで選択中の結果を捨てる"
-// observable = "menu項目、inspect入力、sender確認回数、clipboard文字列、返却status"
-// observation_boundary = "public-boundary"
-// scope = "画像native menuからMainのpath clipboard境界"
-// lifecycle = "permanent"
-// distinction = "画像座標copy testはpath解決と非同期menu選択を通らず、IPC認可testは実際のclipboard入力を観測しない"
-// @end-test-value
 /** パスの選択後に元の要求を再解決し、送信元を前後で確認して正規パスを1回だけ書き込む。 */
 test("画像menuは元sourceを再解決してpathを一度copyし、選択中のdismissでは結果を捨てない", async () => {
   const request = {
@@ -196,18 +185,6 @@ test("画像menuは元sourceを再解決してpathを一度copyし、選択中�
   assert.deepEqual(copiedPaths, ["C:\\images\\sample.png"]);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "画像path copyは取消・認可失効・対象消失・非画像・制御文字・破棄済みwindowでclipboardを変更せず失敗またはdismissを返す"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling" }
-// fault = "取消後も選択を実行するか、解決後のsender失効や不正な画像pathを無視してclipboardへ書く"
-// observable = "返却statusとclipboard書込件数"
-// observation_boundary = "public-boundary"
-// scope = "画像path copyの失敗と取消の副作用境界"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// distinction = "正常系menu testや型検査では解決中の失効と実行時に変化するfile種別・window寿命を確認できない"
-// @end-test-value
 /** 取消・解決失敗・非画像・不正パス・送信元の失効では、dismissまたは失敗を返しパスを書き込まない。 */
 test("画像path copyは取消と無効なtarget・senderでclipboardを変更しない", async () => {
   for (const failure of [
@@ -268,18 +245,6 @@ test("画像path copyは取消と無効なtarget・senderでclipboardを変更�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "画像context menuは選択時だけ同じtargetへcopyし、dismissでは成功扱いしない"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-preview-image-copy-service.ts#SessionFilePreviewImageCopyService" }
-// fault = "menu表示時にcopyする、dismiss後もcopyする、または選択結果をcopied以外へ誤変換する"
-// observable = "menu label、popup coordinates、copy result status、copy coordinates"
-// observation_boundary = "public-boundary"
-// scope = "Session file preview image context menu"
-// lifecycle = "permanent"
-// impact = "ユーザーの選択前またはdismiss後に画像がclipboardへ書き込まれる"
-// distinction = "menu表示・選択・dismissの順序を分けてclipboard副作用と結果を確認する"
-// @end-test-value
 /** Copy Imageを選択した場合だけ表示座標でコピーし、メニューを閉じただけなら追加コピーも成功通知も行わない。 */
 test("画像context menuは選択時だけcopyし、dismissを成功扱いしない", async () => {
   const first = createHarness();

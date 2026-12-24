@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import type { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import path from "node:path";
 import { it } from "node:test";
 import type {
+  Options,
   query,
   ResolvedSettings,
   SDKUserMessage,
@@ -97,18 +100,6 @@ function copilotModel(id: string, reasoning = true): CopilotModel {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codexモデル探索は全ページのSDKモデルと既定Depthを返し所有transportを閉じる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "先頭ページだけを返すかSDK既定値と未知のDepthを固定値へ置換する"
-// observable = "listModelsのcatalogとtransport close回数とmodel/listのcursor"
-// observation_boundary = "public-boundary"
-// scope = "Codex model discovery"
-// lifecycle = "permanent"
-// impact = "選択可能なモデルまたはSDKの推奨設定が失われる"
-// distinction = "ネットワーク無しでpaginationとSDK metadataの公開変換を確認する"
-// @end-test-value
 /** 2 ページを取得し、非表示モデルを除いて native の既定モデルと Depth を残し、探索用通信路を閉じる。 */
 it("Codex discovery maps paginated models and SDK defaults then closes its transport", async () => {
   const cursors: unknown[] = [];
@@ -157,16 +148,6 @@ it("Codex discovery maps paginated models and SDK defaults then closes its trans
   assert.equal(closed, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex探索のprovider失敗と循環cursorは失敗として伝わりsecretを出さずtransportを閉じる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "エラーを空catalogの成功にするかcursor循環で終了せずcredentialをエラーへ流す"
-// observable = "listModelsの拒否messageとclose回数"
-// observation_boundary = "public-boundary"
-// scope = "Codex discovery failure"
-// lifecycle = "permanent"
-// @end-test-value
 /** 取得エラーと循環カーソルのどちらでも生エラーを伏せ、通信路を一度だけ閉じることを確かめる。 */
 it("Codex discovery rejects failures and repeated cursors with cleanup and sanitized errors", async () => {
   for (const failure of ["provider", "cursor"] as const) {
@@ -192,18 +173,6 @@ it("Codex discovery rejects failures and repeated cursors with cleanup and sanit
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCode探索はenabledモデルだけをnative provider/model IDとvariantsで返しSDK既定モデルを選ぶ"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "無効モデルを混ぜるかprovider境界を欠落させ同名モデルを混同する"
-// observable = "listModels catalog、metadata requestのworkspaceとclose回数"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode model discovery"
-// lifecycle = "permanent"
-// impact = "別providerまたは利用不可のモデルが選択される"
-// distinction = "native SDK metadataから公開catalogまでをmock transportで観測する"
-// @end-test-value
 /** 同名候補を提供元別に残し、無効候補を落として SDK が選ぶ既定値を採用する。 */
 it("OpenCode discovery preserves enabled native provider IDs, variants and SDK default", async () => {
   const rows = [
@@ -252,16 +221,6 @@ it("OpenCode discovery preserves enabled native provider IDs, variants and SDK d
   assert.equal(closed, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeは任意native variantを保持しDepth未指定ではvariant propertyを省略する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "空variantを送信するか既知のDepth名へ書き換える"
-// observable = "providerに送るModelRef"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode native variant conversion"
-// lifecycle = "permanent"
-// @end-test-value
 /** モデル ID の途中のスラッシュを失わず、未指定の variant を送らないことを確かめる。 */
 it("OpenCode model references preserve native variants and omit unspecified Depth", () => {
   assert.deepEqual(
@@ -274,19 +233,10 @@ it("OpenCode model references preserve native variants and omit unspecified Dept
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Claude探索はuser messageを送らずsupportedModels metadataだけを取得しqueryを閉じる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "metadata探索のため生成promptを送るかSDK effortを欠落させる"
-// observable = "queryへ渡したinput streamの完了値、catalog、close回数と安全なquery options"
-// observation_boundary = "public-boundary"
-// scope = "Claude metadata-only model discovery"
-// lifecycle = "permanent"
-// impact = "モデル一覧更新で生成料金や予期しないツール操作が発生する"
-// distinction = "buildや型では保証できないmetadata-only query挙動を通信無しで検査する"
-// @end-test-value
-/** 生成用の入力を一件も流さず、能力情報だけを得て query を閉じることを確かめる。 */
+/**
+ * 生成用の入力を一件も流さず、能力情報だけを得て query を閉じることを確かめる。
+ * 一覧の更新だけで生成料金が発生したり、ツールが実行されたりしないようにする。
+ */
 it("Claude discovery reads metadata with a never-yielding prompt and closes the query", async () => {
   let closed = 0;
   let pendingInput: Promise<IteratorResult<SDKUserMessage>> | undefined;
@@ -343,16 +293,6 @@ it("Claude discovery reads metadata with a never-yielding prompt and closes the 
   assert.equal(closed, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Copilot探索はSDK capabilityとpolicyと既定effortを反映して個別clientを停止する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "policy無効モデルを返すか非対応モデルへ架空のDepthを与えclientを保持する"
-// observable = "listModels catalog、client optionsとstop回数"
-// observation_boundary = "public-boundary"
-// scope = "Copilot model discovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** SDK の利用可否と推論能力から候補を作り、探索専用クライアントを停止する。 */
 it("Copilot discovery uses capability and policy metadata with an owned client", async () => {
   let stopped = 0;
@@ -400,16 +340,6 @@ it("Copilot discovery uses capability and policy metadata with an owned client",
   assert.equal(stopped, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Copilot探索の取消はmetadata待ちを終了して所有clientを停止し失敗を成功へ変えない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "取消後もSDK応答を待ち続けるか終了処理を省略する"
-// observable = "listModelsの取消拒否とstop回数"
-// observation_boundary = "public-boundary"
-// scope = "Copilot discovery cancellation"
-// lifecycle = "permanent"
-// @end-test-value
 /** 応答が永遠に返らない一覧照会でも、中止信号で待ちを抜けて停止できる。 */
 it("Copilot discovery aborts a pending SDK metadata request and stops the owned client", async () => {
   let stopped = 0;
@@ -438,16 +368,6 @@ it("Copilot discovery aborts a pending SDK metadata request and stops the owned 
   assert.equal(stopped, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "ClaudeとOpenCodeのmetadata失敗はsecretを公開せず所有queryまたはtransportを閉じる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "metadata取得の拒否でcleanupを飛ばすかproviderの生エラーを公開する"
-// observable = "各listModels拒否messageとclose回数"
-// observation_boundary = "public-boundary"
-// scope = "Claude and OpenCode discovery failure"
-// lifecycle = "permanent"
-// @end-test-value
 /** 両 SDK の取得失敗を利用者向けに変換し、専用リソースを残さない。 */
 it("Claude and OpenCode discovery sanitize metadata failures and close their owned resources", async () => {
   let claudeClosed = 0;
@@ -500,18 +420,141 @@ it("Claude and OpenCode discovery sanitize metadata failures and close their own
   assert.equal(openCodeClosed, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "model discoveryはprovider cleanup失敗を成功catalogとして返さない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "metadata成功後のprocess停止失敗を隠す"
-// observable = "CodexとOpenCodeとCopilotのlistModels拒否message"
-// observation_boundary = "public-boundary"
-// scope = "model discovery cleanup failure"
-// lifecycle = "permanent"
-// impact = "所有processの終了未確認を隠して再取得を成功扱いする"
-// distinction = "正常系cleanup呼出しの確認とは異なり失敗伝播を観測する"
-// @end-test-value
+/** Claude のモデル探索で workspacePath を cwd に使い、起動前拒否と実行中の取消・期限・失敗で子プロセス終了まで回収することを確かめる。 */
+it("Claude discovery enforces pre-query gates, workspace cwd, deadline and child cleanup", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const workspacePath = path.resolve("claude-discovery-workspace");
+  for (const outcome of [
+    "managed",
+    "settings-failure",
+    "pre-canceled",
+  ] as const) {
+    let queryCalls = 0;
+    const inspectedCwds: string[] = [];
+    const controller = new AbortController();
+    if (outcome === "pre-canceled") controller.abort();
+    const adapter = new ClaudeAdapter({
+      query: (() => {
+        queryCalls++;
+        throw new Error("Unexpected query");
+      }) as unknown as typeof query,
+      /** 検査に渡された cwd を記録し、managed 設定または検査失敗を返す。 */
+      resolveSettings: async (options) => {
+        inspectedCwds.push(options?.cwd ?? "");
+        assert.deepEqual(options?.settingSources, []);
+        if (outcome === "settings-failure")
+          throw new Error("secret-settings-error");
+        return {
+          sources:
+            outcome === "managed" ? [{ source: "managed", settings: {} }] : [],
+          effective: {},
+          provenance: {},
+        } as ResolvedSettings;
+      },
+    });
+    await assert.rejects(
+      adapter.listModels({
+        ...input(),
+        workspacePath,
+        signal: controller.signal,
+      }),
+      {
+        message:
+          outcome === "pre-canceled"
+            ? "Claude model discovery canceled"
+            : "Claude models could not be retrieved",
+      },
+    );
+    assert.equal(queryCalls, 0);
+    assert.deepEqual(
+      inspectedCwds,
+      outcome === "pre-canceled" ? [] : [workspacePath],
+    );
+  }
+  for (const outcome of ["cancel", "deadline", "failure"] as const) {
+    const controller = new AbortController();
+    const child = Object.assign(new EventEmitter(), {
+      pid: 123,
+      stderr: {
+        /** 終了待ちを検証する間は stderr エラーを発生させない。 */
+        on() {},
+        /** stderr の読み捨て要求を受ける。 */
+        resume() {},
+      },
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let childClosed = false;
+    let closeCalls = 0;
+    const adapter = new ClaudeAdapter({
+      /** workspacePath に対する設定検査を正常通過させる。 */
+      resolveSettings: async (options) => {
+        assert.equal(options?.cwd, workspacePath);
+        assert.deepEqual(options?.settingSources, []);
+        return {
+          sources: [],
+          effective: {},
+          provenance: {},
+        } as ResolvedSettings;
+      },
+      spawnProcess: ((
+        _command: string,
+        _args: string[],
+        options: { windowsHide?: boolean },
+      ) => {
+        assert.equal(options?.windowsHide, true);
+        return child;
+      }) as unknown as typeof spawn,
+      query: (({ options }: { options: Options }) => {
+        assert.equal(options.cwd, workspacePath);
+        assert.deepEqual(options.mcpServers, {});
+        options.spawnClaudeCodeProcess!({
+          command: "claude",
+          args: [],
+          cwd: options.cwd ?? "",
+          env: process.env,
+          signal: options.abortController!.signal,
+        });
+        return {
+          /** モデル一覧待機へ到達したことを知らせ、ケースごとに失敗または保留を返す。 */
+          supportedModels: async () => {
+            entered();
+            if (outcome === "failure") throw new Error("secret-sdk-failure");
+            return new Promise<never>(() => undefined);
+          },
+          /** 終了要求を記録し、非同期に子プロセス終了を通知する。 */
+          close: () => {
+            closeCalls++;
+            setImmediate(() => {
+              childClosed = true;
+              child.emit("close");
+            });
+          },
+        };
+      }) as unknown as typeof query,
+    });
+    const request = adapter.listModels({
+      ...input(),
+      workspacePath,
+      signal: controller.signal,
+    });
+    const rejection = assert.rejects(request, {
+      message:
+        outcome === "failure"
+          ? "Claude models could not be retrieved"
+          : "Claude model discovery canceled",
+    });
+    await started;
+    if (outcome === "deadline") context.mock.timers.tick(30_000);
+    else if (outcome === "cancel") controller.abort();
+    await rejection;
+    assert.equal(closeCalls, 1);
+    assert.equal(childClosed, true);
+  }
+});
+
 /** 候補を得られても、探索で所有したプロセスの停止に失敗したときは成功を返さない。 */
 it("Model discovery rejects a catalog when owned process cleanup fails", async () => {
   const codex = new CodexAdapter(undefined, {
@@ -527,6 +570,56 @@ it("Model discovery rejects a catalog when owned process cleanup fails", async (
   await assert.rejects(codex.listModels(input()), {
     message: "Codex model discovery process cleanup failed",
   });
+  const claudeChild = Object.assign(new EventEmitter(), {
+    pid: 123,
+    stderr: {
+      /** 停止失敗時の後片付け検証中は stderr エラーを発生させない。 */
+      on() {},
+      /** stderr の読み捨て要求を受ける。 */
+      resume() {},
+    },
+  });
+  let claudeChildClosed = false;
+  let claudeAbortSignal: AbortSignal | undefined;
+  const claude = new ClaudeAdapter({
+    /** 設定検査を通過させ、close 失敗時の後片付けだけを検証する。 */
+    resolveSettings: async () =>
+      ({ sources: [], effective: {}, provenance: {} }) as ResolvedSettings,
+    spawnProcess: (() => claudeChild) as unknown as typeof spawn,
+    query: (({ options }: { options: Options }) => {
+      claudeAbortSignal = options.abortController?.signal;
+      options.spawnClaudeCodeProcess!({
+        command: "claude",
+        args: [],
+        cwd: options.cwd ?? "",
+        env: process.env,
+        signal: options.abortController!.signal,
+      });
+      return {
+        /** 候補取得自体は成功させる。 */
+        supportedModels: async () => [
+          {
+            value: "model",
+            displayName: "Model",
+            supportsEffort: false,
+          },
+        ],
+        /** close で生のエラーを投げつつ、非同期に子プロセス終了を通知する。 */
+        close: () => {
+          setImmediate(() => {
+            claudeChildClosed = true;
+            claudeChild.emit("close");
+          });
+          throw new Error("secret-token");
+        },
+      };
+    }) as unknown as typeof query,
+  });
+  await assert.rejects(claude.listModels(input()), {
+    message: "Claude model discovery process cleanup failed",
+  });
+  assert.equal(claudeAbortSignal?.aborted, true);
+  assert.equal(claudeChildClosed, true);
   const client = {
     model: {
       /** 利用できる OpenCode 候補を一件返す。 */ list: async () => ({
@@ -574,18 +667,6 @@ it("Model discovery rejects a catalog when owned process cleanup fails", async (
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "4providerの正常0件は取得失敗と区別して空catalogを返し所有resourceを閉じる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "正常な空SDK結果を取得失敗へ変換するか候補無しでOpenCode既定モデルAPIを呼ぶ"
-// observable = "各listModelsのmodelsと空default値、close回数、OpenCode default API呼出し数"
-// observation_boundary = "public-boundary"
-// scope = "provider model discovery successful empty result"
-// lifecycle = "permanent"
-// impact = "利用可能モデルがない状態と通信や認証失敗をUIで区別できなくなる"
-// distinction = "非空のmapping testや失敗testではSDK正常0件の分類とcleanupを保証できない"
-// @end-test-value
 /** 最初から候補がない場合と、無効候補を除いて空になった場合を成功として扱う。 */
 it("All provider discovery adapters return a successful empty catalog with cleanup", async () => {
   for (const filteredOnly of [false, true]) {

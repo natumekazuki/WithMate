@@ -152,18 +152,6 @@ describe("withmate-glossary managed distribution", () => {
 
 /** 配布する指示、CLI 成果物、Windows インストーラーの宣言を照合する。 */
 describe("withmate-glossary managed bundle contract", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "配布Glossary SkillはCLI/MCP共通契約、Sessionなしの明示repositoryとexplicit制約、proactive上限、結果不明時の再取得を指示する"
-  // oracle = { type = "contract", ref = "docs/runbooks/repository-glossary.md#Managed Skill、MCP、CLI" }
-  // fault = "Skillがtransportで契約を変える、無bindingのproactiveを許す、または結果不明の自動再書込みを勧める"
-  // observable = "配布SKILL.mdの共通契約・target選択・proactive・effect unknownに関する指示"
-  // observation_boundary = "declaration"
-  // scope = "managed-glossary-skill-instructions"
-  // lifecycle = "permanent"
-  // distinction = "runtimeの認可testでは保証できないproviderへ配布する判断指示を確認する"
-  // impact = "agentがtargetを推定したり保存結果不明のmutationを再送したりする誘導を防ぐ"
-  // @end-test-value
   /** 配布文面に、対象指定・能動操作・結果不明時の再取得の制約があることを確かめる。 */
   it("SkillはCLI/MCP共通契約とproactive・結果不明時の判断を指示する", async () => {
     const skill = await readFile(path.join(bundlePath, "SKILL.md"), "utf8");

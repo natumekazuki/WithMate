@@ -8,8 +8,8 @@ import test from "node:test";
 import { CoordinationApplicationService } from "../../src-electron/coordination/coordination-application-service.js";
 import { CoordinationStorageV7 } from "../../src-electron/coordination/coordination-storage-v7.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import {
   QueuedInputPreDispatchError,
   SessionTurnQueueService,
@@ -17,7 +17,7 @@ import {
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
 import { readConversationThreads } from "../../src-electron/storage/conversation-threads.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   RuntimeTurnInactiveError,
   runWithRuntimeTurnAdmission,
@@ -199,7 +199,7 @@ test("Turn context leaves answers unread until individually collected or read", 
   assert.equal(read().answers[0]?.consumedByOperationId, undefined);
   assert.equal(read().state, "open");
 
-  const worker = createV6StorageWorkerBundle({
+  const worker = createStorageWorkerBundle({
     dbPath: f.filename,
     userDataPath: f.directory,
   });
@@ -286,7 +286,7 @@ test("collected GUI input and an answer to an earlier Turn retain their saved fr
     "completed",
   );
   f.db
-    .prepare("UPDATE session_turns_v6 SET phase='completed' WHERE id=?")
+    .prepare("UPDATE session_turns SET phase='completed' WHERE id=?")
     .run(first.turnId);
   const current = f.begin(session);
   const { receipt: answer } = f.answer(consultation.id, owner, session);
@@ -352,7 +352,7 @@ test("collected GUI input and an answer to an earlier Turn retain their saved fr
     "completed",
   );
   f.db
-    .prepare("UPDATE session_turns_v6 SET phase='completed' WHERE id=?")
+    .prepare("UPDATE session_turns SET phase='completed' WHERE id=?")
     .run(current.turnId);
   const next = f.begin(session);
   assert.deepEqual(f.queue.readTurnContextSummary(owner, next.turnId), {
@@ -380,12 +380,12 @@ function latch() {
   });
   return { wait, release };
 }
-/** 調整記録とターンのキューを一時 V6 データベースに置き、同じ保存境界で検証できるようにする。 */
+/** 調整記録とターンのキューを一時 データベースに置き、同じ保存境界で検証できるようにする。 */
 async function openFixture() {
   const directory = await mkdtemp(join(tmpdir(), "coordination-turn-input-"));
   const filename = join(directory, "withmate.sqlite");
-  const sessions = new SessionStorageV6(filename),
-    queue = new SessionTurnQueueStorageV6(filename),
+  const sessions = new SessionStorage(filename),
+    queue = new SessionTurnQueueStorage(filename),
     coordination = new CoordinationStorageV7(filename);
   const db = new DatabaseSync(filename);
   /** 必要に応じて親子関係を上書きし、固定モデルと作業領域のセッションを保存する。 */
@@ -565,18 +565,6 @@ async function openFixture() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "相談は開始receiptのexact caller Turnだけへ、Agent/昇格ユーザー回答は起票TurnだけへSteerでき、追加inputや別世代から関係を補わない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#coordinationの関連turn配送" }
-// fault = "別Turn/kind/incarnationを同じ仕事と扱う、開始receiptの代わりに追加入力を選ぶ、または昇格回答を同一起票Turnへ届けられない"
-// observable = "SQLite claim成功/拒否、receiptのqueued維持・Turn ID・accepted/dispatched通知、unknownのescalate拒否"
-// observation_boundary = "public-boundary"
-// scope = "Coordination保存とqueue input claimの起因照合"
-// lifecycle = "permanent"
-// impact = "無関係な仕事への割込みと回答不達を防ぐ"
-// distinction = "型検査と通常enqueueは複数Turnの因果関係を判定しない。小さいSQLite fixtureで保存事実の照合を確認する"
-// @end-test-value
 /** 相談を作成したターンにだけ回答を入力でき、同じセッションの別ターンには流れないことを確認する。 */
 test("Coordination input follows the original exact Turn", async () => {
   const f = await openFixture();
@@ -661,7 +649,7 @@ test("Coordination input follows the original exact Turn", async () => {
     )!;
     for (const actorTurnId of [undefined, "another-turn"]) {
       f.db
-        .prepare("UPDATE session_turn_queue_v6 SET accepted_json=? WHERE id=?")
+        .prepare("UPDATE session_turn_queue SET accepted_json=? WHERE id=?")
         .run(
           JSON.stringify({
             ...startReceipt.accepted,
@@ -680,7 +668,7 @@ test("Coordination input follows the original exact Turn", async () => {
       );
     }
     f.db
-      .prepare("UPDATE session_turn_queue_v6 SET accepted_json=? WHERE id=?")
+      .prepare("UPDATE session_turn_queue SET accepted_json=? WHERE id=?")
       .run(JSON.stringify(startReceipt.accepted), startReceipt.id);
     assert.equal(
       f.queue.claimForInput(parentTurn, questionReceipt.id, "native-parent")
@@ -750,11 +738,11 @@ test("Coordination input follows the original exact Turn", async () => {
     );
     f.queue.restoreQueuedInput(childTurn, uiAnswer.receipt.id, "native-child");
     f.db
-      .prepare("UPDATE session_turns_v6 SET phase='completed' WHERE id=?")
+      .prepare("UPDATE session_turns SET phase='completed' WHERE id=?")
       .run(childTurn.turnId);
     f.db
       .prepare(
-        "INSERT INTO session_turns_v6(session_id,phase,started_at,updated_at) VALUES(?,'running','later','later')",
+        "INSERT INTO session_turns(session_id,phase,started_at,updated_at) VALUES(?,'running','later','later')",
       )
       .run(child.id);
     assert.throws(
@@ -767,18 +755,6 @@ test("Coordination input follows the original exact Turn", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/AuxのSteerは入力・回答受領・receipt完了を同時保存し、rollbackやrestart後の不明配送を受領/未送信と誤認しない"
-// oracle = { type = "contract", ref = "src-electron/coordination/coordination-dispatch.ts" }
-// fault = "append失敗後にacquiredAtだけ残す、成功後に回答変更できる、またはinterrupted回答を再送する"
-// observable = "message件数、acquiredAt、consumedByOperationId、record state、receipt state、修正/再claim拒否"
-// observation_boundary = "public-boundary"
-// scope = "Main/Aux SQLite Steer transactionとCoordination回答更新・queue recovery"
-// lifecycle = "permanent"
-// impact = "未受領の判断喪失、配送済み回答の置換と重複送信を防ぐ"
-// distinction = "通常Turn開始と型checkは異なるSteer append transactionの部分commitを検出できない"
-// @end-test-value
 /** Main と Auxiliary の両方で、回答が本文に確定した時点でのみ入力済みとして記録する。 */
 test("Main and Auxiliary acquire an answer only with committed input", async () => {
   const f = await openFixture(),
@@ -808,7 +784,7 @@ test("Main and Auxiliary acquire an answer only with committed input", async () 
       turnId: String(
         f.db
           .prepare(
-            "INSERT INTO session_turns_v6(auxiliary_session_id,phase,started_at,updated_at) VALUES(?,'running','now','now')",
+            "INSERT INTO session_turns(auxiliary_session_id,phase,started_at,updated_at) VALUES(?,'running','now','now')",
           )
           .run(aux.id).lastInsertRowid,
       ),
@@ -851,7 +827,7 @@ test("Main and Auxiliary acquire an answer only with committed input", async () 
               queuedInput: { queueId: receipt.id, inputTurnId: "native" },
             });
       f.db.exec(
-        "CREATE TRIGGER deny_input_commit BEFORE UPDATE ON session_turn_queue_v6 WHEN NEW.state='completed' BEGIN SELECT RAISE(ABORT,'commit failed'); END",
+        "CREATE TRIGGER deny_input_commit BEFORE UPDATE ON session_turn_queue WHEN NEW.state='completed' BEGIN SELECT RAISE(ABORT,'commit failed'); END",
       );
       assert.throws(append, /commit failed/);
       f.db.exec("DROP TRIGGER deny_input_commit");
@@ -891,7 +867,7 @@ test("Main and Auxiliary acquire an answer only with committed input", async () 
       unknown = f.answer(pending.id, mainTurn, main);
     f.queue.claimForInput(mainTurn, unknown.receipt.id, "native");
     f.queue.recoverInterrupted();
-    const restarted = new SessionTurnQueueStorageV6(f.filename);
+    const restarted = new SessionTurnQueueStorage(f.filename);
     try {
       assert.equal(
         restarted.getReceiptById(mainTurn, unknown.receipt.id)?.state,
@@ -922,18 +898,6 @@ test("Main and Auxiliary acquire an answer only with committed input", async () 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "GUI回答は起票枠を受付・同Turnの追加入力／終端後の通常配送・Provider文脈・再読込まで維持し、自動Steerの原文と配送結果も正本と一致する"
-// oracle = { type = "contract", ref = "docs/design/session-history.md#main列の初期枠子session枠; docs/design/session-run-lifecycle.md#coordinationの関連turn配送" }
-// fault = "回答を初期枠や別Turnの会話文脈に移す、旧回答の所属を復元しない、原文をtrimする、またはACK不明で自動再送する"
-// observable = "待機receiptの枠、adapterの会話文脈/原文/native ID/回数、再読込した相手枠と初期/全体のseq、受領/終端状態"
-// observation_boundary = "public-boundary"
-// scope = "実Coordination application・queue service・runtime・SQLite保存とProvider mockの結合"
-// lifecycle = "permanent"
-// impact = "受理済み判断の遅延・喪失と二重実行を防ぐ"
-// distinction = "fake dispatch単体では実runtimeのnative/WithMate照合とProvider受理後の保存/ACK喪失を結合できない"
-// @end-test-value
 /** 画面からの回答を実行中の元スレッドに送り、追記の応答が失われても確定本文との整合を維持する。 */
 test("GUI Coordination replies retain original thread and accepted text through live runtime", async () => {
   for (const outcome of [
@@ -1479,7 +1443,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
         // preview.4 の受付記録には、同じ変更不可の Coordination リンクがあったが、フレームはなかった。
         f.db
           .prepare(
-            `UPDATE session_turn_queue_v6 SET captured_json=json_remove(captured_json,'$.request.mainConversationFrame'),
+            `UPDATE session_turn_queue SET captured_json=json_remove(captured_json,'$.request.mainConversationFrame'),
           accepted_json=json_remove(accepted_json,'$.request.mainConversationFrame') WHERE id=?`,
           )
           .run(reply.id);
@@ -1529,18 +1493,6 @@ test("GUI Coordination replies retain original thread and accepted text through 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "自動Steerは不一致/非対応/送信前拒否なら同じ受付を通常queueへ残し、unknownはrestartでも自動再送しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#coordinationの関連turn配送" }
-// fault = "送信前拒否で入力を失う、fallbackで新receiptを作る、またはunknownを再dispatchする"
-// observable = "入力呼出回数、receiptの状態、restart後の通常dispatch回数と受付数"
-// observation_boundary = "public-boundary"
-// scope = "実SQLite queueとQueueServiceの自動Steer選択・復元・restart"
-// lifecycle = "permanent"
-// impact = "相談不達と外部操作の重複を防ぐ"
-// distinction = "実runtime testとは別に、queueのfallbackとrestartの分岐を小さいProvider portで確認する"
-// @end-test-value
 /** 未送信と判定できる回答は受付を保ったまま通常起動に戻し、送信結果が不明な回答は再実行しない。 */
 test("Automatic Coordination fallback preserves the receipt without replaying unknown input", async () => {
   for (const state of [
@@ -1598,7 +1550,7 @@ test("Automatic Coordination fallback preserves the receipt without replaying un
       busy = false;
       f.db
         .prepare(
-          "UPDATE session_turn_queue_v6 SET state='completed' WHERE turn_id=? AND input_turn_id IS NULL",
+          "UPDATE session_turn_queue SET state='completed' WHERE turn_id=? AND input_turn_id IS NULL",
         )
         .run(actor.turnId);
       service = new SessionTurnQueueService({

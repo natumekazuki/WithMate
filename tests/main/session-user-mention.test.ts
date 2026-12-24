@@ -146,18 +146,6 @@ function makeWindow(id: number, focused = true) {
   };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "未読メンションは成功確定回答ごとにメモリだけで蓄積され、後続Turnや他世代に影響せず、削除・再作成では該当世代だけを整理する"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "後続Turnで既存未読が消える、他世代の未読を誤消去する、または削除済み・管理Subagentの未読が一覧に残る"
-// observable = "SessionUserMentionService の保持一覧、既読結果、変更通知、および resolveHomeUnreadUserMentions の返却と自動パージ"
-// observation_boundary = "service-behavior"
-// scope = "Mainプロセスのインメモリ未読メンション管理と世代分離"
-// lifecycle = "permanent"
-// impact = "複数メンションの取りこぼしや再作成後の孤児通知・誤既読が発生する"
-// distinction = "UI単体テストではMainの世代照合・削除パージ・管理Subagent除外を検証できない"
-// @end-test-value
 /** 複数未読の蓄積・個別既読・削除と再作成の世代分離・管理 Subagent 除外を検証する。 */
 test("未読メンションの複数保持・個別既読・世代別整理と管理Subagent除外", async () => {
   const changes: UserMentionsChangedEvent[] = [];
@@ -437,18 +425,6 @@ test("未読メンションの複数保持・個別既読・世代別整理と�
   assert.ok(changes.length >= 6);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "未読メンションIPCは送信元ウィンドウを認可し、非フォーカスウィンドウの既読化を拒否し、閉鎖中ウィンドウ向けの遷移をpending/ackで受け渡す"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "裏ウィンドウや他ウィンドウから既読が消える、または閉じたウィンドウを開いた直後に遷移要求を取りこぼす"
-// observable = "IPCハンドラーの拒否・返却値、送出イベント、およびpending/ackの保持状態"
-// observation_boundary = "ipc-boundary"
-// scope = "未読メンションのIPC認可・フォーカス検証・遷移配送"
-// lifecycle = "permanent"
-// impact = "見ずに既読になる不具合や、閉じたチャットへのジャンプ失敗を招く"
-// distinction = "Service単体ではIPC送信元境界・ウィンドウフォーカス・pending/ack配送を検証できない"
-// @end-test-value
 /** IPC の送信元認可、非フォーカス拒否、および閉じた Window 向け pending/ack 遷移配送を検証する。 */
 test("未読メンションIPCの認可・フォーカス条件・pending/ack遷移配送", async () => {
   const handlers = new Map<
@@ -586,18 +562,6 @@ test("未読メンションIPCの認可・フォーカス条件・pending/ack遷
   assert.equal(service.listForSession("main-1").length, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実SessionRuntimeServiceとAuxiliarySessionServiceの終端配線がMain・通常Auxの成功確定メンションだけをOS通知成否と独立して未読登録し、失敗・キャンセル・管理Subagentを除外する"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "終端配線が壊れて未読登録されない、管理Subagentが登録される、OS通知の抑止/失敗や終端後照会で完了処理が止まる"
-// observable = "SessionRuntimeService.runSessionTurn と AuxiliarySessionService.appendTerminalSession を通した未読集合・完了結果・通知呼出"
-// observation_boundary = "service-behavior"
-// scope = "実終端配線におけるMain・通常Aux・管理Subagentの未読登録境界とOS通知独立性"
-// lifecycle = "permanent"
-// impact = "実実行の終端でメンション未読が欠落するか、管理Subagent誤登録や完了阻害を起こす"
-// distinction = "模倣ではなく本番のSessionRuntimeServiceとAuxiliarySessionServiceの終端経路を通し、配線破損を直接検出する"
-// @end-test-value
 /** 実 SessionRuntimeService / AuxiliarySessionService の終端経路を通して未読登録・除外・通知独立を検証する。 */
 test("実終端配線はMainと通常Auxの成功確定メンションだけを未読登録し管理Subagentと非成功を除外する", async () => {
   const mentionService = new SessionUserMentionService(() => {});
@@ -1107,18 +1071,6 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
   assert.equal(mentionService.listForSession("aux-missing-parent").length, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "メンション遷移前の履歴検証は履歴未取得・世代不一致・不正親世代で遷移を拒否しつつ正当な未読を保護し、同一世代で保存応答の欠落が確定した時だけ該当1件を孤児整理する"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "履歴未取得時に遷移してしまう、不正な親世代要求で正当な未読を一括削除する、または孤児応答の整理で兄弟の未読まで消す"
-// observable = "verifyOpenUserMentionTarget の成否・返却する親Session ID・SessionUserMentionService の残存一覧"
-// observation_boundary = "service-behavior"
-// scope = "openUserMention の履歴照合・不正要求保護・単一孤児整理"
-// lifecycle = "permanent"
-// impact = "一過性の読取失敗や不正要求で未読メンションが失われ、または存在しない履歴へ遷移する"
-// distinction = "IPC単体テストでは履歴ページ欠落・親世代不一致保護・同一世代の単一孤児整理の分岐を網羅できない"
-// @end-test-value
 /** openUserMention の履歴検証・不正要求保護・同一世代の単一孤児整理を検証する。 */
 test("verifyOpenUserMentionTargetは不正要求や履歴未取得で未読を保護し同一世代の欠落応答1件だけ孤児整理する", async () => {
   const service = new SessionUserMentionService(() => {});
@@ -1293,18 +1245,6 @@ test("verifyOpenUserMentionTargetは不正要求や履歴未取得で未読を�
   assert.deepEqual(verified, { parentSessionId: "main-1" });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "SessionPersistenceServiceの削除と一括置換は世代情報つきで未読メンションの該当分だけを整理する"
-// oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "Session削除やDBリセット・再作成後も削除済み世代の未読メンションが残り、無関係なSessionまで消える"
-// observable = "deleteSession と replaceAllSessions 実行後の SessionUserMentionService 残存一覧"
-// observation_boundary = "service-behavior"
-// scope = "永続化削除・再作成イベントとインメモリ未読メンションの結線"
-// lifecycle = "permanent"
-// impact = "削除済みSessionのメンションがHomeに残り続ける、または再作成後に旧世代と衝突する"
-// distinction = "SessionUserMentionService単体ではSessionPersistenceServiceからの削除・置換コールバック発火を検証できない"
-// @end-test-value
 /** SessionPersistenceService の削除と置換で未読メンションが世代単位に整理されることを検証する。 */
 test("SessionPersistenceServiceの削除と置換で対象世代の未読メンションだけ整理される", async () => {
   const mentionService = new SessionUserMentionService(() => {});

@@ -52,15 +52,15 @@ export function recoverSessionTurnsAfterRestart(
       `
     SELECT s.id AS sessionId, NULL AS auxiliaryId, s.incarnation_id AS incarnationId,
       ${mainWasRunning} AS wasRunning, ${mainWasInterrupted} AS wasInterrupted
-    FROM sessions_v6 s
+    FROM sessions s
     WHERE wasRunning OR wasInterrupted
-      OR EXISTS (SELECT 1 FROM session_turn_queue_v6 q WHERE q.session_id = s.id AND q.auxiliary_session_id IS NULL
+      OR EXISTS (SELECT 1 FROM session_turn_queue q WHERE q.session_id = s.id AND q.auxiliary_session_id IS NULL
         AND q.incarnation_id = s.incarnation_id AND q.state IN ('starting', 'running', 'interrupted'))
     UNION ALL
     SELECT a.parent_session_id, a.id, a.created_at, a.run_state = 'running', 0
-    FROM auxiliary_sessions a JOIN sessions_v6 s ON s.id = a.parent_session_id
+    FROM auxiliary_sessions a JOIN sessions s ON s.id = a.parent_session_id
     WHERE a.run_state = 'running'
-      OR EXISTS (SELECT 1 FROM session_turn_queue_v6 q WHERE q.session_id = a.parent_session_id AND q.auxiliary_session_id = a.id
+      OR EXISTS (SELECT 1 FROM session_turn_queue q WHERE q.session_id = a.parent_session_id AND q.auxiliary_session_id = a.id
         AND q.incarnation_id = a.created_at AND q.state IN ('starting', 'running', 'interrupted'))
   `,
     )
@@ -85,7 +85,7 @@ export function recoverReleasedSessionTurn(
       `
     SELECT s.id AS sessionId, a.id AS auxiliaryId, q.incarnation_id AS incarnationId,
       CASE WHEN a.id IS NULL THEN ${mainWasRunning} ELSE a.run_state = 'running' END AS wasRunning, 0 AS wasInterrupted
-    FROM session_turn_queue_v6 q JOIN sessions_v6 s ON s.id = q.session_id
+    FROM session_turn_queue q JOIN sessions s ON s.id = q.session_id
     LEFT JOIN auxiliary_sessions a ON a.id = q.auxiliary_session_id AND a.parent_session_id = s.id
     WHERE q.id = ? AND q.state = 'interrupted' AND q.input_turn_id IS NULL AND q.incarnation_id = ?
       AND ((q.auxiliary_session_id IS NULL AND s.incarnation_id = q.incarnation_id AND s.id = ?)
@@ -116,11 +116,11 @@ function recoverOwner(
   const id = auxiliaryId ?? sessionId;
   const messageTable = auxiliary
     ? "auxiliary_session_messages"
-    : "session_messages_v6";
+    : "session_messages";
   const ownerColumn = auxiliary ? "auxiliary_session_id" : "session_id";
   const otherOwnerColumn = auxiliary ? "session_id" : "auxiliary_session_id";
   const turnSelect = `SELECT id, phase, user_message_seq AS userMessageSeq, assistant_message_seq AS assistantMessageSeq,
-      thread_id AS threadId, error_summary AS reason, completed_at AS completedAt FROM session_turns_v6
+      thread_id AS threadId, error_summary AS reason, completed_at AS completedAt FROM session_turns
     WHERE ${ownerColumn} = ? AND ${otherOwnerColumn} IS NULL`;
   const messageExists = db.prepare(
     `SELECT 1 FROM ${messageTable} WHERE ${ownerColumn} = ? AND seq = ? AND role = ?`,
@@ -139,7 +139,7 @@ function recoverOwner(
       `SELECT id, state, turn_id AS turnId, input_turn_id AS inputTurnId, user_message_seq AS userMessageSeq,
       json_extract(COALESCE(dispatched_json, captured_json), '$.coordination.id') AS coordination,
       json_type(accepted_json, '$.origin.subagentResults') IS 'array' AS managedReturn
-    FROM session_turn_queue_v6 WHERE session_id = ? AND auxiliary_session_id IS ? AND incarnation_id = ?
+    FROM session_turn_queue WHERE session_id = ? AND auxiliary_session_id IS ? AND incarnation_id = ?
       AND state IN ('starting', 'running', 'interrupted')${receiptId ? " AND id = ?" : ""}`,
     )
     .all(
@@ -259,7 +259,7 @@ function recoverOwner(
         Number(
           db
             .prepare(
-              `UPDATE sessions_v6 SET state = 'completed',
+              `UPDATE sessions SET state = 'completed',
         runtime_policy_json = json_set(runtime_policy_json, '$.appStatus', 'idle', '$.runState', ?)
         WHERE id = ? AND incarnation_id = ?`,
             )
@@ -271,7 +271,7 @@ function recoverOwner(
   const resolveTurn = db.prepare(
     `${turnSelect} AND id = ? AND user_message_seq = ?`,
   );
-  const updateReceipt = db.prepare(`UPDATE session_turn_queue_v6
+  const updateReceipt = db.prepare(`UPDATE session_turn_queue
     SET state = :state, reason = :reason,
       released_at = CASE WHEN :state = 'interrupted' THEN released_at ELSE NULL END,
       dispatched_json = CASE WHEN :state = 'queued' THEN NULL ELSE dispatched_json END,

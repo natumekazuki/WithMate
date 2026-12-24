@@ -5,18 +5,6 @@ import React, { act } from "react";
 import type { Root } from "react-dom/client";
 import type { FileRootGitHistoryPaneProps } from "../../src/file-explorer/FileRootGitHistoryPane.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "History Compareの検索0件でも同じFilterとfocusを保持し、検索語解除で取得済み比較を再取得せず閲覧できる"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "検索0件でFilterをunmountする、入力のfocusを失う、または再比較しないと検索語を解除できない"
-// observable = "FilterのDOM同一性・値・focus、結果件数、空のfile本文、comparison API呼出し数、正常0件時のFilterとOpen All Changes操作可否"
-// observation_boundary = "component-behavior"
-// scope = "FileRootGitHistoryPane comparison filtering"
-// lifecycle = "permanent"
-// impact = "一致しない検索語を入力した利用者がその場で検索を解除し比較結果へ戻れる"
-// distinction = "既存比較testはref選択とdiff callbackが対象であり、実入力による0件往復とfocus保持は型検査や静的markupでは検出できない"
-// @end-test-value
 /** 比較の検索結果が0件でも入力とフォーカスを保ち、検索解除で再取得せず復帰することと、差分自体が0件なら一括表示を無効にすることを確認する。 */
 test("History Compareは検索0件でもFilterを保持して検索を解除できる", async () => {
   const dom = new JSDOM(

@@ -43,14 +43,3 @@ export function resolveCodexReviewerUpdate(
   }
   return normalizeCodexReviewer(requestedReviewer);
 }
-
-/** 実行中、入力操作のブロック中、または承認を求めないモードでは判断者の変更を無効にする。 */
-export function isCodexReviewerControlDisabled(input: {
-  approvalMode: ApprovalMode;
-  isRunning: boolean;
-  composerBlocked: boolean;
-}): boolean {
-  return (
-    input.isRunning || input.composerBlocked || input.approvalMode === "never"
-  );
-}

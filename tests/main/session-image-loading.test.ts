@@ -6,18 +6,6 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { SessionFileExplorerService } from "../../src-electron/files/session-file-explorer-service.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "画像専用読込はWorkspaceまたはpreview元を基準にroot外画像を解決し、chunkで画像bytesを返す"
-// oracle = { type = "contract", ref = "src-shared/file-explorer/file-explorer-contract.ts: SessionImageResourceRequest" }
-// fault = "root外画像の拒否、previewの相対基準をWorkspaceに誤固定、または画像bytesの欠落"
-// observable = "descriptorのabsolutePath・mimeTypeとchunkのbytes"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.inspectImage/readImageChunk"
-// lifecycle = "permanent"
-// impact = "chatとMarkdown/Mermaid previewの共通画像表示が成立しなくなる"
-// distinction = "generic file readのroot制約testでは確認できない画像専用の実filesystem解決を小さいfixtureで確認する"
-// @end-test-value
 /** ワークスペース相対、プレビュー元相対、絶対パス、file URL でルート外の同じ SVG を解決し、識別結果とチャンクが一致することを確認する。 */
 test("local images use workspace or source parent and allow targets outside roots", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "withmate-images-"));
@@ -91,18 +79,6 @@ test("local images use workspace or source parent and allow targets outside root
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "UTF-16LE/BE BOM付きSVGは画像専用APIでSVGとしてinspectされ、元bytesをchunkで読めるが、同encodingの非SVGは拡張子によらず拒否される"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling / Mermaid Images" }
-// fault = "SVG headerをUTF-8固定でdecodeしてUTF-16画像を拒否する、またはBOMや拡張子だけで非SVGを許可する"
-// observable = "inspectImageのkind・mimeType、readImageChunkのbytes・doneと非SVGに対する両APIの拒否"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.inspectImage/readImageChunkのBOM付きUTF-16 SVG"
-// lifecycle = "permanent"
-// impact = "ブラウザーがdecodeできるUTF-16 SVGがchat・Markdown・Mermaidで表示不能になる、または画像読込が非画像textへ拡大する"
-// distinction = "UTF-8 SVGやgeneric fileの拡張子判定ではBOM decodeを観測できず、2 endianの小さい実filesystem fixtureで両APIを継続確認する"
-// @end-test-value
 /** 両エンディアンの BOM 付き UTF-16 SVG は元のバイト列のまま読み込める一方、同じ拡張子とエンコードを持つ非 SVG は画像として拒否する。 */
 test("local image reads recognize BOM-encoded UTF-16 SVG without accepting non-SVG text", async () => {
   const directory = await mkdtemp(
@@ -174,18 +150,6 @@ test("local image reads recognize BOM-encoded UTF-16 SVG without accepting non-S
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "画像専用APIは画像でないbytes・directory・未知scheme・Git previewの相対targetとrevision不一致を拒否する"
-// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-service.ts: inspectImage/readImageChunk" }
-// fault = "拡張子だけで秘密textを画像と認定、未知schemeをfilenameとして読込、Git previewの相対targetを現在のWorkspaceと混同、または変更済み画像のchunkを返す"
-// observable = "inspectImage/readImageChunkの拒否Errorと有効PNGのmimeType"
-// observation_boundary = "public-boundary"
-// scope = "画像専用型確認とrevision検証"
-// lifecycle = "permanent"
-// impact = "画像の自動読込権限が任意text readへ拡大する、または変更途中の画像を表示する"
-// distinction = "typecheckやgeneric read testでは実bytesと画像だけの認可境界を保証できない;小さいfixtureで継続確認する"
-// @end-test-value
 /** PNG の識別を対照に、偽装した非画像、ディレクトリ、未知スキーム、Git プレビュー相対パス、更新前のリビジョンを拒否する。 */
 test("local image reads reject non-image content, schemes, directories and stale revisions", async () => {
   const directory = await mkdtemp(

@@ -6,13 +6,13 @@ import test from "node:test";
 
 import { inspectAppDatabase } from "../../src-electron/storage/app-database-diagnostics.js";
 
-/** 引継ぎ元の旧 V6 ではなく、稼働DBだけを診断する。 */
-test("diagnostics reports the invalid runtime DB without selecting the previous V6", async (t) => {
+/** 引継ぎ元の旧DBではなく、稼働DBだけを診断する。 */
+test("diagnostics reports the invalid runtime DB without selecting the previous database", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "withmate-db-diagnostics-"));
   /** 検証用データだけを後片付けする。 */
   t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, "withmate.sqlite"), "invalid runtime V6");
-  await writeFile(join(root, "withmate-v6.db"), "previous V6");
+  await writeFile(join(root, "withmate.sqlite"), "invalid runtime");
+  await writeFile(join(root, "withmate-v6.db"), "previous");
 
   const diagnostics = inspectAppDatabase(root, true);
   assert.equal(diagnostics.compatibilityMode, "unsupported");

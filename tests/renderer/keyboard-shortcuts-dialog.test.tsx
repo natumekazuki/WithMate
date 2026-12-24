@@ -73,18 +73,6 @@ function installDomGlobals(dom: JSDOM): () => void {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Keyboard shortcuts dialogはregistry由来のTitle Case labelを表示し、最初のChange操作へfocusしてEscapeで閉じられる"
-// oracle = { type = "contract", ref = "src/settings/KeyboardShortcutsDialog.tsx#KeyboardShortcutsDialog" }
-// fault = "registry labelがdialogへ投影されない、最初の操作へfocusしない、またはEscapeでdialogを閉じられない"
-// observable = "dialog textContent、最初のChange buttonへのfocus、Close callback回数、Escape eventのdefaultPrevented"
-// observation_boundary = "component-behavior"
-// scope = "keyboard-shortcuts-dialog-projection"
-// lifecycle = "permanent"
-// impact = "利用者がshortcutの対象を識別できず、最初の編集操作へ到達できないか、dialogをキーボードで閉じられない"
-// distinction = "registryの表示label、初期focus、dialog固有のEscape closeを同じ描画経路で確認する"
-// @end-test-value
 /** Mac 用の操作名とキー表示を確認し、最初の Change にフォーカスして Escape を閉じる操作として消費することを確かめる。 */
 test("Keyboard shortcuts dialogはregistry projectionを表示し、Escapeで閉じる", async () => {
   const dom = new JSDOM("<!doctype html><body></body>", {
@@ -150,18 +138,6 @@ test("Keyboard shortcuts dialogはregistry projectionを表示し、Escapeで閉
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Keyboard shortcuts dialogのChangeは押下キーを反映し、初期未割当のMain/Auxiliaryを個別登録でき、Resetは指定rowだけ未割当へ戻す"
-// oracle = { type = "contract", ref = "src/settings/KeyboardShortcutsDialog.tsx#shortcut change" }
-// fault = "対象shortcut rowを見つけられない、登録値を反映しない、またはResetが他rowを変更する"
-// observable = "各shortcut row、Press Keys状態、更新後accelerator、Resetの有無と未割当表示"
-// observation_boundary = "component-behavior"
-// scope = "keyboard-shortcuts-dialog-change"
-// lifecycle = "permanent"
-// impact = "利用者が意図したshortcutを登録できない"
-// distinction = "表示labelの変更とChange・keydownによるsettings更新を同一componentで確認する"
-// @end-test-value
 /** Windows 用のキー編集で押下した組み合わせを表示し、Main の割当だけを Reset して Auxiliary の割当を保つことを確認する。 */
 test("Keyboard shortcuts dialogはChangeで押下した組み合わせを設定へ反映する", async () => {
   const dom = new JSDOM("<!doctype html><body></body>", {

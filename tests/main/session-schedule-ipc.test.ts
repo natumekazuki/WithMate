@@ -8,7 +8,7 @@ import test from "node:test";
 import type { BrowserWindow } from "electron";
 import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
 import { readHomeCommandRunItem } from "../../src-electron/session/home-command-detail-read.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import {
@@ -764,7 +764,7 @@ test("Session Schedule Command IPC enforces Home boundary for single-run get and
 /** 実 SessionCommandStorage を通し、51 件目の待機順位取得・先行取消によるページ跨ぎ移動・状態遷移時の再読取を確かめる。 */
 test("readHomeCommandRunItem resolves waitingPosition past page 1 and recovers from concurrent queue shifts", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-cmd-detail-read-"));
-  const bundle = createV6StorageWorkerBundle({
+  const bundle = createStorageWorkerBundle({
     dbPath: join(directory, "withmate.sqlite"),
     userDataPath: directory,
   });

@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 /** Crew に所属する相談のテーブルと、Crew や回答担当ごとの状態照会に使う索引を定義する。 */
 export const CREATE_V7_COORDINATION_RECORDS_SQL = `CREATE TABLE IF NOT EXISTS coordination_records_v7 (
-    id TEXT PRIMARY KEY, crew_root_session_id TEXT NOT NULL REFERENCES sessions_v6(id) ON DELETE CASCADE,
+    id TEXT PRIMARY KEY, crew_root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     initiator_session_id TEXT NOT NULL, initiator_kind TEXT NOT NULL, initiator_incarnation_id TEXT NOT NULL,
     respondent_session_id TEXT, respondent_kind TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('open','resolved','withdrawn','corrected')), payload_json TEXT NOT NULL CHECK(json_valid(payload_json))

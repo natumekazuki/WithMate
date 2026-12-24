@@ -15,25 +15,13 @@ import {
   type Session,
 } from "../../src-shared/session/session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Crewのログを実Workerで範囲・種類・排他的な位置で読み、ローカル分精度とISO混在や後着の結果を保存済みの時刻で扱う"
-// oracle = { type = "contract", ref = "src-shared/session/session-log-read.ts" }
-// fault = "世代や親を照合しない、補助対象を閉窓や通常一覧で除外する、同刻で行を落とす、開始位置を書き換える、別種類や専用入力を混ぜる"
-// observable = "実Workerの対象・時刻・IDの順と終端、同時刻の範囲、後着結果、拒否コード、返却された会話と操作の概要"
-// observation_boundary = "public-boundary"
-// scope = "隔離SQLiteからStorage WorkerのlistLogs"
-// lifecycle = "permanent"
-// impact = "他のCrewや世代の履歴を取得する、会話や実行結果が欠落する、または専用入力を開示する"
-// distinction = "固定のメタデータ・数値カーソルだけのテストでは同時刻や異なる保存形式での取得漏れを検出できない"
-// @end-test-value
 /** 隔離 DB の保存履歴を、種類と時刻の混在、世代の境界、後から確定する結果を含めて読む。 */
 test("saved Crew logs page across real owners, sources and timestamp formats", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-log-read-"));
   const dbPath = join(directory, "withmate.sqlite");
-  const worker = createV6StorageWorkerBundle({
+  const worker = createStorageWorkerBundle({
     dbPath,
     userDataPath: directory,
   });
@@ -184,7 +172,7 @@ test("saved Crew logs page across real owners, sources and timestamp formats", a
       db.prepare(
         "UPDATE auxiliary_session_messages SET created_at=? WHERE auxiliary_session_id=?",
       ).run(withOffset, managed.sessionId);
-      const addReceipt = db.prepare(`INSERT INTO session_turn_queue_v6
+      const addReceipt = db.prepare(`INSERT INTO session_turn_queue
         (id, session_id, incarnation_id, request_id, state, captured_json, user_message_seq, created_at, updated_at)
         VALUES (?, ?, ?, ?, 'failed', ?, ?, ?, ?)`);
       addReceipt.run(

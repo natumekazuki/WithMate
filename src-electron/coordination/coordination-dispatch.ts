@@ -42,10 +42,10 @@ export function assertCoordinationInputTurn(
     ) {
       const start = db
         .prepare(
-          `SELECT accepted_json FROM session_turn_queue_v6 WHERE id=? AND incarnation_id=?
+          `SELECT accepted_json FROM session_turn_queue WHERE id=? AND incarnation_id=?
         AND ${record.initiator.kind === "main" ? "session_id=? AND auxiliary_session_id IS NULL" : "auxiliary_session_id=?"}
         AND turn_id=? AND input_turn_id IS NULL
-        AND user_message_seq=(SELECT user_message_seq FROM session_turns_v6 WHERE id=?)`,
+        AND user_message_seq=(SELECT user_message_seq FROM session_turns WHERE id=?)`,
         )
         .get(
           record.originReceiptId,

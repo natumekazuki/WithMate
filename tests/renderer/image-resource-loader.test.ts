@@ -49,18 +49,6 @@ function chunk(request: SessionImageChunkRequest) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "共通画像loaderはchatとroot/absolute previewのcontextとroot外targetをMainへ送り、1MiB以下のchunkのbytesをsnapshotした画像を返す"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
-// fault = "rendererがroot外targetを拒否する、contextを落とす、1MiBを超すrequestを送る、chunkの順序/bytesを失う、または返却後のbuffer変更を画像へ漏らす"
-// observable = "画像APIへ渡るrequestと返されたblobのMIME/bytes"
-// observation_boundary = "public-boundary"
-// scope = "createMarkdownImageLoader local image resource"
-// lifecycle = "permanent"
-// impact = "chatとpreviewからroot外を含む画像を同じ読込制限で表示する"
-// distinction = "Mainのpath解決testと異なりrenderer context伝達とchunkから表示resourceへの変換を確認する"
-// @end-test-value
 /** 会話・プレビューの基点を Main への要求に残し、分割読み込みの結果を独立した画像として組み立てる。 */
 test("共通画像loaderはcontextを保持してroot外画像を1MiB chunkで読み込む", async () => {
   const contexts = [
@@ -140,18 +128,6 @@ test("共通画像loaderはcontextを保持してroot外画像を1MiB chunkで�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "共通画像loaderは認可失敗と不整合chunkをrejectし、修正後の再取得では完全な現行画像を返す"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Image Handling" }
-// fault = "拒否されたpathや不完全/過剰なbytesを画像として返す、または失敗した取得が再試行を妨げる"
-// observable = "resolverのreject、返却Blobのbytes、再試行時のinspect/read request"
-// observation_boundary = "public-boundary"
-// scope = "createMarkdownImageLoader failure and retry"
-// lifecycle = "permanent"
-// impact = "認可境界と画像revision整合性を維持し、失敗後のreloadで画像を回復できる"
-// distinction = "Mainの実path認可testと異なりrendererがAPI失敗を伝播し、offset/総bytes/終了通知の実行時整合性と再試行を確認する"
-// @end-test-value
 /** アクセス拒否と不整合なチャンクは表示せず、正常な再取得を妨げないことを確かめる。 */
 test("共通画像loaderは認可とchunk整合性の失敗後も再取得できる", async () => {
   for (const fault of [
@@ -210,18 +186,6 @@ test("共通画像loaderは認可とchunk整合性の失敗後も再取得でき
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "共通画像loaderはlocal画像の同時読込を4件以内にし、invalidate後は待機画像を開始せず実行中画像も表示しない"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
-// fault = "5件以上の画像を同時にinspectする、または無効化後に旧世代を読込/表示する"
-// observable = "保留中のinspect request数、chunk API呼出し数、各resolverの戻り値"
-// observation_boundary = "public-boundary"
-// scope = "createMarkdownImageLoader concurrency and generation"
-// lifecycle = "permanent"
-// impact = "大量の画像requestによる負荷を抑え対象切替後のstale resourceを防ぐ"
-// distinction = "queue単体testとは異なり実際の画像inspectとread境界の制限を確認する"
-// @end-test-value
 /** 調査を最大 4 件に制限し、無効化後は待機中も実行中も画像を返さない。 */
 test("共通画像loaderは同時4件で無効化時に待機と実行中の画像を停止する", async () => {
   const gates = Array.from({ length: 4 }, () =>
@@ -259,18 +223,6 @@ test("共通画像loaderは同時4件で無効化時に待機と実行中の画�
   assert.equal(inspected.length, 4);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "共通画像loaderはAbortSignal取消またはchunk revision不一致を検出し、続きのchunkや画像resourceを生成しない"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
-// fault = "abort後のchunkを続ける、または変更されたrevisionの画像を混在させて返す"
-// observable = "chunk読込数、resolverのnullまたはrevision error"
-// observation_boundary = "public-boundary"
-// scope = "createMarkdownImageLoader cancelled and changed bytes"
-// lifecycle = "permanent"
-// impact = "破棄した描画の無駄な読込と異なる世代の画像bytes混在を防ぐ"
-// distinction = "型検査では実行中IPCから戻った後の取消とrevision照合を確認できない"
-// @end-test-value
 /** 最初のチャンクの待機中に取り消した場合と、応答の版が変わった場合に、次の読み込みを止める。 */
 test("共通画像loaderはabortとrevision変更でchunk読込を止める", async () => {
   for (const outcome of ["abort", "changed"] as const) {

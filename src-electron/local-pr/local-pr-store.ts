@@ -844,7 +844,7 @@ export class LocalPrStorage {
         `
       SELECT l.id, l.pr_id AS prId, l.title, l.action, CAST(l.turn_id AS TEXT) AS turnId,
              t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq
-      FROM local_pr_chat_links_v7 l JOIN session_turns_v6 t ON t.id = l.turn_id
+      FROM local_pr_chat_links_v7 l JOIN session_turns t ON t.id = l.turn_id
       WHERE l.session_id = ? AND l.incarnation_id = ? AND t.${owner} = l.session_id
         AND (l.turn_id = ? OR EXISTS (
           SELECT 1 FROM json_each(?)
@@ -873,7 +873,7 @@ export class LocalPrStorage {
         `
       INSERT INTO local_pr_chat_links_v7 (repository_id, pr_id, session_id, incarnation_id, turn_id, title, action)
       SELECT ?, ?, ?, ?, ?, ?, ?
-      WHERE ? = 0 OR EXISTS (SELECT 1 FROM session_turns_v6 WHERE id = ?)
+      WHERE ? = 0 OR EXISTS (SELECT 1 FROM session_turns WHERE id = ?)
     `,
       )
       .run(

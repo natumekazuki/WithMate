@@ -47,47 +47,6 @@ export function openAppDatabaseReadOnly(dbPath: string): DatabaseSync {
   return new DatabaseSync(dbPath, { readOnly: true });
 }
 
-/** 他の接続がなく、移行元が実在する場合だけ WAL を含むスナップショットを作る。 */
-export async function backupInactiveAppDatabase<T>(
-  sourcePath: string,
-  snapshotPath: string,
-  verify: (snapshot: DatabaseSync) => void,
-  publish: () => T,
-): Promise<T> {
-  assertStorageOwner();
-  const sourceUrl = pathToFileURL(sourcePath);
-  sourceUrl.searchParams.set("mode", "rw");
-  const source = new DatabaseSync(sourceUrl);
-  try {
-    // WAL へ最初にアクセスする前に排他モードを指定する。COMMIT 後も接続を閉じるまで排他ロックを保持する。
-    try {
-      source.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;");
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        "errcode" in error &&
-        (error.errcode === 5 || error.errcode === 6)
-      ) {
-        throw new Error(
-          "The previous WithMate database is still in use. Close WithMate and retry.",
-          { cause: error },
-        );
-      }
-      throw error;
-    }
-    await backup(source, snapshotPath);
-    const snapshot = new DatabaseSync(snapshotPath);
-    try {
-      verify(snapshot);
-    } finally {
-      snapshot.close();
-    }
-    return publish();
-  } finally {
-    source.close();
-  }
-}
-
 /** Reset で検証済みの空DBを既存ファイルに書き込み、現用ファイルが不在になる隙間を作らない。 */
 export async function replaceAppDatabaseContents(
   dbPath: string,

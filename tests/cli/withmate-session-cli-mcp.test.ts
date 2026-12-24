@@ -5,7 +5,14 @@ import {
 } from "../../src-shared/session/session-turn-context.js";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -23,7 +30,7 @@ import {
   sessionOperationFailureSchema,
   type SessionOperation,
 } from "../../src-shared/session/session-management-contract.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import {
   sessionCommandRequestSchemas,
   type SessionCommandOperation,
@@ -33,8 +40,8 @@ import {
   type SessionScheduleAgentOperation,
 } from "../../src-shared/session/session-schedule-agent-operations.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { sessionLogResultSchema } from "../../src-shared/session/session-log-read.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
@@ -94,16 +101,6 @@ async function cli(
   return { exit, value: JSON.parse(output) as Record<string, unknown> };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "配布CLIとMCPは子Main・管理SubagentのCharacterを自動選定し、指名できないことを同じ内容で案内する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
-// fault = "Characterの指名可否が案内から消えるか、配布CLIとMCPで案内が食い違う"
-// observable = "配布CLIのhelp出力とSDKのtools/listに含まれる公開説明"
-// observation_boundary = "public-boundary"
-// scope = "child-creation-character-help"
-// lifecycle = "permanent"
-// @end-test-value
 /** 配布CLIとMCPで、指名できないことが子の作成前に分かるようにする。 */
 test("bundled CLI and MCP describe automatic Character assignment", async () => {
   const bundle = (await import(
@@ -150,25 +147,13 @@ test("bundled CLI and MCP describe automatic Character assignment", async () => 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "配布CLIとMCPは同じMainの確定スレッドで保存メッセージ・実行・操作を絞り、無効な相手や世代を全履歴へ戻さない"
-// oracle = { type = "contract", ref = "docs/design/session-history.md#通常sessionの保存実行読取" }
-// fault = "配布側だけthreadを失う、他枠や所属不明のログを混ぜる、相手自身の履歴に置き換える、または相手が不一致でも全履歴を返す"
-// observable = "配布CLIとSDK MCPの成功結果、total・元のseq、失敗コードとCLI exit"
-// observation_boundary = "public-boundary"
-// scope = "合成SQLite → Session管理runtime／application → 配布bundleとSDK MCP（HTTP exchangeのみfixture）"
-// lifecycle = "permanent"
-// impact = "会話の文脈に無関係な本文を取得したり、要求した枠の履歴を読めなくなる"
-// distinction = "storage単体と操作schema比較だけでは配布bundleのparser・実application・両入口の失敗出力を一緒に検証しない"
-// @end-test-value
 /** 配布 CLI と SDK MCP は保存済み Main の同じ会話スレッドを絞り込み、世代が古いスレッドを全履歴へ拡大せず同じ失敗を返す。 */
 test("bundled CLI and MCP read the same Main thread through the persisted runtime", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-thread-api-"));
   const dbPath = join(directory, "sessions.db");
-  const sessions = new SessionStorageV6(dbPath),
-    queue = new SessionTurnQueueStorageV6(dbPath);
-  const turns = new SessionTurnStorageV6(dbPath),
+  const sessions = new SessionStorage(dbPath),
+    queue = new SessionTurnQueueStorage(dbPath);
+  const turns = new SessionTurnStorage(dbPath),
     execution = new SessionExecutionReadStorage(dbPath),
     coordination = new CoordinationStorageV7(dbPath);
   const bindings = new AgentRuntimeBindingRegistry(),
@@ -842,19 +827,10 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session MCPは運用設定の置換・解除と、ホストコマンドの即時実行と予約を、各操作の作用に応じてtools/listで通知する"
-// oracle = { type = "contract", ref = "GitHub #944; https://modelcontextprotocol.io/specification/2025-11-25/schema#toolannotations" }
-// fault = "設定の置換・解除を追加のみと通知する、または設定とquotaの照会を更新操作として通知する"
-// observable = "SDK clientのtools/list応答に含まれるreadOnlyHint、destructiveHint、openWorldHint"
-// observation_boundary = "public-boundary"
-// scope = "Session MCP運用設定7操作の公開注釈"
-// lifecycle = "permanent"
-// impact = "MCP clientが既存設定を失い得る操作を追加のみと誤認する"
-// distinction = "入力・結果のparityや型検査では、SDKを介したtools/listの操作属性を検出できない"
-// @end-test-value
-/** 照会や方針の更新だけでなく、予約からも生じ得るホストコマンドの作用を示す。 */
+/**
+ * 照会や方針の更新だけでなく、予約からも生じ得るホストコマンドの作用を示す。
+ * 設定の置換や解除では既存の値が失われるため、単なる追加とは区別する。
+ */
 test("MCP tools list distinguishes read-only queries, policy replacement, and host command effects", async () => {
   const server = createWithMateSessionMcpServer({ env, connection });
   const client = new Client({
@@ -904,20 +880,8 @@ test("MCP tools list distinguishes read-only queries, policy replacement, and ho
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "子作成・通常送信のCLI/MCPは同じ入力項目を公開し、Model・Depthを受け付ける閉じた入力契約を示す"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "一方の入口だけで入力項目が増減する、Model・Depthの指定を公開しなくなる、または未宣言項目を許容すると通知する"
-// observable = "SDK MCPのtools/listとCLI schemaの入力項目・必須項目、およびadditionalProperties"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCPとbound CLIのcreate_child/enqueueの公開schema"
-// lifecycle = "permanent"
-// impact = "入口によって送信・作成の入力が変わるか、未対応の指定を有効な入力と誤認する"
-// distinction = "実Storageの受付テストは実行結果を確認するが、利用者へ公開される入力の一致と閉じた境界までは確認しない"
-// @end-test-value
-/** 子作成と通常送信は CLI と MCP で同じ入力・必須項目を公開し、Model・Depth を含みつつ未宣言フィールドを許容しないと示す。 */
-test("CLI and MCP publish matching closed input schemas for create and send", async () => {
+/** 全操作の公開入力スキーマを揃え、子作成と通常送信には Model・Depth を示しつつ未宣言フィールドを許容しない。 */
+test("CLI and MCP publish the same input schemas for all Session operations", async () => {
   /** スキーマを調べただけで Session 操作へ進む回帰を検出する。 */
   const runtimeCall: typeof callAgentRuntime = async () => {
     throw new Error("Schema discovery must not dispatch");
@@ -942,19 +906,27 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
         success: Record<string, unknown>;
       }
     >;
+    assert.deepEqual(
+      tools.map(({ name }) => name).sort(),
+      Object.keys(cliOperations)
+        .map((operation) => `session.${operation}`)
+        .sort(),
+    );
+    for (const { name, inputSchema } of tools) {
+      assert.deepEqual(
+        inputSchema,
+        cliOperations[name.slice("session.".length)].input,
+        name,
+      );
+    }
     for (const operation of [
       "create_child",
       "enqueue",
       "start_subagent",
       "list_subagents",
     ]) {
-      const published = tools.find(
-        (tool) => tool.name === `session.${operation}`,
-      );
-      assert.ok(published, operation);
       const cliInput = cliOperations[operation].input;
-      const mcpInput = published.inputSchema;
-      const fields = Object.keys(cliInput.properties ?? {}).sort();
+      const fields = Object.keys(cliInput.properties ?? {});
       if (operation !== "list_subagents")
         assert.ok(
           fields.includes("model") &&
@@ -962,18 +934,7 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
             fields.includes("codexSpeed"),
           operation,
         );
-      assert.deepEqual(
-        Object.keys(mcpInput.properties ?? {}).sort(),
-        fields,
-        operation,
-      );
-      assert.deepEqual(
-        [...(mcpInput.required ?? [])].sort(),
-        [...(cliInput.required ?? [])].sort(),
-        operation,
-      );
       assert.equal(cliInput.additionalProperties, false, operation);
-      assert.equal(mcpInput.additionalProperties, false, operation);
     }
     // 通常 Turn 専用の commandCheckIn は get_execution 出力に含め、Steer 専用の list_sent_steers 出力からは両入口で除外する。
     const mcpSteers = tools.find(
@@ -1003,17 +964,6 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session MCPとbound CLIは保存実行設定・Coordination自然文投影・送信全文を含む同一binding/turn付き操作と結果・拒否を共有し、queue requestIdはUUIDのみ受け付け、送信応答喪失を未適用と偽らない"
-// oracle = { type = "contract", ref = "GitHub #835 MCPとbound CLIの入力・結果・拒否の同一契約" }
-// fault = "CLIが別actorで実行する、保存実行設定や送信本文を落とす、非UUIDをdispatchするかenqueue通信失敗をeffect noneとして返す"
-// observable = "SDK MCPとCLIのstructured結果と保存実行設定・Coordination自然文投影・送信全文、dispatch identity、非UUIDの拒否とdispatch未実行、enqueue effect unknown"
-// observation_boundary = "public-boundary"
-// scope = "session-cli-mcp"
-// lifecycle = "permanent"
-// distinction = "schemaやapplication単体では実CLIとSDK MCPの接続契約と応答喪失を検出できない"
-// @end-test-value
 /** CLI と MCP が全操作の binding・Turn・結果を揃え、非 UUID を送信前に拒み、更新応答の喪失を未適用と取り違えないことを確認する。 */
 test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", async () => {
   const calls: unknown[] = [];
@@ -1811,8 +1761,14 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         });
       }
     }
-    for (const operation of ["enqueue", "get_receipt"] as const) {
-      const input = { ...inputs[operation], requestId: "request-1" };
+    for (const [operation, input] of [
+      ["enqueue", { ...inputs.enqueue, requestId: "request-1" }],
+      ["get_receipt", { ...inputs.get_receipt, requestId: "request-1" }],
+      [
+        "coordination_create",
+        { ...inputs.coordination_create, operationId: "not-a-uuid" },
+      ],
+    ] as const) {
       const before = calls.length;
       const invalidId = await cli(
         operation.replaceAll("_", "-"),
@@ -1820,12 +1776,14 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         runtimeCall,
       );
       assert.equal(invalidId.exit, 2);
+      assert.equal(invalidId.value.code, "SESSION_INVALID_REQUEST");
       assert.equal(invalidId.value.effect, "none");
       const invalidTool = await client.callTool({
         name: `session.${operation}`,
         arguments: input,
       });
       assert.equal(invalidTool.isError, true);
+      assert.deepEqual(invalidTool.structuredContent, invalidId.value);
       assert.equal(calls.length, before);
     }
     const bundle = (await import(
@@ -1987,19 +1945,11 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MCPとCLIはenqueueの明示配送タイミングを保持し、不正値は送信前に拒否し、遅延receiptの送信元状態を返す"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "片側入口がdeliveryTimingを削除または不正値をdispatchし、sourceTurnPhaseを欠落させる"
-// observable = "両入口のdispatch body、receipt.sourceTurnPhase、不正値でのdispatch件数不変、公開schemaとhelp"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCPとbound CLIのenqueue/get_receipt入力・結果・利用説明"
-// lifecycle = "permanent"
-// distinction = "型検査だけでは外部JSONの不正値や実入口によるfield欠落を検出できない"
-// @end-test-value
 /** 両入口で明示の配信タイミングと送信元 Turn の状態を保持し、未定義の値を runtime に渡さない。スキーマと CLI ヘルプにも有効な候補が載ることを確認する。 */
 test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", async () => {
+  const { runWithMateSessionCli: runBundled } = (await import(
+    new URL("../../resources/cli/withmate-session.mjs", import.meta.url).href
+  )) as { runWithMateSessionCli: typeof runWithMateSessionCli };
   const calls: unknown[] = [];
   const target = {
     kind: "main",
@@ -2039,7 +1989,7 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
     await server.connect(b);
     await client.connect(a);
     const tools = await client.listTools();
-    const schema = await cli("schema", {}, runtimeCall);
+    const schema = await cli("schema", {}, runtimeCall, env, runBundled);
     const cliInput = (
       schema.value.operations as Record<
         string,
@@ -2061,7 +2011,7 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
     assert.equal(mcpInput.required?.includes("deliveryTiming"), false);
     let help = "";
     assert.equal(
-      await runWithMateSessionCli(["help"], {
+      await runBundled(["help"], {
         stdout: {
           /** 配信タイミングの案内を照合するため、CLI ヘルプの出力を取り込む。 */
           write: (value) => {
@@ -2081,10 +2031,10 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
       const input = {
         target,
         requestId,
-        message: "report",
+        message: "  report  ",
         ...(deliveryTiming ? { deliveryTiming } : {}),
       };
-      const command = await cli("enqueue", input, runtimeCall);
+      const command = await cli("enqueue", input, runtimeCall, env, runBundled);
       const tool = await client.callTool({
         name: "session.enqueue",
         arguments: input,
@@ -2092,7 +2042,8 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
       assert.equal(command.exit, 0);
       assert.equal(tool.isError, undefined);
       assert.deepEqual(command.value, tool.structuredContent);
-      assert.deepEqual(calls.slice(-2), [input, input]);
+      const normalized = { ...input, message: "report" };
+      assert.deepEqual(calls.slice(-2), [normalized, normalized]);
       assert.equal(
         (command.value.receipt as { sourceTurnPhase: string }).sourceTurnPhase,
         "running",
@@ -2100,7 +2051,13 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
     }
     for (phase of ["completed", "failed", "canceled", "unknown"]) {
       const input = { target, requestId };
-      const command = await cli("get-receipt", input, runtimeCall);
+      const command = await cli(
+        "get-receipt",
+        input,
+        runtimeCall,
+        env,
+        runBundled,
+      );
       const tool = await client.callTool({
         name: "session.get_receipt",
         arguments: input,
@@ -2115,14 +2072,16 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
     for (const deliveryTiming of ["later", null, 1]) {
       const before = calls.length;
       const input = { target, requestId, message: "report", deliveryTiming };
-      const command = await cli("enqueue", input, runtimeCall);
+      const command = await cli("enqueue", input, runtimeCall, env, runBundled);
       const tool = await client.callTool({
         name: "session.enqueue",
         arguments: input,
       });
       assert.equal(command.exit, 2);
+      assert.equal(command.value.code, "SESSION_INVALID_REQUEST");
       assert.equal(command.value.effect, "none");
       assert.equal(tool.isError, true);
+      assert.deepEqual(tool.structuredContent, command.value);
       assert.equal(calls.length, before);
     }
   } finally {
@@ -2131,18 +2090,6 @@ test("CLI and MCP preserve explicit enqueue timing and reject invalid timing", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "bound CLIとMCPは実保存の自己・直属子Directoryを同じ契約で追加・読取・解除し、無効pathと無関係Sessionを拒否する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api; docs/runbooks/development-workflow.md MCPとCLIの機能・操作契約" }
-// fault = "片入口が別Sessionを操作する、追加・解除がDBへ届かない、無効pathを受け入れる、または実ファイルを削除する"
-// observable = "両入口の結果と拒否、DBから再読込したMain別一覧、解除後の実ファイル"
-// observation_boundary = "public-boundary"
-// scope = "SessionStorageV6 → directory management → Session runtime → SDK MCP/bound CLI"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// distinction = "手製の全操作parity fixtureやservice単体では実保存と両入口の結合を確認できない"
-// @end-test-value
 /** 両入口で自分と直属の子の追加ディレクトリを保存・参照・解除し、無関係な Session と相対パスを拒否する。解除後も実ファイルは残る。 */
 test("directory management crosses persisted Session runtime, MCP and CLI", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-directory-api-"));
@@ -2152,7 +2099,7 @@ test("directory management crosses persisted Session runtime, MCP and CLI", asyn
   await mkdir(extra);
   const retained = join(extra, "retained.txt");
   await writeFile(retained, "keep");
-  const storage = new SessionStorageV6(join(directory, "sessions.db"));
+  const storage = new SessionStorage(join(directory, "sessions.db"));
   /** 共通ワークスペースを使いつつ、親子と無関係な Session を別々に保存する。 */
   const create = (id: string, parentSessionId?: string) =>
     storage.insertSession(
@@ -2396,22 +2343,11 @@ test("directory management crosses persisted Session runtime, MCP and CLI", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実保存のCoordination詳細はMCPとbound CLIで同じtargetと回答を返し、起票元だけの取得で回答を確定する"
-// oracle = { type = "contract", ref = "src-electron/coordination/coordination-dispatch.ts; docs/runbooks/development-workflow.md MCPとCLIの機能・操作契約" }
-// fault = "片方の入口で取得を確定しない、他Sessionの取得で確定する、またはAuxiliary所属Main identityを失う"
-// observable = "両入口の成功結果・record ID・initiatorTarget・取得済み状態、MCPの操作属性"
-// observation_boundary = "public-boundary"
-// scope = "CoordinationStorageV7 → CoordinationApplicationService → SessionManagementRuntimeService → SDK MCP/bound CLI（HTTP exchangeのみin-process adapter）"
-// lifecycle = "permanent"
-// distinction = "全操作parityの手製成功fixtureでは実保存projectionと公開success schemaの不一致を検出できない"
-// @end-test-value
 /** 実保存された相談を CLI と MCP で同じ形で読み、Auxiliary の所属 Main を失わず、起票元自身の取得だけが回答を取得済みにすることを確認する。 */
 test("saved Coordination details cross the real application and both public schemas", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-coordination-api-"));
-  const dbPath = join(directory, "withmate-v6.db");
-  const sessions = new SessionStorageV6(dbPath);
+  const dbPath = join(directory, "withmate.sqlite");
+  const sessions = new SessionStorage(dbPath);
   const source = sessions.insertSession(
     buildNewSession({
       id: "main",
@@ -2431,13 +2367,13 @@ test("saved Coordination details cross the real application and both public sche
   const incarnationId = getSessionIncarnationId(source);
   const db = new DatabaseSync(dbPath);
   db.prepare(
-    "INSERT INTO session_turns_v6(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
+    "INSERT INTO session_turns(id,session_id,phase,started_at,updated_at) VALUES(1,?,'completed','now','now')",
   ).run(source.id);
   db.prepare(
     "INSERT INTO auxiliary_sessions(id,parent_session_id,created_at,updated_at,character_id) VALUES ('aux',?,'aux-created','now','unknown')",
   ).run(source.id);
   db.prepare(
-    "INSERT INTO session_turns_v6(id,auxiliary_session_id,phase,started_at,updated_at) VALUES(2,'aux','completed','now','now')",
+    "INSERT INTO session_turns(id,auxiliary_session_id,phase,started_at,updated_at) VALUES(2,'aux','completed','now','now')",
   ).run();
   const store = new CoordinationStorageV7(dbPath);
   const bindings = new AgentRuntimeBindingRegistry();
@@ -2697,5 +2633,57 @@ test("saved Coordination details cross the real application and both public sche
     db.close();
     sessions.close();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+/** GUI固有の操作名と結果フィールドが配布CLIバンドルや公開操作一覧へ漏れ込まないことを検査する。 */
+test("bundled Session CLI excludes GUI-only execution read definitions", async () => {
+  const bundlePath = new URL(
+    "../../resources/cli/withmate-session.mjs",
+    import.meta.url,
+  );
+  const bundleSource = await readFile(bundlePath, "utf8");
+  const guiOnlyOperations = [
+    "read_turn_input_display",
+    "read_conversation_threads",
+    "list_sent_instruction_cards",
+    "read_sent_instruction_bodies",
+  ];
+  for (const leaked of [
+    ...guiOnlyOperations,
+    "managedResultSenders",
+    "retryInputUnchanged",
+    "isFixedStart",
+    "initialMessageIndexes",
+    "inboundTurnIds",
+    "sentMessageIndexes",
+  ]) {
+    assert.equal(
+      bundleSource.includes(leaked),
+      false,
+      `GUI-only field or operation leaked into bundled CLI: ${leaked}`,
+    );
+  }
+  const bundle = (await import(bundlePath.href)) as {
+    runWithMateSessionCli: typeof runWithMateSessionCli;
+  };
+  let schemaOutput = "";
+  assert.equal(
+    await bundle.runWithMateSessionCli(["schema"], {
+      stdout: {
+        /** 公開schema出力をJSONとして検証できるように保存する。 */
+        write: (value) => {
+          schemaOutput += String(value);
+          return true;
+        },
+      },
+    }),
+    0,
+  );
+  const parsed = JSON.parse(schemaOutput) as {
+    operations: Record<string, unknown>;
+  };
+  for (const operation of guiOnlyOperations) {
+    assert.equal(Object.hasOwn(parsed.operations, operation), false, operation);
   }
 });

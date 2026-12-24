@@ -38,18 +38,6 @@ import {
   type DraftFlushResult,
 } from "../../src-electron/platform/draft-flush-coordinator.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryのqueue開始準備中にquitが取消を要求して失敗しても、親の通常closeは取消収束後までMonitorを保持しStopped再closeで解除する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close" }
-// fault = "admission予約前またはprovider読取待ちの取消が子IDを保持し、親closeをStoppedと誤判定する"
-// observable = "実runtimeのguardと取消state、close確認回数、Monitor queryの親entryとAuxiliary取消状態、Stopped再close後の空のMonitor"
-// observation_boundary = "public-boundary"
-// scope = "AuxiliaryLiveRunParents + SessionRuntimeService + admitSessionTurn + SessionWindowBridge + Monitor query"
-// lifecycle = "permanent"
-// impact = "履歴に状態を表示しない構成で取消終了待ちと結果の確認先を失う"
-// distinction = "個別guard stubでは検出できないqueue開始前の親登録と実取消通知、quit失敗後closeの結合をメモリのみで検証する"
-// @end-test-value
 /** Auxiliary の開始準備中に quit が取消を要求して失敗しても、親窓を閉じた後は停止しても監視に残り、閉じ直した時点で監視を終えることを確かめる。 */
 it("queue準備中のAuxiliary取消はquit中止後のcloseでも親を監視保持する", async () => {
   for (const phase of ["reservation", "provider-read"] as const) {
@@ -302,16 +290,6 @@ it("queue準備中のAuxiliary取消はquit中止後のcloseでも親を監視�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実行中のcloseは確認中に完了してもMonitorに残し、再open後のStopped closeでだけ除外する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close" }
-// fault = "非同期close完了時の状態で保持判断を上書きする"
-// observable = "WindowとMonitorのID一覧、確認取消後のclose結果"
-// observation_boundary = "public-boundary"
-// scope = "monitor-close-intent"
-// lifecycle = "permanent"
-// @end-test-value
 /** 確認待ちで実行が終わっても終了開始時の実行状態を使って監視を保持し、停止状態で閉じ直す場合だけ解除することを確かめる。 */
 it("Monitor保持はclose開始時の状態を使い、Stoppedでの再closeを解除とする", async () => {
   let running = true;
@@ -356,16 +334,6 @@ it("Monitor保持はclose開始時の状態を使い、Stoppedでの再closeを�
   assert.deepEqual(bridge.listMonitorSessionIds(), []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "closeのdraft flush中に完了または新規実行したSessionは結果確認前にMonitorから除外しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close" }
-// fault = "flush ACK後にStoppedだけを見て実行中closeを監視解除する"
-// observable = "ACK前後のMonitor ID、実Window ID"
-// observation_boundary = "public-boundary"
-// scope = "monitor-close-flush"
-// lifecycle = "permanent"
-// @end-test-value
 /** 下書き flush 待ちに実行が完了した場合と新規に開始した場合は、いずれも終了後に Monitor から消えないことを確かめる。 */
 it("draft flush中の完了と新規実行をMonitorへ保持する", async () => {
   let running = true;
@@ -397,16 +365,6 @@ it("draft flush中の完了と新規実行をMonitorへ保持する", async () =
   assert.deepEqual(f.bridge.listOpenSessionWindowIds(), []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "未実行Windowの通常closeは監視終了し、明示削除とDB resetは閉鎖済み監視対象と保留closeの保持意図を除去する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close" }
-// fault = "Windowのない保持IDが削除やreset後も残る、保留closeの完了で削除済みIDが復活する"
-// observable = "Monitor ID一覧と実Window一覧"
-// observation_boundary = "public-boundary"
-// scope = "monitor-cleanup"
-// lifecycle = "permanent"
-// @end-test-value
 /** 未実行窓の終了では監視を解除し、明示削除や reset は閉鎖済み・終了待ちの監視保持も取り除くことを確認する。 */
 it("未実行Windowと削除・resetのMonitor対象を整理する", async () => {
   const f = createDraftFlushBridge();
@@ -784,17 +742,6 @@ it("Clear は停止を再確認し、閉鎖できなかった窓を残して残�
 
 /** セッション窓の表示、終了時の下書き保存、再起動時の復元と監視の連携を確認する。 */
 describe("SessionWindowBridge", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "自動新規Windowは通常表示・focusなしで最小化し、既存Windowの表示を変えず、明示openは最小化解除・focusする"
-  // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#復元操作; GitHub Issue #927" }
-  // fault = "自動作成でshow/focusするか、既存Windowを再最小化するか、明示openでWindowを利用できない"
-  // observable = "Windowのactivation操作列、registry・Monitor・保存集合、Window作成数"
-  // observation_boundary = "component-behavior"
-  // scope = "session-window-minimized-presentation"
-  // lifecycle = "permanent"
-  // distinction = "native表示の実機QAとは別にBridgeが表示前にshow/focusを要求しないことと保存経路の接続を確認する"
-  // @end-test-value
   /** 自動で開く新規窓には最小化だけを要求し、自動で開き直しても操作を増やさず、明示要求でだけ通常表示とフォーカスに切り替えることを確かめる。 */
   it("自動openは最小化だけを要求し、既存Windowには触らず明示openを前面化する", async () => {
     const windows: StubWindow[] = [];
@@ -855,16 +802,6 @@ describe("SessionWindowBridge", () => {
     assert.deepEqual(bridge.listMonitorSessionIds(), []);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "最小化生成中の明示openはreadyとloadの前後を問わず通常表示を優先し、遅い自動処理で再最小化・再focusしない"
-  // oracle = { type = "contract", ref = "GitHub Issue #927: ユーザーの明示操作を優先する" }
-  // fault = "生成中の明示openを最小化で上書きするか、遅いready/loadで二度focusするか、Auxiliary移動を失う"
-  // observable = "共有open結果、activation操作列、Window作成数、Auxiliary navigation payload"
-  // observation_boundary = "component-behavior"
-  // scope = "session-window-minimized-explicit-open-race"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** ready と load の前後いずれでも、生成中の自動窓への明示要求が通常表示を優先し、窓を増やさず目的の Auxiliary へ移動することを確認する。 */
   it("ready前・ready後・load後の明示openは自動最小化より優先し、Auxiliaryへ移動する", async () => {
     for (const phase of [
@@ -932,18 +869,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "初回queued AuxiliaryのadmissionとSession読込み待機中も親Windowのcloseを確認し、開始失敗後は警告と不要な親関連を残さない"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close; GitHub Issue #877" }
-  // fault = "親関連をprovider session解決まで登録しないか、開始失敗で親関連を解放しない"
-  // observable = "実runtimeのin-flight、Close確認回数と結果、Window生存、flush要求、queue失敗結果、親関連数"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService queued admission + AuxiliaryLiveRunParents + SessionWindowBridge"
-  // lifecycle = "permanent"
-  // impact = "送信済みAuxiliaryの開始準備中に警告なく閉じるか、開始失敗後も不要な警告を出す"
-  // distinction = "登録済みregistryの状態比較では検出できない、実queued runtimeの最初のguardと親関連の登録タイミングを待機gateで確認する"
-  // @end-test-value
   /** Auxiliary で初めてキューから実行するとき、受付やセッション読取り中でも親窓の終了を確認し、開始失敗後は警告なく閉じられることを確かめる。 */
   it("初回queued Auxの開始準備中もcloseを確認し開始失敗後は解除する", async () => {
     for (const phase of ["admission", "session-read"] as const) {
@@ -1083,18 +1008,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Mainまたは親配下Auxiliaryの実行中closeは一つの確認を行い、取消ではWindowとrunを維持し、続行ではdraft flush後にrunを維持して閉じる"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close; GitHub Issue #877" }
-  // fault = "Auxiliaryのみの実行を取りこぼす、確認が重複する、取消でflushやcloseを行う、または実行なしでも警告する"
-  // observable = "確認回数、close要求結果、Window生存、draft flush要求とACK、取消呼出回数、保持run集合"
-  // observation_boundary = "public-boundary"
-  // scope = "SessionWindowBridge + AuxiliaryLiveRunParents close lifecycle"
-  // lifecycle = "permanent"
-  // impact = "非選択Auxiliaryを見落とすか、取消の意思に反してWindowまたは実行を失う"
-  // distinction = "Mainのみのboolean stubによる既存close testと異なり、親関連registryで複数Auxiliaryと別親の実guardを結合する"
-  // @end-test-value
   /** Main または Auxiliary の実行があれば一回だけ確認し、終了の取消・承認いずれでも実行自体は取り消さないことを確かめる。 */
   it("Mainと全Auxiliaryのclose確認を集約し実行を維持する", async () => {
     for (const running of [
@@ -1205,18 +1118,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "死亡RendererはACKなしでcloseを完了でき、再openは旧Windowの実closed後に一つだけ新規Windowをloadする"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#close-behavior" }
-  // fault = "死亡RendererのACK待ちでcloseが止まるか、実closed前や並行openでWindowを重複生成する"
-  // observable = "close結果、flush分類、新規Window数、並行openの結果とclosed通知"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-renderer-gone-recovery"
-  // lifecycle = "permanent"
-  // impact = "黒画面から戻れないか、同一Sessionの表示Windowが重複する"
-  // distinction = "健康なWindowのopenやload failureでは表現できないRenderer死亡と遅延closedをメモリWindowで検証する"
-  // @end-test-value
   /** 停止した renderer の窓は flush 応答なしで閉じ、新しい窓は旧窓の実 closed が届いた後に一つだけ開くことを確認する。 */
   it("死亡Rendererのcloseと実closed後の単一再openを完了する", async () => {
     const { bridge, windows, requests, settled, closedIds, notifyRenderer } =
@@ -1253,18 +1154,6 @@ describe("SessionWindowBridge", () => {
     first.destroy();
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "応答不能Rendererの再openは実行中close確認の取消を尊重し、承認後は負ACKまたはtimeoutで旧入力を破棄して再生成する"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#close-behavior" }
-  // fault = "取消時にWindowを破棄するか、承認後の負ACKまたはtimeoutで復旧できず、旧ACKが新Windowを閉じる"
-  // observable = "確認回数、open結果、Window生成数、flush分類、旧ACK受理と新Window生存状態"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-unresponsive-reopen"
-  // lifecycle = "permanent"
-  // impact = "ユーザーの取消を無視するか、応答不能の入力画面から復旧できない"
-  // distinction = "close確認とflushの失敗期限を組み合わせ、既存の正常close・quit競合とは別の再open動作を検証する"
-  // @end-test-value
   /** 応答不能な窓を開き直す際も終了確認の拒否を尊重し、許可後は負の ACK または時間切れで古い窓を閉じて再生成することを確かめる。 */
   it("応答不能の再openは取消を維持し負ACKとtimeoutから復旧する", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -1313,18 +1202,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "応答不能通知後にresponsiveへ復帰したRendererは再openで再利用されfocusされる"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#close-behavior" }
-  // fault = "一時的な応答不能を永久障害として扱い、復帰後もWindowを破棄して入力を失う"
-  // observable = "open結果の同一性、作成Window数、focus状態とflush要求"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-renderer-responsive-recovery"
-  // lifecycle = "permanent"
-  // impact = "復帰済みの表示・未保存入力を不要に失う"
-  // distinction = "通常の健康Window再利用では検証できない障害通知後の復帰遷移を観測する"
-  // @end-test-value
   /** 応答不能から復帰した窓を再度開く場合、古い窓を破棄したり flush を始めたりせずそのまま前面化することを確かめる。 */
   it("responsive復帰後の再openは同じWindowを再利用する", async () => {
     const { bridge, requests, windows, notifyRenderer } =
@@ -1340,18 +1217,6 @@ describe("SessionWindowBridge", () => {
     window.destroy();
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "新規Session WindowをopenするとWindowを作成し、registryへ登録してopen通知を行う"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#openSessionWindow" }
-  // fault = "新規Windowが作成されない、registryへ登録されない、またはopen通知が行われない"
-  // observable = "作成Window、loadされたchat mode、registryとopen Session ID通知"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-open"
-  // lifecycle = "permanent"
-  // impact = "Session画面を開けず、復元対象のWindow集合が不整合になる"
-  // distinction = "open処理のregistryとentry load結果を確認し、既存Window再利用や失敗時claim破棄とは分ける"
-  // @end-test-value
   /** 初回の open が窓を登録して対象セッションのチャットを読み込み、開窓 ID の通知と表示を行うことを確かめる。 */
   it("新規 open で registry 更新・entry load を行う", async () => {
     const session = createSession();
@@ -1397,17 +1262,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(window.showCount, 1);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "既存Session WindowへのAuxiliary navigationは親Windowを再利用して対象Auxiliaryの識別情報だけをrendererへ渡す"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "Auxiliary通知のclickで別Windowを作る、親Windowをfocusしない、または対象AuxiliaryのIDを失う"
-  // observable = "作成Window数、Windowのactivation操作、renderer navigation payload"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-auxiliary-navigation"
-  // lifecycle = "permanent"
-  // distinction = "通常のSession Window open testでは検証できない、既存Window再利用時のAuxiliary navigationを専用に検証する"
-  // @end-test-value
   /** 既存の親窓に Auxiliary を開く場合は窓を再利用し、対象を示す移動通知だけを送って前面化することを確認する。 */
   it("既存Session WindowへのAuxiliary openはWindowを再利用して対象を通知する", async () => {
     const session = createSession();
@@ -1507,17 +1361,6 @@ describe("SessionWindowBridge", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "新規Session WindowへのAuxiliary openはentry loadへ対象Auxiliary IDを渡す"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "Auxiliary通知のclickで新規に親Windowを開くとき、対象Auxiliary IDをqueryへ渡さずMain会話を表示する"
-  // observable = "作成Window数とentry loadへ渡されたChatEntryMode"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-auxiliary-navigation"
-  // lifecycle = "permanent"
-  // distinction = "既存Window再利用時のrenderer event通知とは分離して、新規Windowのentry query経路を専用に検証する"
-  // @end-test-value
   /** まだ親窓がない場合は新規窓を一つ作り、チャットの初回読込みへ Auxiliary ID を渡すことを確かめる。 */
   it("新規Session WindowへのAuxiliary openはentry loadへ対象を渡す", async () => {
     const session = createSession();
@@ -1559,17 +1402,6 @@ describe("SessionWindowBridge", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "親Session Windowのentry load中にAuxiliary openが重なっても、Window作成とentry loadを重複させずnavigationを保持する"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "通知clickが親Windowのload中に発生した時、別Windowを作る、Auxiliary navigationを失う、またはentry loadを二重実行する"
-  // observable = "作成Window数、entry load回数、navigation payload、open結果のWindow同一性"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-auxiliary-navigation"
-  // lifecycle = "permanent"
-  // distinction = "settledな既存Window・新規Windowのquery経路とは分離して、opening中の共有promise経路を専用に検証する"
-  // @end-test-value
   /** 親チャットの読込み中に Auxiliary を開いても窓と読込みを重複させず、既存の読込み完了後に対象へ移動することを確認する。 */
   it("entry load中のAuxiliary openは親Windowの共有結果へnavigationする", async () => {
     const session = createSession();
@@ -1652,18 +1484,6 @@ describe("SessionWindowBridge", () => {
     ]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "既存Session Windowをopenすると通常・最小化・非表示の状態にかかわらず可視化してfocusする"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#openSessionWindow" }
-  // fault = "既存Windowが可視化またはfocusされず、ユーザー操作の対象にならない"
-  // observable = "各Window状態後のvisible、restore、focusの結果"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-reuse-visibility"
-  // lifecycle = "permanent"
-  // impact = "既存Sessionへ戻れず、重複Windowを開く誘因になる"
-  // distinction = "既存Windowの状態遷移だけを確認し、新規openやentry loadとは分ける"
-  // @end-test-value
   /** 通常表示中・最小化中・非表示の既存窓を、新しく作らず可視化してフォーカスすることを確かめる。 */
   it("既存 window は通常・最小化・非表示の各状態から可視化して focus する", async (t) => {
     const cases = [
@@ -1734,18 +1554,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "compatibility"
-  // claim = "旧schema versionのSessionでも履歴閲覧用Windowをopenできる"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#openSessionWindow" }
-  // fault = "旧Sessionのsource schemaを理由に履歴閲覧用Windowの作成またはloadを拒否する"
-  // observable = "作成回数、entry load mode、open後のWindow状態"
-  // observation_boundary = "public-boundary"
-  // scope = "legacy-session-window-open"
-  // lifecycle = "permanent"
-  // impact = "維持対象の旧Sessionを閲覧できない"
-  // distinction = "旧schema互換のopenだけを確認し、通常の新規Session openとは分ける"
-  // @end-test-value
   /** 旧バージョンの保存セッションも再実行ではなく履歴表示用のチャット窓として開けることを確かめる。 */
   it("V4 以前の session でも履歴閲覧用に window を開ける", async () => {
     const legacySession = createSession({ sourceSchemaVersion: 4 });
@@ -1787,18 +1595,6 @@ describe("SessionWindowBridge", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "entry load失敗時は失敗Windowのclaimを破棄し、次回openで再作成できる"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#openSessionWindow" }
-  // fault = "失敗Windowのclaimが残り、次回openが壊れたWindowを再利用する"
-  // observable = "load失敗後のregistryと次回openのWindow作成回数"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-load-failure-recovery"
-  // lifecycle = "permanent"
-  // impact = "一時的なload失敗からSession Windowを復旧できない"
-  // distinction = "失敗claimの破棄と再作成を確認し、同時openの共有とは分ける"
-  // @end-test-value
   /** チャット読込みに失敗した窓を破棄して登録を空にし、次の open では別の窓を読み込めることを確かめる。 */
   it("entry load 失敗時は失敗した window の claim を破棄し、次回 open で作り直す", async () => {
     const session = createSession();
@@ -1845,18 +1641,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(recoveredWindow, windows[1]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "entry load中に同一Sessionのopenが重なっても一つのload結果を共有する"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#openSessionWindow" }
-  // fault = "同一Sessionの重複openが複数Windowまたは複数entry loadを開始する"
-  // observable = "Window作成数、load呼出数、重複openの結果と失敗後registry"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-open-coalescing"
-  // lifecycle = "permanent"
-  // impact = "重複Windowや競合するnavigationが発生する"
-  // distinction = "load中の同一Sessionだけを確認し、既存Window再利用とは分ける"
-  // @end-test-value
   /** 同じセッションの同時 open は窓生成とチャット読込みを共有し、読込み失敗を両方に伝えて登録を除去することを確認する。 */
   it("entry load 中に重なった open は同じ load 結果を共有する", async () => {
     const session = createSession();
@@ -1909,18 +1693,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(bridge.getWindow(session.id), null);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "opening中のWindowを公開open Session ID集合へ含め、settled集合とrestore stateはload完了後だけ確定する"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#listOpenSessionWindowIds / listSettledOpenSessionWindowIds / getSessionWindowRestoreStates" }
-  // fault = "opening中のWindowが公開open集合から欠落する、またはsettled/restore stateがload完了前に確定する"
-  // observable = "公開open集合、settled集合、restore stateのload前後"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-opening-state"
-  // lifecycle = "permanent"
-  // impact = "Window復元やHome表示の対象が不整合になる"
-  // distinction = "openingとsettledの集合境界を確認し、load失敗時のclaim破棄とは分ける"
-  // @end-test-value
   /** 読込み中の窓は公開一覧に含める一方、復元から除外する確定集合は読込みが終わるまで更新しないことを確かめる。 */
   it("open通知の集合にはopening中を含め、復元除外用の集合にはload完了後だけ含める", async () => {
     const session = createSession();
@@ -1965,18 +1737,6 @@ describe("SessionWindowBridge", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "別Sessionのopen完了時に読込中Windowをsnapshotへ混ぜず、load失敗後に失敗claimを残さない"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#openSessionWindow" }
-  // fault = "別Sessionの完了処理が読込中Windowを復元snapshotへ混入させる、または失敗claimを残す"
-  // observable = "保存されたsnapshotとload失敗後の対象Session registry"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-cross-session-open"
-  // lifecycle = "permanent"
-  // impact = "再起動時に未完成または失敗したSession Windowを復元する"
-  // distinction = "別Sessionの同時open境界を確認し、単一Sessionのload失敗とは分ける"
-  // @end-test-value
   /** 先に読込みが完了した別の窓だけを復元スナップショットに保存し、失敗した窓を後から登録に残さないことを確かめる。 */
   it("別Sessionのopen完了時に読込中のWindowをsnapshotへ混ぜず、読込失敗後も残さない", async () => {
     const sessionA = createSession({ id: "session-a" });
@@ -2024,18 +1784,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(bridge.getWindow(sessionA.id), null);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "同一Sessionの古いWindowから遅れて届くclosed通知は新しいWindowのclaimを解放しない"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#releaseWindowClaim" }
-  // fault = "古いWindowの遅延closedが新しいWindowのregistry claimを削除する"
-  // observable = "遅延closed後の新しいWindowのregistry claim"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-stale-close"
-  // lifecycle = "permanent"
-  // impact = "利用中のSession Windowが復元・close管理から外れる"
-  // distinction = "古いWindowと新しいWindowのclaim世代だけを確認し、通常closeとは分ける"
-  // @end-test-value
   /** 旧窓から closed が遅れて届いても、同じセッションの新しい窓が登録から消えず、再度の open で利用されることを確認する。 */
   it("古い window の遅延 closed は同じ Session の新しい window claim を解放しない", async () => {
     const session = createSession();
@@ -2078,18 +1826,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(bridge.getWindow(session.id), currentWindow);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "実行中Sessionの通常closeは確認ダイアログで承認された場合にWindowを閉じる"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#handleWindowClose" }
-  // fault = "実行中のSessionを確認なしに閉じる、または確認承認後にWindowを閉じない"
-  // observable = "確認ダイアログ呼出しとWindowの破棄状態"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-running-close"
-  // lifecycle = "permanent"
-  // impact = "実行中Sessionの利用者操作と実行継続確認が壊れる"
-  // distinction = "実行中closeの承認経路を確認し、確認拒否やdraft flush失敗時のclose拒否とは分ける"
-  // @end-test-value
   /** 実行中の窓を通常 close すると確認を一度だけ行い、承認後に再度 close して破棄することを確かめる。 */
   it("running 中の close は確認ダイアログで継続可否を決める", async () => {
     const session = createSession();
@@ -2129,18 +1865,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(window.closeCount, 2);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Session MonitorからのSession Window close requestも通常closeと同じrunning確認を経て、承認時だけ閉じる"
-  // oracle = { type = "contract", ref = "SessionWindowBridge requestCloseSessionWindow and running close contract" }
-  // fault = "Monitorからのclose requestが実行中確認を飛ばす、確認後のcloseを二重化する、または対象Windowを閉じない"
-  // observable = "確認回数、Windowのdestroyed state、close呼出し回数"
-  // observation_boundary = "public-boundary"
-  // scope = "Session Window normal close request"
-  // lifecycle = "permanent"
-  // impact = "Monitorの閉じる操作が削除用force closeにならず、既存の実行中確認を維持する"
-  // distinction = "削除用closeSessionWindowのforce close経路やrenderer/native menu dispatchとは分離してbridgeの通常close契約を検証する"
-  // @end-test-value
   /** Monitor からの終了要求も実行中の通常確認を経て、一回の承認で窓を破棄して公開一覧から除くことを確かめる。 */
   it("requestCloseSessionWindow は通常closeの確認経路を使う", async () => {
     const session = createSession();
@@ -2180,18 +1904,6 @@ describe("SessionWindowBridge", () => {
     assert.deepEqual(bridge.listOpenSessionWindowIds(), []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Session MonitorからのSession Window close requestを実行中確認で取消すると、対象Windowとregistryを維持する"
-  // oracle = { type = "contract", ref = "SessionWindowBridge requestCloseSessionWindow cancellation contract" }
-  // fault = "確認取消後にWindowが閉じる、registryから消える、または確認が重複する"
-  // observable = "確認回数、Windowのdestroyed state、close呼出し回数、open session IDs"
-  // observation_boundary = "public-boundary"
-  // scope = "Session Window normal close cancellation"
-  // lifecycle = "permanent"
-  // impact = "実行中SessionをMonitorの誤操作で失わず、既存の通常close取消を維持する"
-  // distinction = "menu取消とは分離して、閉じる項目選択後のWindowClose確認取消を検証する"
-  // @end-test-value
   /** 実行中の終了要求を確認で拒否すると、同じ窓を破棄せず開窓一覧にも残すことを確認する。 */
   it("running 中の close request取消ではWindowとregistryを維持する", async () => {
     const session = createSession();
@@ -2233,18 +1945,6 @@ describe("SessionWindowBridge", () => {
     assert.deepEqual(bridge.listOpenSessionWindowIds(), [session.id]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "確認が必要なTerminalを持つWindowの非同期closeは重複確認を作らず、承認後もdraft保存ACKまでWindowを維持する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md Terminal; docs/design/session-run-lifecycle.md" }
-  // fault = "確認待ちの重複closeが複数dialogを開くか、承認のみでdraft flushを飛ばしてWindowを破棄する"
-  // observable = "確認回数、close要求の同一Promise、draft flush要求とACK前後のWindow状態"
-  // observation_boundary = "public-boundary"
-  // scope = "Session Window close with terminal work and draft flush"
-  // lifecycle = "permanent"
-  // impact = "Terminal操作の確認が重複するか、保存前のAuxiliary draftを失う"
-  // distinction = "同期確認とidle closeの既存testでは非同期dialog中の重複と承認後の保存境界を観測できない"
-  // @end-test-value
   /** Terminal の終了確認待ちに重ねた要求を一つにまとめ、承認後も下書き flush の成功応答が来るまで窓を保持することを確かめる。 */
   it("Terminal確認待ちのcloseを一つにし、承認後もdraft保存を待つ", async () => {
     const session = createSession();
@@ -2299,18 +1999,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(confirmCount, 1);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "確認中に元Windowが破棄された場合、遅れた承認は同じSessionの新Windowを閉じない"
-  // oracle = { type = "contract", ref = "docs/design/window-architecture.md" }
-  // fault = "古い確認結果をSession IDだけで適用し、再作成済みWindowを閉じる"
-  // observable = "古いclose要求の結果、新Windowの生存、古い確認後のclose呼出し数"
-  // observation_boundary = "public-boundary"
-  // scope = "Session Window close confirmation identity"
-  // lifecycle = "permanent"
-  // impact = "別のWindowで再開したSessionとその入力を意図せず終了する"
-  // distinction = "通常closeと古いclosed通知の既存testでは保留中dialogの遅延承認を観測できない"
-  // @end-test-value
   /** 終了確認中に元の窓が破棄されても、その遅い承認が同一セッションの新しい窓を閉じないことを確かめる。 */
   it("破棄済みWindowへの遅い承認を新Windowへ適用しない", async () => {
     const session = createSession();
@@ -2354,18 +2042,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(bridge.getWindow(session.id), newWindow);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "quit失敗で中止した通常closeの遅い承認はWindowを閉じず、新しいclose確認も無効化しない"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close" }
-  // fault = "quit失敗後の旧dialog承認でdraft flushとWindow closeを再開するか、新retryの確認を消す"
-  // observable = "quitと通常closeの結果、flush要求数、Window生存、新retryの確認結果"
-  // observation_boundary = "public-boundary"
-  // scope = "Session Window close confirmation and failed quit overlap"
-  // lifecycle = "permanent"
-  // impact = "中止済みの終了操作が後からWindowと作業中Terminalを終了する"
-  // distinction = "既存のclose/quit競合testはcloseの確認待ち中にquitが失敗する順序を扱わない"
-  // @end-test-value
   /** quit の失敗で中止された旧確認は遅れて承認しても窓を閉じず、その間に新しく開始した終了確認も有効なままか確かめる。 */
   it("quit失敗後の古い確認承認を無視して新しいclose確認を維持する", async () => {
     const session = createSession();
@@ -2435,18 +2111,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(window.isDestroyed(), false);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "idle Sessionと確認不要なTerminalのcloseでは確認経路を起動せず、Window registry通知を更新する"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#handleWindowClose" }
-  // fault = "入力待ちTerminalを生存中というだけで確認する、またはregistry通知を失う"
-  // observable = "確認呼出し回数とclose後のregistry通知"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-idle-close"
-  // lifecycle = "permanent"
-  // impact = "不要な副作用やWindow一覧の不整合が発生する"
-  // distinction = "idle closeの副作用境界を確認し、running closeやsnapshot persistenceとは分ける"
-  // @end-test-value
   /** 実行中でなく確認を要する Terminal もない窓を閉じると、確認を発生させず開窓一覧を空にすることを確認する。 */
   it("idle の window close では確認経路を起動せず window registry だけ更新する", async () => {
     const session = createSession();
@@ -2489,18 +2153,6 @@ describe("SessionWindowBridge", () => {
     assert.deepEqual(broadcasts.at(-1), []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Session windowが閉じたときAuxiliary creation owner release hookを一度だけ通知する"
-  // oracle = { type = "contract", ref = "src-electron/session-window-bridge.ts" }
-  // fault = "window close後も作成ownerが保持され、遅延commitが旧scopeへ保存される"
-  // observable = "close後のsession ID通知"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-creation-owner-release"
-  // lifecycle = "permanent"
-  // impact = "window closeで未完了Auxiliary作成を失効させる"
-  // distinction = "registry更新だけを確認する既存close testではowner release通知を観測しない"
-  // @end-test-value
   /** アイドル窓の終了時に、そのセッションの Auxiliary 作成を解放する通知を一度だけ発行することを確かめる。 */
   it("idle の window close ではAuxiliary creation ownerを解放する", async () => {
     const session = createSession();
@@ -2530,18 +2182,6 @@ describe("SessionWindowBridge", () => {
     assert.deepEqual(closedSessionIds, [session.id]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Window snapshot保存が失敗してもopenとcloseのregistry処理を維持する"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#handleWindowClose" }
-  // fault = "snapshot保存エラーでWindow registryのclose処理を中断し、閉じたWindowを残す"
-  // observable = "保存エラー通知、close後のregistry、Window破棄状態"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-snapshot-failure"
-  // lifecycle = "permanent"
-  // impact = "Windowを閉じられず、open Window一覧が実態とずれる"
-  // distinction = "snapshot persistence failure時のclose継続だけを確認し、draft flush failureとは分ける"
-  // @end-test-value
   /** 復元候補の永続化が失敗しても窓は開閉でき、登録の更新と保存エラーの通知の両方が行われることを確認する。 */
   it("snapshot保存失敗でもopenとcloseを維持する", async () => {
     const session = createSession();
@@ -2579,18 +2219,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(errors.length, 2);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "通常のopenは保存を待たないが、Quitは先行書込みと最終保存が確定してから窓を閉じる"
-  // oracle = { type = "contract", ref = "AppLifecycleService#handleBeforeQuit + SessionWindowBridge#prepareSnapshotForQuit" }
-  // fault = "Quitが書込み完了前に進んで子の候補が欠ける、最終保存の失敗で終了を中止する、終了中の閉窓で保存集合を空にする"
-  // observable = "終了要求の発行順、保存失敗の通知、次回起動に渡る実JSONのID集合"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore"
-  // lifecycle = "permanent"
-  // impact = "終了前に開いていたSessionを再起動後に復元できない"
-  // distinction = "実lifecycleと直列化されたJSON保存をつなぎ、固定待ちに依存せず保存途中での終了を検出する"
-  // @end-test-value
   /** 窓の開閉を止めず、通常終了の時だけ復元候補の確定を待つ。 */
   it("Quitは復元候補の最終保存を待ち、書込み失敗でも終了する", async (t) => {
     for (const result of ["success", "failure"] as const) {
@@ -2710,18 +2338,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "通常closeはdraft flushの負ACKでも入力だけを破棄して完了し、保存成功とは分類しない"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#requestCloseSessionWindow" }
-  // fault = "負ACKでcloseが完了しない、保存成功と分類する、または破棄済みWindowのsender取得で例外になる"
-  // observable = "close結果、Windowの破棄状態、draft flush結果分類"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-draft-flush"
-  // lifecycle = "permanent"
-  // impact = "保存できない入力surfaceから離脱できない、または未保存入力を保存済みと誤認する"
-  // distinction = "負ACKによるclose完了と保存成否の区別を観測する。型検査や成功ACKだけではこの境界を検証できない"
-  // @end-test-value
   /** 通常 close は下書きの負 ACK で窓を閉じても、結果の分類は保存成功ではなく拒否として記録することを確かめる。 */
   it("draft flush負ACKを保存成功にせず通常closeを完了する", async () => {
     const session = createSession({ id: "draft-close" });
@@ -2768,16 +2384,6 @@ describe("SessionWindowBridge", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "quitは全renderer ACK後にMainの送信確定待ちを開始し、成功後だけ終了を許可し、失敗・例外・timeoutでは解凍する"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#flushSessionWindowDrafts" }
-  // fault = "draft保存ACKだけでDB closeへ進み、送信失敗後の復元保存を待たない"
-  // observable = "ACK前後のMain待機呼出し回数、送信確定前後のquit結果、Window closeと失敗release"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-pending-send-settlement"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** quit は renderer の ACK を揃えてから Main の送信確定を待ち、成功だけを通し、失敗・例外・時間切れでは入力を解凍することを確かめる。 */
   it("quitはrenderer ACK後の送信確定まで待ち、失敗やtimeoutでは解凍する", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -2830,16 +2436,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "app quitの全Window flushは全ackを待ち、1件失敗なら全Windowへreleaseする"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#flushSessionWindowDrafts" }
-  // fault = "先に失敗したWindowだけで終了し、別Windowの未完了flushやfreeze解除を取りこぼす"
-  // observable = "flush結果、release対象、完了までの待機"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-draft-flush"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** quit は一窓の失敗だけで先に決着せず全窓の ACK を待ち、失敗後は入力制限の解除を全窓に送ることを確認する。 */
   it("全Window flushの完了を待って失敗releaseを全Windowへ送る", async () => {
     const sessions = [
@@ -2905,18 +2501,6 @@ describe("SessionWindowBridge", () => {
     assert.deepEqual(releases.sort(), ["flush-a", "flush-b"]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "明示的DBリセットの一括closeは保存ACKを待たずWindowを破棄し、closedに合わせて管理とownerを解放する"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close" }
-  // fault = "通常closeのflush失敗で実Windowが残り、registryだけ空になる"
-  // observable = "Window破棄状態、公開registry、closed通知、進行中closeの結果"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-reset-discard"
-  // lifecycle = "permanent"
-  // impact = "削除済みSessionのWindowが管理外で残り、終了や対象解決が壊れる"
-  // distinction = "DBを書き換えずreset consumerの一括closeと遅延closedを検証する。通常close単独のtestでは検出できない"
-  // @end-test-value
   /** データベース reset は未応答の下書き保存を待たず窓を破棄し、実 closed に合わせて管理と所有者を解放することを確かめる。 */
   it("resetの一括closeは未応答のdraft保存を待たず実Windowと管理を解放する", async () => {
     const { bridge, requests, closedIds } = createDraftFlushBridge();
@@ -2951,18 +2535,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "通常closeとquitが重なってもquitの強いflushを待ち、保存済みcloseだけでrendererを先に破棄しない"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md" }
-  // fault = "close ACKだけでrendererを破棄し、quitの強いflushやpending sendのsettlementを取りこぼす"
-  // observable = "closeとquitの結果、Window破棄状態、rendererへの保存要求数"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-close-quit-overlap"
-  // lifecycle = "permanent"
-  // impact = "送信結果が未確定の下書きを失ったままDBを閉じる"
-  // distinction = "両方の開始順序を制御し、単独closeやquitでは観測できない競合を小さいメモリWindowで検証する"
-  // @end-test-value
   /** 通常 close と quit のどちらを先に要求しても、必要な quit の保存を待ち、それだけで古い窓を先に破棄しないことを確認する。 */
   it("close先行とquit先行のどちらでも保存成功を共有する", async () => {
     for (const closeFirst of [true, false]) {
@@ -2996,16 +2568,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "quit失敗後の新しいclose retryは、失敗した旧close ACKに破棄や失敗を汚染されない"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#requestCloseSessionWindow" }
-  // fault = "quit failure後に到着した旧close ACKがWindowを閉じる、または新しいclose flushを失敗扱いにする"
-  // observable = "旧ACK前後のWindow破棄状態、新retryの結果、flush release対象"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-close-quit-stale-ack"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** quit の失敗後に再試行した close を、旧 close の遅い ACK が解凍・破棄せず、新しい ACK だけで完了させることを確かめる。 */
   it("quit失敗後の旧close ACKを無視して新しいclose retryを完了する", async () => {
     const { bridge, requests, releases } = createDraftFlushBridge();
@@ -3036,18 +2598,6 @@ describe("SessionWindowBridge", () => {
     assert.equal(window.isDestroyed(), true);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "close失敗またはclose timeoutがquitと重なっても、quitの強いflush結果を優先する"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md" }
-  // fault = "弱いclose timeoutをquitの失敗と誤認し、強いquit ACK前にWindowを破棄する"
-  // observable = "close timeout後のquit結果、release通知、Window生存状態"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-close-quit-failure"
-  // lifecycle = "permanent"
-  // impact = "送信settlement待ちを省略し、未保存本文を失う"
-  // distinction = "closeの弱い失敗とquitの強いflush結果を分離して確認する"
-  // @end-test-value
   /** 通常 close が失敗または時間切れでも、並行する quit の保存が終わるまで入力を解凍しないことを確かめる。 */
   it("closeの失敗とtimeoutではquit全体が終わるまで解凍しない", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -3083,18 +2633,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "quitのACK後も通常closeはquit gate中にWindowを破棄せず、quitの結果を優先する"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md" }
-  // fault = "quit gate中の通常closeでrendererを先に破棄し、pending sendのsettlementを迂回する"
-  // observable = "quit完了前後のWindow生存、close要求の保留、release対象"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-quit-ack-close"
-  // lifecycle = "permanent"
-  // impact = "送信結果が未確定のままWindowを閉じ、復元対象の本文を失う"
-  // distinction = "quit gate中のcloseが追加flushや破棄へ進まず、quitの強いACK境界を守ることを確認する"
-  // @end-test-value
   /** quit の renderer ACK 後に通常 close を要求しても、Main の送信確定と quit の結果が決まる前に窓を破棄しないことを確認する。 */
   it("quit中のACK後closeはWindowを破棄せずquit結果を待つ", async () => {
     let releasePending!: () => void;
@@ -3152,18 +2690,6 @@ describe("SessionWindowBridge", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "共有flushのACK前にWindowが消滅した場合は破棄済みsenderへアクセスせずそのWindowの要求だけ失効させ、quit失敗後に生存Windowで再試行できる"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md" }
-  // fault = "破棄済みWindowへのアクセスで例外となる、消滅を保存成功扱いする、または別Windowの未完了flushまで失効させる"
-  // observable = "破棄時の例外の不在、破棄済み・生存WindowのACK受理結果、quitの失敗、生存Windowへのrelease、再試行の成功"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-close-quit-destroy"
-  // lifecycle = "permanent"
-  // impact = "保存成否不明なのに全体終了するか、残ったWindowを編集できなくなる"
-  // distinction = "Windowとsenderを別identityにし破棄後の取得を拒否して、ACK前destroyの失敗と別Windowの要求保持を確認する。型検査・正常closeだけでは代替できず実プロセス起動も不要"
-  // @end-test-value
   /** 保存 ACK の前に窓が消えたら壊れた送信元を照会せず、その要求を失効させて quit を失敗とし、残った窓で再試行できることを確かめる。 */
   it("共有flushのACK前destroyはquit失敗となり生存Windowで再試行できる", async () => {
     const senders = new Map<StubWindow, object>();

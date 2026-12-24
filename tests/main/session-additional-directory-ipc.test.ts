@@ -5,18 +5,6 @@ import { registerSessionRuntimeHandlers } from "../../src-electron/ipc/session-r
 import type { MainIpcSessionRuntimeDeps } from "../../src-electron/ipc/contracts.js";
 import { WITHMATE_CHANGE_SESSION_ADDITIONAL_DIRECTORY_CHANNEL } from "../../src-shared/ipc/withmate-ipc-channels.js";
 
-// @test-value v2
-// kind = "security"
-// claim = "Directory変更IPCは対象MainのWindowからの正確なidentityだけをserviceへ渡す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Additional Directories; docs/design/window-architecture.md" }
-// fault = "別Windowまたはidentityなしのrequestを保存serviceへ渡す"
-// observable = "登録・解除のservice呼出引数と、別Window・identity欠落時の拒否と呼出回数"
-// observation_boundary = "public-boundary"
-// scope = "session-additional-directory-ipc"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// distinction = "MCPと保存serviceの検証だけではElectron送信元のWindow認可を検査できない"
-// @end-test-value
 /** 登録・解除の両方を対象 Main のウィンドウと完全な識別子に限定することを確認する。 */
 test("directory IPC requires the owning window and exact Main identity", async () => {
   const handlers = new Map<

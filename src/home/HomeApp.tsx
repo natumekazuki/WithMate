@@ -1237,10 +1237,19 @@ export default function HomeApp() {
           searchPending: searchInputText !== sessionSearchText,
         },
         rightPaneView,
-        scheduleTargetFilter,
-        scheduleExecutionId,
-        scheduleNavigationToken,
-        scheduleLink,
+        schedules: {
+          selectedTarget: scheduleTargetFilter,
+          executionId: scheduleExecutionId,
+          navigationToken: scheduleNavigationToken,
+          scheduleLink,
+          /** 一覧操作は一度限りの通知遷移とは別に、Schedules 画面の利用を優先する。 */
+          onViewInteraction: () => changeHomeView("schedules"),
+          /** ユーザーが一覧の絞り込みを変更したら、通知から開いた個別表示を解除する。 */
+          onChangeSelectedTarget: (target) => {
+            setScheduleTargetFilter(target);
+            setScheduleExecutionId(undefined);
+          },
+        },
         approvalMonitorEntries,
         runningMonitorEntries,
         nonRunningMonitorEntries,
@@ -1275,13 +1284,6 @@ export default function HomeApp() {
           onEditCharacter: (characterId) =>
             void openCharacterEditorWindow(characterId),
           onOpenSession: openMonitorSession,
-          /** 復元より後の予約一覧の条件やダイアログを自動切替で失わない。 */
-          onScheduleViewInteraction: () => changeHomeView("schedules"),
-          /** ユーザーが一覧の絞り込みを変更したら、通知から開いた個別表示を解除する。 */
-          onChangeScheduleTargetFilter: (target) => {
-            setScheduleTargetFilter(target);
-            setScheduleExecutionId(undefined);
-          },
           onShowSessionMonitorContextMenu: showSessionMonitorContextMenu,
         },
         sessionWindowRestoreIds: pendingSessionWindowRestoreIds,

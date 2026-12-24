@@ -85,18 +85,6 @@ function createSession(): Session {
   };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary表示の履歴総数とincarnationは親Mainの値ではなく選択したAuxiliaryに従う"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md" }
-// fault = "親projectionのmessageCountやincarnationを引き継いで別会話のpage範囲やownerを使う"
-// observable = "生成projectionのid、incarnationId、messageCount、messagesとlatestUserMessage"
-// observation_boundary = "consumer"
-// scope = "auxiliary-conversation-owner"
-// lifecycle = "permanent"
-// impact = "Auxiliaryで過去page移動が拒否されるかMainの履歴件数を表示する"
-// distinction = "既存projection testは全文配列でmessageCountを持たず、ownerと総数の混線を検出しない"
-// @end-test-value
 /** ページ化された Auxiliary を表示しても、親の履歴件数や最新ユーザーメッセージを引き継がず、Auxiliary 自身の識別情報とページ範囲を使う。 */
 test("Auxiliaryのpaged projectionは自身の履歴数とownerを使用する", () => {
   const parent = {
@@ -117,16 +105,6 @@ test("Auxiliaryのpaged projectionは自身の履歴数とownerを使用する",
   assert.equal(projection.latestUserMessage, undefined);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliaryのdraft-only更新はMain runtime projectionの参照を維持し、本文・実行設定の変更だけを表示へ反映する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Composer の更新・保存境界" }
-// fault = "draft変更だけでruntime projectionを不要に再生成するか、本文・実行設定の変更を表示へ反映しない"
-// observable = "draft-only、transcript、model、anchor更新後のMain runtime projection参照"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-runtime-projection"
-// lifecycle = "permanent"
-// @end-test-value
 /** 下書きや表示アンカーだけの更新では投影参照を維持し、メッセージやモデルが変われば投影を更新することを確認する。 */
 test("Auxiliary runtime projection は draft-only 更新で参照を維持する", async () => {
   const previousActEnvironment = (
@@ -251,16 +229,6 @@ test("Auxiliary runtime projection は draft-only 更新で参照を維持する
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary runtime projectionは保存済みCharacter snapshotの表示情報とownerをMainへ投影する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md" }
-// fault = "Auxiliaryの表示名・icon・themeが親Characterへ戻り、会話identityと表示identityが混線する"
-// observable = "projection characterId/name/icon/theme/snapshot"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-runtime-projection"
-// lifecycle = "permanent"
-// @end-test-value
 /** Auxiliary 側に Character の保存スナップショットがあるとき、表示名・アイコン・テーマが親の情報に戻らないことを確認する。 */
 test("Auxiliary runtime projectionはCharacter snapshotの表示情報を保持する", () => {
   const parent = createSession();
@@ -285,16 +253,6 @@ test("Auxiliary runtime projectionはCharacter snapshotの表示情報を保持�
   assert.deepEqual(projection.characterRuntimeSnapshot, snapshot);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "MainのAuxiliary表示はAuxiliary会話のruntimeと親Sessionの表示context・共通Directoryを投影する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md" }
-// fault = "Auxiliaryを選択しても親Sessionの会話・provider・threadを表示するか、共有Directoryを個別値へ戻す"
-// observable = "投影SessionのID、provider、model、thread、messages、directories、status、親titleとsnapshot"
-// observation_boundary = "public-boundary"
-// scope = "Main Auxiliary runtime projection"
-// lifecycle = "permanent"
-// @end-test-value
 /** Auxiliary の実行・会話情報と親のタイトル・共有ディレクトリを組み合わせ、親のストリームは表示に引き継がない。 */
 test("buildAuxiliaryRuntimeSessionProjection main keeps runtime projection diff fields", () => {
   const parent = {
@@ -320,16 +278,6 @@ test("buildAuxiliaryRuntimeSessionProjection main keeps runtime projection diff 
   assert.deepEqual(projection.stream, []);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "non-running状態のAuxiliaryはrunStateを維持しSession statusをidleへ投影する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md" }
-// fault = "終了または失敗したAuxiliaryを実行中として表示する"
-// observable = "投影SessionのrunStateとstatus"
-// observation_boundary = "public-boundary"
-// scope = "Main Auxiliary runtime projection status"
-// lifecycle = "permanent"
-// @end-test-value
 /** Auxiliary の idle と error の実行状態はそのまま保持し、どちらも表示上は実行中ではない状態にする。 */
 test("buildAuxiliaryRuntimeSessionProjection main maps non-running auxiliary to idle status", () => {
   for (const runState of ["idle", "error"] as const) {

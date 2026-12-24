@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
-import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import { installFailedTurnRetryFixture } from "./failed-turn-retry-fixture.js";
 import {
@@ -251,18 +251,6 @@ test(
   },
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "Queue の操作診断では結果を断定せず、原文は詳細だけに表示する。取得の再試行や別の行操作で消さず、同じ操作の成功で解消する"
-// oracle = { type = "contract", ref = "src/chat/conversation-message-column.tsx" }
-// fault = "操作の IPC 原文を本文に出す、取得と操作を同じ再試行にする、または別の操作でも未回復の失敗を消す"
-// observable = "実 Session Window の詳細ダイアログ、既存行のボタン、保留中と成功後の告知、IPC の対象と回数"
-// observation_boundary = "consumer"
-// scope = "Queue の取消、並べ替え、受付確定後に runtime 応答が確認できない追加入力、Queue と Live Updates の取得障害"
-// lifecycle = "permanent"
-// impact = "診断の原文を操作に必要な案内から分離し、安全に回復できる"
-// distinction = "4取得の表示試験だけでは操作の再実行や誤った消去、操作の識別を検出できない"
-// @end-test-value
 /** 取得と行操作の両方が失敗しても、元の操作でだけ対応する診断を解消できる。 */
 test(
   "queue action diagnostics survive reads and unrelated row actions",
@@ -1002,18 +990,6 @@ for (const canceled of [false, true]) {
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxの最新と過去の確定失敗はそれぞれの入力からだけ再送し、Dockで前回本文を誤再送・草稿へ転記しない。各操作は指定された元受付を送り、現在の草稿を消費しない。最新実行記録の取得失敗は再送せず再取得できる"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src/chat/conversation/failed-turn-retry.tsx" }
-// fault = "最新だけをDockへ移す、Dockから旧本文を操作できるままにする、別の失敗を再送する、草稿を消す、または最新記録の取得エラーと再取得を隠す"
-// observable = "実SessionWindowAppの失敗カードごとのResend、Dockの再取得エラーとRetry（再送なし）、Dockの旧Resend/Edit・告知の不在、受付に渡すMain/Aux・元Turn・元receipt、入力欄の値"
-// observation_boundary = "consumer"
-// scope = "最新も以前も確定失敗のMain/Aux。読み取り・受付IPCをfixtureに差し替える"
-// lifecycle = "permanent"
-// impact = "通常の新規入力と再試行の境界を誤り、意図しない開始入力を再送する"
-// distinction = "実行中の旧失敗を検証する試験は、最新失敗時だけDockへ操作が移る欠陥を再現しない"
-// @end-test-value
 /** 確定失敗の新旧カードから指定した受付だけを再送し、最新記録の再取得や現在の草稿と混同しないことを Main と Auxiliary で確かめる。 */
 test(
   "latest and older failures use only the exact response Resend in Main and Auxiliary",
@@ -1214,18 +1190,6 @@ test(
   },
 );
 
-// @test-value v2
-// kind = "contract"
-// claim = "開始前の旧 interrupted 受付は元本文に続けて共通 Failed と理由を一度だけ表示し、再送・後続解放は出さない。キュー読取エラーと Retry Queue は独立する"
-// oracle = { type = "contract", ref = "src/chat/conversation-message-column.tsx" }
-// fault = "元入力や理由が消えるか重複する、未受付入力に再送や後続解放が出る、または読取エラーから独立して回復できない"
-// observable = "実 Session Window の履歴内の本文と隣接する Failed、操作の不在、IPC の再読取とエラー消失"
-// observation_boundary = "consumer"
-// scope = "Main の captured のみの旧受付。キュー一覧 IPC だけに読取障害を注入する"
-// lifecycle = "permanent"
-// impact = "取得障害があっても元本文と失敗理由を見失わず、再取得を送信と取り違えない"
-// distinction = "購読や投影の単体試験では、実画面の履歴表示を保ったまま独立した再読取を操作できることは確認しない"
-// @end-test-value
 /** 受付確定前に中断した旧形式の入力は、キューの読取障害と再読取を挟んでも元の失敗応答を保つ。 */
 test(
   "a captured-only interrupted input remains in history through Retry Queue",

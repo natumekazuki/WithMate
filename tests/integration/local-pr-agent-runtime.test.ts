@@ -34,7 +34,10 @@ import {
   type LocalPrData,
   type LocalPrInput,
 } from "../../src-shared/local-pr/local-pr-contract.js";
-import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
+import {
+  getSessionAgentRuntimeOperations,
+  SESSION_RUNTIME_OPERATION_PATHS,
+} from "../../src-shared/session/session-management-contract.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { fixtureSessionManagementScope } from "../main/fixtures/session-management-scope.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
@@ -43,12 +46,12 @@ import {
   LocalPrService,
   type LocalPrChangeEvent,
 } from "../../src-electron/local-pr/local-pr-service.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   StorageWorkerGenerationError,
   StorageWorkerUnknownOutcomeError,
 } from "../../src-electron/storage/storage-worker-client.js";
-import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
+import { APP_DATABASE_FILENAME } from "../../src-electron/storage/database-schema.js";
 
 const bundledCli = fileURLToPath(
   new URL("../../resources/cli/withmate-session.mjs", import.meta.url),
@@ -185,7 +188,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
   let beforeEffect: (() => Promise<void>) | undefined;
   let globalApp: LocalPrApplication<GitRepository> | undefined;
   let globalCore: LocalPrService | undefined;
-  let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let worker: ReturnType<typeof createStorageWorkerBundle> | undefined;
   const localPr: LocalPrAgentRuntimeDeps = {
     /** 実通信から受け取った Session・Workspace・実行設定を照合し、適用直前の有効性を確認してから PR 応答を返す。 */
     async execute(operation, input, context) {
@@ -215,7 +218,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       // アプリケーションと同様に送信されたアンカーを応答へ反映し、両クライアントが往復でアンカーを保持することを確認する。
       if (operation === "pr_comment") {
         const { anchor, version, body, replyTo } =
-          localPrAgentInput.pr_comment.parse(input);
+          localPrAgentInput.pr_comment.parse(input.value);
         value = {
           id: runId,
           version,
@@ -642,8 +645,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     const repoB = join(directory, "repo-b");
     const [{ head: headA, git: gitA }, { head: headB, git: gitB }] =
       await Promise.all([createRepository(repoA), createRepository(repoB)]);
-    worker = createV6StorageWorkerBundle({
-      dbPath: join(directory, APP_DATABASE_V6_FILENAME),
+    worker = createStorageWorkerBundle({
+      dbPath: join(directory, APP_DATABASE_FILENAME),
       userDataPath: directory,
     });
     await worker.initialize();
@@ -808,6 +811,54 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       })
     ).structuredContent as { ok: true; data: LocalPrData<"pr_get"> };
     assert.equal(mcpRead.data.markdownLink, markdownLink);
+    const history = { prId: idA, reviewMode: "history" };
+    // CLI・MCP のスキーマを通らない直接要求でも、GUI 専用のフィールドは Agent に開かない。
+    const directAgent = await service.route({
+      method: "POST",
+      path: SESSION_RUNTIME_OPERATION_PATHS.pr_get,
+      body: history,
+      transport: "cli",
+      bindingReference: projection.bindingReference,
+      turnCapability: turn.capability,
+    });
+    assert.partialDeepStrictEqual(directAgent, {
+      status: 400,
+      value: { ok: false, code: "SESSION_INVALID_REQUEST", effect: "none" },
+    });
+    const directApplication = await globalApp.execute(
+      null,
+      actor,
+      "agent",
+      "pr_get",
+      history,
+      () => {},
+    );
+    assert.ok(
+      !directApplication.ok && directApplication.code === "PR_INVALID_REQUEST",
+    );
+    const directService = await core.execute(
+      null,
+      actor,
+      "agent",
+      "pr_get",
+      history,
+    );
+    assert.deepEqual(directService, {
+      ok: false,
+      code: "INVALID_REQUEST",
+      message: "The Local PR request is invalid.",
+      effect: "none",
+    });
+    const guiHistory = await globalApp.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "pr_get",
+      history,
+      () => {},
+    );
+    assert.ok(guiHistory.ok);
+    assert.equal(guiHistory.data.id, idA);
     const repositoryId: string = firstPr.value.data.repositoryId;
     assert.notEqual(repositoryId, secondPr.data.repositoryId);
     for (const prId of [idA, secondPr.data.id]) {

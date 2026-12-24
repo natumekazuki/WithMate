@@ -785,16 +785,6 @@ describe("runGuardedAuxiliarySessionUpdate", () => {
 
 /** 画面側の状態管理と保存 API を結ぶ更新関数が、API の有無と現在の対象を尊重することを確認する。 */
 describe("createGuardedActiveAuxiliarySessionUpdater", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "APIがないAuxiliary更新は保存と状態反映を開始しない"
-  // oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-session-update-operation.ts: createGuardedActiveAuxiliarySessionUpdater" }
-  // fault = "利用不可のAPIでも状態だけを保存済みとして反映する"
-  // observable = "返り値と状態ownerの呼出有無"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-update-unavailable"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 選択中の Session があってもアクセス API が得られなければ null を返し、状態を変更しない。 */
   it("API がない場合は guarded update を実行しない", async () => {
     const activeSession = makeAuxiliarySession();
@@ -824,16 +814,6 @@ describe("createGuardedActiveAuxiliarySessionUpdater", () => {
     assert.equal(saved, false);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliary更新は状態ownerを通じて変更中と保存済みのSessionを反映する"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: 送信直後の共通反映" }
-  // fault = "変更中または保存完了のSessionをownerへ反映せず後続操作が古い状態を使う"
-  // observable = "保存要求、適用Sessionの本文と時刻、後続参照のSession"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-guarded-update-owner"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 状態管理側に仮値と保存結果を順に反映し、仮の値を使って一回だけ保存することを確認する。 */
   it("guarded active updater は状態ownerを通して保存結果を反映する", async () => {
     const activeSession = makeAuxiliarySession({ composerDraft: "before" });

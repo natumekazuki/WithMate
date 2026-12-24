@@ -10,7 +10,7 @@ const currentOwnerSql = (
   auxiliaryIncarnation: string,
 ) =>
   `EXISTS (
-    SELECT 1 FROM sessions_v6 s WHERE s.id = ${mainId}
+    SELECT 1 FROM sessions s WHERE s.id = ${mainId}
       AND s.incarnation_id = ${mainIncarnation}
       AND (${isMain} OR EXISTS (
         SELECT 1 FROM auxiliary_sessions a

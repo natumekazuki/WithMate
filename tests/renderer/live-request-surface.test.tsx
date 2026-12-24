@@ -152,18 +152,6 @@ async function pasteFiles(
   return event;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "候補と同じ文字列を自由入力で送った場合も候補の選択とは区別して回答表示用情報を渡す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms" }
-// fault = "自由入力を候補の選択と誤認するか、送信値を変更する"
-// observable = "同一文字列の候補選択・自由入力それぞれの回答と表示用情報"
-// observation_boundary = "component-behavior"
-// scope = "question answer presentation"
-// lifecycle = "permanent"
-// impact = "実際に選んでいない候補を履歴で選択済みと誤認する"
-// distinction = "payloadだけの確認では同じ値の入力方法を区別できない"
-// @end-test-value
 /** 候補と同じ文字列でも、候補選択か自由記述かを会話表示用の情報で区別することを確認する。 */
 test("question response distinguishes a choice from identical custom text", async () => {
   const mounted = await mountElicitation({
@@ -219,18 +207,6 @@ function pastedFile(name: string, type: string) {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問回答の同名衝突は影響を表示し、取消では入力を保持して置換を送らず、Replaceだけが確認hashを送って参照を挿入する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md: Replace Pasted FileとCancel" }
-// fault = "衝突を無確認で置換する、影響説明を失う、取消を置換として送る、または確定結果を回答に挿入しない"
-// observable = "dialogの対象名・影響説明、取消後のtextareaとAPI要求、Replace後のhashとtextarea"
-// observation_boundary = "component-behavior"
-// scope = "question answer replacement dialog integration"
-// lifecycle = "permanent"
-// impact = "回答中の既存添付を意図せず変更することを防ぐ"
-// distinction = "collector単体では実formのdialog表示・button wiring・本文保持を保証できない"
-// @end-test-value
 /** 同名衝突の影響を表示し、取消時は入力を残し、明示的に置換した場合だけ確認済みの参照を挿入することを確認する。 */
 test("LiveRequestSurface confirms file replacement and preserves input on cancel", async () => {
   const mounted = await mountElicitation(
@@ -305,18 +281,6 @@ test("LiveRequestSurface confirms file replacement and preserves input on cancel
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問回答の同内容貼付は操作不要の通知と参照を表示し、同名別内容ではコピーを選んで新しい参照を挿入できる"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md: 操作不要の通知とSave a Copy" }
-// fault = "再利用を無通知にする、通知で入力を停止する、コピーを置換として送る、保存先を回答に挿入しない"
-// observable = "通知文とdialogの有無、API要求、回答textareaの参照"
-// observation_boundary = "component-behavior"
-// scope = "question answer pasted file reuse and copy"
-// lifecycle = "permanent"
-// impact = "再利用を把握でき、元の添付を保持したまま異なる画像を回答へ追加できる"
-// distinction = "storageやcollector単体では質問formの通知表示・button配線・入力継続を確認できない"
-// @end-test-value
 /** 同内容のファイルは再利用を通知し、同名で内容が異なる場合は別のコピーを回答へ添付できることを確認する。 */
 test("LiveRequestSurface shows reuse notice and saves a conflict as a copy", async () => {
   const mounted = await mountElicitation(
@@ -407,18 +371,6 @@ const approvalRequest: LiveApprovalRequest = {
   decisionMode: "direct-decision",
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "secret指定の入力質問は長文でもpassword inputにし、回答内容を既存formで送信する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Provider入力質問のsecret textとpassword input" }
-// fault = "secretをtextareaや平文inputで表示する、または回答payloadを変える"
-// observable = "password inputのtype、Submit後の回答payload"
-// observation_boundary = "component-behavior"
-// scope = "live-elicitation-secret-text"
-// lifecycle = "permanent"
-// impact = "画面上に秘匿回答が露出するか、入力した回答が送信されない"
-// distinction = "schemaと型はDOM入力typeと長文分岐のマスクや実Submit payloadを保証できない"
-// @end-test-value
 /** 秘密回答は長文用の指定があっても入力表示が伏字になり、送信では元の回答を渡すことを確認する。 */
 test("LiveRequestSurfaceはsecret回答をmaskして送信する", async () => {
   const mounted = await mountElicitation({
@@ -469,18 +421,6 @@ const elicitationRequest: LiveElicitationRequest = {
   ],
 };
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問のfile-backed画像と通常fileのpasteは元の名前で対象sessionへ保存され、改行を保持した同じrequestの同じfieldの文字列回答になる"
-// oracle = { type = "contract", ref = "Issue #862: multiline free answer and attachment paths in the original question response; docs/design/desktop-ui.md#question-forms" }
-// fault = "pasteを通常composerや別質問へ挿入する、sessionを誤る、または添付を別promptや別payloadへ分離する"
-// observable = "保存APIのsessionIdとfile内容、各textarea値、元requestのSubmit payload"
-// observation_boundary = "component-behavior"
-// scope = "question-answer-paste-routing"
-// lifecycle = "permanent"
-// impact = "質問への回答が別会話へ漏れるか、添付と回答の文脈が失われる"
-// distinction = "paste helper単体はフォームのfield/requestとの接続や最終回答payloadを検証できない"
-// @end-test-value
 /** 画像と通常ファイルの混在貼付で所定のSessionに元名で保存し、同じ質問の回答に改行と参照を残すことを確認する。 */
 test("LiveRequestSurface はmixed pasteを対象質問の文字列回答に保持する", async () => {
   const request: LiveElicitationRequest = {
@@ -584,18 +524,6 @@ test("LiveRequestSurface はmixed pasteを対象質問の文字列回答に保�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Codex MCP formは文字数・email・URI・date-timeに合わない値を送信せず、同じformに入力を残して訂正後の構造化回答を送信する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms: native response constraints and strict MCP schemas" }
-// fault = "入力欄の書式や文字数に合わない値をProviderへ送信するか、訂正に必要な入力を消す"
-// observable = "不正値のvalidation、送信件数と入力保持、訂正後の回答payload"
-// observation_boundary = "component-behavior"
-// scope = "question-answer-schema-preservation"
-// lifecycle = "permanent"
-// impact = "providerが要求したschemaに違反する回答や変形した形式付き回答を送信する"
-// distinction = "schema型検査ではmultiline editorの入力からSubmitへのvalidation接続を検証できない"
-// @end-test-value
 /** 文字数や指定形式が不正なら回答欄を保持して送信せず、訂正した値を構造化回答として送ることを確認する。 */
 test("Codex MCP form keeps invalid answers in the same form until corrected", async () => {
   const mounted = await mountElicitation({
@@ -694,18 +622,6 @@ test("Codex MCP form keeps invalid answers in the same form until corrected", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問添付の保存待ちはSubmitを止めCloseを残し、保存失敗では入力回答を保持して理由を表示し再送できる"
-// oracle = { type = "contract", ref = "Issue #862 attachment failure and pending submission contract; docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
-// fault = "保存前に未添付回答を送る、Closeまで禁止する、失敗を成功扱いしてdraftを消す"
-// observable = "保存待ちのSubmit/Close disabled、失敗alert、textarea値、失敗後の回答payload"
-// observation_boundary = "component-behavior"
-// scope = "question-answer-attachment-pending-failure"
-// lifecycle = "permanent"
-// impact = "添付が欠けた回答を送信するか入力内容を失い、保存待ちから質問を閉じられなくなる"
-// distinction = "単体paste helperではフォーム送信の競合や利用可能なCloseを検証できない"
-// @end-test-value
 /** 添付の保存を待つ間はSubmitを止めても閉じる操作を残し、保存失敗後は元の回答で送信できることを確認する。 */
 test("LiveRequestSurface は添付保存中の送信を止め失敗した回答を保持する", async () => {
   let rejectSave!: (error: Error) => void;
@@ -760,18 +676,6 @@ test("LiveRequestSurface は添付保存中の送信を止め失敗した回答�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "添付待ちの単一選択fieldだけ回答選択を止め、並行保存の成功・失敗ごとに再選択を許可し、最後に選んだ回答を送信する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms: 添付待ちの対象入力・選択肢とSubmitの無効化、他fieldとCloseの維持" }
-// fault = "添付待ちのradio選択を後着の添付が取り消す、別fieldまで無効化する、並行保存中の一部完了で操作可否を誤る"
-// observable = "各fieldのradioとSubmit/Closeのdisabled、checked状態、保存結果と失敗alert、再選択後の回答payload"
-// observation_boundary = "component-behavior"
-// scope = "question-answer-attachment-choice-lock"
-// lifecycle = "permanent"
-// impact = "利用者が最後に選んだ回答と異なる内容を送るか、無関係な回答編集・質問の終了を妨げる"
-// distinction = "既存の添付pending testはtext欄だけで、単一選択radioとの競合や複数fieldの並行保存の操作可否を検証しない"
-// @end-test-value
 /** 同時に添付する際も保存中の欄だけ回答選択を止め、それぞれの完了後は選んだ最終回答を送ることを確認する。 */
 test("LiveRequestSurface は添付待ちの回答選択をfieldごとに保護する", async () => {
   const request: LiveElicitationRequest = {
@@ -881,18 +785,6 @@ test("LiveRequestSurface は添付待ちの回答選択をfieldごとに保護�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問置換後に完了した添付保存は次のrequestの入力や回答へ混入しない"
-// oracle = { type = "contract", ref = "Issue #862 request-bound attachments; docs/design/desktop-ui.md#question-forms" }
-// fault = "unmount済み質問の非同期完了で次の質問のdraftを更新する"
-// observable = "置換requestのtextarea値、Submit有効性と回答payload"
-// observation_boundary = "component-behavior"
-// scope = "question-answer-stale-attachment"
-// lifecycle = "permanent"
-// impact = "別質問に意図しないfile参照が送られ回答の文脈とデータ境界が破れる"
-// distinction = "同期のfield分離検査はrequest置換中の遅延保存を観測しない"
-// @end-test-value
 /** 前の質問の添付完了が、置換後の質問の下書きや回答を汚さないことを確認する。 */
 test("LiveRequestSurface は古い添付の完了を置換質問へ適用しない", async () => {
   let finishSave!: (path: string) => void;
@@ -938,18 +830,6 @@ test("LiveRequestSurface は古い添付の完了を置換質問へ適用しな�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問回答の通常Enterは改行用に残し、設定済み送信shortcutだけが元の質問を送信し、IME変換中とrepeatは送信しない"
-// oracle = { type = "contract", ref = "Issue #862: multiline question editor with configured composerSubmit shortcut and IME/repeat guards" }
-// fault = "Enterで質問を誤送信する、custom bindingを無視する、IME確定で送信する、または通常composerへ誤送信する"
-// observable = "keyboard eventのdefaultPrevented、質問response数、通常composer handlerの呼出数"
-// observation_boundary = "component-behavior"
-// scope = "question-answer-local-shortcut"
-// lifecycle = "permanent"
-// impact = "未完成の回答または別の通常メッセージが意図せず送信される"
-// distinction = "registry単体では質問textareaのlocal handler、IME状態とフォーム送信の接続を検証しない"
-// @end-test-value
 /** 通常Enterは改行に残し、変換中とリピートを除いた設定済みキーだけが質問を送信することを確認する。 */
 test("LiveRequestSurface は設定shortcutを質問内だけで扱う", async () => {
   const mounted = await mountElicitation(elicitationRequest);
@@ -1023,18 +903,6 @@ test("LiveRequestSurface は設定shortcutを質問内だけで扱う", async ()
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問回答のAttachは元file/folder/imageとSession Filesのcopy/file/folder/imageを同じ回答fieldへpath文字列として挿入する"
-// oracle = { type = "contract", ref = "Issue #862: ActionDock-equivalent attachment actions; docs/design/desktop-ui.md#question-forms" }
-// fault = "質問menuの操作を別APIへ接続する、sessionIdを渡さない、または回答にpathを含めない"
-// observable = "各menu操作で呼ばれたpicker/copy APIと引数、回答payloadのpath文字列"
-// observation_boundary = "component-behavior"
-// scope = "question-answer-attachment-menu-routing"
-// lifecycle = "permanent"
-// impact = "利用者が選んだ資料やSession Filesが質問への回答に含まれない"
-// distinction = "共有menuの単体testは質問editorが各callbackを正しいAPIと回答へ接続したことを保証しない"
-// @end-test-value
 /** Attachのどの選択元を使っても、指定された場所から得たファイルやフォルダーの参照が元の回答欄に追加されることを確認する。 */
 test("LiveRequestSurface はAttachの各操作を質問回答へ接続する", async () => {
   const mounted = await mountElicitation(elicitationRequest, {
@@ -1138,18 +1006,6 @@ test("LiveRequestSurface はAttachの各操作を質問回答へ接続する", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "共有Attachは対象回答欄を識別してfocusに追従し、picker待ちに別欄へ移っても開始時の欄へ挿入して元質問に送る"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms: Attachの配置、初期対象、focusと保存中の対象固定" }
-// fault = "共有Attachが別欄や別質問へpathを混入する、対象表示と挿入先が異なる、または選択式の自由回答を有効にしない"
-// observable = "Attachのaccessible nameと対象欄名、picker待ち前後の各回答値とSubmit可否、送信された元質問のpayload"
-// observation_boundary = "component-behavior"
-// scope = "question-answer-shared-attachment-target"
-// lifecycle = "permanent"
-// impact = "添付資料が意図しない質問の回答へ混入するか、入力した資料が選択肢に置換されて送信されない"
-// distinction = "既存pasteと7種pickerのtestは一つのAttachを複数回答欄で共有するfocus切替と非同期完了先を検証しない"
-// @end-test-value
 /** 共有Attachの名前がフォーカスに追従し、選択開始後に移動しても元の回答欄へ添付されることを確認する。 */
 test("LiveRequestSurface は共有Attachの対象を示し選択開始時の回答欄を維持する", async () => {
   const request: LiveElicitationRequest = {
@@ -1301,18 +1157,6 @@ test("LiveRequestSurface は共有Attachの対象を示し選択開始時の回�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Live approvalは実行したdecisionのbuttonだけにspinnerとbusyを示し、単一のstatusと要求本文・警告・折りたたみ詳細・操作識別を維持する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#ボタン; src/chat/runtime/live-request-surface.tsx: LiveApprovalCard" }
-// fault = "非実行buttonもspinnerまたはbusyになるか、busy announcementまたは要求本文・操作labelを失う"
-// observable = "request領域と各buttonのaria-busy、spinnerの所属、status数、要求本文、warning/details、操作label"
-// observation_boundary = "component-behavior"
-// scope = "live-request-resolution-feedback"
-// lifecycle = "permanent"
-// impact = "承認・入力回答の送信中に再操作や待機状態を誤認し、安全判断に必要な要求内容を見失う"
-// distinction = "disabled属性の有無だけでなく、busy announcementが一つだけ存在し、要求内容と操作識別が同時に残ることを確認する"
-// @end-test-value
 /** 承認処理中も内容・警告・詳細を残し、処理中の選択だけが単一の進行通知を出すことを確認する。 */
 test("LiveRequestSurface はapproval解決中のbusy announcementと要求内容を保つ", () => {
   for (const decision of ["approve", "deny"] as const) {
@@ -1388,18 +1232,6 @@ test("LiveRequestSurface はapproval解決中のbusy announcementと要求内容
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "承認詳細は名前付きbuttonで開閉でき、同じ要求の更新と送信中は開閉状態を保ち、新しい要求では閉じる"
-// oracle = { type = "contract", ref = "src/chat/runtime/live-request-surface.tsx: LiveApprovalCard" }
-// fault = "詳細buttonが開閉しない、aria-expandedと表示が食い違う、同じ要求の更新で閉じる、または次の要求へ開状態を持ち越す"
-// observable = "詳細buttonのaccessible name・aria-expanded・aria-controls、対応する本文のhiddenと内容、更新前後のbutton同一性とfocus"
-// observation_boundary = "component-behavior"
-// scope = "live-approval-details-disclosure"
-// lifecycle = "permanent"
-// impact = "承認判断に必要な補足を開けないか、送信中や後続要求の表示が予期せず変わる"
-// distinction = "静的markupと型検査では利用者の開閉操作と要求更新時の状態・focusを検証できず、局所的なDOM操作testで確認する"
-// @end-test-value
 /** 承認詳細の開閉とフォーカスを同じ要求では保ち、別の要求に替わった場合は閉じることを確認する。 */
 test("LiveRequestSurface は承認詳細の開閉を要求ごとに保持する", async () => {
   const mounted = await mountElicitation(elicitationRequest);
@@ -1472,18 +1304,6 @@ test("LiveRequestSurface は承認詳細の開閉を要求ごとに保持する"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問のicon buttonとMCPの文字buttonは実行したactionだけにspinnerとbusyを示し、単一のstatusと要求内容・accessible nameを維持する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#ボタン" }
-// fault = "非実行buttonもspinnerまたはbusyになるか、busy announcementまたはrequest本文・操作labelを失う"
-// observable = "input request領域と各buttonのaria-busy、spinnerの所属、status数、request本文、accessible name、質問iconのtooltipとaria-hidden"
-// observation_boundary = "component-behavior"
-// scope = "live-input-request-resolution-feedback"
-// lifecycle = "permanent"
-// impact = "入力回答の送信中に再操作や待機状態を誤認し、要求内容を見失う"
-// distinction = "disabled属性の有無だけでなく、busy announcementが一つだけ存在し、要求内容と操作識別が同時に残ることを確認する"
-// @end-test-value
 /** 質問とMCP入力の各解決操作で、対象ボタンだけが進行を知らせつつ要求内容と操作名が残ることを確認する。 */
 test("LiveRequestSurface はinput解決中のbusy announcementと操作labelを保つ", () => {
   for (const kind of [undefined, "question"] as const) {
@@ -1564,18 +1384,6 @@ test("LiveRequestSurface はinput解決中のbusy announcementと操作labelを�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "自由入力を許す単一選択はaccessible nameを持つradioで自由回答へ戻れ、候補を残しつつ空回答を拒否して改行を含む回答を送れる"
-// oracle = { type = "contract", ref = "Claude AskUserQuestion required free-text answer contract; Issue #862 multiline answers" }
-// fault = "候補が初期選択されたように見える、自由入力や改行を失う、または空白を必須回答として送る"
-// observable = "候補付き入力の初期値・候補、自由回答radioのaccessible nameと選択状態、validation、送信payload"
-// observation_boundary = "component-behavior"
-// scope = "live-elicitation-free-text-select"
-// lifecycle = "permanent"
-// impact = "利用者の意図しない候補が回答されるか、Claudeへの必須回答を自由に入力できない"
-// distinction = "型検査・静的markupだけでは入力後のvalidationとpayloadを確認できない"
-// @end-test-value
 /** 単一選択の候補を残しながら自由回答へ切り替え、空を拒否して改行を含む回答を送れることを確認する。 */
 test("LiveRequestSurface は自由入力の単一選択を候補付きで回答する", async () => {
   const request: LiveElicitationRequest = {
@@ -1637,18 +1445,6 @@ test("LiveRequestSurface は自由入力の単一選択を候補付きで回答�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "自由入力を許す複数選択は選択肢だけ・改行を含む自由入力だけ・双方を同じstring[] payloadで回答でき、空の必須回答を拒否する"
-// oracle = { type = "contract", ref = "Claude AskUserQuestion required free-text answer contract; Issue #862 multiline answers" }
-// fault = "自由入力のために既存選択肢を選ぶ必要がある、選択した候補や自由入力の改行を失う、または空回答を送る"
-// observable = "checkboxとCustom Answer入力のDOM操作、validation、送信payload"
-// observation_boundary = "component-behavior"
-// scope = "live-elicitation-free-text-multi-select"
-// lifecycle = "permanent"
-// impact = "利用者の意図した複数回答をClaudeへ伝えられない"
-// distinction = "単一選択の検査は選択肢と自由入力の結合や複数選択の必須判定を扱わない"
-// @end-test-value
 /** 必須の複数選択で空回答を拒否し、選択肢と自由文を単独または共に文字列配列で送れることを確認する。 */
 test("LiveRequestSurface は自由入力の複数選択を候補と併用できる", async () => {
   const request: LiveElicitationRequest = {
@@ -1711,17 +1507,6 @@ test("LiveRequestSurface は自由入力の複数選択を候補と併用でき�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "選択の自由回答はnative文字列の長さとformatを満たすまで送信せず、有効値を未加工で返しoptional未回答は省略する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: OpenCode string constraints; review F-1" }
-// fault = "制約違反を送信する、入力をtrimして長さや返却値を変える、またはoptional未回答をformatで拒否する"
-// observable = "不正入力後のalertとcallback件数、有効入力後の元文字列payload、optional空欄のpayload"
-// observation_boundary = "component-behavior"
-// scope = "constrained select answer validation"
-// lifecycle = "permanent"
-// distinction = "adapter projection testや型検査はDOM入力からSubmit前validationへの接続を通らない"
-// @end-test-value
 /** 自由回答にネイティブの長さ・形式制約を適用し、有効値は加工せず、省略可能な空欄は送らないことを確認する。 */
 test("LiveRequestSurface validates native constraints before submitting custom selections", async () => {
   const cases: Array<{
@@ -1898,17 +1683,6 @@ test("LiveRequestSurface validates optional fields only when submitted", async (
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "単一選択の候補外既定値は選択済み自由入力として表示され、編集・draft復元・空欄への削除が送信へ反映される"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms: selection defaults; review F-2" }
-// fault = "見えない既定値を送る、選択候補の既定値を自由回答へ移す、または復元・編集・削除で元の既定値を再送する"
-// observable = "textarea初期値とradioの選択状態、再描画後のdraft、未編集・編集・削除後のpayload"
-// observation_boundary = "component-behavior"
-// scope = "single selection custom defaults"
-// lifecycle = "permanent"
-// distinction = "defaultなしの自由入力testは候補外既定値の表示・編集・削除とdraft初期化を検証しない"
-// @end-test-value
 /** 候補外の単一既定値を自由回答として選択済みにし、編集・下書き復元・削除が送信値に反映されることを確認する。 */
 test("LiveRequestSurface exposes custom single defaults for editing and removal", async () => {
   const request: LiveElicitationRequest = {
@@ -1992,17 +1766,6 @@ test("LiveRequestSurface exposes custom single defaults for editing and removal"
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "複数選択の候補外既定値は個々の選択済み項目で表示され、未編集では元配列を返し、選択解除と自由入力で各値を置換・削除できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms: selection defaults; review F-2" }
-// fault = "既定自由回答を隠すか結合し、削除後も送信するか既存値・配列shapeを失う"
-// observable = "全checkboxの表示・選択状態、未編集・置換・削除後のpayload、空の必須回答の拒否"
-// observation_boundary = "component-behavior"
-// scope = "multiple selection custom defaults"
-// lifecycle = "permanent"
-// distinction = "単一選択やdefaultなしのtestは複数の候補外既定値と選択解除後の配列保持を通らない"
-// @end-test-value
 /** 複数の候補外既定値を別々に選択・解除でき、未編集では元配列を維持することを確認する。 */
 test("LiveRequestSurface exposes every custom multiselect default without merging values", async () => {
   const request: LiveElicitationRequest = {
@@ -2074,18 +1837,6 @@ test("LiveRequestSurface exposes every custom multiselect default without mergin
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同時に有効な質問は別々のフォームを保持し、通常入力が利用不可の間は非同期回答を送らず、再描画後にdraftを再利用できる"
-// oracle = { type = "contract", ref = "Issue #823 accepted question lifecycle: concurrent questions, current-turn input availability, draft preservation" }
-// fault = "複数質問を単一フォームへ上書きする、入力不可でも送信する、またはsurface再配置でdraftを失う"
-// observable = "表示されたフォーム数、Submitのdisabled状態、再マウント後の入力値と回答payload"
-// observation_boundary = "component-behavior"
-// scope = "live-elicitation-lifecycle"
-// lifecycle = "permanent"
-// impact = "有効な質問への回答または入力中の内容が失われ、providerへ誤ったタイミングで入力される"
-// distinction = "型検査や単一フォームのtestでは複数requestのidentity、可用性遷移とunmount後のdraft復元を検出できない"
-// @end-test-value
 /** 同時に届いた質問の下書きが別々に残り、送信不可の期間やアンマウントを経ても再利用できることを確認する。 */
 test("LiveRequestSurface preserves concurrent question drafts across availability and remount", async () => {
   const request: LiveElicitationRequest = {
@@ -2143,18 +1894,6 @@ test("LiveRequestSurface preserves concurrent question drafts across availabilit
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "質問記録は質問本文と選択肢だけを読み取り専用で示し、有効なフォームと同じ質問を重複表示しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms" }
-// fault = "完了済み質問から操作可能なフォームを作るか、フォームと記録の重複で質問状態を誤認させる"
-// observable = "質問本文の出現数、記録の本文・選択肢、フォームcontrol数"
-// observation_boundary = "component-behavior"
-// scope = "live-elicitation-records"
-// lifecycle = "permanent"
-// impact = "解決済み質問に再回答できるように見えるか、会話に余分な処理状態が表示される"
-// distinction = "backendのrecord生成検査と型検査は利用者へ提示される状態・操作境界を検査しない。小さな静的描画で継続検査する"
-// @end-test-value
 /** 有効な質問をフォームとして一度だけ表示し、残りの記録は本文と選択肢だけを読み取り専用で表示することを確認する。 */
 test("LiveRequestSurface renders question records and active forms without duplicate questions", () => {
   const request: LiveElicitationRequest = {
@@ -2208,18 +1947,6 @@ test("LiveRequestSurface renders question records and active forms without dupli
   assert.equal((html.match(/<button/g) ?? []).length, 3);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "有効な質問だけを指定本文範囲へ差し替え、本文のない質問は受信位置へ挿入し、回答後は元の会話を復元する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms" }
-// fault = "同じ文言の別箇所を置換する、後続本文より後ろへ質問が移動する、または終了時に質問本文を失う"
-// observable = "質問前後の本文・候補・フォームのDOM順序と終了後の本文"
-// observation_boundary = "component-behavior"
-// scope = "InlineResponseContent source ranges and receipt anchors"
-// lifecycle = "permanent"
-// impact = "質問と回答の文脈を読み違えるか、履歴から質問が消える"
-// distinction = "providerのID検査だけでは会話への差し替え位置と復元を保証できない"
-// @end-test-value
 /** 指定範囲にある本文だけを質問に替え、本文のない質問は受信位置へ入れ、解決後に元本文を戻すことを確認する。 */
 test("InlineResponseContent replaces only the source range and fixes tool questions at receipt", () => {
   const text = "Same? Before Same? After";
@@ -2290,18 +2017,6 @@ test("InlineResponseContent replaces only the source range and fixes tool questi
   assert.equal(resolved.querySelectorAll("input,button").length, 0);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "source範囲を持つ質問は解決後も構造化選択肢を保持し、本文にある質問・候補を重複させず前後の本文順序を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms" }
-// fault = "live request消失時に構造化候補を捨てるか、本文にもある質問・候補を二重に追加する"
-// observable = "通常本文の保持と順序、補完候補の値、質問の出現数、解決済みフォームのcontrol数"
-// observation_boundary = "component-behavior"
-// scope = "InlineResponseContent resolved source records"
-// lifecycle = "permanent"
-// impact = "回答・Close・失効後に質問の選択条件を履歴から確認できなくなる"
-// distinction = "既存配置testのsource質問には候補がなく、型検査は解決後の表示欠落を検出しない。短い静的描画で既存本文との補完境界を継続検査する"
-// @end-test-value
 /** 質問が解決しても本文に無い構造化候補だけを補い、既存の質問や候補を重複させず本文順序を保つことを確認する。 */
 test("InlineResponseContent retains structured choices when a source question resolves", () => {
   for (const status of [
@@ -2374,18 +2089,6 @@ test("InlineResponseContent retains structured choices when a source question re
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "回答済み質問では本文内の選択肢を重複せず強調し自由回答を質問の位置へ残す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms" }
-// fault = "既存本文の候補を選択済みにできない、候補を重複表示する、または自由回答を失う"
-// observable = "描画された選択肢と自由回答のDOM・順序・重複数"
-// observation_boundary = "component-behavior"
-// scope = "InlineResponseContent question answer history"
-// lifecycle = "permanent"
-// impact = "利用者が元の質問と送信した回答を結び付けて見返せない"
-// distinction = "回答投影の単体testはMarkdown本文への選択強調と重複を検出できない"
-// @end-test-value
 /** 回答済み質問では本文内の選択結果を強調し、自由回答を質問位置に表示することを確認する。 */
 test("resolved question highlights source choice and displays free answer in place", () => {
   const source = "Choose a provider\n\n- Exa\n- Tavily";
@@ -2445,18 +2148,6 @@ test("resolved question highlights source choice and displays free answer in pla
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "回答済み質問と複数の送信カードが同じ本文にあっても選択肢の強調とカードの順序を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms; https://github.com/natumekazuki/WithMate/issues/953" }
-// fault = "複数カードの挿入で選択強調を落とす、またはカードの順序を入れ替える"
-// observable = "PreviewとSourceで描画された選択部分、カードの個数と順序、自由回答"
-// observation_boundary = "component-behavior"
-// scope = "InlineResponseContentとMessageRichTextの質問履歴・送信カードの共存"
-// lifecycle = "permanent"
-// impact = "回答した選択肢や送信の前後関係を読み違える"
-// distinction = "質問だけとカードだけの表示testでは両方が同じ本文にあるときの干渉を検出できない"
-// @end-test-value
 /** PreviewとSourceの両方で、回答の強調と複数の送信カードが干渉せず順序を保つことを確認する。 */
 test("resolved question selection and multiple sent cards coexist in preview and source", () => {
   const source = "Choose a provider\n\n- Exa\n- Tavily";
@@ -2542,18 +2233,6 @@ test("resolved question selection and multiple sent cards coexist in preview and
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ承認の操作位置は送信カードと質問の追加・削除を通して維持される"
-// oracle = { type = "contract", ref = "src/chat/runtime/live-request-surface.tsx; docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
-// fault = "別のinline内容や本文分割が変わった時に承認を再mountしてfocusを失う"
-// observable = "PreviewとSourceでの承認ボタンのDOM同一性とactiveElement"
-// observation_boundary = "component-behavior"
-// scope = "複数inline内容と質問が共存するInlineResponseContent"
-// lifecycle = "permanent"
-// impact = "承認の確認中にkeyboardの操作位置を失う"
-// distinction = "既存の承認継続testは送信カードの追加・削除を通らない"
-// @end-test-value
 /** 送信カードと質問を追加・削除しても承認ボタンが同じ要素であり、フォーカスを失わないことを確認する。 */
 test("approval focus survives sent cards and question changes", async () => {
   for (const displayMode of ["preview", "source"] as const) {

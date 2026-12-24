@@ -9,19 +9,6 @@ import {
   projectSessionSummary,
 } from "../../src-shared/session/session-state.js";
 
-// @test-value v2
-// kind = "security"
-// claim = "Role昇格IPCは対象Session自身のmain frameだけを受け付け、保存待機後も同じ送信元であることを再検証できる"
-// oracle = { type = "contract", ref = "GitHub Issue #834 Standaloneから全体統括へのGUI変更" }
-// fault = "他Window・subframe・破棄済みsenderを受理する、またはmutation待機中に失われたownerの昇格を保存する"
-// observable = "登録済みIPCの拒否、保存callbackへ到達したSessionとincarnation、返却summary"
-// observation_boundary = "public-boundary"
-// scope = "Role専用IPCのtrusted senderと保存直前認可callback"
-// lifecycle = "permanent"
-// impact = "別Sessionや非GUI callerがRoleを昇格して委任権限を拡張することを防ぐ"
-// distinction = "storage単体と型検査ではElectron送信元を検証できず、実登録handlerと小さなWindow fixtureで境界を確認する"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 自分の Session と有効なメインフレームだけが昇格を保存でき、待機中に所有 Window が失われた要求は反映しないことを確認する。 */
 test("Role昇格IPCは自身のmain frameを検証し、保存待機中のowner喪失も拒否する", async () => {
   const owner = {} as BrowserWindow;

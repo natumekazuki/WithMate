@@ -119,8 +119,8 @@ import { readSessionHtmlPreview } from "./files/session-html-preview-reader.js";
 import { createHtmlPreviewResources } from "./files/html-preview-resources.js";
 import type { SessionTurnRecord } from "../src-shared/session/session-turn-state.js";
 import {
-  createV6StorageWorkerBundle,
-  type V6StorageWorkerBundle,
+  createStorageWorkerBundle,
+  type StorageWorkerBundle,
 } from "./storage/storage-worker-bundle.js";
 import { createAppDatabaseBootstrapWorker } from "./storage/app-database-bootstrap-worker.js";
 import type {
@@ -383,7 +383,7 @@ import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
 import { registerMarkdownOpenLinkHandler } from "./ipc/markdown-open-link.js";
 import {
   openSavedSessionLink,
-  resolveSessionLinkDestination,
+  resolveSessionShareTitle,
 } from "./session/session-open-link.js";
 import {
   registerCoordinationShareMenuHandler,
@@ -777,7 +777,7 @@ const mainWindowRuntime = new MainWindowRuntime({
     const owner =
       requireActivePersistentStoreOwnerForFactory("Session restore");
     if (!owner.storageWorker)
-      throw new Error("Saved Session queries require V6 storage.");
+      throw new Error("Saved Session queries require SQLite storage.");
     const summary =
       await owner.storageWorker.stores.session.getReadySessionSummary(
         sessionId,
@@ -1697,47 +1697,17 @@ async function readSessionShareTitle(
   const store = getSavedSessionLinkStore();
   if (!store) return null;
   const { owner, lookup } = store;
-  const destination = await resolveSessionLinkDestination(
-    lookup,
-    target.sessionId,
-  );
-  if (typeof destination === "string") return null;
-  const { auxiliary, managedSubagent } = destination;
-  if (
-    target.sessionKind === "main"
-      ? auxiliary || destination.mainIncarnationId !== target.incarnationId
-      : auxiliary?.incarnationId !== target.incarnationId ||
-        Boolean(managedSubagent) !== (target.sessionKind === "managed")
-  )
-    return null;
   const bridge = requireSessionWindowBridge();
-  /** 所有 Window は列の選択状態ではなく、保存済みの親とその世代で照合する。 */
-  const isSource = () =>
-    requireAuxWindowService().getHomeWindow() === window ||
-    (bridge.getWindow(destination.mainId) === window &&
-      bridge.getWindowIncarnation(window) === destination.mainIncarnationId);
-  if (!isSource()) return null;
-  const currentTitle =
-    target.sessionKind === "main"
-      ? await lookup
-          .readMain(target.sessionId)
-          .then((main) =>
-            main &&
-            matchesMonitorMarkdownLink(
-              main,
-              target.sessionId,
-              target.incarnationId,
-            )
-              ? main.taskTitle
-              : null,
-          )
-      : await lookup
-          .readAuxiliary(target.sessionId)
-          .then((child) =>
-            child?.createdAt === target.incarnationId ? child.title : null,
-          );
+  const title = await resolveSessionShareTitle(
+    lookup,
+    target,
+    (destination) =>
+      requireAuxWindowService().getHomeWindow() === window ||
+      (bridge.getWindow(destination.mainId) === window &&
+        bridge.getWindowIncarnation(window) === destination.mainIncarnationId),
+  );
   assertPersistentStoreOwnerIsActive(owner, "Session share menu");
-  return isSource() ? currentTitle : null;
+  return title;
 }
 
 /** DB 保守中は Home から保存済み PR を取得・表示できない。 */
@@ -1787,9 +1757,10 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       input,
       { actor, workspacePath, assertCurrent, sessionTurnId },
     ) => {
+      const body = input.value;
       const needsDefault =
         (operation === "pr_create" || operation === "pr_branches") &&
-        !("repositoryPath" in input && input.repositoryPath);
+        !("repositoryPath" in body && body.repositoryPath);
       const repository =
         needsDefault && workspacePath
           ? await resolveGitRepository(workspacePath).catch(() => null)
@@ -3159,9 +3130,9 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
       /** 永続世代ごとの Worker とストアの生成・破棄処理を組み立てる。 */
       createPersistentStoreLifecycleService: () =>
         new PersistentStoreLifecycleService({
-          /** Main のストレージ診断を受け取る V6 Worker バンドルを作る。 */
-          createV6StorageWorker: (input) =>
-            createV6StorageWorkerBundle({
+          /** Main のストレージ診断を受け取る Worker バンドルを作る。 */
+          createStorageWorker: (input) =>
+            createStorageWorkerBundle({
               ...input,
               diagnosticSink: logStorageOperationDiagnostic,
             }),
@@ -5391,9 +5362,9 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   ),
               },
               mate: {
-                /** V6 では旧 Mate プロフィールを読み込まない。 */
+                /** 現行版では旧 Mate プロフィールを読み込まない。 */
                 getMateState: () => "profile_unavailable",
-                /** V6 にはプロフィールの保存先がない。 */
+                /** 現行版にはプロフィールの保存先がない。 */
                 getMateProfile: () => null,
                 createMate: rejectUnavailableMateProfile,
                 updateMate: rejectUnavailableMateProfile,
@@ -5500,12 +5471,12 @@ function requireMainQueryService(): MainQueryService {
     mainQueryService = new MainQueryService({
       /** 読み取りサービスに現行ストアの Session 概要一覧を供給する。 */
       getSessionSummaries: () => requireSessionStorage().listSessionSummaries(),
-      /** V6 Worker から準備済み Session の概要を読み取り、応答前に世代の継続を確認する。 */
+      /** Worker から準備済み Session の概要を読み取り、応答前に世代の継続を確認する。 */
       getReadySessionSummary: async (sessionId) => {
         const owner =
           requireActivePersistentStoreOwnerForFactory("Session query");
         if (!owner.storageWorker)
-          throw new Error("Saved Session queries require V6 storage.");
+          throw new Error("Saved Session queries require SQLite storage.");
         const summary =
           await owner.storageWorker.stores.session.getReadySessionSummary(
             sessionId,
@@ -6203,7 +6174,7 @@ function requireManagedSkillDistributionService(): ManagedSkillDistributionServi
   return managedSkillDistributionService;
 }
 
-/** V6 がサポートしない旧 Mate への書き込みを拒否する。 */
+/** 現行版がサポートしない旧 Mate への書き込みを拒否する。 */
 async function rejectUnavailableMateProfile(): Promise<never> {
   throw new Error("Mate profile persistence is not available.");
 }
@@ -7545,11 +7516,13 @@ function requireSettingsCatalogService(): SettingsCatalogService {
       /** 設定操作の影響を調べるため、全 Auxiliary の保存情報を取得する。 */
       listAuxiliarySessions: () =>
         requireAuxiliarySessionStorage().listAllAuxiliarySessions(),
-      /** 通常 Session の資格情報に紐づくスレッド一覧を取得し、必要な V6 読み取り機能がなければ拒否する。 */
+      /** 通常 Session の資格情報に紐づくスレッド一覧を取得し、必要な読み取り機能がなければ拒否する。 */
       listSessionCredentialThreads: () => {
         const storage = requireSessionStorage();
         if (!storage.listSessionCredentialThreads)
-          throw new Error("Credential thread projection requires V6 storage.");
+          throw new Error(
+            "Credential thread projection requires SQLite storage.",
+          );
         return storage.listSessionCredentialThreads();
       },
       /** Auxiliary の資格情報に紐づくスレッドの投影を読み取る。 */

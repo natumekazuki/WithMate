@@ -17,18 +17,6 @@ import { installIntersectionObserver } from "../support/intersection-observer.js
 import { sentInstructionReaderFixture } from "./sent-instruction-reader-fixture.js";
 import type { SentDelivery } from "../../src/chat/conversation/use-sent-deliveries.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main/Auxの終了をまたいで同一Turnの本文、送信カード、開いたDetailsを保ち、追加入力で保存seqがずれても同じ行を一度だけ確定する。確定した目録の変更は反映する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 実run終了後の確定応答の取得待ち; docs/design/desktop-ui.md: Turn Input Details; docs/design/session-history.md: Main列の初期枠・子Session枠" }
-// fault = "live終了・後続開始でDetailsや送信カードが消える、別Turnへ移る、現在の目録範囲に含まれない既読のカードで本文エラーを出す、保存応答と二重表示する、または開閉・focusを失う"
-// observable = "同じ応答行のDOM・本文・送信カード順と件数、DetailsのDOM・focus・aria-expanded・内容、保存行のReply対象seq、目録から削除されたカードの不在"
-// observation_boundary = "component-behavior"
-// scope = "Main/Auxの通常Send受付以降、成功/失敗・後続live先着・追加保存入力と応答・送信目録の遅延および確定更新。親snapshotとIPCの通知/readはfixtureで制御する"
-// lifecycle = "permanent"
-// impact = "読んでいた応答と実行情報が途切れるか、偽の重複応答を読むことになり、その場の操作と返信対象を見失う"
-// distinction = "別mountでのlive・保存描画では、同じ応答行を読みながら送信目録と保存seqが前後して到着する境界を通らない"
-// @end-test-value
 /** ライブ応答から保存済み応答に引き継ぐ間、開いた詳細・フォーカス・送信カードを保ち、返信が確定した連番を使うことを確認する。 */
 test("opened response Details and focus survive turn handoff and late saved sequences", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

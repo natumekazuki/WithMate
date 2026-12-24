@@ -63,18 +63,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "同一owner内の実行設定の拒否は最新選択だけを正本へ戻し、B→C→Bで古い拒否が後続Bを消さない"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: 実行設定と Send" }
-// fault = "拒否応答を要求順の確認なしにrollbackし、後続選択または新着本文を上書きする"
-// observable = "hookの表示選択と新着本文、正本再読込回数、拒否feedback"
-// observation_boundary = "component-behavior"
-// scope = "main-execution-options-rejection"
-// lifecycle = "permanent"
-// impact = "Sendが利用者の最後の選択と異なる条件で実行される"
-// distinction = "service validation testと異なり非同期IPC拒否後のrenderer overlayを観測する"
-// @end-test-value
 /** 同じ推論深度を再選択した後、古い拒否は無視し、最新の拒否だけで本文を保ったまま正本の深度へ戻す。 */
 test("古い拒否は後続選択を消さず最新拒否だけ正本へ戻す", async () => {
   const dom = new JSDOM("<div id='root'></div>", {

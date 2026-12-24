@@ -10,18 +10,6 @@ import {
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "実Session Windowは入力と送信revisionをowner別に保ち、複数Auxiliaryのdurable受付を相互にbusy扱いせず、同一Auxiliaryの未確定受付中の重複送信を抑止する。送信時のActionDockはMain/Auxiliaryとも設定を守り、保存待機中の手動開閉を遅い送信で巻き戻さない。受付ACKはcaptured revisionだけを消し、拒否・不明では入力を保持する。不明結果の正本照会で再送せず後続編集を守る。回復操作のbusyは操作と会話に対応し、成功・失敗で解除する。保存・回復失敗は非modal詳細から確認でき、各閉鎖操作とfocus復帰を維持する。回復Detailsの領域は保持し、診断なしでは操作・読み上げの対象から外す。入力名とSend不可理由は対象切替・blank・凍結後も識別可能にする。quitでは未確定受付と後続編集の保存後にACKし、保存失敗では終了を拒否してRetryを保持する。通常closeは受付完了を待たず、凍結後の送信前保存からの受付と添付を止める。Main/AuxiliaryのSendと送信shortcutは設定有効時だけ初回送信時に対象列を追従へ戻し、後続の閲覧や対象切替をACK・受付照会で巻き戻さない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Composer の更新・保存境界; docs/design/desktop-ui.md: Composer診断Details・送信時の先行表示とScroll To Latest On Send" }
-// fault = "診断詳細に到達できないか閉鎖時にfocusを失う、診断のない予約領域に操作・読み上げが到達する、入力のたびにAuxiliary一覧summaryのアイコン参照を全件評価する、古いowner/revisionを送信する、別Auxiliaryの送信までbusy扱いする、同一ownerの未確定受付中に重複要求を発行する、設定無効でもActionDockを縮小する、保存待機後に新しい手動開閉を上書きする、ACKで後続編集を消す、拒否でdraftをconsumeする、不明結果から新規要求を自動再送する、後続編集を未保存のままflush成功にする、凍結後にpicker結果からコピーする、設定無効時に末尾へ移動する、初回送信の追従をACKまで遅延する、または後続の閲覧や対象切替をACK・受付照会で巻き戻す"
-// observable = "Details予約領域の存続・inert・aria-hidden、診断詳細の原文・expanded・dialog・focusとEscape／閉じる／入口再操作／外側click後の状態、textareaのaccessible name、Send説明ownerのtitle・tabIndex・説明参照、focus時の理由overlay・Escape後のfocus保持、回復操作のaria-busy・spinner・disabledとAPI呼出数、ActionDock expanded class、summaryアイコン参照回数、A/B別の送信対象と同一ownerの送信数、保存要求・永続draft・flush ACK、picker後のコピー回数、Main/Auxiliaryの初回送信・受付ACK・受付照会前後のscrollTop"
-// observation_boundary = "component-behavior"
-// scope = "composer-window-input-wiring"
-// lifecycle = "permanent"
-// impact = "多数会話での入力遅延、切替による下書き消失、古い入力や別会話への誤送信を防ぐ"
-// distinction = "controller単体や型検査では検出できないApp・ActionDock・workspace・送信adapterの実配線を合成API境界で検証し、設定切替と保存待機中の手動開閉、A受付pending中のB受付、同一Aの重複入力、受付pending→quit待機→ACK→後続編集保存→quit ACKの順序、非選択owner、closeとの違いも確認する。壁時計の性能値をCI合否にしない"
-// @end-test-value
 /** 実 Session Window で送信先ごとの草稿・受付・回復を確認し、受付待ち中の追記、閲覧、Dock 操作や終了時の保存を上書きしないことを確かめる。 */
 test(
   "Session Windowの入力境界と切替後の最新値送信を実配線で守る",
@@ -190,6 +178,17 @@ test(
       notifyFlushAck?.();
     };
     const sent: Array<{ id: string; text: string }> = [];
+    const selections: Array<
+      | Parameters<WithMateWindowApi["setSessionExecutionOptions"]>[0]
+      | Parameters<WithMateWindowApi["setAuxiliaryExecutionOptions"]>[0]
+    > = [];
+    /** 保存側に届いた選択を、送信時の捕捉値とは別に記録する。 */
+    const saveSelection = async (request: (typeof selections)[number]) => {
+      selections.push(request);
+      return { status: "accepted" as const, checkpointSaved: true };
+    };
+    api.setSessionExecutionOptions = saveSelection;
+    api.setAuxiliaryExecutionOptions = saveSelection;
     let heldAdmission: Promise<void> | null = null;
     let notifyAdmissionStarted: (() => void) | undefined;
     let notifyAdmissionCompleted: ((id: string) => void) | undefined;
@@ -317,6 +316,18 @@ test(
         button.click();
       });
       assert.equal(textarea().getAttribute("aria-label"), "Message");
+    };
+    /** Auto Run からの変更が保存要求だけでなく次の送信にも反映されるか調べる。 */
+    const chooseAutoReview = async () => {
+      const select = dom.window.document.querySelector<HTMLSelectElement>(
+        'select[aria-label="Approval"]',
+      );
+      assert.ok(select && !select.disabled);
+      assert.equal(select.value, "auto-run");
+      await act(async () => {
+        select.value = "auto-review";
+        select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      });
     };
     /** 対象 Composer の回復コントロールから、ラベルに対応する操作を取り出す。 */
     const recoveryButton = (label: string) => {
@@ -455,6 +466,7 @@ test(
         "restored auxiliary draft",
         "an existing persisted draft must hydrate before any editing",
       );
+      await chooseAutoReview();
       const auxiliaryScroll = await readHistory("auxiliary");
       await act(async () => {
         dom.window.document
@@ -469,6 +481,8 @@ test(
         "a restored draft must be sendable without editing first",
       );
       assert.equal(sent[0].text, "restored auxiliary draft");
+      const auxiliaryId = sent[0].id;
+      assert.match(auxiliaryId, /^benchmark-aux-/);
       assert.equal(textarea().value, "");
       assert.equal(
         auxiliaryScroll.scrollTop,
@@ -506,6 +520,7 @@ test(
       await target("Auxiliary");
       assert.equal(textarea().value, "auxiliary draft");
       await target("Main");
+      await chooseAutoReview();
       const mainScroll = await readHistory("main");
       await act(async () => {
         textarea().dispatchEvent(
@@ -521,6 +536,30 @@ test(
         id: "benchmark-main",
         text: "hello latest",
       });
+      assert.deepEqual(
+        selections.map((request) => [
+          "sessionId" in request
+            ? request.sessionId
+            : request.auxiliarySessionId,
+          request.approvalChoice,
+          request.executionOptions.approvalMode,
+          request.executionOptions.codexReviewer,
+        ]),
+        [
+          [auxiliaryId, "auto-review", "on-request", "auto-review"],
+          ["benchmark-main", "auto-review", "on-request", "auto-review"],
+        ],
+      );
+      assert.deepEqual(
+        Array.from(receipts.values(), ({ sessionId, captured }) => [
+          sessionId,
+          captured.request.executionOptions,
+        ]),
+        [
+          [auxiliaryId, selections[0]!.executionOptions],
+          ["benchmark-main", selections[1]!.executionOptions],
+        ],
+      );
       assert.equal(
         mainScroll.scrollTop,
         800,

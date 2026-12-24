@@ -7,18 +7,6 @@ import { CoordinationNotice } from "../../src/chat/conversation/coordination-not
 import type { CoordinationRecord } from "../../src-shared/coordination/coordination-contract.js";
 import type { CoordinationInvalidation } from "../../src-shared/coordination/coordination-window-contract.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "表示範囲の相談だけ正確なIDで状態を取得し、現行回答と解決を区別し、通知・再表示・失敗回復・削除と対象変更を反映する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details: 相談状態の取得・状態文言・失敗・消去" }
-// fault = "非表示/無関係通知で取得する、改訂番号を回答と誤認する、別IDの遅い応答を表示する、または失敗を解決済みとして扱う"
-// observable = "status request列、詳細buttonの状態説明、回答待ち/回答あり/解決/削除の異なる描画形状、loading、再試行、詳細操作のexact identity/ID"
-// observation_boundary = "consumer"
-// scope = "CoordinationNoticeとuseCoordinationStatus、IPCはfixture"
-// lifecycle = "permanent"
-// impact = "相談の現在状態を誤認し別の相談へ操作する、または長い履歴で不要な取得を増やす"
-// distinction = "storage testや型検査では可視範囲・非同期通知からbuttonと状態への接続を保証できない。小さなDOMで状態遷移を確認する"
-// @end-test-value
 /** 可視の相談だけを厳密な ID で読み、現行回答・解決・取得不能・削除を区別し、相談切替後に古い応答で表示が戻らないことを確認する。 */
 test("consultation notices read visible IDs and distinguish live answer, resolution and unavailable state", async () => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });

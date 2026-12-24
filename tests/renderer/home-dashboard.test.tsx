@@ -8,18 +8,6 @@ import {
   type HomeRightPaneView,
 } from "../../src/home/HomeHeader.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Homeの左ナビからキーボードでMentionsと履歴へ移動でき、タブの移動で検索入力を失わない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "Recent Sessionsが矢印移動の対象外になるか、選択とfocusがずれる"
-// observable = "矢印移動後の選択、focus、検索入力値と消去操作"
-// observation_boundary = "component-behavior"
-// scope = "HomeHeaderのタブと検索"
-// lifecycle = "permanent"
-// impact = "キーボードで履歴に移れず、別の一覧を確認するたび検索を入力し直す"
-// distinction = "レイアウトの撮影ではキーボード移動と入力保持を検出できない"
-// @end-test-value
 /** Homeのナビゲーションと検索欄をキーボードで連続操作する。 */
 test("Homeの左ナビは矢印でMentionsとRecent Sessionsへ移り検索入力を保つ", async () => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {

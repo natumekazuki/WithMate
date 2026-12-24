@@ -285,18 +285,6 @@ async function setup() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "MainとAuxiliaryのdurable受付はACK前のdraftを保持し、starting receiptを独立投影してcanonical到着後も本文・Bookmark・後続実行設定を維持する"
-// oracle = { type = "contract", ref = "Issue #801: common durable admission and canonical queue projection; src/chat/runtime/session-turn-acceptance.ts" }
-// fault = "未ACK本文を送信済みにする、owner間でqueueを混ぜる、canonical更新で本文を重複させる、または後続Bookmark/実行設定を旧snapshotで戻す"
-// observable = "両columnのmessages、ACK前後draft、canonical本文件数とBookmark、Auxiliaryのmodel選択"
-// observation_boundary = "consumer"
-// scope = "main-auxiliary-durable-queue-projection"
-// lifecycle = "permanent"
-// impact = "受付本文の消失・重複・会話混入とBookmarkの巻戻りを防ぐ"
-// distinction = "実runtime/workspace/queue購読hookへ接続してACKとcanonicalの順序を検証する"
-// @end-test-value
 /** Main と Auxiliary が受付前に下書きを残し、受付後は各会話にだけ本文を投影することを確かめる。保存済み会話との合流で本文が重複せず、後続の Bookmark と実行設定も維持されることを検証する。 */
 test("MainとAuxiliaryのqueue受付は独立してcanonicalへ接続する", async () => {
   const view = await setup();
@@ -457,18 +445,6 @@ test("MainとAuxiliaryのqueue受付は独立してcanonicalへ接続する", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信の受付に失敗応答とreceipt不在を観測しても、後続queue更新から元要求を確認できたら同じ受付に接続し、新しいdraftは保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復" }
-// fault = "遅い受付を照会不能のままにする、別receiptで不明を解除する、または受付認識時に新しいdraftを消す"
-// observable = "実runtimeの受付状態、Main conversationの本文、draftとenqueue呼出数"
-// observation_boundary = "consumer"
-// scope = "same-window late durable receipt reconciliation"
-// lifecycle = "permanent"
-// impact = "受付済みTurnをもう一度送るよう案内したり、無関係な受付で回復を閉じると実行や入力を見失う"
-// distinction = "自動照会が正常にreceiptを返すcaseと異なり、不明遷移後の実queue通知・readからだけ結果が届く"
-// @end-test-value
 /** 受付確認が一旦不明になった Main 送信について、別世代の受付票では解消せず、元要求と一致する遅延受付で再送せずに回復し新しい下書きも保つことを確かめる。 */
 test("late matching queue receipt ends recovery without replaying the input", async () => {
   const view = await setup();
@@ -539,18 +515,6 @@ test("late matching queue receipt ends recovery without replaying the input", as
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryの受付待機と不明は会話切替・再取得後も別状態で、元ownerの新draftを保護しながら同IDで受付とqueue投影を回復する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復" }
-// fault = "照会中に受付不明を表示する、切替で保留・不明を忘れる、新IDで再送する、別会話へ反映する、または後続draftを消す"
-// observable = "対象別の保留・不明状態、再試行request列、元owner draft、回復後column本文"
-// observation_boundary = "consumer"
-// scope = "auxiliary-durable-acceptance-races"
-// lifecycle = "permanent"
-// impact = "結果不明時の二重実行と入力消失を防ぐ"
-// distinction = "acceptance class単体と異なり実workspace切替とqueue購読まで検証する"
-// @end-test-value
 /** Auxiliary の保留と受付不明が会話切替や再読み込み後も元の会話だけに残り、同じ要求で明示再試行すると新しい下書きを消さず本文が一件表示されることを確かめる。 */
 test("Auxiliaryは切替後も不明受付の元IDと新draftを保護して回復する", async () => {
   const view = await setup();
@@ -666,18 +630,6 @@ test("Auxiliaryは切替後も不明受付の元IDと新draftを保護して回�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Main送信runtimeはACK待機中のdraftを保持し、受付結果不明でも同じComposer ownerの新入力を上書きしない"
-// oracle = { type = "contract", ref = "Issue #801: durable ACK and uncertain acceptance" }
-// fault = "runtimeがACK前にdraftを消し、旧rejectで新しいdraftを旧送信文に戻す"
-// observable = "実ComposerControllerRegistryのdraft、要求開始時のIDと本文、reject後の実会話column"
-// observation_boundary = "consumer"
-// scope = "Main runtime rejected request and Composer owner revision"
-// lifecycle = "permanent"
-// impact = "遅い送信失敗が同一ownerの後続編集を失わせる"
-// distinction = "controller単体では検出できないruntimeのcaptureとdurable受付待機、結果不明の接続を検証する"
-// @end-test-value
 /** Main の受付待ちで下書きが残り、送信後の編集を遅れて届いた拒否で巻き戻さず、会話も実行中にはならないことを確かめる。 */
 test("Main runtimeの旧rejectは同じComposer ownerの新入力を上書きしない", async () => {
   const view = await setup();
@@ -719,18 +671,6 @@ test("Main runtimeの旧rejectは同じComposer ownerの新入力を上書きし
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ会話の直接Steerと通常Sendは同じ草稿を二重送信しない。Main/Auxiliary共通durable受付は旧rejectで新入力を上書きせず、未確定とcanonical失敗を区別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復; src/chat/runtime/session-turn-acceptance.ts" }
-// fault = "直前のSteerのbusy描画前に同じ草稿を通常queueへ送る、旧受付rejectで新入力を上書きする、受付待機中に送信済み本文や受付不明を示す、またはcanonical失敗を未受付と混同する"
-// observable = "実SessionWindowAppのtextarea値、送信APIの対象IDと本文、同じ描画間隔で直接Steerと通常Sendを操作したときの各IPC呼出、要求待機中とsettle後の対象会話の本文数、応答側の理由、不明時の診断、modal alertの不在"
-// observation_boundary = "component-behavior"
-// scope = "SessionWindowApp common durable admission and canonical Provider failure"
-// lifecycle = "permanent"
-// impact = "送信失敗時の後続入力消失、送信済み本文・途中応答の消失、旧入力の復活による再送を防ぐ"
-// distinction = "実AppでReactの描画を挟まないSteer→Sendの競合、Main/Auxiliary両Sendのdurable ACKとcanonical通知、同一owner編集後の旧rejectを検証。Provider実通信・永続化・OS操作は対象にしない"
-// @end-test-value
 /** 実 Session Window で追加入力と通常送信を同じ描画間隔に操作しても二重送信を抑え、遅い受付拒否は新しい下書きを保ち、受付後の Provider 失敗は送信本文と途中応答を保持することを確かめる。 */
 test(
   "Session Windowはdurable受付の旧rejectから新入力を保護し、canonical Provider失敗の本文を保持する",

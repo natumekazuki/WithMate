@@ -4,19 +4,10 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { usePastedFileReplacement } from "../../src/chat/use-pasted-file-replacement.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "添付先が切り替わるか入力欄が消えた後の遅い衝突結果は確認待ちを作らず、既存の確認待ちも取消として完了する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md: 添付先の切替と入力欄の終了" }
-// fault = "古いcallbackが表示されないdialogのpromiseを未解決にするか、別の添付先で置換を承認する"
-// observable = "切替前callback・pending確認・unmount後callbackのcancel解決"
-// observation_boundary = "component-behavior"
-// scope = "paste conflict dialog owner lifecycle"
-// lifecycle = "permanent"
-// impact = "遅いhash判定が別会話の確認や無期限の添付待ちを作ることを防ぐ"
-// distinction = "型・storage testや即時mockではReactのowner切替と遅延callbackの組合せを検証できない"
-// @end-test-value
-/** 明示的な置換確認でも、所有者の切替で旧要求を取り消し、アンマウント時に未応答の Promise を cancel で解決する。 */
+/**
+ * 明示的な置換確認でも、所有者の切替で旧要求を取り消し、アンマウント時に未応答の Promise を cancel で解決する。
+ * 衝突判定の間に添付先が変わると、元の添付先では確認に答えられなくなる。
+ */
 test(
   "paste replacement cancels stale owners and settles on unmount",
   { timeout: 3000 },

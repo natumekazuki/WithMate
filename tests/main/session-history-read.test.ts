@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
@@ -22,8 +22,8 @@ import type {
 } from "../../src-shared/session-history/session-history-contract.js";
 import type { SessionHistoryReadScope } from "../../src-shared/session/session-history-read-scope.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
 
 const longDetail = "ab😀cdef";
 const messages: Message[] = [
@@ -138,7 +138,7 @@ function auxiliarySession(parentSessionId: string): AuxiliarySession {
 }
 
 /** 会話に完了・失敗・実行中のターンを割り当て、メッセージ列から正しく引けるようにする。 */
-function addTurns(turns: SessionTurnStorageV6, sessionId: string): void {
+function addTurns(turns: SessionTurnStorage, sessionId: string): void {
   const base = {
     sessionId,
     provider: "codex",
@@ -173,9 +173,9 @@ function addTurns(turns: SessionTurnStorageV6, sessionId: string): void {
 /** 同じ一時 SQLite DB に Main・Auxiliary・ターンを保存し、検証の成否にかかわらず閉じて削除する。 */
 async function withStorages(
   action: (context: {
-    main: SessionStorageV6;
+    main: SessionStorage;
     auxiliary: AuxiliarySessionStorage;
-    turns: SessionTurnStorageV6;
+    turns: SessionTurnStorage;
     dbPath: string;
   }) => Promise<void>,
 ) {
@@ -183,9 +183,9 @@ async function withStorages(
     path.join(os.tmpdir(), "withmate-session-history-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const main = new SessionStorageV6(dbPath);
+  const main = new SessionStorage(dbPath);
   const auxiliary = new AuxiliarySessionStorage(dbPath);
-  const turns = new SessionTurnStorageV6(dbPath);
+  const turns = new SessionTurnStorage(dbPath);
   try {
     await action({ main, auxiliary, turns, dbPath });
   } finally {
@@ -203,7 +203,7 @@ async function withStorages(
 
 /** 現時点の会話識別子と所有者を捕捉し、終端シーケンスまでの履歴範囲を固定する。 */
 function mainScope(
-  storage: SessionStorageV6,
+  storage: SessionStorage,
   session: Session,
   toSeq = 4,
 ): SessionHistoryReadScope {
@@ -243,22 +243,12 @@ function failureCode(result: SessionHistoryResult): string | undefined {
   return result.ok ? undefined : result.code;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "背景履歴は同じuser roleでも配送時のAgentとGUIユーザーを区別し、出自未記録の履歴を人間へ補完しない"
-// oracle = { type = "contract", ref = "docs/design/session-history.md" }
-// fault = "roleを発話主体と同一視するか、保存済みの相手プロフィールを最新情報へ置換する"
-// observable = "list_messagesとget_messageが返すspeakerのkind・participant・Character紹介"
-// observation_boundary = "public-boundary"
-// scope = "background-history-speaker"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同じユーザーロールの入力でも保存済み Character、GUI の固定ユーザー、出自不明を区別し、一覧と詳細で同じ話者を返す。 */
 test("背景履歴へ保存済み配送元のCharacterと固定ユーザーを返す", async () => {
   await withStorages(async ({ main, turns, dbPath }) => {
     const session = main.insertSession(mainSession("source"));
     addTurns(turns, session.id);
-    const queue = new SessionTurnQueueStorageV6(dbPath);
+    const queue = new SessionTurnQueueStorage(dbPath);
     const owner = {
       sessionId: session.id,
       incarnationId: getSessionIncarnationId(session),
@@ -343,18 +333,6 @@ test("背景履歴へ保存済み配送元のCharacterと固定ユーザーを�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "固定windowの保存済み会話は順序・Turn対応・操作の成否と詳細を保存どおり返し、window外・未保存・追加入力を区別して空の成功にしない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/908" }
-// fault = "windowを超えて追加入力を返す、Turnを推定で付ける、縮約済み本文から成否を補う、未保存を空の成功で返す、または多バイト文字の途中で分割する"
-// observable = "storageのreadSessionHistoryの結果（件数・Turn・status・exitCode・本文断片・失敗code）"
-// observation_boundary = "public-boundary"
-// scope = "session-history-read"
-// lifecycle = "permanent"
-// impact = "背景生成が欠落や別範囲の履歴を根拠に誤った記録を作ることを防ぐ"
-// distinction = "型やschemaでは実SQLiteのseq・Turn表・artifact_bodyの結合と固定範囲を保証できない"
-// @end-test-value
 /** 固定範囲の順序とターン対応を保ち、後から追加した範囲外入力、未保存の詳細、保存時の省略を区別して、絵文字の途中で詳細を分割しない。 */
 test("Mainの固定範囲を順序とTurn対応を保って返し、省略と未保存を区別する", async () => {
   await withStorages(async ({ main, turns }) => {
@@ -590,18 +568,6 @@ test("Mainの固定範囲を順序とTurn対応を保って返し、省略と未
   });
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "削除・再作成された元Sessionと、親が置き換わったAuxiliaryを、固定済みscopeの取得として成功させない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/908" }
-// fault = "同じIDの別会話や親の別incarnationの履歴を、許可済みの元会話として返す"
-// observable = "readSessionHistoryの失敗codeと成功時の件数"
-// observation_boundary = "public-boundary"
-// scope = "session-history-read"
-// lifecycle = "permanent"
-// impact = "別会話の内容が背景生成のMemory・Affect根拠へ混入することを防ぐ"
-// distinction = "ID文字列のschema検証ではincarnationと親子関係の実保存状態を検出できない"
-// @end-test-value
 /** Main と Auxiliary の取得先を混同せず、削除や同一 ID での再作成、親の差し替え後には元の固定範囲を使った取得を拒否する。 */
 test("削除・再作成された元Sessionと親が一致しないAuxiliaryを拒否し、Mainと取り違えない", async () => {
   await withStorages(async ({ main, auxiliary }) => {
@@ -706,18 +672,6 @@ test("削除・再作成された元Sessionと親が一致しないAuxiliaryを�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "保存時のtruncatedが未記録の操作を省略なしと答えず、一覧の長い文字列はpreviewに制限して詳細取得で保存内容を欠落なく読める"
-// oracle = { type = "contract", ref = "docs/design/session-history.md" }
-// fault = "未記録のtruncatedをfalseに変換する、または一覧が長いsummary・error・path・check値を全文で返し応答量が制御されない"
-// observable = "get_operation_detailのtruncatedAtSave有無、一覧のpreview・Truncated・Chars、fieldで取得した全文の連結結果"
-// observation_boundary = "public-boundary"
-// scope = "session-history-read"
-// lifecycle = "permanent"
-// impact = "呼出側が保存時省略を見落とすことと、詳細を要求しない一覧で大きな入力が流れることを防ぐ"
-// distinction = "型やschemaでは保存済みartifactの未記録状態と一覧の応答量を保証できない"
-// @end-test-value
 /** 一覧の長い値はプレビューに抑え、詳細ページで元の値を復元でき、保存時の省略状態の未記録と明示的な省略なしを区別する。 */
 test("未記録の省略状態を保ち、一覧の長い文字列をpreviewにして詳細取得で全文を読める", async () => {
   await withStorages(async ({ main }) => {

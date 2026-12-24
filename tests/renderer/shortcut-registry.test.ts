@@ -107,18 +107,6 @@ function createKeyboardEvent(
 
 /** 登録時のコマンド識別子、スコープの重複可否、プラットフォームごとの設定制約を検証する。 */
 describe("shortcut registry validation", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "current-turn input shortcutはplatform別のShift付きEnterで独立登録され、設定変更・Help・衝突検査に参加する"
-  // oracle = { type = "contract", ref = "Issue #801: session.composer.send-inputはCtrl/Cmd+Shift+EnterでcomposerSubmitと独立する" }
-  // fault = "新commandが設定policyから欠落する、既存submitと同じbindingになる、または衝突するoverrideを許可する"
-  // observable = "shortcut label、Help項目、override後label、collision validationの例外"
-  // observation_boundary = "consumer"
-  // scope = "composer send-input shortcut settings"
-  // lifecycle = "permanent"
-  // impact = "予約送信と現在turnへの追加入力を利用者が別操作で選べる"
-  // distinction = "既存composerSubmit testは別commandの登録と同scopeでのbinding衝突を検証しない"
-  // @end-test-value
   /** 現在Turnへの追加入力が次Turnの送信とは別にキーを設定でき、ヘルプと衝突判定にも現れることを確認する。 */
   it("Send Input shortcutはsubmitと独立してcustomize・Help・衝突検査できる", () => {
     const id = SHORTCUT_COMMAND_IDS.composerSendInput;
@@ -162,18 +150,6 @@ describe("shortcut registry validation", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "composerのSendとSend Inputは別handlerへdispatchし、IME・repeat・別入力欄からの追加入力は発火しない"
-  // oracle = { type = "contract", ref = "Issue #801: composerSubmitとcomposerSendInputを独立し既存IME/repeat guardを維持する" }
-  // fault = "Shift付きEnterが通常送信へ流れる、または追加入力commandがIME・repeat・composer外で発火する"
-  // observable = "dispatch後のhandler呼出列とdefaultPrevented"
-  // observation_boundary = "consumer"
-  // scope = "composer send-input keyboard dispatch"
-  // lifecycle = "permanent"
-  // impact = "現在turnへの入力と次turn受付の誤操作を防ぐ"
-  // distinction = "既存汎用dispatcher testに対して実registryの新commandとsubmitの同時有効化を確認する"
-  // @end-test-value
   /** 同じComposerで送信と追加入力を使い分け、IME中・リピート・別の入力欄のキー操作を無視することを確認する。 */
   it("SendとSend Inputを独立dispatchしIME・repeat・別入力を除外する", () => {
     const dom = new JSDOM(
@@ -586,18 +562,6 @@ describe("shortcut registry validation", () => {
 
 /** レジストリの割当と設定から、利用者に見えるキー表示とヘルプを導出する検証。 */
 describe("shortcut projection", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "shortcut Help projectionはregistry定義のTitle Case labelとplatform acceleratorを同じentryから生成する"
-  // oracle = { type = "contract", ref = "src/settings/shortcut-registry.ts#getShortcutHelpProjection" }
-  // fault = "Help projectionのlabelまたはplatform acceleratorがregistry entryと不一致になる"
-  // observable = "composer shortcutのHelp item labelとacceleratorLabel"
-  // observation_boundary = "public-boundary"
-  // scope = "shortcut-projection-composer"
-  // lifecycle = "permanent"
-  // impact = "shortcut Helpが実際の操作対象またはキー表示と一致しない"
-  // distinction = "dispatcherの実行ではなくregistry projectionの表示契約を直接確認する"
-  // @end-test-value
   /** 利用環境の修飾キーを選び、ヘルプに出るコマンド名とキー割当がレジストリと一致することを確認する。 */
   it("platform modifierとHelp projectionが同じregistryから生成される", () => {
     assert.equal(
@@ -673,18 +637,6 @@ describe("shortcut projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "message collapse shortcutはTitle Case labelとplatform acceleratorをHelp projectionへ公開する"
-  // oracle = { type = "contract", ref = "src/settings/shortcut-registry.ts#messageToggleCollapse" }
-  // fault = "message collapseのentryまたはHelp itemがlabel・scope・acceleratorを失う"
-  // observable = "entry policy、platform shortcut label、Help item"
-  // observation_boundary = "public-boundary"
-  // scope = "shortcut-projection-message-collapse"
-  // lifecycle = "permanent"
-  // impact = "message collapse shortcutを発見または利用できない"
-  // distinction = "registry entry policyとHelp projection結果を同じ固定shortcutで照合する"
-  // @end-test-value
   /** メッセージ折りたたみの既定キーとヘルプの掲載内容が単一の定義から決まることを確認する。 */
   it("message collapse shortcut はplatform acceleratorとHelp projectionをregistryから共有する", () => {
     const entry = SHORTCUT_ENTRIES.find(
@@ -718,18 +670,6 @@ describe("shortcut projection", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Preview / Source shortcutはTitle Case labelとcustomizableなplatform acceleratorをHelp projectionへ公開する"
-  // oracle = { type = "contract", ref = "src/settings/shortcut-registry.ts#messageToggleViewMode" }
-  // fault = "customizable shortcutのpolicyまたはTitle Case labelがHelp projectionへ反映されない"
-  // observable = "entry accelerator、custom override後のHelp item labelとacceleratorLabel"
-  // observation_boundary = "public-boundary"
-  // scope = "shortcut-projection-preview-source"
-  // lifecycle = "permanent"
-  // impact = "Preview / Source shortcutを設定・識別できない"
-  // distinction = "default policyとcustom override後のprojectionを同一entryで確認する"
-  // @end-test-value
   /** PreviewとSourceの切替キーを変更でき、変更後のヘルプにも同じ割当が載ることを確認する。 */
   it("Preview / Source shortcut はcustomizableなplatform acceleratorとHelp projectionを共有する", () => {
     const entry = getShortcutEntry(SHORTCUT_COMMAND_IDS.messageToggleViewMode);
@@ -776,16 +716,6 @@ describe("shortcut projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Main / Auxiliary切り替え操作をTitle Case labelで既定shortcutとHelp projectionへ公開する"
-  // oracle = { type = "contract", ref = "shortcut-registry" }
-  // fault = "Main / Auxiliary切り替えshortcutが未登録、またはplatform別labelとHelpへ反映されない"
-  // observable = "shortcut registry entryのscope、accelerator、customizable policy、Help item"
-  // observation_boundary = "public-boundary"
-  // scope = "shortcut-registry"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** MainとAuxiliaryの切替をSession内のコマンドとして登録し、環境別の表示を確認する。 */
   it("Main / Auxiliary切り替えshortcutをSession scopeへ登録する", () => {
     const entry = getShortcutEntry(
@@ -815,18 +745,6 @@ describe("shortcut projection", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "MainとAuxiliaryの末尾移動は全platformで初期未割当とHelpを持ち、個別登録・復元が可能で同じキーの登録を拒否し、Resetで未割当へ戻る"
-  // oracle = { type = "contract", ref = "docs/features/keyboard-shortcuts.md: MainとAuxiliaryの末尾移動" }
-  // fault = "片方のキー変更が他方に適用される、保存値を失う、Helpが実効値と食い違う、または同じキーを両方へ許す"
-  // observable = "Helpのlabelとaccelerator、normalize後の個別設定、衝突例外、Reset後の実効値"
-  // observation_boundary = "consumer"
-  // scope = "session-bottom-shortcut-settings"
-  // lifecycle = "permanent"
-  // impact = "利用者がMainとAuxiliaryを区別してキー登録・実行できなくなる"
-  // distinction = "汎用binding検証や型検査では新規2commandの独立した保存・Help・衝突への参加を検出できない"
-  // @end-test-value
   /** MainとAuxiliaryそれぞれの末尾移動を別コマンドとして割り当て、保存・復元できることを確認する。 */
   it("MainとAuxiliaryの末尾移動キーを個別に登録・復元する", () => {
     const main = SHORTCUT_COMMAND_IDS.mainScrollToBottom;
@@ -904,18 +822,6 @@ describe("shortcut projection", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "未割当の末尾commandは既存の有効なB/N割当を保持し、登録されたキーだけが指定handlerへ配送され、Reset後は配送されない"
-  // oracle = { type = "contract", ref = "docs/features/keyboard-shortcuts.md: 初期未割当と既存割当の維持" }
-  // fault = "未割当commandが既存overrideを衝突扱いで削除する、キーを横取りする、またはReset後も発火する"
-  // observable = "正規化した保存値、実dispatcherのhandler呼出列、keydownのdefaultPrevented"
-  // observation_boundary = "consumer"
-  // scope = "unassigned-bottom-shortcuts"
-  // lifecycle = "permanent"
-  // impact = "既存利用者の操作が別commandへ置き換わり、設定の再保存で割当も失われる"
-  // distinction = "Help値だけでは未割当の衝突除外とruntime配送を保証できず、3platformの純粋設定と実dispatcherで小さく検証する"
-  // @end-test-value
   /** 末尾移動の未割当が他の既定キーを奪わず、設定変更とリセットに応じて実際の配送先が変わることを確認する。 */
   it("未割当の末尾shortcutは既存割当を保持し登録・Resetに従って配送する", () => {
     const dom = new JSDOM("<body></body>");
@@ -1123,18 +1029,6 @@ describe("shortcut projection", () => {
 
 /** フォーカスされた領域と入力イベントの状態に応じ、実行時にコマンドを選ぶ処理を検証する。 */
 describe("shortcut dispatcher", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Prompt/Terminal切替は両入力scopeから既定または変更済みのshortcutで実行でき、IME中とrepeatでは実行しない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock Prompt / Terminal切替" }
-  // fault = "端末scopeで切替を拒否する、変更済みbindingを無視する、またはIME/repeatを切替として処理する"
-  // observable = "切替handlerの呼出回数とkeydown.defaultPrevented、getShortcutLabelの戻り値"
-  // observation_boundary = "public-boundary"
-  // scope = "ShortcutDispatcher Prompt/Terminal toggle"
-  // lifecycle = "permanent"
-  // impact = "キーボードだけで端末からプロンプトへ戻れなくなる、または文字入力で表示が意図せず切り替わる"
-  // distinction = "型検査と既存の端末入力隔離testは、明示的な切替commandの許可・設定反映・IME境界を検証しない"
-  // @end-test-value
   /** PromptとTerminalのどちらにも切替キーが届き、利用者の割当を使いつつ変換・リピート中は動かないことを確認する。 */
   it("Prompt/Terminal切替は両入力scopeとcustom bindingに対応する", () => {
     const dom = new JSDOM(
@@ -1211,18 +1105,6 @@ describe("shortcut dispatcher", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "端末scopeのEscapeは会話shortcutへ配送されず、通常の会話入力ではEscapeを引き続き配送する"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/740 入力とAI実行の独立" }
-  // fault = "terminal scopeを無視して編集対象でも有効なshortcut handlerを呼ぶ"
-  // observable = "handler呼出回数、KeyboardEvent.defaultPrevented"
-  // observation_boundary = "public-boundary"
-  // scope = "ShortcutDispatcher.dispatch"
-  // lifecycle = "permanent"
-  // impact = "端末のEscapeや入力中shortcutで会話操作が発火し、ユーザーの意図しない操作を行う"
-  // distinction = "型検査ではDOM上のfocus scopeとキー配送の組合せを検出できず、小さなDOM testで継続確認する"
-  // @end-test-value
   /** Terminalへの入力は通常の会話操作を起動しないことを確認する。 */
   it("terminal scopeの入力を会話shortcutへ渡さない", () => {
     const dom = new JSDOM(

@@ -17,7 +17,7 @@ import { SessionManagementApplication } from "../../src-electron/session/session
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
 import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
@@ -91,7 +91,7 @@ async function fixture() {
     ),
     workerOptions: { execArgv: ["--import", "tsx"] },
   };
-  let bundle = createV6StorageWorkerBundle(options);
+  let bundle = createStorageWorkerBundle(options);
   await bundle.initialize();
   const quotas = new Map<string, ProviderQuotaTelemetry>();
   const bindings = new AgentRuntimeBindingRegistry(),
@@ -289,7 +289,7 @@ async function fixture() {
     /** 同じ DB の Worker を開き直し、設定がプロセス内だけの値でないことを検証できるようにする。 */
     async reopen() {
       await bundle.client.close();
-      bundle = createV6StorageWorkerBundle(options);
+      bundle = createStorageWorkerBundle(options);
       await bundle.initialize();
     },
     /** 作成済みの各接続と Worker を閉じてから、一時データを削除する。 */
@@ -301,17 +301,6 @@ async function fixture() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "4ProviderのMCPとbound CLIは同じ選定方針を登録・更新・再起動後取得・解除し、Session設定を変更しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/926" }
-// fault = "入口やProviderごとに別の方針を保存する、再起動で失う、取得や方針変更をSession実行設定へ適用する"
-// observable = "両入口のpolicy本文とnull、再起動後の保存値、保存Sessionの実行設定"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCP/bound CLI→runtime→application→実Storage Worker。HTTP交換のみfixture"
-// lifecycle = "permanent"
-// distinction = "schemaや配線fixtureでは同じDBへの保存・再起動・Sessionからの独立を観測できない"
-// @end-test-value
 /** 共有方針は全プロバイダーと両入口で同じ値を参照し、Worker 再起動や消去後も整合し、Session の実行設定は上書きしない。 */
 test("selection policy is shared across Providers, MCP and CLI without applying execution settings", async () => {
   const f = await fixture();
@@ -374,18 +363,6 @@ test("selection policy is shared across Providers, MCP and CLI without applying 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "quota照会は既存観測の未取得・失敗・未対応・古い取得時刻と数値を両入口で保持し、選定方針を書き換えない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/926" }
-// fault = "nullを残量無制限へ置換する、失敗をreadyへ変える、古い観測の取得時刻を更新する、観測を設定として保存する"
-// observable = "MCP/CLIのquota telemetry全体、供給cacheの不変snapshot、保存policy"
-// observation_boundary = "public-boundary"
-// scope = "公開両入口からruntime/serviceを通す。既存quota cacheの供給値はfixture"
-// lifecycle = "permanent"
-// impact = "利用枠や課金経路を誤って選ぶ"
-// distinction = "型検査は未知や古い観測値が読取結果で維持されることを保証しない"
-// @end-test-value
 /** 利用枠が未観測、取得中、非対応、計測済み、または古い値を持つエラーである場合を区別し、参照で元データや選択方針を変えない。 */
 test("quota reads retain unknown, stale, unsupported and observed data", async () => {
   const f = await fixture();
@@ -525,17 +502,6 @@ test("quota reads retain unknown, stale, unsupported and observed data", async (
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同一repositoryの別worktreeから両入口で配置設定を共有し、既存・未設定・新規候補・単発指定を区別してGitと設定を照会で変更しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/943" }
-// fault = "worktreeごとに別設定になる、分類を固定する、未設定時にSessionFolderへfallbackする、照会でWorktree作成や単発指定保存を行う"
-// observable = "両入口のstatus/path/missing/保存rule、再起動後の設定、実Git worktree一覧・statusと候補Directory不存在"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCP/bound CLI→実Storage Workerと一時Git repository・linked worktree"
-// lifecycle = "permanent"
-// distinction = "schemaやGit helper単体では同一repo認識と両入口永続設定の組合せを確認できない"
-// @end-test-value
 /** 既存 worktree と計画パスを共有方針から解決し、不正な指定や別リポジトリとの混同を拒否する。解決だけでは Git やファイルを変更しない。 */
 test("worktree rules resolve shared destinations and existing paths without Git mutations", async () => {
   const f = await fixture();
@@ -709,17 +675,6 @@ test("worktree rules resolve shared destinations and existing paths without Git 
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "終了したTurnのMCP/CLIは端末共有方針を書き換えられない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "新規設定操作が既存のactive binding/Turn認可を迂回する"
-// observable = "両入口のSESSION_BINDING_INVALID/effect noneと未変更の保存方針"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCP/bound CLI→runtime admission→Storage Worker"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** 終了した Turn は CLI・MCP のどちらからも共有方針や配置ルートを変更できず、保存済み値を維持する。 */
 test("ended provider Turns cannot change shared operating configuration", async () => {
   const f = await fixture();

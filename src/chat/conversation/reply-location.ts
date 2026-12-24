@@ -5,7 +5,7 @@ import {
 import type { SessionTarget } from "../../../src-shared/session/session-target.js";
 import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-api.js";
 import type { ResolvedReply } from "./reply-quote.js";
-import type { SentInstructionCard } from "../../../src-shared/session/session-execution-read.js";
+import type { SentInstructionCard } from "../../../src-shared/session/session-execution-window-contract.js";
 import { sentInstructionKey } from "./use-sent-deliveries.js";
 
 /** 返信元がある会話列・フレームと保存位置。送信カードの場合はカードのキーも持つ。 */

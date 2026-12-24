@@ -212,18 +212,6 @@ function assertSectionContains(
 
 /** 保存済み Character から authoring を始める際の定義保持、配布物、および準備から保存までの契約を確認する。 */
 describe("CharacterAuthoringService", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Character authoring turn は Character runtime snapshot が消えた場合に旧 snapshot を破棄する"
-  // oracle = { type = "contract", ref = "src-electron/character-authoring-service.ts#resolveCharacterAuthoringRuntimeSessionForTurn" }
-  // fault = "最新 Character runtime snapshot が解決できないのに旧 snapshot を残し、削除済み定義をturnへ使う"
-  // observable = "最新snapshot null 時の characterRuntimeSnapshot と public session projection"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-runtime-snapshot"
-  // lifecycle = "permanent"
-  // impact = "削除・archive後のauthoring turnが旧Character snapshotを継続利用しない"
-  // distinction = "snapshot resolverのnull応答を直接与え、旧snapshotだけをnull化する動作を確認する"
-  // @end-test-value
   /** 保存済みの最新定義から実行用 snapshot を解決できないターンで、Character ID は保つが古い snapshot は使わないことを確かめる。 */
   it("最新定義から snapshot を作れない turn は古い runtime snapshot を破棄する", () => {
     const session = buildNewSession({
@@ -259,18 +247,6 @@ describe("CharacterAuthoringService", () => {
     });
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Character authoring開始時に保存済み定義を保持したworkspaceとcharacter-authoring sessionを作成する"
-  // oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md: workspace preparation" }
-  // fault = "生成wrapperまたはinputのmode・Skill path・対象Characterが誤り、保存済みCharacterを壊すか実行可能なauthoring workspaceを作れない"
-  // observable = "作成されたworkspaceのcharacter.md、character-notes.md、AGENTS.md、AUTHORING_PROMPT.md、input.json、copied SkillとsessionのsessionKind/characterId/provider"
-  // observation_boundary = "component-behavior"
-  // scope = "character-authoring-workspace-start"
-  // lifecycle = "permanent"
-  // impact = "authoring開始時の既存定義保持と、run固有の生成wrapper境界が崩れる"
-  // distinction = "workspace準備・生成wrapper・session作成を実際のstartSession結果と生成ファイルで観測する"
-  // @end-test-value
   /** 既存の定義と notes は変更せず固定 Skill と実行用の補助ファイルを用意し、Character と Provider の指定を保った authoring セッションを作ることを確認する。 */
   it("workspace に固定 Skill と authoring 成果物を作成し character-authoring session を作る", async () => {
     const existingDefinition = `---
@@ -438,18 +414,6 @@ description: "作業を一緒に進める相手"
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Codexのcreate authoring workspaceへ固定Skill一式と、run固有の生成wrapper境界が配布される"
-  // oracle = { type = "adr", ref = "docs/adr/011-character-authoring-kernel.md" }
-  // fault = "Codexのcreate workspaceへ配布されるbundleまたは生成指示の主要部分が旧版または欠落し、次回のAuthor / Improve Sessionが旧品質契約、作業中のCharacter契約、hidden input、または責務外の生成処理を使う"
-  // observable = "Codexのcreate workspaceへコピーされたSKILL.md、references、templatesの一式、およびAGENTS.md、AUTHORING_PROMPT.mdのmode・Skill path・入力・成果物境界"
-  // observation_boundary = "component-behavior"
-  // scope = "character-authoring-workspace-codex-create"
-  // lifecycle = "permanent"
-  // impact = "既存の良さを保持した対話・作業校正、未確認事項の正確な報告、成果物形式との分離、責務外のファイルやhidden inputの除外が次回Sessionへ伝わらない"
-  // distinction = "配布処理の存在だけでなく、実際のCodex create workspaceにコピーされた列挙済みreferenceと生成指示の対話・作業契約を観測する"
-  // @end-test-value
   /** create で配布された Skill・資料・検証テンプレートに必要な設計と除外境界が揃い、起動用の補助文書は固定 Skill に手順を委ねることを確認する。 */
   it("配布後の固定 Skill は Character Kernel と検証・除外境界を一式持つ", async () => {
     const { tempDirectory, workspacePath } = await createWorkspace(
@@ -860,18 +824,6 @@ description: "作業を一緒に進める相手"
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "notesが未作成でもauthoringを開始でき、起動処理はnotesを新規作成せず必要時の作成手順をSkillに配布する"
-  // oracle = { type = "adr", ref = "docs/adr/010-character-authoring-project-contract.md#fixed-project-policy" }
-  // fault = "optional notesの不存在で起動を拒否するか、起動だけで不要なnotesを作成し、または必要時の作成手順を配布しない"
-  // observable = "startSessionの成功、notes読取のENOENT、配布Skillのtargeted/full workflowとtemplate参照"
-  // observation_boundary = "public-boundary"
-  // scope = "CharacterAuthoringServiceと実filesystem"
-  // lifecycle = "permanent"
-  // impact = "notesを必要としないCharacterの起動を妨げるか、ユーザーの保存済みファイル構成を変更する"
-  // distinction = "型やbuildでは検出できないoptional fileの保存境界と配布内容を同時に観測する既存testを維持する"
-  // @end-test-value
   /** notes なしでも起動でき、起動自身は補完せず必要時に使う初期化手順とテンプレートだけを Skill に配布することを確認する。 */
   it("optional な character-notes.md がなくても起動し、Skill が authoring 時の初期化手順を持つ", async () => {
     const { tempDirectory, workspacePath } = await createWorkspace(
@@ -955,18 +907,6 @@ description: "作業を一緒に進める相手"
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Character authoring のin-memory Skill準備中にproviderが無効化された場合はcommitを拒否する"
-  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
-  // fault = "準備中に無効化されたproviderを再検証せず、古い準備済み入力でworkspaceまたはSessionを作成する"
-  // observable = "provider無効化後のauthoring拒否、Session作成回数およびcanonical fileの内容"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-preparation-boundary"
-  // lifecycle = "permanent"
-  // impact = "provider変更後にworkspace/sessionを作らない"
-  // distinction = "実bundle readerに接続した制御barrierの間にproviderを無効化し、commit再検証と既存filesの保持を確認する"
-  // @end-test-value
   /** Skill の読取りを待っている間に Provider を無効化すると、既存 Workspace を変更せず Session も作らないことを確かめる。 */
   it(
     "Skill準備中にproviderが無効化された場合はcommitしない",
@@ -1026,18 +966,6 @@ description: "作業を一緒に進める相手"
     },
   );
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Character authoring準備後のCharacter、workspace、Session storageの変更はmanaged write前に拒否する"
-  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
-  // fault = "準備中にCharacter内容、Character directory、またはSession storage identityを差し替え、古いSkill wrapperをcanonical workspaceへ書き込む"
-  // observable = "authoring開始の拒否理由、canonical character files、既存managed filesの内容保持、およびSession作成回数"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-preparation-revalidation"
-  // lifecycle = "permanent"
-  // impact = "古い準備結果が別のCharacterやstorageへ反映されず、既存のcanonical filesを保護する"
-  // distinction = "Character update/delete/archive、directory change、storage exchangeを独立に実filesystemとSession creation countで確認する"
-  // @end-test-value
   /** 準備中に Character の更新・削除・アーカイブ、保存ディレクトリまたは Session 保存世代の変更が起きると、書込みと作成に進まないことを確認する。 */
   it(
     "準備中のCharacter・directory・storage交換をcommit前に拒否する",
@@ -1132,18 +1060,6 @@ description: "作業を一緒に進める相手"
     },
   );
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "固定Skill bundleのin-memory read失敗はcanonical Character filesを変更しない"
-  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
-  // fault = "authoring Skill bundleのreadが失敗した後もmanaged workspace writeやSession作成を続ける"
-  // observable = "read error、canonical character.mdとnotes、既存managed filesの内容保持、Session作成回数"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-preparation-failure"
-  // lifecycle = "permanent"
-  // impact = "不完全なauthoring wrapperでCharacter directoryを汚染しない"
-  // distinction = "bundle readerの実filesystem ENOENTを入口に、保存済みcanonical filesとmanaged outputを分けて観測する"
-  // @end-test-value
   /** 固定 Skill の配布元が見つからない場合は読取りエラーで止まり、既存定義と補助ファイルを保って Session は作らないことを確かめる。 */
   it(
     "Skill bundleのread失敗ではworkspaceを変更しない",
@@ -1185,18 +1101,6 @@ description: "作業を一緒に進める相手"
     },
   );
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Character authoringは準備前に取得したCharacterの値を保持し、準備中の同じobjectへの更新も検出する"
-  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
-  // fault = "準備中に同じCharacter objectが書き換えられた際、commit側も同じ参照を読み直して変更を見逃す"
-  // observable = "authoring開始の拒否、Session作成回数、canonical fileとmanaged fileの状態"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-character-snapshot"
-  // lifecycle = "permanent"
-  // impact = "Character update/delete/archive相当の変更が古い準備結果へ混入せず、workspaceを汚染しない"
-  // distinction = "Skill読込みbarrier中の同一mutable objectへの書換を使い、値の再取得では検出できないsnapshot境界を観測する"
-  // @end-test-value
   /** 同じ Character オブジェクトの内容が準備中に変わっても値の不一致を検出し、既存ファイルと Session の保存を保護することを確かめる。 */
   it(
     "準備開始後の同一Character objectの変更をsnapshot不一致として拒否する",
@@ -1252,18 +1156,6 @@ description: "作業を一緒に進める相手"
     },
   );
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Character authoringはcommit検証中のawait後にもSession storage identityを再検証する"
-  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
-  // fault = "commit検証のCharacter read await中にSession storageが交換され、古い準備済みworkspaceを新storageへ保存する"
-  // observable = "storage交換後のauthoring拒否、Session作成回数、canonical fileとmanaged fileの状態"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-storage-revalidation"
-  // lifecycle = "permanent"
-  // impact = "storage交換をまたぐ古いCharacter authoringのSession保存を防ぐ"
-  // distinction = "commit時のCharacter read barrier中にidentityを差し替え、準備前だけでなくawait後の再検証を直接観測する"
-  // @end-test-value
   /** 保存直前の Character 読取りを待つ間に保存世代が交代すると、待機の再開後に拒否して既存ファイルと Session の保存を保護することを確かめる。 */
   it(
     "commit検証のawait後にSession storageが交換された場合は保存しない",
@@ -1456,18 +1348,6 @@ description: "作業を一緒に進める相手"
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "authoring sessionは保存済みCharacter IDが確定するまで開始しない"
-  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
-  // fault = "未保存draftのcharacterIdなし入力でworkspace directory解決またはSession作成を実行する"
-  // observable = "reject error、workspace directory解決回数、Session作成数"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-saved-character-gate"
-  // lifecycle = "permanent"
-  // impact = "保存前Characterがauthoring workspaceやSessionへ流れ込むのを防ぐ"
-  // distinction = "provider validation通過後でも保存済みID境界を実際のstartSession rejectionとdirectory解決・Session作成回数で確認する"
-  // @end-test-value
   /** 保存済み Character の ID が確定しない要求では、作業ディレクトリの解決にも Session 作成にも進まないことを確かめる。 */
   it("characterId 未確定の authoring session は開始しない", async () => {
     let workspaceResolutionCount = 0;
@@ -1499,18 +1379,6 @@ description: "作業を一緒に進める相手"
     assert.equal(sessionCreationCount, 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "保存済みCharacterが見つからないauthoring requestはworkspaceとSessionを作成せず失敗する"
-  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
-  // fault = "Character lookupのnullを成功扱いし、workspaceまたはSessionを孤立させる"
-  // observable = "reject error、workspace operation count、Session creation count"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-character-lookup"
-  // lifecycle = "permanent"
-  // impact = "存在しないCharacterへのauthoring artifactやSessionが残らない"
-  // distinction = "characterIdなしのgateとは分け、保存IDのlookup失敗時の副作用不在を観測する"
-  // @end-test-value
   /** 指定 ID の保存済み Character が見つからない場合、Workspace を解決せず Session も作らないことを確認する。 */
   it("保存済み Character が見つからない場合は workspace と session を作らない", async () => {
     let workspaceResolutionCount = 0;
@@ -1543,18 +1411,6 @@ description: "作業を一緒に進める相手"
     assert.equal(sessionCreationCount, 0);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Character authoring の補助ファイルとSkill directoryは起動時に最新内容へ再生成される"
-  // oracle = { type = "contract", ref = "src-electron/character-authoring-service.ts#startSession" }
-  // fault = "前回セッションの補助ファイルやSkill残骸が次回authoring sessionへ残る"
-  // observable = "再起動後のAGENTS.md、AUTHORING_PROMPT.md、input.json、Skill directory内容"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-managed-files"
-  // lifecycle = "permanent"
-  // impact = "古いauthoring instructionsやSkill残骸がprovider実行へ混入しない"
-  // distinction = "既存補助ファイルとSkill残骸を先に配置し、次回startSession後に再生成内容を確認する"
-  // @end-test-value
   /** 前回の補助文書と入力ファイルを最新内容へ更新し、古い Skill ディレクトリの余分なファイルを残さないことを確かめる。 */
   it("authoring 補助ファイルと Skill directory は次回起動時に作り直す", async () => {
     const { tempDirectory, workspacePath } = await createWorkspace();
@@ -1619,18 +1475,6 @@ description: "作業を一緒に進める相手"
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Character authoring の managed write 中は同一 Character mutation を待機させる"
-  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
-  // fault = "workspace write 中に同一 Character の更新を先行させる"
-  // observable = "write barrier 解放後の Session 保存と同一 Character operation の後続実行"
-  // observation_boundary = "public-boundary"
-  // scope = "character-authoring-write-admission"
-  // lifecycle = "permanent"
-  // impact = "同一 Character の catalog と files の競合を防ぐ"
-  // distinction = "実 CharacterAuthoringService の write seam と共有 Character coordinator を使い、同一 key の順序を観測する"
-  // @end-test-value
   /** 管理ファイルの書込み中に入った同じ Character の変更を待たせ、Session 作成の後にだけ実行することを確かめる。 */
   it(
     "managed write 中は同一 Character mutation を待機させる",

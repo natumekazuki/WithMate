@@ -18,8 +18,8 @@ import { readHomeCrewCloseRunIdentities } from "../../src-electron/session/home-
 import { HomeCrewContextMenuService } from "../../src-electron/session/home-crew-context-menu-service.js";
 import { readHomeCrewPage } from "../../src-electron/session/home-crew-query.js";
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import type { DraftFlushRequest } from "../../src-electron/platform/draft-flush-coordinator.js";
 import { TerminalService } from "../../src-electron/terminal/terminal-service.js";
 import type { TerminalPty } from "../../src-electron/terminal/utility-terminal-pty.js";
@@ -231,22 +231,11 @@ function connectIpc(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Home Crewは現incarnationの実WindowがあるCrewの保存済み全階層をページ取得し、古い一覧世代の続きを拒否する"
-// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
-// fault = "Monitor保持IDや旧incarnationのWindowを掲載する、閉じた枝を落とす、別世代の続きcursorを受け付ける"
-// observable = "Home preloadへのMainとAuxiliaryのsummary、Window開閉・live・未読、無効化後の続きの拒否"
-// observation_boundary = "public-boundary"
-// scope = "preloadとMain IPCを経由する実Storage WorkerのHome Crew取得"
-// lifecycle = "permanent"
-// distinction = "SQL単体やrenderer fixtureではWorker allowlist・open registry・ページ境界の組合せを検証できない"
-// @end-test-value
 /** 現世代の Window を持つ Crew の保存階層を閉じた枝も含めて実ストレージから取得し、一覧更新後は古いページの続きが拒否されることを確かめる。 */
 test("Home Crew pages join real Window IDs to the saved hierarchy through preload, IPC and SQLite Worker", async () => {
   const userDataPath = await mkdtemp(join(tmpdir(), "withmate-home-crew-"));
-  const bootstrap = await createOrVerifyV6FreshDatabase(userDataPath);
-  const bundle = createV6StorageWorkerBundle({
+  const bootstrap = await createOrVerifyAppDatabase(userDataPath);
+  const bundle = createStorageWorkerBundle({
     dbPath: bootstrap.dbPath,
     userDataPath,
     workerUrl: new URL(
@@ -449,17 +438,6 @@ test("Home Crew pages join real Window IDs to the saved hierarchy through preloa
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Home Crewの取得とメニューはHome main frameからだけ呼べ、メニューへの対象配列やガード指示を拒否する"
-// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
-// fault = "iframeや別Windowを認可する、rendererの追加指示をMain操作へ渡す、preload channelの結線を欠く"
-// observable = "両公開APIの許可応答・拒否例外と許可されたdelegate呼出しだけの記録"
-// observation_boundary = "public-boundary"
-// scope = "preloadと登録Main handlerの送信者・request境界"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** Home のメインフレームだけが一覧とメニューを呼べ、メニューに対象の識別情報と座標以外の操作指示を渡せないことを確かめる。 */
 test("Home Crew IPC invokes only from the Home main frame and accepts identity and point, not batch inputs", async () => {
   const menuRequests: unknown[] = [];
@@ -819,16 +797,6 @@ function menuFixture() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "選択した閉じた親の子孫だけが、閉じた中間親を挟んでも確認なしの通常Closeを通る（実行・端末保護なし）"
-// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
-// fault = "子孫を同じrootの全Windowまたは直下だけで代用する、閉じた親を不可とする、idle端末を理由に確認する、draft flushを省く"
-// observable = "メニューの有効状態、残るWindow、確認件数、通常のflushと端末停止"
-// observation_boundary = "public-boundary"
-// scope = "ネイティブメニューservice・Window Bridge・Terminal Service"
-// lifecycle = "permanent"
-// @end-test-value
 /** 閉じた親を起点に子孫 Window だけを閉じ、idle の端末では確認せず通常の下書き保存と端末停止を行うことを確かめる。 */
 test("Batch from a closed parent skips confirmation for idle terminals and closes descendants only", async (t) => {
   const f = menuFixture();
@@ -852,16 +820,6 @@ test("Batch from a closed parent skips confirmation for idle terminals and close
   assert.equal(idle.pty.kills, 1);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryだけが複数実行中でも一Windowと数え、端末停止の全数だけを表示し、取消では閉じず了承後もrunを止めない"
-// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
-// fault = "Auxiliaryごとに数える、保護端末の数を止まる全数に使う、取消前に処理する、単体確認を重ねる"
-// observable = "dialogの対象名・影響・buttons、取消時のWindowとdraft、了承後のWindow・PTY・実runtime admission状態"
-// observation_boundary = "public-boundary"
-// scope = "一括確認の文言と取消・承認、実Window Bridge・Terminal Service・Auxiliary実行判定"
-// lifecycle = "permanent"
-// @end-test-value
 /** 複数の Auxiliary 実行を所属する一つの Window として数え、停止端末は全件表示することを確かめる。取消では何も閉じず、了承後も実行を止めないことを検証する。 */
 test("Batch uses one facts-only confirmation for Aux-only runs and all stopped terminals; cancellation closes zero", async (t) => {
   const f = menuFixture();
@@ -922,16 +880,6 @@ test("Batch uses one facts-only confirmation for Aux-only runs and all stopped t
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "メニュー選択時は閉じたメンバーもincarnationを照合し、同世代なら最新titleをCopyし、単体Closeは通常確認を維持する"
-// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
-// fault = "popup時のtitleをCopyする、他世代IDをCopyする、一括の個別確認省略を単体Closeにも適用する"
-// observable = "Copy結果とclipboard、単体確認とWindow・flushの状態"
-// observation_boundary = "public-boundary"
-// scope = "Crewネイティブメニューの選択時認可と従来Close経路"
-// lifecycle = "permanent"
-// @end-test-value
 /** Copy は選択時の保存世代と最新タイトルを使い、単体 Close は従来どおり確認で拒否できることを確かめる。 */
 test("Crew Copy uses the current saved incarnation and title, and single Close still offers Keep Open", async (t) => {
   const f = menuFixture();
@@ -973,16 +921,6 @@ test("Crew Copy uses the current saved incarnation and title, and single Close s
   assert.equal(first.isDestroyed(), false);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "メニュー選択から最初のCloseまでにWindow追加・実体差替え、同数のrun・端末差替え、端末保護の拡大があれば新規closeを行わない"
-// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
-// fault = "選択後の保存読取完了や了承時まで対象確定を遅らせる、承認済み影響を件数で比較する、端末の状態変化を見落とす"
-// observable = "操作失敗と0件close、未試行数、対象と追加先のWindowが残ること"
-// observation_boundary = "public-boundary"
-// scope = "一括Closeの初回事前照合、実runtime admissionとTerminal Serviceによる同数差替え"
-// lifecycle = "permanent"
-// @end-test-value
 /** 選択後の Window・実行・端末の差し替えや保護の拡大を、影響件数が同じでも検出し、閉鎖前に停止することを確かめる。 */
 test("Batch refuses new and recreated Windows or increased activity even when impact counts match", async (t) => {
   for (const change of [
@@ -1048,16 +986,6 @@ test("Batch refuses new and recreated Windows or increased activity even when im
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "最終draft flushの間に未承認の端末が増えればACK成功・不成功のどちらでもWindowを閉じず、既に閉じた件と残り・未試行を分ける"
-// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
-// fault = "確認直後しか照合しない、flush失敗のdestroy経路が照合を迂回する、部分成功を全件成功と報告する"
-// observable = "result内の件数・理由、Windowの生存、TTYが解放されないこと、draft freezeの失敗release"
-// observation_boundary = "public-boundary"
-// scope = "一括Close・実Session Window Bridgeのdraft ACK後のguard"
-// lifecycle = "permanent"
-// @end-test-value
 /** 最後の下書き確認中に未承認の端末が増えたら、成功・失敗どちらの応答でも閉鎖を止め、済んだ件と残る件を分けて報告することを確かめる。 */
 test("Batch stops in the final draft-flush interval before close or destroy and reports partial progress", async (t) => {
   for (const ack of [true, false]) {
@@ -1090,16 +1018,6 @@ test("Batch stops in the final draft-flush interval before close or destroy and 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "一括Close途中に対象が独立に閉じたら数を区別し、実Window Closeが失敗したら後続を閉じない"
-// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
-// fault = "既に閉じたWindowを自分が閉じたと報告する、Close例外後も続ける、事実どおりの部分結果を返さない"
-// observable = "閉じた数・残り・未試行と既に閉じた数、残ったWindow、draft flushの記録"
-// observation_boundary = "public-boundary"
-// scope = "一括Closeの縮小・例外・結果の報告"
-// lifecycle = "permanent"
-// @end-test-value
 /** 途中で既に閉じた Window は自分の成功件数に含めず、閉鎖例外に遭った後続は未試行のまま報告することを確かめる。 */
 test("Batch distinguishes completed, independently closed, failed and untouched targets", async (t) => {
   const f = menuFixture();

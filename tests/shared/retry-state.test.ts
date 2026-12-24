@@ -244,16 +244,6 @@ test("createCancelRetryDraftReplaceHandler は retry draft replace cancel handle
   assert.deepEqual(values, [false]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "retry種別は実行状態と最新の最小turn phaseからinterrupted/failed/canceledを区別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: terminal state後の再送導線" }
-// fault = "正常完了をcanceledとして扱うか取消後の再送導線を落とす"
-// observable = "resolveRetryKindのkind"
-// observation_boundary = "consumer"
-// scope = "retry-terminal-kind"
-// lifecycle = "permanent"
-// @end-test-value
 /** 中断・失敗・キャンセルを別々の再試行理由にし、正常完了と新たな実行中には再試行理由を付けない。 */
 test("resolveRetryKind は session state と 最小turn から retry 種別を解決する", () => {
   assert.equal(resolveRetryKind({ runState: "interrupted" }), "interrupted");
@@ -276,16 +266,6 @@ test("resolveRetryKind は session state と 最小turn から retry 種別を�
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "再送元は最新userと同じSession/message位置の最小turnだけに関連付ける"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: terminal state後の再送導線" }
-// fault = "別会話や古いuser位置の取消turnを再送元へ誤関連付けする"
-// observable = "retry sourceのkind/lastRequestText/terminalTurnとnull結果"
-// observation_boundary = "consumer"
-// scope = "retry-owner-sequence"
-// lifecycle = "permanent"
-// @end-test-value
 /** 他 Session や古い依頼の終端記録を使わず、履歴の最新依頼に合う記録を採用し、記録なしでも Session の失敗状態を扱う。 */
 test("resolveRetrySource は最後の未完了依頼と同じ session / message seq の terminal event だけを使う", () => {
   const canceled = {
@@ -397,16 +377,6 @@ test("resolveRetrySource は最後の未完了依頼と同じ session / message 
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Editは前回依頼とは異なる非空draftだけを置換確認の対象にする"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: terminal state 後の再送導線" }
-// fault = "異なるdraftを無確認で上書きするか空draftの復元を阻む"
-// observable = "shouldProtectRetryEditDraftのboolean"
-// observation_boundary = "consumer"
-// scope = "retry-edit-draft-protection"
-// lifecycle = "permanent"
-// @end-test-value
 /** 前回本文と異なる既存下書きだけを保護し、空・同内容・再試行対象なしの場合は確認を要求しない。 */
 test("shouldProtectRetryEditDraft は既存 draft の暗黙上書きを避ける", () => {
   const retryState = { lastRequestText: "前回の依頼" };
@@ -426,16 +396,6 @@ test("shouldProtectRetryEditDraft は既存 draft の暗黙上書きを避ける
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "回復操作の表示可否は会話種別によらず前回依頼・編集権限・実行状態で決まる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: terminal state 後の再送導線" }
-// fault = "依頼なしやread-onlyや実行中に回復操作を許可する"
-// observable = "shouldShowRetryActionsのboolean"
-// observation_boundary = "consumer"
-// scope = "retry-action-visibility-guard"
-// lifecycle = "permanent"
-// @end-test-value
 /** 失敗した Session に再試行元の本文がある場合だけ操作を表示し、読み取り専用または実行中は表示しない。 */
 test("shouldShowRetryActions は mode-neutral な表示 precondition を評価する", () => {
   assert.equal(
@@ -472,16 +432,6 @@ test("shouldShowRetryActions は mode-neutral な表示 precondition を評価�
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "回復状態と前回依頼がある編集可能な非実行中会話だけが再送操作できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: terminal state 後の再送導線" }
-// fault = "blockedまたはread-only会話で再送できるか回復対象なしで再送できる"
-// observable = "isRetryActionDisabledのboolean"
-// observation_boundary = "consumer"
-// scope = "retry-action-disabled-guard"
-// lifecycle = "permanent"
-// @end-test-value
 /** 操作を表示できても、Composer のブロック、読み取り専用、本文や再試行状態の欠落、実行中なら無効にする。 */
 test("isRetryActionDisabled は shared precondition を評価する", () => {
   const retryState = {

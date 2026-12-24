@@ -31,7 +31,7 @@ import {
 
 /** 認証済みの実行主体に対し、保存済みの関係と要求された操作範囲を取得する読み取り契約。 */
 type ScopeReader = SessionManagementApplicationDeps["readSessionScope"];
-/** V6 の Session 関係を読む Worker にアクセスできる、現在のストア所有者。 */
+/** DB の Session 関係を読む Worker にアクセスできる、現在のストア所有者。 */
 type ScopeReaderOwner = {
   storageWorker?: {
     stores: { session: { readSessionManagementScope: ScopeReader } };
@@ -52,7 +52,7 @@ export function createSessionManagementScopeReader(
         "Session relationships",
       );
       if (!owner.storageWorker)
-        throw new Error("Saved Session management requires V6 storage.");
+        throw new Error("Saved Session management requires SQLite storage.");
       const scope =
         await owner.storageWorker.stores.session.readSessionManagementScope(
           actor,

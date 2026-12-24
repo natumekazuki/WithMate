@@ -90,18 +90,6 @@ const provider = (id: string): ModelCatalogProvider => ({
   ],
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeのサービス無効化は個別チェックと他Provider設定を保持し、一時消失した無効Modelも再有効化できる"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md" }
-// fault = "サービス変更で個別設定を消去するか、cacheにない保存済み無効Modelの再有効化を不能にする"
-// observable = "サービスとModel checkboxのchecked/disabledおよびonChangeの全Provider設定"
-// observation_boundary = "component-behavior"
-// scope = "ProviderModelSettings OpenCode draft編集"
-// lifecycle = "permanent"
-// impact = "サービス再有効化で意図しないModelが復活するか、消失したModelの無効設定を取り消せない"
-// distinction = "設定helperやstorageのtestでは検出できないnative checkboxと全体draft更新の対応を検証する"
-// @end-test-value
 /** 接続先の無効化で個別選択や他プロバイダーを変えず、一覧から消えた無効モデルも再び有効にできる。 */
 test("service toggles preserve model choices and missing disabled models remain editable", async () => {
   await withSettings(async ({ document, render }) => {
@@ -159,18 +147,6 @@ test("service toggles preserve model choices and missing disabled models remain 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "接続先の開閉は有効設定と独立し、検索は一致Modelを開いて検索解除時に通常の開閉状態へ戻す"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md#model-management" }
-// fault = "閉じる操作で設定を変更する、有効切替で開閉する、または検索結果を閉じたままにして通常時の開閉状態を失う"
-// observable = "開閉buttonのaria-expanded/controls、配下一覧のhidden、focus、onChange値と件数"
-// observation_boundary = "component-behavior"
-// scope = "ProviderModelSettings OpenCodeの開閉・有効設定・検索"
-// lifecycle = "permanent"
-// impact = "大量Modelの管理中に意図せず接続先を無効化するか検索で目的のModelを見つけられない"
-// distinction = "既存の有効化と検索のtestは開閉操作・検索中の手動開閉・通常表示復帰の結線を検証しない"
-// @end-test-value
 /** 開閉を有効設定から分離し、検索中の一時展開と通常表示の開閉状態を区別する。 */
 test("service disclosure and search preserve independent availability and browse expansion", async () => {
   await withSettings(async ({ document, window, render }) => {
@@ -269,18 +245,6 @@ test("service disclosure and search preserve independent availability and browse
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非階層ProviderはModel名の自然順と共有検索で直接編集でき、Provider OFF中は保存済みチェックを保持して編集を止める"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md" }
-// fault = "Model 10を2より前へ並べる、検索語を無視する、またはProvider無効時にチェックを解除する"
-// observable = "検索後のModel label一覧、checkboxのchecked/disabled、Back callback"
-// observation_boundary = "component-behavior"
-// scope = "ProviderModelSettings 非階層Providerの検索と無効状態"
-// lifecycle = "permanent"
-// impact = "目的のModelを見つけられないかProvider再有効化時の選択状態を誤認する"
-// distinction = "共有検索のpure testとは異なり検索input・候補表示・Provider状態の結線を検証する"
-// @end-test-value
 /** 平坦な一覧を自然順で検索でき、プロバイダー無効時はチェックを保ったまま操作を止める。 */
 test("flat provider models use natural search ordering and retain checks while provider is disabled", async () => {
   await withSettings(async ({ document, window, render }) => {
@@ -331,18 +295,6 @@ test("flat provider models use natural search ordering and retain checks while p
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Model候補の背景再取得は取得済み内容・操作中のcheckbox focus・未保存設定を保持し、取得中と失敗を区別する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込空失敗" }
-// fault = "再取得でfocus中の行を消去するか、loading/errorでcache候補を空へ置換する"
-// observable = "activeElement、保持されたcheckbox、busy status、失敗alertとonChange値"
-// observation_boundary = "component-behavior"
-// scope = "ProviderModelSettings discovery更新"
-// lifecycle = "permanent"
-// impact = "候補更新中にkeyboard操作先を失うか編集中のModel設定を消す"
-// distinction = "static/buildや検索helperでは扱わない再描画時のnative focusとdraft callbackを検証する"
-// @end-test-value
 /** 背景取得中と失敗時にキャッシュとフォーカスを維持し、設定変更を勝手に通知しない。 */
 test("background discovery keeps focused rows and drafts while exposing loading and failure", async () => {
   await withSettings(async ({ document, render }) => {
@@ -391,18 +343,6 @@ test("background discovery keeps focused rows and drafts while exposing loading 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非階層Providerの一括変更は保存済み消失IDも含む全件を編集し、Undoで混在状態を復元するが後続編集や設定置換は巻き戻さない"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md#model-management" }
-// fault = "一括変更で他Providerを変更する、Undoを逆操作で代用する、または古いUndoで新しい編集を上書きする"
-// observable = "onChangeの全Provider設定、buttonのdisabledとUndoの利用可否、Undo後のfocus"
-// observation_boundary = "component-behavior"
-// scope = "ProviderModelSettings 非階層Providerの一括編集と一段Undo"
-// lifecycle = "permanent"
-// impact = "大量Modelの混在した設定や後から行った編集を意図せず失う"
-// distinction = "個別checkboxのtestや型検査では保証できない一括対象範囲と取り消しの編集順序を検証する"
-// @end-test-value
 /** 平坦な一覧の一括変更に保存済みの消失IDを含め、後から個別編集や設定置換をした場合はUndoで巻き戻さない。 */
 test("flat bulk edits restore mixed choices without reverting later edits or replacement settings", async () => {
   await withSettings(async ({ document, render }) => {
@@ -493,18 +433,6 @@ test("flat bulk edits restore mixed choices without reverting later edits or rep
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeの一括変更は接続先内の検索一致だけに限定され、接続先OFF中は個別設定を保持して一括操作を止める"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md#model-management" }
-// fault = "検索外または別接続先のModelを一緒に変更するか、一括操作で接続先を自動ONにする"
-// observable = "検索中の操作label、onChangeの接続先・個別Model設定、buttonのdisabled、連続一括後のUndo値"
-// observation_boundary = "component-behavior"
-// scope = "ProviderModelSettings OpenCodeの検索対象一括編集"
-// lifecycle = "permanent"
-// impact = "目的外のModelを大量に無効化するか、意図して無効化した接続先を再有効化する"
-// distinction = "非階層の一括testと異なり検索・接続先・個別設定の範囲と優先関係を検証する"
-// @end-test-value
 /** サービスごとの一括変更を検索に一致する候補に限定し、無効なサービスの既存設定を維持する。 */
 test("service bulk actions affect only matching models and remain blocked by disabled services", async () => {
   await withSettings(async ({ document, window, render }) => {
@@ -607,18 +535,6 @@ test("service bulk actions affect only matching models and remain blocked by dis
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "cacheにない保存済みModelだけの接続先を一括で再有効化して一覧が消えてもheaderのUndoで復元できる"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md#model-management" }
-// fault = "Undoを消失する接続先の中へ置いて取り消せなくするか保存済みの無効IDを復元しない"
-// observable = "接続先一覧の消失と復元、headerのUndo操作、検索欄へのfocus、onChangeの保存済みID"
-// observation_boundary = "component-behavior"
-// scope = "ProviderModelSettings 保存済み消失Modelの一括再有効化"
-// lifecycle = "permanent"
-// impact = "一括再有効化の誤操作で元の無効IDを取り戻せない"
-// distinction = "通常のcatalog内Modelでは発生しない一括後の対象一覧消失を操作可能性と共に検証する"
-// @end-test-value
 /** 保存済みの消失候補だけで構成されるサービスが消えても、ヘッダーからUndoして復元できる。 */
 test("header undo survives removal of a service containing only saved missing models", async () => {
   await withSettings(async ({ document, render }) => {

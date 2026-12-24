@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { sessionTargetSchema } from "./session-target.js";
-import { conversationPeerKey } from "./conversation-threads.js";
+import { conversationPeerKey, sessionTargetSchema } from "./session-target.js";
 
 const turnId = z.string().regex(/^[1-9]\d*$/);
 /** 返信先を、保存メッセージの連番、または配送の受付UUIDのいずれかで指定する。 */

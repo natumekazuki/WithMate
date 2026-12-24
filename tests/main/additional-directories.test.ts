@@ -41,18 +41,6 @@ function createSession(
 
 /** 追加ルートの正規化から、添付プレビュー・受付後の再検証・スナップショットでの利用までを扱う。 */
 describe("additional directories", () => {
-  // @test-value v2
-  // kind = "security"
-  // claim = "受付済み添付pathは内容変更を許容するが、現認可の取消・不存在・種類変更を実行前に拒否する"
-  // oracle = { type = "issue", ref = "GitHub #801 添付path参照と現在root認可 / docs/design/database-schema.md Files Pin current authorization" }
-  // fault = "保存済みdescriptorの認可を現在値へ照合せず、取消済みrootや不存在・別種類をproviderへ渡す"
-  // observable = "捕捉したpathの検証成功または具体的な認可・存在・種類error"
-  // observation_boundary = "public-boundary"
-  // scope = "queue captured attachment filesystem authorization"
-  // lifecycle = "permanent"
-  // risk_tags = ["authorization", "privacy"]
-  // distinction = "通常previewのtestは受付後の認可取消・target変更を検証せず、型やbuildは実filesystemを検証しない"
-  // @end-test-value
   /** 捕捉後の本文変更は添付記述子を変えずに認める一方、認可取消・ファイル消失・フォルダーへの置換は別々のエラーで拒む。 */
   it("捕捉した添付pathを現認可と存在・種類で再検証する", async () => {
     const tempDirectory = await mkdtemp(

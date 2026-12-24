@@ -148,18 +148,6 @@ async function withPicker(
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Custom Agentの矢印とHome/Endはfocusだけを動かし、明示選択だけが変更・同値・既定nullを通知して保存完了を待たず入口へfocusを戻す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action DockのCustom Agent選択" }
-// fault = "候補移動で選択を確定する、候補値を取り違える、または非同期保存中にfocusを候補へ残す"
-// observable = "optionのaria-selected、activeElement、onSelectの値と件数"
-// observation_boundary = "component-behavior"
-// scope = "CustomAgentPicker navigation and explicit selection; native Enter/Space default activation is excluded"
-// lifecycle = "permanent"
-// impact = "次turnのagentが意図せず変更されるか、閉鎖後のkeyboard操作の開始位置を失う"
-// distinction = "型検査や選択保存の単体testでは実pickerのfocusと選択callback境界を確認できない"
-// @end-test-value
 /** 矢印とHome/Endではフォーカスだけが動く。明示選択は変更値・現行値・既定nullを通知し、未完了の保存を待たず入口へフォーカスを戻す。 */
 test("Custom Agent navigates without selecting and returns focus on explicit selection", async () => {
   await withPicker(
@@ -197,18 +185,6 @@ test("Custom Agent navigates without selecting and returns focus on explicit sel
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Custom AgentはEscape・Close・Tabで選択せず入口へfocusを戻し、外側focusとpointerによるdismissは外側のfocusを奪わない"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md: popoverの閉鎖とfocus復帰" }
-// fault = "取消で値を通知するか、keyboard閉鎖でfocusを失うか、外側操作のfocusを入口へ強制移動する"
-// observable = "listboxの開閉、activeElement、Tab eventのdefaultPrevented、onSelect履歴"
-// observation_boundary = "component-behavior"
-// scope = "CustomAgentPicker dismissal handlers; native Tab traversal after keydown is excluded"
-// lifecycle = "permanent"
-// impact = "pickerを取消した後に操作位置を見失うか外側での作業を妨げる"
-// distinction = "共通a11y helperだけではportal内のイベントと外側dismissのfocus境界を検出できない"
-// @end-test-value
 /** Escape・Close・Tabは選択せず閉じ、外側へのフォーカスやpointer操作で閉じた場合はその外側フォーカスを奪わない。 */
 test("Custom Agent dismissal preserves the appropriate focus origin", async () => {
   await withPicker(async ({ document, trigger, key, selected }) => {
@@ -253,18 +229,6 @@ test("Custom Agent dismissal preserves the appropriate focus origin", async () =
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Custom Agentの読込中は候補を操作できず、完了時は選択中または先頭候補へfocusし、disabledでは開かず値を通知しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action DockのCustom Agent選択" }
-// fault = "取得前の候補を選択可能にする、取得完了後にfocus先を失う、またはdisabled入口からpickerを開く"
-// observable = "aria-busy、option数、activeElement、trigger disabled、listbox開閉、onSelect履歴"
-// observation_boundary = "component-behavior"
-// scope = "CustomAgentPicker loading completion and disabled control"
-// lifecycle = "permanent"
-// impact = "未取得の候補を確定するか、読込後のkeyboard選択が開始できなくなる"
-// distinction = "loading component単体や型検査ではpickerへの候補到着とfocus更新を検出できない"
-// @end-test-value
 /** 読込中は候補を出さず、完了後は選択済み候補か先頭へフォーカスする。無効な入口からは一覧が開かず値も通知されない。 */
 test("Custom Agent resolves loading focus and rejects disabled opening", async () => {
   await withPicker(async ({ document, trigger, options, render, selected }) => {

@@ -139,18 +139,6 @@ function createBridge(input: {
 
 /** 起動時の復元候補と現在のウィンドウ集合が、障害・競合後にも区別されることを検証する。 */
 describe("SessionWindowRestoreService", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "初期読込失敗後の回復保存中に明示closeした対象は、先行保存成功でも候補へ復活せず、保存集合と復元対象が空へ収束する"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts; docs/features/session-window-restore.md#失敗時の扱い" }
-  // fault = "回復保存開始後のcloseを古い保存成功で巻き戻し、diskから消えたWindowを同一instanceの復元操作で開き直す"
-  // observable = "順序制御した保存先集合、serviceの候補・通知、復元結果とopen呼出し列"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore recovery save and explicit close race"
-  // lifecycle = "permanent"
-  // impact = "利用者が明示的に閉じたWindowがRestore Sessionsで意図せず再表示される"
-  // distinction = "逐次保存の既存testや型検査では未知集合からの回復保存中に発生するcloseとの順序競合を検出できない"
-  // @end-test-value
   /** 回復用の保存待ちに閉じた対象を古い保存結果で復活させず、復元候補も保存集合も空にする。 */
   it("回復保存の完了待ち中にcloseしたWindowを候補へ復活させない", async () => {
     let releaseFirstSave!: () => void;
@@ -211,17 +199,6 @@ describe("SessionWindowRestoreService", () => {
     assert.deepEqual(opened, []);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Restoreは新規Windowを作らず既存Windowに触れずにMonitor一覧へ復元し、必要な行からだけWindowを開ける"
-  // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#復元操作" }
-  // fault = "Restoreで最小化Windowや会話読込を作るか、既存Windowを最小化するか、Monitor一覧や保存集合から復元対象を落とす"
-  // observable = "Window生成数・loadChatEntry回数・既存Windowの表示操作列・Monitor一覧・保存集合・個別open結果"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore monitor-only bridge integration"
-  // lifecycle = "permanent"
-  // distinction = "Bridge単体ではRestoreのWindow非生成・既存Window維持・通知・保存service接続と個別open後の重複排除を検出できない"
-  // @end-test-value
   /** 新規対象はWindowを作らず監視一覧へ復元し、既存Windowを保ったまま必要な行からだけWindowを開けることを確かめる。 */
   it("RestoreはWindowを作らずMonitorへ復元し、既存Windowを保って必要な行からだけ開ける", async () => {
     const created = new Map<string, StubWindow[]>();
@@ -292,18 +269,6 @@ describe("SessionWindowRestoreService", () => {
     assert.deepEqual(bridge.listMonitorSessionIds(), ["existing", "a", "b"]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "初期snapshot読込失敗と保存失敗を報告し、Bridgeの後続保存成功から同じserviceの取得・復元と通知を回復する"
-  // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#失敗時の扱い" }
-  // fault = "未知の集合を空の成功にするか、正常保存後も初期rejectを再利用するか、既存Windowを二重生成する"
-  // observable = "取得・保存のreject、回復通知、同一instanceの候補と復元結果、実snapshotと生成Window数"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore recovery"
-  // lifecycle = "permanent"
-  // impact = "一時的な保存先障害で復元機能が再起動まで利用できなくなる"
-  // distinction = "通常load成功やstorage単体の検証ではBridgeの保存成功後も残るserviceの失敗状態を検出できない"
-  // @end-test-value
   /** 不正JSONと保存エラーから通常の窓保存で回復し、同じサービスで候補が読めて窓が重複しないことを確認する。 */
   it("不正JSONと保存失敗の後、通常Window保存で同一instanceの取得・復元を回復する", async () => {
     const root = await mkdtemp(join(tmpdir(), "withmate-restore-recovery-"));
@@ -378,16 +343,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "一時読込障害後の明示再取得で同一serviceが回復し、並行する通常保存は読み直せた未処理候補を保持する"
-  // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#失敗時の扱い" }
-  // fault = "初期失敗を固定するか無操作で再試行するか、再取得と保存の競合で未処理候補を上書きする"
-  // observable = "取得errorと取得回数、再取得結果・通知、保存先のID集合"
-  // observation_boundary = "component-behavior"
-  // scope = "session-window-restore recovery"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 一時読込障害の後は明示再取得で回復し、並行した現在集合の保存にも読み直した候補を残す。 */
   it("次の取得で一時読込障害から回復し、並行保存でも未処理集合を残す", async () => {
     let loads = 0;
@@ -434,18 +389,6 @@ describe("SessionWindowRestoreService", () => {
     assert.deepEqual(durable, ["pending", "current"]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "復元途中の確定Window保存は未処理・失敗対象を永続化し、明示closeを巻き戻さず再試行後は現在集合へ収束する"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "先行Window保存で未処理対象を失うか、明示closeした対象を再生成するか、再試行成功後も閉じたWindowを保存する"
-  // observable = "実storageから再生成したserviceの候補、復元結果、生成Window数、close後の保存集合"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore"
-  // lifecycle = "permanent"
-  // impact = "途中終了で利用者のWindow復元意図が失われる"
-  // distinction = "型検査やservice単独のmockではBridgeのload成功時保存と実ファイルの合成結果を確認できない"
-  // @end-test-value
   /** 実ファイルに復元途中の候補を保ち、手動で閉じた窓を復活させず、再試行後は現在集合へ収束させる。 */
   it("復元途中の実snapshotを再読でき、手動close・失敗再試行を現在Window集合へ反映する", async () => {
     const root = await mkdtemp(join(tmpdir(), "withmate-restore-pending-"));
@@ -542,16 +485,6 @@ describe("SessionWindowRestoreService", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "WindowなしでMonitorへ復元したSessionは再終了後も次回候補に残り、明示Closeと全件Closeは履歴を消さず候補から除外する"
-  // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#復元操作; AppLifecycleService#handleBeforeQuit" }
-  // fault = "Window未生成の復元Sessionを再終了で失うか、Monitor Close後も候補へ残すか、全件Close後に空集合へ収束しない"
-  // observable = "生成Window数・Monitor一覧・再終了後の実JSON・次起動の候補・履歴の保持"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore monitor-only quit and close lifecycle"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 再起動後にWindowを作らずMonitorへ復元し、再終了での候補維持・明示Closeの除外・全件Closeを実ファイルとQuit経由で確認する。 */
   it("Monitorのみ復元から再終了で次回候補を維持し、明示Closeと全件Closeで候補から除外する", async () => {
     const root = await mkdtemp(
@@ -802,16 +735,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "起動時復元集合を現在集合で上書きせず、現在集合の任意保存が未完了でも読み込んだ候補を復元できる"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "初期load前の保存で候補を失うか、現在集合の保存待ちを復元操作へ伝播させる"
-  // observable = "保存未完了中の復元結果と、保存へ渡された現在集合"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 起動時に保存されていた候補を先に読み、現在集合の書込完了が復元を止めないことを確認する。 */
   it("起動時復元集合は先に読み込み、現在集合の保存を待たず復元できる", async () => {
     const initialSnapshotControl = {
@@ -875,16 +798,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "保存失敗後も取得済み未処理候補を保持し、後続保存は現在open集合と未処理集合を保存できる"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "保存失敗が後続保存を拒否するか、未処理候補を失う"
-  // observable = "保存結果、storageへ保存された集合、serviceから取得した候補"
-  // observation_boundary = "component-behavior"
-  // scope = "session-window-restore"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 保存に失敗しても既知の未処理候補を保ち、次の成功時に現在集合と一緒に保存できることを確かめる。 */
   it("保存失敗をsettleして復元集合のreadと後続保存を維持する", async () => {
     let shouldFailSave = true;
@@ -996,16 +909,6 @@ describe("SessionWindowRestoreService", () => {
     assert.deepEqual(await service.getSnapshot(), []);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "手動open中の対象があってもRestoreはWindowを二重生成せず監視一覧へ保持し、手動load失敗後もMonitorへ残す"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "手動open中の対象に対して二重Windowを作るか、手動load失敗時にMonitor一覧から対象を失う"
-  // observable = "生成Window数・Monitor一覧・復元結果・通常close後の保存集合"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore opening-window coexistence"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 手動で開きかけた窓の成否によらずRestoreはWindowを二重生成せず監視一覧へ保持し、手動失敗後も対象を失わない。 */
   it("手動open中の対象へWindowを二重生成せずMonitorへ保持し、手動load失敗後も監視へ残す", async () => {
     const rejectSessionAControl = {
@@ -1173,18 +1076,6 @@ describe("SessionWindowRestoreService", () => {
     assert.deepEqual(saved, ["session-b"]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "実行中 Session の Close And Continue は監視表示を保ったまま次回復元候補から除外し、取消・開き直し・通常 Quit と区別する"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts" }
-  // fault = "Close And Continue の監視保持が次回候補に残る、または開き直しや通常 Quit で復元対象が欠落する"
-  // observable = "Monitor 一覧、実 storage のスナップショット、終了・再起動後の getSnapshot"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore close-and-continue"
-  // lifecycle = "permanent"
-  // impact = "明示 Close した実行中 Session が次回起動で意図せず復元候補に戻る"
-  // distinction = "停止中 Close のテストだけでは実行継続による監視保持と復元候補の分離を検出できない"
-  // @end-test-value
   /** Monitor と Window の両方からの Close And Continue、取消、開き直し、通常 Quit の違いを実スナップショットで確かめる。 */
   it("実行中の Close And Continue は監視を保ちつつ復元候補から外し、開き直しと通常 Quit を区別する", async () => {
     const root = await mkdtemp(join(tmpdir(), "withmate-restore-running-"));
@@ -1305,18 +1196,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "自動の実行監視は復元資格を新規付与せず、明示Close後の別Turn開始で候補復活させない一方、未復元候補・保持中Session・開き直しは維持する"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts; src-electron/windows/session-window-restore-service.ts" }
-  // fault = "明示Close後の自動監視で復元候補へ戻す、または自動監視だけで前回の未復元候補を消費・喪失させる"
-  // observable = "Monitor一覧の重複有無、getSessionWindowRestoreStates、実スナップショットとQuit・再起動後の候補集合"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore auto-monitor-run"
-  // lifecycle = "permanent"
-  // impact = "明示CloseしたSessionが予約実行で候補復活したり、逆に前回の有効候補が予約実行で失われる"
-  // distinction = "Close直後のテストだけでは、明示CloseでMapから削除された後の別Turn開始や未復元候補に対する自動監視の副作用を検出できない"
-  // @end-test-value
   /** 明示Close後の別Turn開始、未復元候補への自動監視、保持中Session、開き直しの差を実スナップショットで確かめる。 */
   it("自動の実行監視は復元資格を新規付与せず、未復元候補と保持中Session・開き直しを維持する", async () => {
     const root = await mkdtemp(join(tmpdir(), "withmate-restore-auto-run-"));
@@ -1540,18 +1419,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "初回候補読込の一時失敗中に保守削除しても読込失敗中は保存先を上書きせず、読込回復時に削除済みIDだけを候補と保存先から除外して正常候補を保つ"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "restoreSetKnown=false で削除を捨てて回復後に削除済みIDを戻す、または読込失敗中に根拠なくスナップショットを上書きして正常候補を消す"
-  // observable = "失敗中の保存回数、読込回復後の getSnapshot・onRestoreSetChanged・保存済みスナップショット、後続 restoreSnapshot 結果"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore forget-during-load-failure"
-  // lifecycle = "permanent"
-  // impact = "一時読込障害中に削除した古いSessionが回復後に復元候補へ復活するか、正常な候補が消える"
-  // distinction = "正常読込後の削除テストでは restoreSetKnown=false 中の forgetSessions と loadRestoreSet 回復の合成を検証できない"
-  // @end-test-value
   /** 一時読込失敗中の削除は上書きせず保持し、読込回復時に削除済みIDだけを除いて正常候補を残すことを確かめる。 */
   it("初回読込の一時失敗中に削除した候補は上書きせず、読込回復時に除外して正常候補を残す", async () => {
     let loadAttempts = 0;
@@ -1614,18 +1481,6 @@ describe("SessionWindowRestoreService", () => {
     assert.deepEqual(restoredIds, ["valid-keep"]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "自動監視で表示された未復元候補をRestore前に明示CloseするとHome通知と保存から除外され、Restore一時失敗候補・Close取消・再度開窓も一貫する"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts; src-electron/windows/session-window-restore-service.ts" }
-  // fault = "自動監視行のwindowless Closeが表示だけ消して未復元候補を残す、または自動監視だけで候補を増減させる"
-  // observable = "Home向け候補通知、実storageの再読込結果、新サービスでのgetSnapshot"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore auto-monitor-close-before-restore"
-  // lifecycle = "permanent"
-  // impact = "Monitorから明示Closeした前回候補がHomeのRestore候補や次回起動へ残り続ける"
-  // distinction = "Close後の別Turn開始テストとは順序が逆の『自動監視→Restore前Close』経路と、Restore一時失敗残存・再度開窓の整合を実storageで検証する"
-  // @end-test-value
   /** 自動監視→Restore前Closeで前回候補から除外され、Restore失敗残存・Close取消・再度開窓も新サービス再読込まで一貫することを確かめる。 */
   it("自動監視からRestore前の明示Closeで未復元候補と保存から除外し、再読込・再度開窓と区別する", async () => {
     const root = await mkdtemp(join(tmpdir(), "withmate-auto-close-before-"));
@@ -1740,18 +1595,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "初回読込失敗中に除外保留がある状態でQuitが先に来た場合は再読込で対象だけ除外して保存し、Quit時も読めない場合は既存ファイルを上書きしない"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "除外保留中のQuit保存が現在集合だけで上書きして正常な前回候補を消す、または再読込不能時に既存ファイルを空で壊す"
-  // observable = "Quit時の保存内容・診断通知・書込回数、および新しいサービスで読み直した候補集合"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore quit-with-pending-exclusions"
-  // lifecycle = "permanent"
-  // impact = "一時読込失敗中に保守削除や明示CloseをしてそのままQuitすると、削除していない前回候補まで失われる"
-  // distinction = "読込回復が先に来るテストでは Quit が先に来る経路と Quit 時も読めない経路の上書き防止を検出できない"
-  // @end-test-value
   /** 初回読込失敗中の削除・明示Closeの後にQuitが先に来た場合（読込回復可／不可）の2パターンを実ファイル再読込で確かめる。 */
   it("初回読込失敗中に除外保留があるQuitは再読込で対象だけ外し、Quit時も読めなければ上書きしない", async () => {
     // パターン1: Quit が先（Quit 時に再読込が回復できる）→ 保守削除 A と明示 Close D を外し、正常候補 B と現在開窓 C を保存。
@@ -1908,18 +1751,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "読込・再読込・保存・Quit を一方向の単一キューで直列化し、先行保存 I/O 中に後続保存と getSnapshot が入っても自己循環せず失敗から回復して完了する"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "保存タスクが後からキューに積まれた再読込 Promise を待って自己循環し、getSnapshot・後続保存・Quit が永久停止する"
-  // observable = "決定的ゲートで制御した save1(失敗)→save2→getSnapshot→Quit および save→get / get→save の実行順と完了値"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore single-queue serialization"
-  // lifecycle = "permanent"
-  // impact = "初回読込失敗後に Home フォーカスと保存が重なると候補取得やアプリ終了がハングする"
-  // distinction = "逐次テストでは先行保存 I/O 中に次の保存と getSnapshot が重なる自己循環デッドロックを検出できない"
-  // @end-test-value
   /** 先行保存の I/O 中に後続保存と getSnapshot が重なって最初が失敗しても、自己循環せず後続・getSnapshot・Quit まで完了することを決定的に確かめる。 */
   it("先行保存I/O中の後続保存とgetSnapshotが自己循環せず、失敗回復とQuitまで完了する", async () => {
     const events: string[] = [];
@@ -2035,18 +1866,6 @@ describe("SessionWindowRestoreService", () => {
     assert.deepEqual(durable2, ["pending", "current"]);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "初回読込失敗中に自動監視Aを明示Closeしたあと回復前にAを開き直しても、前回分の除外保留を維持して既存を読み直し、読込回復時は[A,B]を保存し読込不能時は既存ファイルを温存する"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "Aの開き直しで除外保留が空になり既存ファイルを読まず[A]で上書きして前回候補Bを失う"
-  // observable = "読込回復時の保存内容、読込不能時の保存回数と既存ファイル、再Close・別候補除外・Quit先行後の新サービス再読込結果"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore reopen-while-exclusion-pending"
-  // lifecycle = "permanent"
-  // impact = "一時読込障害中に1件Closeしてから開き直しただけで、未確認だった別の前回候補が消失する"
-  // distinction = "Close後にQuitするだけのテストでは、開き直しによって除外保留が空になった瞬間の誤上書きを検出できない"
-  // @end-test-value
   /** 初回読込失敗中に A を明示 Close してから回復前に A を開き直した場合の、読込回復・読込不能・再Close・別候補除外・Quit先行を実ファイル再読込で確かめる。 */
   it("初回読込失敗中に明示CloseしたAを回復前に開き直しても未確認候補Bを失わず、最後の意思を反映する", async () => {
     // 1. 読込回復できる場合: [a, b] → 初期読込失敗 → 自動監視 a 明示 Close → a 開き直し → [a, b] 両方保存 → a 再Close → [b] のみ。
@@ -2225,18 +2044,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Restoreの要約待ち中に手動open・明示Closeが起きても、先行保存I/Oを待たずメモリ上の既知候補から除外しAをMonitorや次回候補へ復活させない"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "既知候補のClose除外が保存キューI/O完了まで遅れ、要約完了後にAをMonitorへ再復元してQuit後も候補に残す"
-  // observable = "保存I/O保留中の復元結果、Monitor対象ID、両Monitor通知、最終保存、新サービス再読込、Close取消対象の保持"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore in-flight summary and pending save close race"
-  // lifecycle = "permanent"
-  // impact = "利用者が明示CloseしたSessionが直後の要約応答でMonitorと次回復元候補へ復活する"
-  // distinction = "Close後の保存完了を待ってから要約を解放するテストでは、保存I/O保留中に要約が返る競合でのA復活を検出できない"
-  // @end-test-value
   /** 先行保存I/Oを保留したまま要約を返しても明示Close済みAは復活せず、Close取消対象と別候補Bは維持されることを確かめる。 */
   it("Restoreの要約待ち中に手動openと明示Closeしても保存I/O完了前にAを除外し復活させない", async () => {
     const root = await mkdtemp(join(tmpdir(), "withmate-restore-io-race-"));
@@ -2382,18 +2189,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "初回読込が未確定の間に開窓確定・明示Closeしても同期的に除外保留へ入り、読込成功時の先行保存未完了中もAを復活させず、読込失敗時も再読込でBを守り読込不能なら上書きしない"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
-  // fault = "初回読込未確定中の開窓Closeがキュー内まで保留されず、読込成功後にAがRestoreで復活するか、読込失敗時に先行開窓保存が[A]で上書きしてBを失う"
-  // observable = "初回読込ゲート解放後のgetSnapshot・restoreSnapshot・Monitor対象ID、および読込失敗時の再読込回復/非上書きと新サービス再読込結果"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-restore initial-load-in-flight open-close race"
-  // lifecycle = "permanent"
-  // impact = "起動直後に開いて閉じたSessionが復活したり、初回読込障害時に別の前回候補まで消失する"
-  // distinction = "候補確定後の競合テストでは restoreSetKnown=false の初回読込進行中における開窓→明示Closeの同期保留を検証できない"
-  // @end-test-value
   /** 初回読込をゲートにし、開窓確定→明示Close後の読込成功・先行保存未完了でのA非復活と、読込失敗時のB保護・非上書きを決定的に確かめる。 */
   it("初回読込進行中の開窓と明示Closeは同期保留され、読込成功・失敗の両方でA復活とB喪失を防ぐ", async () => {
     // 1. 初回読込成功 + 先行 open 保存が I/O 待ちのまま Home 取得・Restore → A は出ず B だけ残る。
@@ -2594,18 +2389,6 @@ describe("SessionWindowRestoreService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "Quit の下書きフラッシュ中および最終スナップショット保存開始後は Monitor の Close を dismissed とし一覧・保存結果を変えず、終了前と Quit 取消後は通常どおり Close できる"
-  // oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts; src-electron/app/app-lifecycle-service.ts" }
-  // fault = "Quit 最終保存の開始後に windowless の Monitor Close が hidden を返して一覧だけ消し、保存済み候補へ次回復活する"
-  // observable = "終了前・flush失敗取消中/後・最終保存I/O停止中の closeSessionFromMonitor 戻り値、Monitor一覧、最終保存と新サービス再読込"
-  // observation_boundary = "public-boundary"
-  // scope = "session-window-bridge quit-boundary monitor close"
-  // lifecycle = "permanent"
-  // impact = "終了直前に閉じたはずの Session が次回起動時に復元候補として戻ってしまう"
-  // distinction = "通常時の Close テストでは draftFlushGateActive・snapshotUpdatesSuspended 成立後の Monitor Close 競合を検出できない"
-  // @end-test-value
   /** 終了前・Quit下書き保存失敗による取消後・最終保存I/O停止中それぞれでの Monitor Close 挙動と再起動候補の一致を確かめる。 */
   it("Quitの終了処理中はMonitor Closeをdismissedにして状態を変えず、終了前とQuit取消後は通常Closeできる", async () => {
     const root = await mkdtemp(join(tmpdir(), "withmate-quit-monitor-close-"));
@@ -2760,5 +2543,55 @@ describe("SessionWindowRestoreService", () => {
       await Promise.allSettled(writes);
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  /** 先行保存の待機中に missing 除去・Close・Open が並んでも、投入順の集合列で保存する。 */
+  it("missing除去の保存は投入時点の現在集合を保ち後続の開閉順を逆転させない", async () => {
+    let releaseFirstSave!: () => void;
+    const firstSaveGate = new Promise<void>((resolve) => {
+      releaseFirstSave = resolve;
+    });
+    let firstSaveStarted!: () => void;
+    const onFirstSaveStarted = new Promise<void>((resolve) => {
+      firstSaveStarted = resolve;
+    });
+    const savedHistory: string[][] = [];
+    const service = new SessionWindowRestoreService({
+      storage: {
+        /** missing になる候補を1件だけ供給する。 */
+        async loadSnapshot() {
+          return ["missing-id"];
+        },
+        /** 最初の保存だけ保留し、後続の missing 除去・Close・Open の保存順を記録する。 */
+        async saveSnapshot(ids) {
+          savedHistory.push([...ids]);
+          if (savedHistory.length === 1) {
+            firstSaveStarted();
+            await firstSaveGate;
+          }
+        },
+      },
+      /** missing 除去経路だけを走らせる。 */
+      getSessionSummary: () => null,
+      /** 既存窓による除外は発生させない。 */
+      getSessionWindowRestoreStates: () => new Map(),
+      /** 復元対象がないため呼ばれない。 */
+      restoreMonitorSession: () => undefined,
+    });
+
+    await service.getSnapshot();
+    const openA = service.saveSnapshot(["a"]);
+    await onFirstSaveStarted;
+
+    const restored = await service.restoreSnapshot();
+    assert.deepEqual(restored.failures, [
+      { sessionId: "missing-id", reason: "missing" },
+    ]);
+    const closeA = service.saveSnapshot([]);
+    const openB = service.saveSnapshot(["b"]);
+
+    releaseFirstSave();
+    await Promise.all([openA, closeA, openB]);
+    assert.deepEqual(savedHistory, [["missing-id", "a"], ["a"], [], ["b"]]);
   });
 });

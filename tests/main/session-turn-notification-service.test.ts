@@ -195,18 +195,6 @@ async function flushAsyncListeners(): Promise<void> {
 
 /** Windows の通知可否・文面・ライフサイクル・クリック先を実サービスの公開操作で確認する。 */
 describe("SessionTurnNotificationService", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "承認通知は独立設定と親Windowのフォーカスを判定し、WindowがなくてもSession名と承認待ちだけを通知する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications" }
-  // fault = "完了通知の設定へ依存するか対象のWindowがないと通知しないか会話の秘密を通知する"
-  // observable = "notifyApprovalの戻り値、通知数とtitle/body/icon"
-  // observation_boundary = "public-boundary"
-  // scope = "approval-notification-eligibility-and-privacy"
-  // lifecycle = "permanent"
-  // impact = "承認待ちを見落とすかOS通知に会話本文が漏れる"
-  // distinction = "完了と質問の通知では承認の独立設定を検証できない"
-  // @end-test-value
   /** 承認専用の設定と親ウィンドウの状態で対象を絞り、会話本文を含まない通知にする。 */
   it("承認通知はWindowがなくても独立設定とフォーカスに従い固定文を表示する", async () => {
     for (const condition of [
@@ -264,18 +252,6 @@ describe("SessionTurnNotificationService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "同一承認要求は一度だけ通知し、重複呼出しを含むいずれかの解決は通知と遅延表示を撤去するが後続通知へ干渉しない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications" }
-  // fault = "並行する同一requestで二重通知するか解決済み通知を表示するか古いsignalで後続通知を閉じる"
-  // observable = "notifyApprovalの戻り値と通知instanceの数、shown、closed"
-  // observation_boundary = "public-boundary"
-  // scope = "approval-notification-request-lifetime"
-  // lifecycle = "permanent"
-  // impact = "承認済みの通知が残るか後続の承認待ち通知を失う"
-  // distinction = "非同期設定読込みとrequestの生存期間の競合は型検査では観測できない"
-  // @end-test-value
   /** 同じ承認の二重表示を防ぎ、解決済みの通知が後続の承認に影響しないことを確認する。 */
   it("承認要求を重複通知せず、解決後の表示と後続通知への干渉を防ぐ", async () => {
     let resolveEnabled!: (enabled: boolean) => void;
@@ -363,18 +339,6 @@ describe("SessionTurnNotificationService", () => {
     assert.equal(harness.notifications[3]?.closed, false);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliary承認通知は親Windowを判定しclickで対象Auxiliaryへ戻り、通知の作成・配送失敗は呼出元へ伝播しない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications" }
-  // fault = "親ではなくAuxiliary IDでWindowを判定するか別会話を開くか通知失敗をthrowする"
-  // observable = "Window判定ID、openAuxiliarySessionWindow引数と失敗時戻り値"
-  // observation_boundary = "consumer"
-  // scope = "approval-notification-target-and-failure-isolation"
-  // lifecycle = "permanent"
-  // impact = "承認対象の会話へ戻れないか通知不能で承認処理が失敗する"
-  // distinction = "質問のtarget転送と共通通知testでは承認入口のtargetと失敗処理を通らない"
-  // @end-test-value
   /** Auxiliary の承認で親を確認して子へ戻り、設定・生成・表示の失敗を呼び出し元へ投げない。 */
   it("Auxiliaryの承認対象へ戻り通知失敗を隔離する", async () => {
     const focusIds: string[] = [];
@@ -443,18 +407,6 @@ describe("SessionTurnNotificationService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Codex質問通知は既存のWindows・設定・対象Window非focus条件を使い、本文previewを読まず固定文とCharacter iconで通知する"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications" }
-  // fault = "対象Windowのfocusや設定を無視するか質問通知に会話本文を露出する"
-  // observable = "通知表示の有無、title/body/iconとpreview設定読込み回数"
-  // observation_boundary = "public-boundary"
-  // scope = "Codex question notification eligibility and content"
-  // lifecycle = "permanent"
-  // impact = "入力待ちを見落とすか秘密を含む会話内容がOS通知に表示される"
-  // distinction = "完了previewのtestでは質問通知のeligibilityと固定文を確認できず、軽量なfake通知で継続確認する"
-  // @end-test-value
   /** 質問では既存の通知設定とフォーカス条件を使い、本文の代わりに固定の案内を出す。 */
   it("質問を固定文で通知し、既存の通知条件を維持する", async () => {
     for (const condition of [
@@ -507,18 +459,6 @@ describe("SessionTurnNotificationService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "質問の解決は表示済み通知を閉じ、設定読込み中の遅延通知を抑止し、後続の同会話通知は閉じない"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications" }
-  // fault = "解決後に古い質問通知を表示するか、古いsignalで次の通知を撤去する"
-  // observable = "notifyQuestion結果、通知instanceのshown/closedと遅延clickによるWindow open件数"
-  // observation_boundary = "public-boundary"
-  // scope = "question notification resolution and replacement"
-  // lifecycle = "permanent"
-  // impact = "回答済み質問の通知が残るか、次の入力待ち通知を利用者が受け取れない"
-  // distinction = "設定Promiseと質問解決のraceは型検査やterminal通知testでは捕捉できない"
-  // @end-test-value
   /** 質問の解決時に既存通知を閉じ、設定の遅延完了や古いシグナルの影響を抑える。 */
   it("解決済みの質問通知を撤去し、遅延表示と後続通知への干渉を防ぐ", async () => {
     let resolveEnabled!: (enabled: boolean) => void;
@@ -572,18 +512,6 @@ describe("SessionTurnNotificationService", () => {
     assert.deepEqual(harness.openedSessions, [harness.session.id]);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliary質問通知は親Windowのfocusを判定し、クリックでその親の対象Auxiliaryへ戻る"
-  // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications" }
-  // fault = "Auxiliary IDでWindowを探索するか通知clickでMain会話を開く"
-  // observable = "focus判定対象IDとopenAuxiliarySessionWindow引数"
-  // observation_boundary = "consumer"
-  // scope = "Auxiliary Codex question notification target"
-  // lifecycle = "permanent"
-  // impact = "質問への回答先を取り違えるか親Window非focus時の質問を通知しない"
-  // distinction = "質問notifyQuestion入口のtarget転送はterminal通知の既存testだけでは保証されない"
-  // @end-test-value
   /** Auxiliary の質問を表示するときに親のフォーカスを照会し、クリックは子を開く。 */
   it("Auxiliaryの質問通知から対象会話へ戻る", async () => {
     const focusIds: string[] = [];
@@ -616,19 +544,10 @@ describe("SessionTurnNotificationService", () => {
     assert.deepEqual(harness.openedSessions, []);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "並行する通知設定読込みの失敗は順序によらず通知service内で処理し、previewだけの失敗は固定文へ戻す"
-  // oracle = { type = "contract", ref = "docs/adr/006-windows-session-turn-notifications.md#decision" }
-  // fault = "先行するeligibility失敗の早期returnかpreview先行失敗で未処理rejectionを残す"
-  // observable = "設定失敗のwarning、通知の有無と本文、および未処理rejectionによるrunner failure"
-  // observation_boundary = "public-boundary"
-  // scope = "notification-async-settings-failure"
-  // lifecycle = "permanent"
-  // impact = "任意の通知の失敗をprocessのfatal診断へ漏らさず、preview取得失敗で本文を露出しない"
-  // distinction = "同期throwの既存testでは扱えないPromise拒否の先後をevent loop単位で確認する"
-  // @end-test-value
-  /** 二種類の非同期設定の失敗を順序によらず隔離し、プレビューだけの失敗では固定文を使う。 */
+  /**
+   * 二種類の非同期設定の失敗を順序によらず隔離し、プレビューだけの失敗では固定文を使う。
+   * 失敗を別々のタイミングで起こし、先の失敗で処理を抜けても後の Promise の拒否が未処理にならないかを調べる。
+   */
   it("通知設定の並行失敗をどちらの順序でも処理する", async () => {
     for (const order of [
       "enabled-first",
@@ -690,17 +609,6 @@ describe("SessionTurnNotificationService", () => {
     }
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "failed通知は保存済みSessionの識別情報だけから成功通知と区別できる固定文を作り、同一Sessionの通知置換とCharacter iconを共有する"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "failed通知へassistant本文またはraw provider errorが露出するか、成功通知と別の置換・icon経路を通って重複通知になる"
-  // observable = "terminal notification options, closed notification, and icon path"
-  // observation_boundary = "public-boundary"
-  // scope = "session-turn-terminal-notification-content"
-  // lifecycle = "permanent"
-  // distinction = "既存の成功preview testではなく、failed outcomeの固定contentと成功通知からの置換を検証する"
-  // @end-test-value
   /** 本文・エラー詳細を失敗通知へ渡さず、既存の成功通知を同じセッションで置き換える。 */
   it("failed 通知は安全な固定文を使い、同じ Session の成功通知を置き換える", () => {
     const harness = createHarness({
@@ -739,18 +647,6 @@ describe("SessionTurnNotificationService", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Windowsで通知設定が有効かつSession Windowが非focusなら、Character icon付きの完了通知を表示する"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "非focus条件を誤判定して通知を抑止するか、通知本文またはCharacter iconを欠落させる"
-  // observable = "notification options, shown state, and icon path"
-  // observation_boundary = "public-boundary"
-  // scope = "session-turn-completed-notification-eligibility"
-  // lifecycle = "permanent"
-  // impact = "バックグラウンドで完了したSessionを通知から把握できない"
-  // distinction = "Windows・非focus・opt-inの条件と通知表示結果を同時に確認する"
-  // @end-test-value
   /** 有効な Windows 環境で非フォーカスのセッションの完了を、アイコン付きで知らせる。 */
   it("Windows で設定が有効かつ対象 Session Window が非 focus ならキャラアイコン付きで通知する", () => {
     const harness = createHarness();
@@ -892,18 +788,6 @@ describe("SessionTurnNotificationService", () => {
     assert.equal(harness.options[0]?.body, `${"あ".repeat(39)}${familyEmoji}…`);
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "返答previewが空またはpreview設定確認に失敗した場合は、固定の完了文へ安全に戻す"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "空previewや設定例外を通知本文へ露出するか、通知を失敗扱いにして完了を知らせない"
-  // observable = "notification title/body, shown state, and warning event"
-  // observation_boundary = "public-boundary"
-  // scope = "session-turn-preview-fallback"
-  // lifecycle = "permanent"
-  // impact = "内部本文が通知へ露出するか、完了通知が欠落する"
-  // distinction = "空入力と設定read failureを個別に通し、同じ固定fallbackとwarningを確認する"
-  // @end-test-value
   /** 本文の欠落、平文化後の空文字、設定取得失敗を固定の完了文へ落とす。 */
   it("返答 preview が空、または設定確認に失敗した場合は完了文へ安全に戻す", () => {
     const missingSourceHarness = createHarness({
@@ -967,19 +851,6 @@ describe("SessionTurnNotificationService", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "security"
-  // claim = "表示されないMarkdown metadataだけのpreviewは通知せず、固定の完了文へ戻す"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "link reference、footnote、math、diagram、HTML commentなどのmetadataやtokenを通知本文へ露出する"
-  // observable = "notification body and shown state for each metadata-only input"
-  // observation_boundary = "public-boundary"
-  // scope = "session-turn-markdown-preview-filter"
-  // lifecycle = "permanent"
-  // impact = "非表示metadataに含まれるtokenや内部情報がOS通知へ露出する"
-  // distinction = "複数のMarkdown metadata形状を通し、各通知が固定fallbackになることを直接確認する"
-  // risk_tags = ["privacy"]
-  // @end-test-value
   /** 表示されない Markdown の定義や注記の秘匿を確かめ、表示本文がなければ固定文に戻す。 */
   it("返答 preview は表示されない Markdown metadata を通知せず完了文へ戻す", () => {
     const secret = "SECRET-TOKEN";
@@ -1100,18 +971,6 @@ describe("SessionTurnNotificationService", () => {
     assert.equal(harness.options[0]?.body, "before $x$ after const value = 1;");
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "65536 code unitsを超える返答previewは解析せず固定の完了文へ戻し、上限内の本文は通常previewを保つ"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "preview上限を超える本文を解析して通知へ露出するか、上限内の本文まで固定文へ置換する"
-  // observable = "within-limit and over-limit notification bodies"
-  // observation_boundary = "public-boundary"
-  // scope = "session-turn-preview-size-limit"
-  // lifecycle = "permanent"
-  // impact = "大きな本文が通知処理を過剰に実行するか、利用者が完了内容を確認できない"
-  // distinction = "上限境界の直前と超過を同じ通知serviceへ入力して結果を比較する"
-  // @end-test-value
   /** UTF-16 コード単位の上限値ではプレビューを許し、一単位でも超えれば固定文へ戻す。 */
   it("返答 preview は65536 code unitsを超える本文を解析せず完了文へ戻す", () => {
     const withinLimitHarness = createHarness({
@@ -1254,18 +1113,6 @@ describe("SessionTurnNotificationService", () => {
     assert.equal(harness.warnings[0]?.event, "dismiss-close-failed");
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Character iconのload failureでも通知本体を表示し、OS notificationのshow failureを呼び出し元へ投げない"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "icon loadまたはnotification showの例外で通知処理がthrowするか、通知本文まで失われる"
-  // observable = "notify result, notification options, and warning events"
-  // observation_boundary = "public-boundary"
-  // scope = "session-turn-notification-error-isolation"
-  // lifecycle = "permanent"
-  // impact = "通知機能の補助失敗がSession完了処理や呼び出し元へ波及する"
-  // distinction = "icon failureとshow failureを別harnessで確認し、本文表示とwarningだけを観測する"
-  // @end-test-value
   /** アイコンを取得できなくても通知を作り、OS の表示失敗とは別に扱う。 */
   it("キャラアイコンを読み込めなくても通知本体を表示し、show failure は呼び出し元へ投げない", () => {
     const iconFailureHarness = createHarness({
@@ -1368,17 +1215,6 @@ describe("SessionTurnNotificationService", () => {
     assert.equal(openFailureHarness.warnings[0]?.event, "target-open-failed");
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliaryのterminal通知は親Session Windowのfocusを判定し、clickで指定されたAuxiliaryだけを開く"
-  // oracle = { type = "adr", ref = "docs/adr/006-windows-session-turn-notifications.md" }
-  // fault = "Auxiliary完了時に通知されない、親Windowではなく子IDをfocus判定へ渡す、clickでMain Windowを開く、または指定IDを失う"
-  // observable = "通知生成、focus判定へ渡したSession ID、通知ID、click後のAuxiliary navigation payload"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-session-turn-notification"
-  // lifecycle = "permanent"
-  // distinction = "通常Sessionのclick testでは観測できない親Windowと子会話のID分離、通知IDの分離、およびAuxiliary navigationを専用に検証する"
-  // @end-test-value
   /** Auxiliary 通知は親のフォーカス状態で表示を制御し、クリックでは指定の子だけを開く。 */
   it("Auxiliary通知は親Windowを基準に指定されたAuxiliaryを開く", async () => {
     const focusedSessionIds: string[] = [];

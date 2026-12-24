@@ -11,11 +11,11 @@ import {
   SessionManagementApplication,
   SessionManagementError,
 } from "../../src-electron/session/session-management-application.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { resolveV6FreshDatabasePath } from "../../src-electron/storage/database-schema-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { resolveAppDatabasePath } from "../../src-electron/storage/database-schema.js";
 import {
-  createV6StorageWorkerBundle,
-  type V6StorageWorkerBundle,
+  createStorageWorkerBundle,
+  type StorageWorkerBundle,
 } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   buildNewSession,
@@ -38,19 +38,19 @@ const mainTarget = (session: Session) => ({
   incarnationId: getSessionIncarnationId(session),
 });
 
-/** V6 の SQLite 保存先を分離し、直接読取りと Worker を経由する読取りを同じデータで試せるようにする。 */
+/** DB の SQLite 保存先を分離し、直接読取りと Worker を経由する読取りを同じデータで試せるようにする。 */
 function fixture(t: TestContext) {
   const dir = mkdtempSync(
     path.join(os.tmpdir(), "withmate-saved-session-reads-"),
   );
-  const dbPath = resolveV6FreshDatabasePath(dir);
-  const mains = new SessionStorageV6(dbPath);
+  const dbPath = resolveAppDatabasePath(dir);
+  const mains = new SessionStorage(dbPath);
   const auxiliaries = new AuxiliarySessionStorage(dbPath);
   const sql = new DatabaseSync(dbPath);
-  let worker: V6StorageWorkerBundle | undefined;
+  let worker: StorageWorkerBundle | undefined;
   /** fixture を書き込んだ DB を参照する Storage Worker を初期化する。 */
   async function startWorker() {
-    worker = createV6StorageWorkerBundle({ dbPath, userDataPath: dir });
+    worker = createStorageWorkerBundle({ dbPath, userDataPath: dir });
     await worker.initialize();
     return worker;
   }
@@ -257,16 +257,6 @@ test("saved managed caller determines the public role without widening discovery
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session探索はCrew、Role、作成関係、公開検索をページ境界より先に適用し、既存順序で正確な件数を返す"
-// oracle = { type = "contract", ref = "https://app.notion.com/4239d4b6f2628041b656c1473047eafe#受け入れ条件" }
-// fault = "MainとAuxiliaryを別々にsliceするか、Crew・公開検索・作成関係のいずれかをcountから落とす"
-// observable = "合成SQLiteを使ったlistの順序付きSession ID、total、hasMoreと公開プロフィール"
-// observation_boundary = "public-boundary"
-// scope = "session-management-stored-list"
-// lifecycle = "permanent"
-// @end-test-value
 /** 保留中の作成を除外し、Crew・Role・作成関係・公開検索の絞込みを全件数とページ分割より先に適用して Main、Auxiliary の順で返すことを確認する。 */
 test("saved discovery filters before counting and paging in Main-then-Auxiliary order", async (t) => {
   const { main, aux, application, mains, startWorker } = fixture(t);
@@ -380,17 +370,6 @@ test("saved discovery filters before counting and paging in Main-then-Auxiliary 
   await page(actor, { offset: 21, limit: 1 }, [], 5, false);
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "保存Sessionの単体読取は実actorと対象を識別し、Auxiliaryは保存された親Main世代まで照合する"
-// oracle = { type = "contract", ref = "https://app.notion.com/4239d4b6f2628041b656c1473047eafe#受け入れ条件" }
-// fault = "Auxiliaryの親Mainを照合せず、親の再作成後も古いbindingまたは対象参照を通す"
-// observable = "実SQLiteからのself/get内容と、対象・親の古い世代や削除済み対象のエラーコード"
-// observation_boundary = "public-boundary"
-// scope = "session-management-exact-read"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// @end-test-value
 /** Auxiliary の自身読取りと別 actor からの単体読取りが同じ公開データを返し、対象の削除や対象・親の世代不一致を区別して拒否することを確かめる。 */
 test("self and exact get distinguish the saved Auxiliary and its parent incarnation", async (t) => {
   const { main, aux, application, mains } = fixture(t);
@@ -468,16 +447,6 @@ test("self and exact get distinguish the saved Auxiliary and its parent incarnat
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "最新Auxiliaryの読取は親内のdraft込み最終使用順を維持し、現在のstoreで選んだ会話Viewに実行設定を重ねる"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: Auxiliaryの一覧の最終使用順; src-electron/auxiliary/auxiliary-session-storage.ts; src-electron/storage/session-execution-read.ts" }
-// fault = "会話だけの時刻や他の親を採用する、Viewのdraftや実行設定を落とす、store交代後に旧Viewを返す"
-// observable = "親別の選択ID、messageCount、会話、draft、modelとstore交代時の拒否"
-// observation_boundary = "component-behavior"
-// scope = "latest-auxiliary-view"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同じ親の Auxiliary から下書きを含む最終使用順で選び、会話と実行設定を返す一方、読取り中の保存先交代は拒否することを確かめる。 */
 test("latest Auxiliary View keeps draft ordering, the right parent and execution overlay", async (t) => {
   const { main, aux, startWorker, unused } = fixture(t);

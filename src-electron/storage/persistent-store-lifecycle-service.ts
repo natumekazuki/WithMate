@@ -9,19 +9,19 @@ import type {
   SessionSummaryPageRequest,
   HomeSessionSummaryPageResult,
 } from "../../src-shared/session/session-state.js";
-import { APP_DATABASE_V6_FILENAME } from "./database-schema-v6.js";
+import { APP_DATABASE_FILENAME } from "./database-schema.js";
 import { createAppDatabaseBootstrapWorker } from "./app-database-bootstrap-worker.js";
 import type { AppSettingsStorage } from "../app/app-settings-storage.js";
 import type { AuxiliarySessionStorage } from "../auxiliary/auxiliary-session-storage.js";
 import type { CharacterStorage } from "../character/character-storage.js";
 import type { ModelCatalogStorage } from "../settings/model-catalog-storage.js";
-import type { SessionStorageV6 } from "../session/session-storage-v6.js";
+import type { SessionStorage } from "../session/session-storage.js";
 import {
-  createV6StorageWorkerBundle,
-  type V6StorageWorkerBundle,
+  createStorageWorkerBundle,
+  type StorageWorkerBundle,
   type ConversationQueryStore,
 } from "./storage-worker-bundle.js";
-import type { SessionTurnStorageV6 } from "../session/session-turn-storage-v6.js";
+import type { SessionTurnStorage } from "../session/session-turn-storage.js";
 import type { SessionTurnTerminalCommit } from "../session/session-turn-terminal-commit.js";
 import type {
   SessionCharacterAuthoringRuntimeClearInput,
@@ -44,21 +44,21 @@ type AwaitableStorageMethods<TStorage, TKeys extends keyof TStorage> = {
 
 /** セッションの読取と、呼出側が追加で使う照会の契約。 */
 export type SessionStorageRead = AwaitableStorageMethods<
-  SessionStorageV6,
+  SessionStorage,
   | "listSessions"
   | "listSessionSummaries"
   | "getLatestSessionSummaryForProvider"
   | "getSession"
   | "getSessionMessageArtifact"
 > &
-  AwaitableStorageMethods<SessionStorageV6, "listSessionIdsLastActiveBefore"> &
-  Pick<SessionStorageV6, "close"> & {
+  AwaitableStorageMethods<SessionStorage, "listSessionIdsLastActiveBefore"> &
+  Pick<SessionStorage, "close"> & {
     getSessionView?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "getSessionView"
     >["getSessionView"];
     getConversationPage?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "getConversationPage"
     >["getConversationPage"];
     searchConversation?: ConversationQueryStore["searchConversation"];
@@ -69,7 +69,7 @@ export type SessionStorageRead = AwaitableStorageMethods<
       request?: SessionSummaryPageRequest | null,
     ): Awaitable<HomeSessionSummaryPageResult>;
     listHomeCrewMembersPage?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "listHomeCrewMembersPage"
     >["listHomeCrewMembersPage"];
     /** ID に対応する保存済みのセッション要約を取得し、存在しなければ null を返す。 */
@@ -79,35 +79,35 @@ export type SessionStorageRead = AwaitableStorageMethods<
       import("../../src-shared/session/session-state.js").SessionSummary | null
     >;
     getSessionMetadata?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "getSessionMetadata"
     >["getSessionMetadata"];
     getSessionMessageIdentity?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "getSessionMessageIdentity"
     >["getSessionMessageIdentity"];
     /** セッションごとの Character 利用情報を取得する。 */
     listSessionCharacterUsage?(): Awaitable<SessionCharacterUsage[]>;
     /** 認証情報に関係する、保存済みのセッションスレッド情報を列挙する。 */
     listSessionCredentialThreads?(): Awaitable<
-      import("../session/session-storage-v6.js").SessionCredentialThreadInfo[]
+      import("../session/session-storage.js").SessionCredentialThreadInfo[]
     >;
     getSessionLifecycleOperation?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "getSessionLifecycleOperation"
     >["getSessionLifecycleOperation"];
     listPendingSessionLifecycleOperations?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "listPendingSessionLifecycleOperations"
     >["listPendingSessionLifecycleOperations"];
     getCrewDeletionStatus?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "getCrewDeletionStatus"
     >["getCrewDeletionStatus"];
   };
 /** セッションの作成・更新・削除と個別更新を公開する契約。 */
 export type SessionStorageWrite = AwaitableStorageMethods<
-  SessionStorageV6,
+  SessionStorage,
   | "insertSession"
   | "upsertSession"
   | "replaceSessions"
@@ -117,7 +117,7 @@ export type SessionStorageWrite = AwaitableStorageMethods<
 > &
   SessionStorageRead & {
     deleteSessionsForMaintenance?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "deleteSessionsForMaintenance"
     >["deleteSessionsForMaintenance"];
     listSessionFilePins?: SessionFilePinStorage["listSessionFilePins"];
@@ -127,15 +127,15 @@ export type SessionStorageWrite = AwaitableStorageMethods<
     updateSession?(session: Session): Awaitable<Session>;
     /** 対象世代などの更新条件が一致したセッションだけ、スレッド情報を差し替える。 */
     updateSessionThreadIfMatches?(
-      input: import("../session/session-storage-v6.js").SessionThreadPatchInput,
+      input: import("../session/session-storage.js").SessionThreadPatchInput,
     ): Awaitable<
-      import("../session/session-storage-v6.js").SessionThreadPatchResult | null
+      import("../session/session-storage.js").SessionThreadPatchResult | null
     >;
     /** 保存済みの実行状態が入力の条件と一致する場合に、実行メタデータを更新する。 */
     updateSessionRuntimeMetadataIfMatches?(
-      input: import("../session/session-storage-v6.js").SessionRuntimeMetadataPatchInput,
+      input: import("../session/session-storage.js").SessionRuntimeMetadataPatchInput,
     ): Awaitable<
-      | import("../session/session-storage-v6.js").SessionRuntimeMetadataPatchResult
+      | import("../session/session-storage.js").SessionRuntimeMetadataPatchResult
       | null
     >;
     /** 指定したセッションの世代に対してタイトルを保存する。 */
@@ -158,7 +158,7 @@ export type SessionStorageWrite = AwaitableStorageMethods<
       options: import("../../src-shared/session/session-execution-options.js").SessionExecutionOptions,
     ): Awaitable<void>;
     setSessionAdditionalDirectories?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "setSessionAdditionalDirectories"
     >["setSessionAdditionalDirectories"];
     /** セッション更新とターンの終端確定をまとめて保存する。 */
@@ -176,47 +176,47 @@ export type SessionStorageWrite = AwaitableStorageMethods<
       input: SessionRunningTurnStartInput,
     ): Awaitable<SessionRunningTurnStartResult>;
     appendSessionSteer?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "appendSessionSteer"
     >["appendSessionSteer"];
     beginSessionSteer?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "beginSessionSteer"
     >["beginSessionSteer"];
     settleSessionSteer?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "settleSessionSteer"
     >["settleSessionSteer"];
     patchSessionMetadata?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "patchSessionMetadata"
     >["patchSessionMetadata"];
     promoteSessionToOverallCoordinator?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "promoteSessionToOverallCoordinator"
     >["promoteSessionToOverallCoordinator"];
     beginSessionLifecycleOperation?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "beginSessionLifecycleOperation"
     >["beginSessionLifecycleOperation"];
     prepareSessionLifecycleCreation?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "prepareSessionLifecycleCreation"
     >["prepareSessionLifecycleCreation"];
     advanceSessionLifecycleOperation?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "advanceSessionLifecycleOperation"
     >["advanceSessionLifecycleOperation"];
     deleteSessionCrewForLifecycle?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "deleteSessionCrewForLifecycle"
     >["deleteSessionCrewForLifecycle"];
     appendSessionTerminal?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "appendSessionTerminal"
     >["appendSessionTerminal"];
     checkpointSessionRunMetadata?: AwaitableStorageMethods<
-      SessionStorageV6,
+      SessionStorage,
       "checkpointSessionRunMetadata"
     >["checkpointSessionRunMetadata"];
     /** Character 作成作業で使ったセッション実行状態を、入力に指定された条件に従って消去する。 */
@@ -235,7 +235,7 @@ export type SessionPinStorage = {
 
 /** セッションに紐づくファイルのピン留めを列挙・追加・解除する契約。 */
 export type SessionFilePinStorage = AwaitableStorageMethods<
-  SessionStorageV6,
+  SessionStorage,
   "listSessionFilePins" | "pinSessionFile" | "unpinSessionFile"
 >;
 
@@ -326,10 +326,10 @@ export type ModelCatalogStorageAsyncAccess = AwaitableStorageMethods<
 
 /** セッションターンを作成・更新し、直近のターンを参照できるストアの契約。 */
 export type SessionTurnStorageAccess = AwaitableStorageMethods<
-  SessionTurnStorageV6,
+  SessionTurnStorage,
   "createSessionTurn" | "updateSessionTurn" | "getLatestSessionTurn"
 > &
-  Pick<SessionTurnStorageV6, "close">;
+  Pick<SessionTurnStorage, "close">;
 /** 永続ストアが利用側へ公開する補助セッションの操作契約。 */
 export type AuxiliarySessionStorageAccess = AuxiliarySessionStorageAsyncAccess;
 /** 永続ストアが利用側へ公開する Character の操作契約。 */
@@ -345,17 +345,17 @@ export type PersistentStoreBundle = {
   appSettingsStorage: AppSettingsStorageAsyncAccess;
   activeModelCatalog: ModelCatalogSnapshot;
   sessions: Session[];
-  storageWorker: V6StorageWorkerBundle;
+  storageWorker: StorageWorkerBundle;
 };
 
 /** ストアと実行サービスの終了順序を Main から指定できるようにする。 */
 type PersistentStoreLifecycleDeps = {
   /** Worker が閉じる前に実行サービスの状態を解除する。 */
   onBeforeClose?(): void;
-  createV6StorageWorker?: typeof createV6StorageWorkerBundle;
+  createStorageWorker?: typeof createStorageWorkerBundle;
 };
 
-/** 稼働用 V6 DB は Worker が所有する。 */
+/** 稼働用 DB は Worker が所有する。 */
 export class PersistentStoreLifecycleService {
   /** 診断を受け取る Worker の生成経路と終了フックを受け取る。 */
   constructor(private readonly deps: PersistentStoreLifecycleDeps = {}) {}
@@ -365,9 +365,9 @@ export class PersistentStoreLifecycleService {
     dbPath: string,
     userDataPath = dirname(dbPath),
   ): Promise<PersistentStoreBundle> {
-    assertV6Path(dbPath);
+    assertDatabasePath(dbPath);
     const storageWorker = (
-      this.deps.createV6StorageWorker ?? createV6StorageWorkerBundle
+      this.deps.createStorageWorker ?? createStorageWorkerBundle
     )({ dbPath, userDataPath });
     const { stores } = storageWorker;
     try {
@@ -396,8 +396,8 @@ export class PersistentStoreLifecycleService {
   /** WAL 保守に失敗しても Worker は閉じる。 */
   async close(
     worker:
-      | (Pick<V6StorageWorkerBundle, "truncateWal"> & {
-          client: Pick<V6StorageWorkerBundle["client"], "close">;
+      | (Pick<StorageWorkerBundle, "truncateWal"> & {
+          client: Pick<StorageWorkerBundle["client"], "close">;
         })
       | null,
   ): Promise<void> {
@@ -414,10 +414,10 @@ export class PersistentStoreLifecycleService {
   /** Worker を閉じてから現用 DB と Character 保存先だけを初期化する。 */
   async recreate(
     dbPath: string,
-    worker: V6StorageWorkerBundle | null,
+    worker: StorageWorkerBundle | null,
     userDataPath = dirname(dbPath),
   ): Promise<PersistentStoreBundle> {
-    assertV6Path(dbPath);
+    assertDatabasePath(dbPath);
     await this.close(worker);
 
     const bootstrap = createAppDatabaseBootstrapWorker();
@@ -435,8 +435,8 @@ export class PersistentStoreLifecycleService {
 }
 
 /** 初期化と Reset が旧 DB を開いたり削除したりするのを防ぐ。 */
-function assertV6Path(dbPath: string): void {
-  if (basename(dbPath) !== APP_DATABASE_V6_FILENAME) {
-    throw new Error(`Persistent storage requires ${APP_DATABASE_V6_FILENAME}.`);
+function assertDatabasePath(dbPath: string): void {
+  if (basename(dbPath) !== APP_DATABASE_FILENAME) {
+    throw new Error(`Persistent storage requires ${APP_DATABASE_FILENAME}.`);
   }
 }

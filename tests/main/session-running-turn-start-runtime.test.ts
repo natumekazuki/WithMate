@@ -167,18 +167,6 @@ function createAdapter(
   };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "各送信で採用したCharacter定義を保存してからProviderへ渡し、実行中の変更は次の送信から反映する"
-// oracle = { type = "contract", ref = "src-electron/session/session-running-turn-start.ts" }
-// fault = "更新snapshotを保存前に送る、保存時に旧定義へ戻す、または実行中に再解決して同じTurnの定義が変わる"
-// observable = "Provider入力の本文とthread、送信時点の保存snapshot、次Turnの入力"
-// observation_boundary = "consumer"
-// scope = "SessionRuntimeService send-time Character definition"
-// lifecycle = "permanent"
-// impact = "長期Sessionに古い定義が残るか、Archive後や再起動後に採用した定義を再現できない"
-// distinction = "storage単体と異なり解決・保存・prompt合成・Provider dispatchを通した入力を観測する"
-// @end-test-value
 /** 更新済みのCharacter定義を永続化してから送信し、実行中に変わった定義は次回だけ使うことを確認する。 */
 it("送信時snapshotを先に保存し、Turn中の定義更新は次の送信で採用する", async () => {
   const oldSnapshot = createCharacterRuntimeSnapshot("Saved");
@@ -270,18 +258,6 @@ it("送信時snapshotを先に保存し、Turn中の定義更新は次の送信�
   assert.equal(second.messageCount, 4);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "定義の解決または送信開始保存に失敗した場合、Providerは動かず保存済みsnapshotと会話を維持する"
-// oracle = { type = "contract", ref = "src-electron/session/session-running-turn-start.ts" }
-// fault = "更新失敗を旧snapshotへのfallbackで隠して実行する、または保存失敗後もProviderをdispatchする"
-// observable = "runSessionTurnのreject、Provider呼出数、元Sessionのsnapshotとmessages"
-// observation_boundary = "consumer"
-// scope = "SessionRuntimeService Character failure admission"
-// lifecycle = "permanent"
-// impact = "利用者が更新反映済みと誤認したまま操作を実行する"
-// distinction = "CharacterStorageの例外検証ではなく送信入口からProvider副作用までの停止を検証する"
-// @end-test-value
 /** Character解決と開始時の永続化のどちらに失敗しても、既存snapshot・スレッドを維持してdispatchしない。 */
 it("Character解決またはsnapshot保存の失敗を送信成功へ読み替えない", async () => {
   for (const stage of ["resolve", "persist"] as const) {
@@ -330,18 +306,6 @@ it("Character解決またはsnapshot保存の失敗を送信成功へ読み替�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Characterを選ばず作成したneutral Sessionはcatalog解決なしで継続できる"
-// oracle = { type = "contract", ref = "src-electron/session/session-running-turn-start.ts" }
-// fault = "neutralを削除済みCharacterと誤認して既存会話を使用不可にする"
-// observable = "turn用Sessionとresolver呼出の有無"
-// observation_boundary = "consumer"
-// scope = "refreshSessionCharacterRuntimeSnapshot neutral"
-// lifecycle = "permanent"
-// impact = "Characterが0件の環境で作成したSessionが送信不能になる"
-// distinction = "通常Characterの更新とは異なる既存neutral契約を最小のresolver境界で守る"
-// @end-test-value
 /** Characterを持たない通常Sessionを、削除済みCharacterと誤認して再解決しない。 */
 it("snapshotなしneutral SessionはCharacterの再解決を行わない", async () => {
   const session = createSession({
@@ -356,16 +320,6 @@ it("snapshotなしneutral SessionはCharacterの再解決を行わない", async
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常Turnは開始日時をProviderへ渡し、設定OFFとauthoringでは日時を渡さない"
-// oracle = { type = "contract", ref = "docs/design/prompt-composition.md" }
-// fault = "現在日時が欠落するか設定/Session種別を無視して送信する"
-// observable = "Provider runSessionTurnが受け取るcurrentDateTime"
-// observation_boundary = "consumer"
-// scope = "SessionRuntimeServiceの現在日時入力"
-// lifecycle = "permanent"
-// @end-test-value
 /** 通常Turnでのみ設定に従って日時を渡し、無効設定とauthoringでは送らないことを確認する。 */
 it("開始時の現在日時を通常Turnの設定に従って渡す", async () => {
   for (const [sessionKind, enabled] of [
@@ -402,17 +356,6 @@ it("開始時の現在日時を通常Turnの設定に従って渡す", async () 
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "invalid authoring snapshotの専用metadata transactionが失敗した場合はcomposer、thread invalidation、running開始保存、providerへ進まない"
-// oracle = { type = "adr", ref = "ADR-010#Authoring-snapshot-lifecycle" }
-// fault = "snapshot/thread clearがcommitできていないのにvalidationまたはprovider外部副作用を開始する"
-// observable = "composer・invalidation・running保存・provider・turnの呼出フラグ"
-// observation_boundary = "component-behavior"
-// scope = "SessionRuntimeService.runSessionTurn"
-// lifecycle = "permanent"
-// distinction = "running開始transactionではなくcomposerより前の専用metadata transaction failure timingを観測する"
-// @end-test-value
 /** authoringの無効snapshotを保存から除去できない場合は、添付の検証にも実行開始にも進まない。 */
 it("invalid authoring snapshotのmetadata clear失敗時はcomposerもthread invalidationも開始しない", async () => {
   const oldSnapshot = createCharacterRuntimeSnapshot("Old");
@@ -477,17 +420,6 @@ it("invalid authoring snapshotのmetadata clear失敗時はcomposerもthread inv
   assert.equal(runningTurnCreated, false);
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "invalid authoring snapshotは専用metadata transactionで永続clearし、thread cache無効化後のcomposer validationが失敗してもclear済み状態を維持する"
-// oracle = { type = "adr", ref = "ADR-010#Authoring-snapshot-lifecycle" }
-// fault = "composer validation失敗時に古いsnapshotまたはprovider threadを永続状態やprocess-local cacheへ残す"
-// observable = "永続Sessionのsnapshot/thread/messages/runStateとinvalidation・provider呼出履歴"
-// observation_boundary = "component-behavior"
-// scope = "SessionRuntimeService.runSessionTurn"
-// lifecycle = "permanent"
-// distinction = "metadata transaction failureではなく、clear commit後のcomposer validation failureとuser message非保存を観測する"
-// @end-test-value
 /** 無効snapshotとthreadを先に永続解除し、後続の添付検証が失敗しても解除済み状態を残す。 */
 it("invalid authoring snapshotはcomposerより前に永続clearし、validation失敗後もclear済み状態を維持する", async () => {
   const oldSnapshot = createCharacterRuntimeSnapshot("Old");
@@ -570,17 +502,6 @@ it("invalid authoring snapshotはcomposerより前に永続clearし、validation
   ]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "authoring snapshotの専用clear commit後にthreadをinvalidateし、composerとrunning開始保存の成功後だけproviderをdispatchする"
-// oracle = { type = "adr", ref = "ADR-010#Authoring-snapshot-lifecycle" }
-// fault = "snapshot clearのcommit前にthreadをinvalidateするか、古いthreadを保持したままproviderを開始する"
-// observable = "metadata clearからterminalまでのevent順序と保存Session"
-// observation_boundary = "component-behavior"
-// scope = "SessionRuntimeService.runSessionTurn"
-// lifecycle = "permanent"
-// distinction = "composer validation failureではなく、metadata clear、invalidation、composer、running開始、provider、terminalの成功順序を観測する"
-// @end-test-value
 /** 専用解除、thread無効化、入力検証、開始保存を順に経てからdispatchし、終端を汎用経路で保存することを確認する。 */
 it("snapshot clearをcommitしてthreadをinvalidateした後にproviderをdispatchし、terminal状態はgeneric経路で保存する", async () => {
   const oldSnapshot = createCharacterRuntimeSnapshot("Old");

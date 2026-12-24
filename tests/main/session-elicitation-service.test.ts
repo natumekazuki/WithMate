@@ -24,18 +24,6 @@ function createLiveRunState(): LiveSessionRunState {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "本文質問の範囲消失時は古い位置を破棄し、tool受信位置と確定範囲を保存用message正規化で保持する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: elicitationRecords" }
-// fault = "本文質問を末尾に重複追加する、別IDの補正を適用する、または保存時に質問位置を失う"
-// observable = "live recordの位置、final範囲適用後にnormalizeした永続record"
-// observation_boundary = "consumer"
-// scope = "question placement persistence"
-// lifecycle = "permanent"
-// impact = "終了後・再読込後に質問履歴の順序が変わる"
-// distinction = "provider rangeとrendererの単体検査ではserviceのrecord生成、範囲補正helper、保存用正規化それぞれの位置契約を確認できない"
-// @end-test-value
 /** 本文の範囲が消えたときは古い位置を捨て、確定範囲と tool の受信位置を保存用履歴へ反映する。 */
 test("質問のsource範囲とtool受信位置を永続recordへ保持する", async () => {
   let state = {
@@ -114,18 +102,6 @@ test("質問のsource範囲とtool受信位置を永続recordへ保持する", a
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じturnの非同期質問と既存RPCフォームを独立に回答・失効でき、秘密の入力値を記録へ残さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms" }
-// fault = "後の質問が既存要求を上書きするか、別要求を解決するか、フォームの秘密値を履歴へ保存する"
-// observable = "live質問一覧、各待機Promiseの回答、保存用message正規化後の質問記録"
-// observation_boundary = "consumer"
-// scope = "SessionElicitationService multiple requests and terminal history"
-// lifecycle = "permanent"
-// impact = "未回答の質問が失われる、古い要求へ誤送信する、または秘密入力が履歴へ残る"
-// distinction = "型検査では同一turn内の並行要求の所有と保存境界を確認できない"
-// @end-test-value
 /** 同じ turn の別方式の質問を個別に解決し、回答や秘密の既定値を履歴に残さない。 */
 test("複数質問を独立に解決しフォーム入力値を履歴へ保存しない", async () => {
   let state = createLiveRunState();
@@ -239,18 +215,6 @@ test("複数質問を独立に解決しフォーム入力値を履歴へ保存�
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非同期フォーム回答は対象turnの通常入力受付成功後だけ送信済みになり、失敗時は同じフォームから再試行できる"
-// oracle = { type = "contract", ref = "src-electron/session/session-elicitation-service.ts" }
-// fault = "送信失敗を成功扱いしてフォームを閉じる、重複送信を許す、または回答を別turnへ振り替える"
-// observable = "送信先turnと本文、通知signal、live質問と履歴status、resolve公開APIの成否"
-// observation_boundary = "consumer"
-// scope = "SessionElicitationService async answer acknowledgment"
-// lifecycle = "permanent"
-// impact = "回答の消失や重複を利用者に成功と表示する"
-// distinction = "adapterのsteer testではフォーム状態と送信結果の対応は検証できない"
-// @end-test-value
 /** 未受付が確定した場合を扱う。送達不明とは異なり、元のフォームから再試行できる。 */
 test("非同期回答は受付後に確定し失敗時はフォームを維持する", async () => {
   let state = createLiveRunState();
@@ -341,18 +305,6 @@ test("非同期回答は受付後に確定し失敗時はフォームを維持�
   assert.equal(notification.aborted, true);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "turn終了と送信中の回答受付が競合しても操作を失効し、受付結果を待って履歴状態を確定する"
-// oracle = { type = "contract", ref = "src-electron/session/session-elicitation-service.ts" }
-// fault = "終端で早期に待機を解放して受付成功を未回答として保存するか、失効後に再送する"
-// observable = "live操作の除去、待機Promiseのsettlement、受付結果ごとの最終record status"
-// observation_boundary = "consumer"
-// scope = "SessionElicitationService turn-end answer race"
-// lifecycle = "permanent"
-// impact = "回答済み状態を誤保存する、または終了済みturnへ重複送信する"
-// distinction = "通常の回答成功とabort単体testでは同時進行時の保存境界を保証できない"
-// @end-test-value
 /** turn 終端で操作欄は閉じても、送信中の回答の履歴は受付結果が出るまで確定しない。 */
 test("終了時に送信中だった回答の受付結果を待って記録を確定する", async () => {
   for (const succeeds of [true, false]) {
@@ -420,18 +372,6 @@ test("終了時に送信中だった回答の受付結果を待って記録を�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "表示中のnative Codex質問だけを通知し、回答・取消・resetで通知の待機期間を終了する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications" }
-// fault = "MCPや他providerを誤通知するか、入力解決後も通知signalが有効なまま残る"
-// observable = "通知callback時のlive request、callback回数、signal.abortedと待機の応答"
-// observation_boundary = "consumer"
-// scope = "SessionElicitationService question notification lifecycle"
-// lifecycle = "permanent"
-// impact = "回答済みの古い質問通知が表示され、利用者が誤った会話へ戻る"
-// distinction = "通知設定の非同期読込みと入力の解決をつなぐsignalの寿命は型検査や通知単体testでは検証できない"
-// @end-test-value
 /** Codex の該当質問だけ通知し、回答・中止・リセットのどの経路でも通知を失効させる。 */
 test("Codex質問の表示から解決までを通知signalの有効期間とする", async () => {
   for (const settlement of ["answer", "abort", "reset"] as const) {

@@ -242,18 +242,6 @@ function baseApi(): NonNullable<PaneProps["api"]> {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Filesは表示時に最新の展開済み階層を取得し、更新中と失敗時に読む位置と内容を保ち、削除された子孫を除去する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Files更新時の取得対象・閲覧状態保持・失敗と削除" }
-// fault = "更新でtreeを初期化する、読込失敗を空にする、削除directoryのcacheを復活させる、または未展開directoryまで走査する"
-// observable = "tree行、focus対象、scrollTop、directory取得path、errorと再試行後の内容"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane event refresh"
-// lifecycle = "permanent"
-// impact = "外部変更を反映しつつ閲覧中のファイル階層とkeyboard操作を継続する"
-// distinction = "単発のdirectory展開やPin操作では検出できない更新・削除・失敗の連携を検証する"
-// @end-test-value
 /** 展開済みの階層だけを更新し、フォーカスとスクロールを保持する。取得失敗時は表示を残し、再試行で削除済みの子孫を除く。 */
 test("Filesの更新は展開と読む位置を保ち削除と取得失敗を区別する", async () => {
   const api = baseApi();
@@ -307,18 +295,6 @@ test("Filesの更新は展開と読む位置を保ち削除と取得失敗を区
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Filesの更新中と更新後もPin操作のfocusを保持し、取得待ちには保存せず、利用者が移したfocusを奪わない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Filesの同一owner／root更新とPin keyboard操作" }
-// fault = "Pin取得待ちでnative disabledにしてfocusを落とす、取得待ちに保存する、または更新応答で別controlからfocusを奪う"
-// observable = "取得待ちのdisabled属性・aria-disabledと保存回数、roots・directory応答後のactiveElement identity、保存対象、展開中の子行"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane refresh control focus"
-// lifecycle = "permanent"
-// impact = "更新後のkeyboard操作が意図したPinを変更し、誤ってdirectory開閉やpreviewを実行しない"
-// distinction = "既存の行先頭buttonのfocus確認では区別できない、同じ行の複数controlと遅延応答を検証する"
-// @end-test-value
 /** 更新待ちのPinボタンはフォーカス可能なまま保存を拒み、完了後も同じ要素を保つ。待機中に利用者が移したフォーカスは奪わない。 */
 test("Filesの更新はPin controlのfocusと利用者のfocus移動を保つ", async () => {
   const api = baseApi();
@@ -420,19 +396,10 @@ test("Filesの更新はPin controlのfocusと利用者のfocus移動を保つ", 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "多数の前方追加を伴うFiles更新は閲覧位置と行またはPinのfocusを保持し、削除やowner切替では古いfocusを引き継がない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Filesの同一owner／root更新時のfocus・scroll保持とowner境界" }
-// fault = "仮想範囲の移動時にfocus中のcontrolをunmountする、または削除行や旧ownerのfocusを同名の別対象へ移す"
-// observable = "更新前後のactiveElement identityとscrollTop、削除とowner変更後のfocus、focusされたcontrolのopen／Pin保存結果"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane virtualized refresh focus"
-// lifecycle = "permanent"
-// impact = "自動更新だけでkeyboard操作の起点を失ったり別Sessionの対象を操作したりすることを防ぐ"
-// distinction = "少数行のfocus確認では通らないoverscanを超える前方追加を、実際の仮想化と二種類のcontrolで確認する"
-// @end-test-value
-/** 仮想一覧の前に大量追加されても同じ行またはPinへフォーカスと閲覧位置を補正し、行削除やSession切替で古いフォーカスを復元しない。 */
+/**
+ * 仮想一覧の前に大量追加されても同じ行またはPinへフォーカスと閲覧位置を補正し、行削除やSession切替で古いフォーカスを復元しない。
+ * 仮想一覧の先読み範囲を超える行数を挿入し、フォーカス中の行を元の描画範囲から外す。
+ */
 test("Filesの多数前方追加で行とPinのfocusを保持し削除とowner切替では引き継がない", async () => {
   for (const control of ["file", "pin"] as const) {
     const api = baseApi();
@@ -525,18 +492,6 @@ test("Filesの多数前方追加で行とPinのfocusを保持し削除とowner�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非表示のFilesとPinは取得を始めず、再表示で更新し、重複通知は一つの後続更新へまとめ、折りたたみとowner切替を保つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Explorer表示時更新・通知集約・owner境界" }
-// fault = "hiddenでI/Oを始める、通知ごとに並行取得する、非表示後に子孫取得を続ける、または旧ownerのtreeを表示する"
-// observable = "roots・Pin・directoryの取得回数とowner、遅延応答後のtreeとPin行の内容"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane refresh lifecycle"
-// lifecycle = "permanent"
-// impact = "不可視の余分なI/OとSessionを跨いだ誤表示を防ぐ"
-// distinction = "表示切替と未解決requestを組み合わせたlifecycleは型検査や単発取得testでは保証できない"
-// @end-test-value
 /** 非表示では取得せず、連続通知を後続1回に集約する。待機中に非表示またはSession切替が起きても、旧取得から探索や表示を継続しない。 */
 test("Filesの非表示と重複通知とowner切替を未解決request越しに扱う", async () => {
   const api = baseApi();
@@ -695,16 +650,6 @@ test("Filesの非表示と重複通知とowner切替を未解決request越しに
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "FilesはPinを兄弟の第一ソート条件とし、閉じた祖先のPinも本文やdirectoryの追加取得なしで一覧から開ける"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Explorer Pin" }
-// fault = "folder優先がPinより上位になる、同条件の順序を崩す、または未展開のPinを一覧から欠落させる"
-// observable = "描画されたtree rowの順序、Pinned Onlyの行とpressed state、open callback、directory取得回数"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane Pin sorting and filtering"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同じ階層ではPinを優先して並べ、未展開フォルダーの深いPinも追加取得せずPinned Onlyから開ける。 */
 test("Pin優先と深いPin一覧はdirectoryの追加取得なしで切り替わる", async () => {
   const api = baseApi();
@@ -751,18 +696,6 @@ test("Pin優先と深いPin一覧はdirectoryの追加取得なしで切り替�
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "閉じた祖先配下のdirectory Pinは取得応答が遅れても一度の選択で通常treeの対象まで展開・scroll・focusできる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Explorer Pin" }
-// fault = "取得Promise完了をReact state反映完了とみなし、祖先取得後に展開を中断する"
-// observable = "directory取得path、filterのpressed state、対象の展開iconと子行、scrollTop、document.activeElement"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane asynchronous pinned directory reveal"
-// lifecycle = "permanent"
-// impact = "未展開の深いdirectoryへのPinからの到達とkeyboard操作の継続を保証する"
-// distinction = "file Pinの直接openや型検査では検出できない、非同期取得とReact描画・仮想tree移動の連携を検証する"
-// @end-test-value
 /** 閉じた祖先の取得を挟んでも、フォルダーPinの一度の選択で通常ツリーへ戻り、対象以下を開いてスクロールしフォーカスする。 */
 test("遅延取得でもdirectory Pinを一度選択すれば対象まで展開しfocusする", async () => {
   const api = baseApi();
@@ -804,18 +737,6 @@ test("遅延取得でもdirectory Pinを一度選択すれば対象まで展開�
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Pin directoryの祖先取得に失敗したらerrorを表示して子孫取得を停止し、再選択で取得を再試行できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Explorer Pin" }
-// fault = "取得失敗を成功として子孫へ進める、失敗を隠す、または失敗cacheで再試行を妨げる"
-// observable = "alert、directory取得path、再選択後の対象focusと子行"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane pinned directory load failure recovery"
-// lifecycle = "permanent"
-// impact = "filesystem取得失敗を利用者へ伝え、Pinを失わず対象へ再到達できる"
-// distinction = "Pin保存失敗のtestでは通らないdirectory取得の失敗と再選択の連携を確認する"
-// @end-test-value
 /** 祖先ディレクトリの取得失敗を表示して子孫の取得を止め、Pinを選び直せば同じ祖先から再試行できる。 */
 test("Pin directoryの取得失敗を表示して停止し再選択で回復する", async () => {
   const api = baseApi();
@@ -856,18 +777,6 @@ test("Pin directoryの取得失敗を表示して停止し再選択で回復す�
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "directory Pinの展開途中でSessionまたはroot revisionが変わったら旧取得結果を新treeへ適用せず、新しい展開・focusを保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Explorer PinのSession／root変更前の遅延応答" }
-// fault = "旧directory応答から子孫の取得を続ける、旧行を新treeへ追加する、または新しい選択のfocusを奪う"
-// observable = "API requestのSessionとpath、切替後のtree行とdocument.activeElement"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane pinned directory reveal owner boundary"
-// lifecycle = "permanent"
-// impact = "Sessionやrootを切り替えた利用者へ旧対象の内容や移動を持ち込まない"
-// distinction = "Pin一覧と保存の旧応答testでは通らないdirectory revealの継続処理を制御Promiseで確認する"
-// @end-test-value
 /** Sessionまたはルートの世代が変わると、旧フォルダー取得の遅延応答を捨て、新しいツリーとフォーカスを維持する。 */
 test("Pin directoryの旧応答はSessionとroot revisionの切替後へ展開を持ち込まない", async () => {
   for (const change of ["session", "roots"] as const) {
@@ -916,16 +825,6 @@ test("Pin directoryの旧応答はSessionとroot revisionの切替後へ展開�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Pin保存失敗後も対象と解除操作のfocusを保ち、再取得成功まで解除を再送せず、最後の解除ではfilterへfocusを戻す"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Explorer Pin" }
-// fault = "失敗で行を消す、失敗・再取得中に解除を再送するかnative disabledでfocusを落とす、または最後の解除でfocusが失われる"
-// observable = "alert、Pin行、Unpinのdisabled属性・aria-disabled・focus、解除request、最後のdocument.activeElement"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane Pin failure recovery and unpin"
-// lifecycle = "permanent"
-// @end-test-value
 /** 利用不可Pinの解除失敗は行とフォーカスを失わず、再取得成功まで解除を再送しない。最後のPinを解除したらフィルターへ戻る。 */
 test("利用不可Pinの解除失敗を保持し再取得後に解除できる", async () => {
   const api = baseApi();
@@ -1006,18 +905,6 @@ test("利用不可Pinの解除失敗を保持し再取得後に解除できる",
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "仮想化されたPin一覧の中間解除後は次のPin、末尾解除後は直前のPinへfocusを保ち連続操作できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Explorer Pinのkeyboard操作" }
-// fault = "一覧全体の行indexと描画範囲内のindexを混同し、解除後のfocusを離れたPinやfilterへ移す"
-// observable = "中間と末尾の解除後のdocument.activeElementのaccessible nameと解除対象の消失"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerPane virtualized Pin list focus"
-// lifecycle = "permanent"
-// impact = "多数Pinをkeyboardで連続解除するときの操作位置を維持する"
-// distinction = "少数Pinのempty確認や型検査では観測できない、scroll途中の仮想化とfocusの連携を確認する"
-// @end-test-value
 /** 仮想Pin一覧で中間の解除後は次のPin、末尾の解除後は手前のPinへフォーカスを渡す。 */
 test("仮想Pin一覧の中間と末尾を解除して隣接Pinへfocusを保つ", async () => {
   const api = baseApi();
@@ -1075,16 +962,6 @@ test("仮想Pin一覧の中間と末尾を解除して隣接Pinへfocusを保つ
   });
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "旧Sessionで開始したPin取得と保存の遅延応答は現在表示中の別SessionのPin状態を書き換えない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: File Explorer Pin" }
-// fault = "Session切替後の遅いlistまたはpin成功を現Sessionへ適用する"
-// observable = "切替前後のPinned Only行のpathとPin API requestのsession ID"
-// observation_boundary = "component-behavior"
-// scope = "useSessionFilePins asynchronous owner boundary"
-// lifecycle = "permanent"
-// @end-test-value
 /** 別Sessionへ移った後に、旧SessionのPin一覧や保存の応答が届いても現在の一覧へ反映しない。 */
 test("遅いPin取得と保存を別Sessionに表示しない", async () => {
   const api = baseApi();

@@ -26,19 +26,10 @@ const resolveEnvironment: typeof resolveOpenCodeEnvironment = async (
   env: options.env ?? {},
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "起動通知は指定loopbackのHTTP endpointだけを受け付け、credentialやpathを含む外部endpointを拒否する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/879" }
-// fault = "起動JSONのURLを未検証でclientへ渡す"
-// observable = "URL解析結果と不正URLに対する例外"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode transport startup endpoint"
-// lifecycle = "permanent"
-// impact = "server passwordが外部endpointへ漏れる"
-// distinction = "型検査は外部JSONのURLの意味を検査しない。高速な純粋境界検証である"
-// @end-test-value
-/** 起動通知では IPv4 ループバックの HTTP オリジンだけを採用し、認証情報・パス・クエリ付きの URL も拒否する。 */
+/**
+ * 起動通知では IPv4 ループバックの HTTP オリジンだけを採用し、認証情報・パス・クエリ付きの URL も拒否する。
+ * 通知された宛先には、このサーバー専用のパスワードを送る。
+ */
 test("OpenCode startup URL is restricted to owned IPv4 loopback", () => {
   assert.equal(
     parseOpenCodeServerUrl({ url: "http://127.0.0.1:12345" }),
@@ -57,19 +48,10 @@ test("OpenCode startup URL is restricted to owned IPv4 loopback", () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "同じDBの起動を直列化し、native DB指定を追加せず、clientはランダムpasswordで認証し、通常設定を引き継ぎ、実closeだけでwhenClosedを解放する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/902" }
-// fault = "DB bootstrapを並行開始する、global passwordを継承する、通常設定を失う、cleanup timeoutで終了確認を成立させる"
-// observable = "spawn options、HTTP Authorization、spawn回数、close失敗とwhenClosed未解決後の実close解決"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode owned transport"
-// lifecycle = "permanent"
-// impact = "DB migration競合、利用者のnative設定喪失、cleanup前の再実行が起きる"
-// distinction = "fake owned childとローカルHTTPで非同期の公開契約を検証し、有料モデルや実CLI起動は不要"
-// @end-test-value
-/** 同じ DB の起動を直列化し、各子プロセス固有のパスワードで認証しながら、実際の終了通知までクリーンアップ済みと扱わない。 */
+/**
+ * 同じ DB の起動を直列化し、各子プロセス固有のパスワードで認証しながら、実際の終了通知までクリーンアップ済みと扱わない。
+ * 並行して起動すると、同じ DB に対するマイグレーションが競合する。
+ */
 test("OpenCode authenticates, serializes bootstrap and preserves cleanup confirmation", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-opencode-日本語 "),
@@ -200,18 +182,6 @@ test("OpenCode authenticates, serializes bootstrap and preserves cleanup confirm
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "子processの起動失敗と起動通知前終了をstartのrejectで伝え、owned cleanupを完了し、未処理rejectをMainへ漏らさない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
-// fault = "起動失敗を握り潰す、所有processを解放しない、または別の未処理rejectを発生させる"
-// observable = "startの拒否理由、terminate/release回数、whenClosed解決、unhandledRejectionの件数"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode transport startup failure and owned cleanup"
-// lifecycle = "permanent"
-// impact = "通常のprovider起動失敗がMainのfatal障害として重複記録され診断を誤らせる"
-// distinction = "成功起動の既存testや型検査では複数Promiseの非同期rejectを観測できない。実CLIなしの2故障ケースで境界を保護する"
-// @end-test-value
 /** 起動失敗と準備前終了のどちらも元のエラーで拒否され、終了要求と所有権解放は一度ずつで未処理の拒否が残らない。 */
 test("OpenCode startup failures are handled and release owned processes", async () => {
   const directory = await mkdtemp(
@@ -285,18 +255,6 @@ test("OpenCode startup failures are handled and release owned processes", async 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "native環境の解決失敗はserverを起動せず所有外processを停止せずに利用側へ失敗を返す"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/902" }
-// fault = "version不一致の環境解決失敗後にserverを起動するかcleanup対象を勝手に取得する"
-// observable = "startのreject、owned spawn呼出数、whenClosedの解決"
-// observation_boundary = "public-boundary"
-// scope = "OpenCode native environment preflight"
-// lifecycle = "permanent"
-// impact = "対応外CLIによる既存DB変更やPC側processの停止が起きる"
-// distinction = "型検査では非同期環境解決失敗時のprocess副作用を検出できず、fake境界で高速に検証する"
-// @end-test-value
 /** 対応外 CLI と分かった時点で起動を拒否し、管理対象のサーバープロセスを取得しないことを確認する。 */
 test("OpenCode environment failure does not acquire a server process", async () => {
   let spawned = 0;

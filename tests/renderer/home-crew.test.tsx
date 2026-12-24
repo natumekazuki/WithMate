@@ -135,17 +135,6 @@ function setup() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Crewは通常失敗と旧interruptedの子SessionをFailedとして一つに集計し、各Sessionへの移動を保つ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window の Crewの集計と MonitorのFailed状態" }
-// fault = "再起動の失敗を別集計にするか、同じ失敗状態の別Sessionを一つの操作対象にする"
-// observable = "子孫のaccessible件数と展開後の個別状態、選んだSessionのopen先"
-// observation_boundary = "component-behavior"
-// scope = "HomeCrewPanelでの混在する失敗の投影・展開・移動"
-// lifecycle = "permanent"
-// distinction = "projection単体の状態名だけでなく別Sessionのgroupと個別操作を観測する"
-// @end-test-value
 /** 通常失敗と旧形式の中断を同じ失敗件数に数えても、各Sessionへ個別に移動できることを確かめる。 */
 test("Crew groups legacy interrupted and ordinary failures without merging their navigation", async () => {
   const { dom, element, root, dispose } = setup();
@@ -205,18 +194,6 @@ test("Crew groups legacy interrupted and ordinary failures without merging their
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Crewは開いたMainを含むrootを保存順に載せ、closed Mainの枝・検索経路と独立したAux操作を保持し、状態集計とメニュー対象を本人またはAuxと混同しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window の Crew（掲載、検索、集計、個別操作）" }
-// fault = "閉じた祖先・葉を省く、検索展開が手動展開を上書きする、本人・Auxを子孫件数に足す、または操作を違う会話へ送る"
-// observable = "表示titleと順序、展開の開閉、集計の内訳と合算数、open先とmenuのidentity、操作失敗のalert"
-// observation_boundary = "component-behavior"
-// scope = "HomeCrewPanelの保存階層・集計・検索・独立操作。実Window生成とnative menuは対象外"
-// lifecycle = "permanent"
-// impact = "閉じた枝を含め必要な会話に辿り、正しいMain/Auxiliaryを選択できる"
-// distinction = "Monitorの状態別一覧や純粋projectionの検査では、検索解除・独立disclosure・incarnation付きmenu配送を観測できない"
-// @end-test-value
 /** 階層の開閉と検索前後の展開を保ち、MainとAuxiliaryを別々に開き、メニューと集計の対象を区別する。 */
 test("Crewは閉じた階層と検索解除後の展開を保ち、対象別にMain/Auxとmenuを操作する", async () => {
   const { dom, element, root, dispose } = setup();
@@ -423,18 +400,6 @@ test("Crewは閉じた階層と検索解除後の展開を保ち、対象別にM
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Crew保有snapshotは現在世代の全page成功後だけ置き換わり、遅延応答・後続page失敗・進まないcursorでは前回の完全な一覧と再試行を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window の Crew（再取得と全pageの反映）" }
-// fault = "最初のpageや無効化済みsnapshotを表示する、同じcursorでループする、または部分失敗で前回表示を消す"
-// observable = "hook consumerの表示IDとerror、再取得のcursor列、retry後の一覧"
-// observation_boundary = "consumer"
-// scope = "useHomeCrewの複数page、購読による世代失効、tab再表示、失敗からの復旧"
-// lifecycle = "permanent"
-// impact = "読み込み途中の枝を全件と誤認せず、失敗中も前回の一覧から会話を探せる"
-// distinction = "Mainのpage単体や純粋projectionではRenderer側の世代・集約・retry境界を検査できない"
-// @end-test-value
 /** 全ページが揃うまで旧一覧を保持し、遅延応答・失敗・停止カーソルを回復可能に扱う。 */
 test("Crewは全pageが揃ってから更新し、部分失敗や旧世代の結果を表示しない", async () => {
   const { dom, element, root, dispose } = setup();

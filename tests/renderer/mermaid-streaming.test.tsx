@@ -6,18 +6,6 @@ import { JSDOM } from "jsdom";
 import { MermaidDiagram } from "../../src/ui/markdown/markdown-code.js";
 import { MarkdownRenderContext } from "../../src/ui/markdown/markdown-context.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mermaidの再計算中は前のSVGと画像resourceを保持し、取消した計算を採用せず最終errorを本文内だけで明示する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: Streaming projection" }
-// fault = "source更新で表示中SVGや画像を消す、stale計算で新図を上書きする、resourceを早期解放する、最終errorを古い図で隠す、またはrendererが本文外へerror SVGを残す"
-// observable = "実parserのreject完了後のSVGのDOM同一性・内容・IDと本文内の所有範囲、aria-busy、resolver signal、解放URI、最終errorと原文"
-// observation_boundary = "component-behavior"
-// scope = "MermaidDiagramと実Mermaid rendererのsource更新・画像・未確定error後の追記と終了境界"
-// lifecycle = "permanent"
-// impact = "読み進めている図と画像を保持し、未完了と失敗を成功に見せず最新の図だけを表示する"
-// distinction = "viewport操作と画像変換単体の既存testでは通らない実componentの非同期再描画とresource所有を小さな図で確認する"
-// @end-test-value
 /** Mermaid の再計算と配信中の構文エラーでは既存 SVG と画像を保持し、取消結果を解放して、確定したエラーでは本文内のエラーと原文だけを表示することを確認する。 */
 test("Mermaidは再計算中の図を保持しstale結果を捨て最終errorを表示する", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {

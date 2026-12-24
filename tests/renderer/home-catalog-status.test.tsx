@@ -10,18 +10,6 @@ import {
   type HomeCharactersPanelProps,
 } from "../../src/home/HomeCharactersPanel.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Charactersは再取得中と取得失敗後も取得済みcardのfocusとscrollを保持し、取得失敗からRetryできる"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "loading/errorで既知の一覧DOMを置換し、閲覧位置とfocusを失うか、取得失敗から再試行できない"
-// observable = "初回loading status、同一cardとlistのDOM identity、activeElementとscrollTop、error理由とRetry callback、正常0件の空本文"
-// observation_boundary = "component-behavior"
-// scope = "HomeCharactersPanelの初回取得・再取得・失敗・再試行・正常0件"
-// lifecycle = "permanent"
-// impact = "別Windowから戻った際に閲覧中Characterとkeyboard操作位置を失う"
-// distinction = "型checkや既存New Session testは管理一覧のfocusとscroll保持を検出しない。小さなDOM遷移testで継続的な閲覧契約を確認する"
-// @end-test-value
 /** 既知のキャラクターカードを再取得・エラー中も残し、再試行や正常な空状態への遷移を確認する。 */
 test("Characters keeps the known catalog mounted through refresh and retry", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');

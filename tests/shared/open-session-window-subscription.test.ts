@@ -59,16 +59,6 @@ test("open Session Window 一覧の初回取得失敗を error として反映�
   assert.deepEqual(appliedStates, [{ status: "error", sessionIds: [] }]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "購読更新後の遅い初回取得失敗はloaded stateをerrorへ巻き戻さない"
-// oracle = { type = "contract", ref = "open session window subscription ordering" }
-// fault = "初回取得失敗が購読で受け取ったsession idsを消す"
-// observable = "applied open-window states"
-// observation_boundary = "public-boundary"
-// scope = "open-session-window-stale-error"
-// lifecycle = "permanent"
-// @end-test-value
 /** 購読が先に新しい ID を通知したら、遅れて失敗した初回取得で loaded を上書きしない。 */
 test("購読更新後の初回取得失敗は loaded state を error へ戻さない", async () => {
   const appliedStates: OpenSessionWindowIdsState[] = [];
@@ -106,16 +96,6 @@ test("購読更新後の初回取得失敗は loaded state を error へ戻さ�
   ]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "初回取得失敗後の購読更新はloaded stateへ復帰させる"
-// oracle = { type = "contract", ref = "open session window subscription recovery" }
-// fault = "取得失敗後に有効な購読更新を無視しerror表示を維持する"
-// observable = "recovered state and session ids"
-// observation_boundary = "public-boundary"
-// scope = "open-session-window-recovery"
-// lifecycle = "permanent"
-// @end-test-value
 /** 初回失敗で error になった後も購読は有効で、次の ID 通知で loaded に復帰する。 */
 test("初回取得失敗後も購読更新で loaded state へ復帰する", async () => {
   const appliedStates: OpenSessionWindowIdsState[] = [];

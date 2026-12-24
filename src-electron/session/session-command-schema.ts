@@ -1,5 +1,4 @@
 import type { DatabaseSync } from "node:sqlite";
-import { LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES } from "../../src-shared/session/session-command.js";
 import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
 import {
   isRevocationState,
@@ -12,7 +11,7 @@ export const CREATE_SESSION_COMMAND_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS session_commands (
     position INTEGER PRIMARY KEY,
     execution_id TEXT NOT NULL UNIQUE,
-    main_id TEXT NOT NULL REFERENCES sessions_v6(id) ON DELETE CASCADE,
+    main_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     state TEXT NOT NULL CHECK (state IN (
       'waiting', 'running', 'stopping', 'completed', 'canceled', 'stopped',
       'start_failed', 'interrupted', 'unknown', 'save_failed'
@@ -22,7 +21,10 @@ export const CREATE_SESSION_COMMAND_SCHEMA_SQL = `
     receipt_id TEXT,
     resume_pending INTEGER NOT NULL DEFAULT 0,
     publish_pending INTEGER NOT NULL DEFAULT 0,
-    process_group INTEGER
+    process_group INTEGER,
+    error_acknowledged INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    retry_of TEXT
   );
   CREATE INDEX IF NOT EXISTS session_commands_active
     ON session_commands(state, position) WHERE state IN ('waiting', 'running', 'stopping');
@@ -37,25 +39,6 @@ export const CREATE_SESSION_COMMAND_SCHEMA_SQL = `
     CASE WHEN state = 'waiting' THEN position ELSE -position END
   );
 `;
-/** 旧版で定期確認間隔を持たない未終端コマンド予約と未実行待機行にだけ固定 30 分を補う。終端済み履歴は書き換えない。 */
-export function migrateLegacySessionCommandCheckInMinutes(
-  db: DatabaseSync,
-): void {
-  db.prepare(
-    `UPDATE session_schedules_v9
-     SET definition_json = json_set(definition_json, '$.input.checkInMinutes', ?)
-     WHERE state IN ('active', 'paused')
-       AND json_type(definition_json, '$.input.command') = 'text'
-       AND json_type(definition_json, '$.input.checkInMinutes') IS NULL`,
-  ).run(LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES);
-  db.prepare(
-    `UPDATE session_commands
-     SET result_json = json_set(result_json, '$.checkInMinutes', ?), publish_pending = 1
-     WHERE state = 'waiting'
-       AND json_type(result_json, '$.checkInMinutes') IS NULL`,
-  ).run(LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES);
-}
-
 /** 定期確認 Turn の開始保存トランザクション内で、Main からの共有失効フラグと DB 上の running 状態を照合する。 */
 export function assertCommandCheckInStillRunning(
   db: DatabaseSync,

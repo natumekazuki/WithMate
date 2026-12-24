@@ -13,17 +13,6 @@ import type {
   SessionFileRoot,
 } from "../../src-shared/file-explorer/file-explorer-contract.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Changes paneは表示開始・再表示・非同期root集合変化で認可済みrootを再探索し、同内容の配列再生成や非表示中は取得を開始しない"
-// oracle = { type = "contract", ref = "Issue #875: visible Changes activation refresh" }
-// fault = "非表示中にGit I/Oが走る、非同期root到着後にstatusを取得しない、同内容の配列で再取得する、または再表示でGit root作成・削除を認識できない"
-// observable = "discoveryとChanges取得の呼び出し列および初期表示"
-// observation_boundary = "component-behavior"
-// scope = "FileRootChangesPane refresh boundary"
-// lifecycle = "permanent"
-// distinction = "取得後のrepository別完了順ではなく、取得を開始できる操作を検証する"
-// @end-test-value
 /** 非表示では探索・取得せず、表示復帰やルート集合の変化で再探索する。同じ内容の配列へ差し替えただけでは再取得しない。 */
 test("FileRootChangesPane は表示時に自動取得し非表示中は待機する", async () => {
   const previousActEnvironment = (
@@ -355,17 +344,6 @@ test("FileRootChangesPane は表示時に自動取得し非表示中は待機す
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "Changes paneはGit repository discovery中を視覚spinnerとscreen reader向けstatusで示す"
-// oracle = { type = "contract", ref = "user feedback: Changes tab loading indicator" }
-// fault = "Changes tabへの切替時にrepository discoveryのloadingがvisible textだけで表示される"
-// observable = "repository discovery中に描画されるspinnerとscreen reader向けstatus"
-// observation_boundary = "consumer"
-// scope = "FileRootChangesPane repository discovery loading state"
-// lifecycle = "permanent"
-// distinction = "Refresh後のrepository別pendingではなく、Changes tab切替直後のrepository discovery pendingを扱う"
-// @end-test-value
 /** 初回のリポジトリ探索を未完了にし、探索中の名前付きstatusと、実CSSが適用された16pxの装飾spinnerを確認する。 */
 test("FileRootChangesPane はrepository discovery中をspinnerで示す", async () => {
   const previousActEnvironment = (
@@ -506,17 +484,6 @@ test("FileRootChangesPane はrepository discovery中をspinnerで示す", async 
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "repository discovery失敗後の明示Refreshはdiscoveryを再試行し、成功した現行世代のChanges取得を開始して変更0件でもrepository見出しを表示する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: ChangesのRefreshと変更0件のrepository表示" }
-// fault = "一時的なdiscovery失敗後にRefreshしてもChangesを再取得できない、または復旧後の変更0件repositoryを隠す"
-// observable = "failedからRefresh後のdiscovery success、repository-local Changes取得、およびrepository名・path・0件表示"
-// observation_boundary = "component-behavior"
-// scope = "FileRootChangesPane discovery retry transition"
-// lifecycle = "permanent"
-// distinction = "初回discoveryのloading表示ではなく、failedから利用者操作でsuccessへ復旧して変更0件のrepositoryを表示する遷移を検証する"
-// @end-test-value
 /** 初回探索の失敗を表示し、Refreshで再探索に成功すると変更0件でもリポジトリ名とパスを表示する。 */
 test("FileRootChangesPane はRefreshでrepository discovery失敗から復旧する", async () => {
   const previousActEnvironment = (
@@ -688,17 +655,6 @@ test("FileRootChangesPane はRefreshでrepository discovery失敗から復旧す
   }
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "repository別groupはnon-Git結果を除外して失敗を局所表示し、大量・同件数のentries差替えとerror行出現・消失でも閲覧anchorと操作対象を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Files / Changes; docs/adr/015-file-root-scoped-git-changes.md: root別取得失敗と独立scope" }
-// fault = "non-Git除外、repository別failure、directory collapse、diff/file previewや仮想化が壊れるか、前方の行追加・削除と取得失敗／回復で閲覧rowが移動しfocusを失う"
-// observable = "repository group数、failure alert表示、directory操作、diff/file request、virtual row数、60行追加・同件数差替え・削除・取得失敗／回復前後の閲覧offsetとfocus、およびanchorとは別のfocus行の次render後identity"
-// observation_boundary = "component-behavior"
-// scope = "FileRootChangesPane repository groups"
-// lifecycle = "permanent"
-// distinction = "取得開始条件ではなく、取得後の既存group操作と表示を検証する"
-// @end-test-value
 /** 非Gitルートを除外し、一つの失敗を他のグループに波及させない。仮想表示でファイル・diff導線を保ち、行の入替えや失敗回復を挟んでも閲覧位置とフォーカスを維持する。 */
 test("FileRootChangesPane はrepository別groupの既存導線と仮想化を維持する", async () => {
   const previousActEnvironment = (
@@ -1551,17 +1507,6 @@ test("FileRootChangesPane はrepository別groupの既存導線と仮想化を維
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Refreshはrepositoryごとに完了を反映し、更新中も取得済み件数と一覧を表示しながら待機を示し、Session切替後の結果を無視する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Changesのrepository別取得・変更0件表示・owner境界" }
-// fault = "遅いrepositoryや連続Refreshが完了済み結果の表示を止める、更新中に取得済み件数か待機表示を隠す、またはSession切替後の結果が現行stateを上書きする"
-// observable = "repository groupのbusy・対象付きindicator・完了順、変更ありと0件の更新前・更新中・更新後の件数、連続更新・失敗後の既存listとfocus、Session切替後のstale結果の無視"
-// observation_boundary = "component-behavior"
-// scope = "FileRootChangesPane repository request generation"
-// lifecycle = "permanent"
-// distinction = "表示開始条件ではなく、複数repositoryの完了順と読み取り状態・owner境界を検証する"
-// @end-test-value
 /** 速いリポジトリは遅いものを待たずに表示し、更新中は従来件数と待機表示を保つ。Session切替後に届く旧応答は適用しない。 */
 test("FileRootChangesPane はrepositoryごとに完了を反映してstale requestを無視する", async () => {
   const previousActEnvironment = (
@@ -1953,17 +1898,6 @@ test("FileRootChangesPane はrepositoryごとに完了を反映してstale reque
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "20 repositoryの連続Refreshを一つの後続取得へまとめ、非表示中は未開始要求を保留し、表示中は同時2件を維持する"
-// oracle = { type = "contract", ref = "accepted behavior: bounded per-repository concurrent refresh" }
-// fault = "連続Refreshが進行中の結果を捨て続けるか、Git操作を同時2件を超えて投入する"
-// observable = "status呼び出しのroot順と未完了件数、最終呼び出し件数"
-// observation_boundary = "component-behavior"
-// scope = "FileRootChangesPane bounded request scheduling"
-// lifecycle = "permanent"
-// distinction = "repository別の表示順ではなく、18件超と連続Refresh時のadmission上限を検証する"
-// @end-test-value
 /** 20リポジトリの変更確認を同時2件に抑え、連続Refreshを後続の1回にまとめる。非表示の間は未開始要求を進めない。 */
 test("FileRootChangesPane は大量repositoryと連続Refreshをbounded schedulingする", async () => {
   const previousActEnvironment = (
@@ -2174,17 +2108,6 @@ test("FileRootChangesPane は大量repositoryと連続Refreshをbounded scheduli
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "reduced motion用media ruleはChangesの共通loading spinnerのanimationをnoneにする"
-// oracle = { type = "contract", ref = "src/styles/common.css: LoadingIndicator" }
-// fault = "Changesの共通pending spinnerがreduced motion設定でも動き続ける"
-// observable = "prefers-reduced-motion media rule内のloading-indicator-spinner animation"
-// observation_boundary = "consumer"
-// scope = "Changes reduced-motion stylesheet contract"
-// lifecycle = "permanent"
-// distinction = "Changes固有CSSではなく、全ReadStatusが共有する共通spinner規則を検証する"
-// @end-test-value
 /** 動きの軽減を指定したCSS規則では、Changesが使う共通spinnerのanimationがnoneになることを確認する。 */
 test("Changes pending indicator はreduced motionに配慮する", async () => {
   const styles = await readStylesheet();

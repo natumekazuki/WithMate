@@ -8,16 +8,6 @@ import {
 
 /** Composer の再フォーカスを予約し、指定位置または最新 draft の末尾に caret を戻す契約。 */
 describe("restoreComposerTextareaFocusAndCaret", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "指定textareaへのfocusとcaret復元はscheduler callback実行時に行われる"
-  // oracle = { type = "contract", ref = "composer textarea focus restoration" }
-  // fault = "scheduler登録前にDOMを操作するかcaret位置が失われる"
-  // observable = "queued callback and focus/selection calls"
-  // observation_boundary = "public-boundary"
-  // scope = "composer-textarea-focus-caret"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 予約したコールバックを実行すると、対象にフォーカスし指定位置へ選択範囲を畳むことを確認する。 */
   it("指定した textarea に scheduler 経由でフォーカスと caret を戻す", () => {
     const calls: (() => void)[] = [];
@@ -57,16 +47,6 @@ describe("restoreComposerTextareaFocusAndCaret", () => {
     assert.equal(calledScheduler, true);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "現在textareaと最新draft長はscheduler実行時に解決される"
-  // oracle = { type = "contract", ref = "composer textarea focus restoration" }
-  // fault = "古いtextareaまたは古いdraft長へfocus/caretを戻す"
-  // observable = "focus target and end selection after deferred callback"
-  // observation_boundary = "public-boundary"
-  // scope = "composer-current-textarea-caret"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** 予約後に用意された textarea がフォーカスされ、最新 draft の末尾を選ぶことを確認する。 */
   it("現在の textarea と末尾 caret は scheduler 実行時に読む", () => {
     const calls: (() => void)[] = [];

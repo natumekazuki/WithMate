@@ -10,8 +10,8 @@ import {
   deleteOrphanedSessionFolders,
   maintainSessionStorage,
 } from "../../src-electron/session/session-storage-maintenance.js";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   SessionWindowBridge,
   type SessionWindowCloseEvent,
@@ -31,18 +31,6 @@ import {
   type Session,
 } from "../../src-shared/session/session-state.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Storage Maintenance は管理内のリンクだけを消し、Delete は履歴削除直前まで Crew の開閉・稼働状態を考慮し、孤立削除は管理下の子も所有者として扱う"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage-maintenance.ts: maintainSessionStorage / deleteOrphanedSessionFolders" }
-// fault = "リンク先、稼働中の Crew の履歴、または管理下の子の添付を消す"
-// observable = "実 Worker の SQLite にある会話と Turn、通常一覧に載らない管理下の子を含む作業ファイル、操作結果の Crew 件数"
-// observation_boundary = "public-boundary"
-// scope = "Storage Maintenance の主処理、永続化サービス、V6 Worker、実 filesystem"
-// lifecycle = "permanent"
-// impact = "会話や管理外のファイルを消す事故と、失敗の隠蔽を防ぐ"
-// distinction = "共有選定から管理ファイルの掃除・履歴削除までを本番モジュールで通す"
-// @end-test-value
 /** 一時データだけで共通の Crew 選定、実ファイル境界、掃除と削除の違いを確認する。 */
 test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
   const userDataPath = await fs.mkdtemp(
@@ -50,8 +38,8 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
   );
   /** Worker を閉じた後で今回作った一時データを片付ける。 */
   t.after(() => fs.rm(userDataPath, { recursive: true, force: true }));
-  const { dbPath } = await createOrVerifyV6FreshDatabase(userDataPath);
-  const bundle = createV6StorageWorkerBundle({
+  const { dbPath } = await createOrVerifyAppDatabase(userDataPath);
+  const bundle = createStorageWorkerBundle({
     dbPath,
     userDataPath,
     workerUrl: new URL(
@@ -619,18 +607,6 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "孤立フォルダーの削除は、所有者のいない実ディレクトリだけを対象にする"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage-maintenance.ts: deleteOrphanedSessionFolders" }
-// fault = "保存済み・作成中のフォルダーや管理外ファイルを消す、または孤立フォルダーの本体を残す"
-// observable = "実ファイルシステムに残った管理フォルダー、リンク先、操作結果の削除件数"
-// observation_boundary = "public-boundary"
-// scope = "孤立フォルダーの所有判定と実ファイル操作"
-// lifecycle = "permanent"
-// impact = "Session の作業ファイルや管理外ファイルを誤って消す事故を防ぐ"
-// distinction = "同じ管理ルートに孤立・保存済み・作成中のフォルダーとリンクが混在する"
-// @end-test-value
 /** Session の保存と作成中の所有情報を照合し、孤立した実フォルダーだけを消す。 */
 test("孤立フォルダーだけを本体ごと削除する", async (t) => {
   const userDataPath = await fs.mkdtemp(
@@ -747,18 +723,6 @@ test("孤立フォルダーだけを本体ごと削除する", async (t) => {
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Storage Maintenance の Delete Old Sessions は窓を閉じない契約を保ったまま、一覧のみ復元済みと未復元の削除 ID を監視保持と次回復元候補から除外する"
-// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts; src-electron/windows/session-window-restore-service.ts" }
-// fault = "closeWindows=false の削除経路で監視保持や未復元候補が取り残され、Quit や再起動の候補に削除済み ID が書き戻される"
-// observable = "削除後の Monitor 一覧、Quit 後の実スナップショットと再起動後の getSnapshot、閉窓処理の未呼び出し"
-// observation_boundary = "public-boundary"
-// scope = "Storage Maintenance delete + Monitor retention + restore snapshot"
-// lifecycle = "permanent"
-// impact = "削除済みの古い Session が Monitor と次回起動時の復元候補に亡霊として残る"
-// distinction = "個別削除の closeWindows=true 経路では再現しない closeWindows=false の取り残しを、実 SQLite・永続化サービス・Bridge・RestoreService の結合で検出する"
-// @end-test-value
 /** Delete Old Sessions で一覧復元済み・未復元の削除済み ID が監視と再起動候補から消え、開窓中 Session は閉じずに保護されることを確かめる。 */
 test(
   "Delete Old Sessions は閉窓せず削除済み ID を監視保持と再起動候補から外す",
@@ -769,8 +733,8 @@ test(
     );
     /** Worker を閉じた後で一時ディレクトリを片付ける。 */
     t.after(() => fs.rm(userDataPath, { recursive: true, force: true }));
-    const { dbPath } = await createOrVerifyV6FreshDatabase(userDataPath);
-    const bundle = createV6StorageWorkerBundle({
+    const { dbPath } = await createOrVerifyAppDatabase(userDataPath);
+    const bundle = createStorageWorkerBundle({
       dbPath,
       userDataPath,
       workerUrl: new URL(

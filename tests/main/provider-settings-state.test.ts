@@ -34,18 +34,6 @@ describe("provider-settings-state", () => {
       assert.equal(effective.enabled, false);
     }
   });
-  // @test-value v2
-  // kind = "contract"
-  // claim = "アプリ設定境界はmodel無効化の未設定だけを空へ補い、未知IDを保持して明示不正値を拒否する"
-  // oracle = { type = "contract", ref = "src-shared/settings/provider-settings-state.ts" }
-  // fault = "アプリ設定の正規化でmodel無効化を脱落させるか不正値を空へ置換する"
-  // observable = "defaultとnormalizeAppSettingsのmodelAvailabilityおよび例外"
-  // observation_boundary = "public-boundary"
-  // scope = "app-settings-model-availability-validation"
-  // lifecycle = "permanent"
-  // impact = "IPC設定更新で無効化が解除される"
-  // distinction = "無効化helper単体では全アプリ設定の正規化経路での脱落を検出できない"
-  // @end-test-value
   /** Model 無効化は未指定だけ空になり、未発見の ID を保ったまま正規化し、明示された null を拒む。 */
   it("model無効化設定をアプリ設定として検証し保持する", () => {
     assert.deepEqual(createDefaultAppSettings().modelAvailability, {});
@@ -66,18 +54,6 @@ describe("provider-settings-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "preview wheelの刻みは既定5、欠落時のみ5を補い、1〜100の整数以外は拒否する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md" }
-  // fault = "不正値を丸めるか既定値に置換し、意図しないzoom刻みを成功扱いする"
-  // observable = "defaultとnormalizeのpreviewWheelZoomStep、validatorのboolean、normalizeの例外"
-  // observation_boundary = "public-boundary"
-  // scope = "preview-wheel-zoom-step-settings-validation"
-  // lifecycle = "permanent"
-  // impact = "設定保存や全previewへ不正な刻みが伝わる"
-  // distinction = "型検査では検出できないIPC等のunknown入力と欠落設定のruntime境界を小さな入力集合で確認する"
-  // @end-test-value
   /** ホイールズームは省略時だけ 5 を補い、整数の両端を保持しつつ数値文字列や範囲外を例外にする。 */
   it("preview wheel zoom stepは欠落時5で、1〜100の整数だけを受け入れる", () => {
     assert.equal(createDefaultAppSettings().previewWheelZoomStep, 5);
@@ -167,18 +143,6 @@ describe("provider-settings-state", () => {
     assert.equal(normalizeAppSettings({}).scrollToLatestOnSend, true);
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "chat layout preference normalize は priority なしの canonical shape を返す"
-  // oracle = { type = "contract", ref = "AppSettings normalization" }
-  // fault = "入力の廃止済み priority が normalized settings に残る"
-  // observable = "normalizeAppSettings の chatLayoutPreference"
-  // observation_boundary = "public-boundary"
-  // scope = "normalized-chat-layout-settings"
-  // lifecycle = "permanent"
-  // impact = "廃止設定が settings projection に混入する"
-  // distinction = "valid/invalid side pane の normalize と field shape を確認する"
-  // @end-test-value
   /** チャット配置の三項目は個々の有効な列挙値を保持し、不正な指定は項目ごとの既定値へ戻す。 */
   it("chat layout preference は項目ごとに canonical enum へ normalize する", () => {
     assert.deepEqual(
@@ -225,17 +189,6 @@ describe("provider-settings-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "contract"
-  // claim = "承認通知設定は既定有効でbooleanのみを保持しturn通知の設定値に依存しない"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#decision" }
-  // fault = "承認通知の欠落・不正値を無効化するかturn通知の値で承認通知を上書きする"
-  // observable = "createDefaultAppSettingsとnormalizeAppSettingsの承認通知boolean"
-  // observation_boundary = "public-boundary"
-  // scope = "approval-notification-settings-normalization"
-  // lifecycle = "permanent"
-  // distinction = "保存層ではなくIPC入力のboolean正規化を直接確認する"
-  // @end-test-value
   /** 承認通知では明示 false だけが無効化され、文字列の false や turn 通知の無効化は承認通知に波及しない。 */
   it("承認通知設定は独立した既定trueのbooleanを保持する", () => {
     assert.equal(
@@ -297,18 +250,6 @@ describe("provider-settings-state", () => {
     );
   });
 
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "foreground prompt context の個別設定は既定で有効になり、明示した boolean 値だけを保持する"
-  // oracle = { type = "contract", ref = "Prompt context settings" }
-  // fault = "既存利用者の prompt 注入が欠落するか、設定値の無効入力で意図しない注入状態になる"
-  // observable = "createDefaultAppSettings と normalizeAppSettings の prompt context fields"
-  // observation_boundary = "public-boundary"
-  // scope = "prompt-context-settings-normalization"
-  // lifecycle = "permanent"
-  // impact = "設定保存・IPC・provider prompt 合成へ渡る toggle の既定状態が変わる"
-  // distinction = "既存の boolean settings の normalize と異なる prompt context 2項目を一括で確認する"
-  // @end-test-value
   /** Character 定義と現在日付の注入を個別に無効化でき、欠落や非 boolean の入力は両項目とも既定有効に戻る。 */
   it("foreground prompt context は既定有効で、false と無効値を正しく normalize する", () => {
     const defaults = createDefaultAppSettings();

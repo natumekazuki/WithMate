@@ -9,16 +9,6 @@ import {
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "予約履歴からの Turn 遷移は Window で最後に受理した要求だけが結果を表示し、Turn を指定しない遷移も前の照会を失効させ、購読の張り替え後も最新要求を完了する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "Session 名リンクの遷移で前の Turn 照会を失効させない、または購読の cleanup で受信済みの最新要求の結果を捨てる"
-// observable = "実SessionWindowAppの遷移後に表示される Turn 照会エラーの有無"
-// observation_boundary = "consumer"
-// scope = "SessionWindowApp の subscribeOpenScheduleRunConversation と get_execution 照会。IPCはfixture"
-// lifecycle = "permanent"
-// @end-test-value
 /** 予約履歴からの Turn 遷移で、後から受理した遷移が前の照会結果を失効させ、購読を張り替えても最新要求の結果を表示することを確かめる。 */
 test(
   "schedule run navigation applies only the latest accepted request across resubscription",

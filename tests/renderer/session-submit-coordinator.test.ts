@@ -51,18 +51,6 @@ function createSession(overrides: Partial<Session> = {}): Session {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Mainの再取得はBookmark解除を再付与せず、同じ確定本文の新しい付与も保持する"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-submit-coordinator.ts" }
-// fault = "遅いsnapshotのBookmarkを採用し、解除済みを復活させるか付与済みを消す"
-// observable = "再取得後のBookmarkおよび追加本文"
-// observation_boundary = "public-boundary"
-// scope = "main-bookmark-snapshot-convergence"
-// lifecycle = "permanent"
-// impact = "実行中に確定messageへ行ったBookmark変更が失われる"
-// distinction = "送信成功の接続testは古い再取得によるBookmark上書きを検証しない"
-// @end-test-value
 /** 確定本文のブックマーク付与・解除を再取得前の状態から引き継ぎつつ、再取得で増えた本文は取り込む。 */
 test("Mainの再取得はBookmark付与・解除を維持する", () => {
   const marked = {
@@ -88,16 +76,6 @@ test("Mainの再取得はBookmark付与・解除を維持する", () => {
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "同一sessionのpreview待機中submitは一件だけleaseを取得し、release後に再取得可能になる"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-submit-coordinator.ts#tryAcquire" }
-// fault = "同一sessionの同時submitを二重dispatchするか、leaseをreleaseせず後続submitを恒久的に拒否する"
-// observable = "submit結果、dispatch回数、isClaimedの前後状態"
-// observation_boundary = "public-boundary"
-// scope = "session-submit-coordinator-rapid-submit"
-// lifecycle = "permanent"
-// @end-test-value
 /** 送信のプレビュー待機中は同一 Session の二重送信を拒み、先行処理がリースを解放した後は再送信を受け付ける。 */
 test("SessionSubmitCoordinator は preview 待機中の同一session rapid submitを一件だけ通す", async () => {
   const coordinator = new SessionSubmitCoordinator();
@@ -138,16 +116,6 @@ test("SessionSubmitCoordinator は preview 待機中の同一session rapid submi
   assert.equal(coordinator.isClaimed("session-1"), false);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "新しい取得要求の開始後は古い要求のrevisionをcurrentと判定しない"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-submit-coordinator.ts: LatestRequestRevision" }
-// fault = "新しい取得開始でrevisionを更新せず古い取得結果の反映を許す"
-// observable = "新旧request revisionに対するisCurrentの戻り値"
-// observation_boundary = "public-boundary"
-// scope = "session-refetch-request-revision"
-// lifecycle = "permanent"
-// @end-test-value
 /** 新しい再取得を開始した時点で、先に開始した再取得のリビジョンを適用対象から外す。 */
 test("LatestRequestRevision は逆順で完了した古いsession refetchを失効させる", () => {
   const revisions = new LatestRequestRevision();
@@ -158,16 +126,6 @@ test("LatestRequestRevision は逆順で完了した古いsession refetchを失�
   assert.equal(revisions.isCurrent(older), false);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "状態更新前のcaptureは更新後にcurrentではなくなる"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-submit-coordinator.ts: StateMutationRevision" }
-// fault = "advance後も取得開始時のrevisionをcurrentと判定し新しい状態の上書きを許す"
-// observable = "captureしたrevisionに対するadvance前後のisCurrent"
-// observation_boundary = "public-boundary"
-// scope = "session-state-mutation-revision"
-// lifecycle = "permanent"
-// @end-test-value
 /** 取得中に状態が変更されると、開始時に捕捉したリビジョンを現在のものとして認めない。 */
 test("StateMutationRevision はrefetch待機中の楽観またはsubscription更新を検知する", () => {
   const revisions = new StateMutationRevision();
@@ -178,17 +136,10 @@ test("StateMutationRevision はrefetch待機中の楽観またはsubscription更
   assert.equal(revisions.isCurrent(refetchStartedAt), false);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "再取得結果の本体を反映しつつ、保持指定時だけ現行pinを優先する"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-submit-coordinator.ts: mergeRefetchedSessionProjection" }
-// fault = "pin保持時に古い本体まで残す、または取得中のpin変更を巻き戻す"
-// observable = "merge結果のSession全体と保持指定なしの戻り値"
-// observation_boundary = "public-boundary"
-// scope = "session-refetch-pin-projection"
-// lifecycle = "permanent"
-// @end-test-value
-/** ローカルのピン保持を指定した場合でも本体は再取得結果に更新し、保持指定がなければ取得した Session をそのまま返す。 */
+/**
+ * ローカルのピン保持を指定した場合でも本体は再取得結果に更新し、保持指定がなければ取得した Session をそのまま返す。
+ * 再取得の応答を待つ間に変更したピンを、古い状態に戻さないための指定である。
+ */
 test("session refetch は局所的なpin projectionを維持して権威ある本体状態を反映する", () => {
   const current = createSession({
     isPinned: true,
@@ -214,18 +165,6 @@ test("session refetch は局所的なpin projectionを維持して権威ある�
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "送信相関情報はUUID形式のIDとcomposerを受理し、任意文字列や入力本文由来の相関情報を除く"
-// oracle = { type = "contract", ref = "src-shared/session/runtime-state.ts: normalizeSessionTurnCorrelation" }
-// fault = "任意文字列または本文を含む相関IDやsubmit sourceを診断ログへ流す"
-// observable = "ID・submit sourceの正規化結果と本文を含む相関情報のnull化"
-// observation_boundary = "public-boundary"
-// scope = "session-turn-correlation-privacy"
-// impact = "診断ログへの入力本文混入"
-// distinction = "runtimeの未検証文字列と本文との関係はTypeScript型検査では検出できない"
-// lifecycle = "permanent"
-// @end-test-value
 /** 診断用の相関情報は UUID と既知の送信元に絞り、自由入力だけでなく、本文に含まれる UUID も相関 ID から除外する。 */
 test("normalizeSessionTurnClientRequestId はログへ安全に渡せる相関IDだけを受理する", () => {
   assert.equal(

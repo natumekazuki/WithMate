@@ -24,12 +24,11 @@ import { SessionObservabilityService } from "../../src-electron/session/session-
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
 import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
 import {
-  APP_DATABASE_V6_FILENAME,
-  CREATE_V6_SCHEMA_SQL,
-  ensureV6Schema,
-} from "../../src-electron/storage/database-schema-v6.js";
+  APP_DATABASE_FILENAME,
+  ensureDatabaseSchema,
+} from "../../src-electron/storage/database-schema.js";
 import { StorageWorkerGenerationError } from "../../src-electron/storage/storage-worker-client.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/session-operating-policy.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
@@ -38,7 +37,7 @@ function plainRows<T extends Record<string, unknown>>(rows: unknown[]): T[] {
   return rows.map((row) => ({ ...(row as T) }));
 }
 
-/** 隔離された一時ディレクトリに V6 DB パスを用意し、終了時に片付ける。 */
+/** 隔離された一時ディレクトリに DB パスを用意し、終了時に片付ける。 */
 function createIsolatedDb(t: test.TestContext): {
   userDataPath: string;
   dbPath: string;
@@ -48,146 +47,16 @@ function createIsolatedDb(t: test.TestContext): {
   );
   /** テスト終了後に隔離ディレクトリを削除する。 */
   t.after(() => rmSync(userDataPath, { recursive: true, force: true }));
-  return { userDataPath, dbPath: join(userDataPath, APP_DATABASE_V6_FILENAME) };
+  return { userDataPath, dbPath: join(userDataPath, APP_DATABASE_FILENAME) };
 }
 
-/** v10.0.0-preview.2 の共有表と索引を再現し、未解釈の他社枠での失敗後も旧版の全行から再試行できることを確かめる。 */
-test("旧版の利用枠履歴を原子的に移行し、Copilot 以外の観測と連番を保つ", (t) => {
-  const { dbPath } = createIsolatedDb(t);
-  const db = new DatabaseSync(dbPath);
-  try {
-    db.exec(`
-  CREATE TABLE IF NOT EXISTS provider_quota_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    observation_id TEXT NOT NULL CHECK (observation_id <> ''),
-    observed_at TEXT NOT NULL CHECK (observed_at <> ''),
-    provider_id TEXT NOT NULL CHECK (provider_id <> ''),
-    quota_key TEXT NOT NULL CHECK (quota_key <> ''),
-    source_quota_id TEXT CHECK (source_quota_id IS NULL OR source_quota_id <> ''),
-    quota_label TEXT CHECK (quota_label IS NULL OR quota_label <> ''),
-    metric_kind TEXT NOT NULL CHECK (metric_kind IN ('rate_limit', 'request_snapshot')),
-    unit TEXT CHECK (unit IS NULL OR unit <> ''),
-    plan_type TEXT CHECK (plan_type IS NULL OR plan_type <> ''),
-    used_percentage REAL CHECK (used_percentage IS NULL OR (used_percentage >= 0 AND used_percentage <= 100)),
-    window_duration_minutes INTEGER CHECK (window_duration_minutes IS NULL OR window_duration_minutes > 0),
-    entitlement_requests REAL,
-    used_requests REAL,
-    remaining_percentage REAL,
-    overage REAL,
-    overage_allowed_with_exhausted_quota INTEGER CHECK (
-      overage_allowed_with_exhausted_quota IS NULL
-      OR overage_allowed_with_exhausted_quota IN (0, 1)
-    ),
-    reset_at TEXT CHECK (reset_at IS NULL OR reset_at <> ''),
-    CHECK (
-      (
-        metric_kind = 'rate_limit'
-        AND source_quota_id IS NULL
-        AND unit IS NULL
-        AND used_percentage IS NOT NULL
-        AND entitlement_requests IS NULL
-        AND used_requests IS NULL
-        AND remaining_percentage IS NULL
-        AND overage IS NULL
-        AND overage_allowed_with_exhausted_quota IS NULL
-      )
-      OR (
-        metric_kind = 'request_snapshot'
-        AND used_percentage IS NULL
-        AND window_duration_minutes IS NULL
-        AND (
-          entitlement_requests IS NOT NULL
-          OR used_requests IS NOT NULL
-          OR remaining_percentage IS NOT NULL
-          OR overage IS NOT NULL
-        )
-      )
-    )
-  ) STRICT;
-
-  CREATE INDEX IF NOT EXISTS idx_provider_quota_history_provider_quota_time
-    ON provider_quota_history(provider_id, quota_key, observed_at, id);
-
-  CREATE INDEX IF NOT EXISTS idx_provider_quota_history_observed_at
-    ON provider_quota_history(observed_at, id);
-
-  CREATE INDEX IF NOT EXISTS idx_provider_quota_history_observation_id
-    ON provider_quota_history(observation_id);
-
-    INSERT INTO provider_quota_history (
-      observation_id, observed_at, provider_id, quota_key, quota_label, metric_kind,
-      plan_type, used_percentage, window_duration_minutes, reset_at
-    ) VALUES
-      ('a','2026-12-01','codex','codex:primary','Codex','rate_limit','pro',0,300,'2026-12-02'),
-      ('a','2026-12-01','codex','codex:secondary',NULL,'rate_limit','pro',100,10080,NULL),
-      ('b','2026-12-01','claude','five_hour',NULL,'rate_limit',NULL,12.5,300,NULL),
-      ('c','2026-12-01','opencode','monthly','Monthly','rate_limit',NULL,25,NULL,NULL),
-      ('d','2026-12-01','antigravity','gemini-5h',NULL,'rate_limit',NULL,4,300,NULL);
-    INSERT INTO provider_quota_history (
-      observation_id, observed_at, provider_id, quota_key, metric_kind, used_requests
-    ) VALUES
-      ('e','2026-12-01','copilot','chat','request_snapshot',1),
-      ('f','2026-12-01','copilot-other','chat','request_snapshot',2);
-  `);
-    const rows = db
-      .prepare("SELECT * FROM provider_quota_history ORDER BY id")
-      .all();
-    const schema = db.prepare(
-      "SELECT name, sql FROM sqlite_schema WHERE tbl_name='provider_quota_history' ORDER BY name",
-    );
-    const original = schema.all();
-    assert.throws(() => ensureV6Schema(db), /NOT NULL/);
-    assert.deepEqual(schema.all(), original);
-    assert.deepEqual(
-      db.prepare("SELECT * FROM provider_quota_history ORDER BY id").all(),
-      rows,
-    );
-    assert.equal(db.isTransaction, false);
-
-    db.exec(
-      "DELETE FROM provider_quota_history WHERE provider_id = 'copilot-other'",
-    );
-    const retained = db
-      .prepare(
-        `SELECT id, observation_id, observed_at, provider_id, quota_key,
-    quota_label, plan_type, used_percentage, window_duration_minutes, reset_at
-    FROM provider_quota_history WHERE provider_id <> 'copilot' ORDER BY id`,
-      )
-      .all();
-    ensureV6Schema(db);
-    ensureV6Schema(db);
-    assert.deepEqual(
-      db.prepare("SELECT * FROM provider_quota_history ORDER BY id").all(),
-      retained,
-    );
-    assert.deepEqual(
-      schema.all().map((row) => row.name),
-      original.map((row) => row.name),
-    );
-    assert.equal(
-      db
-        .prepare(
-          "SELECT seq FROM sqlite_sequence WHERE name='provider_quota_history'",
-        )
-        .get()?.seq,
-      7,
-    );
-  } finally {
-    db.close();
-  }
-});
-
-/** 既存 V6 DB への非破壊追加と、閉じた Storage Worker 世代からの書き込み拒否を検証する。 */
-test("既存 V6 DB へ非破壊で履歴テーブルを追加し、閉じた世代の書き込みを拒否する", async (t) => {
+/** 既存 DB への非破壊記録と、閉じた Storage Worker 世代からの書き込み拒否を検証する。 */
+test("既存 DB へ非破壊で履歴を追加し、閉じた世代の書き込みを拒否する", async (t) => {
   const { userDataPath, dbPath } = createIsolatedDb(t);
   const setupDb = new DatabaseSync(dbPath);
   try {
     setupDb.exec("PRAGMA foreign_keys = ON;");
-    for (const statement of CREATE_V6_SCHEMA_SQL) {
-      if (!statement.includes("provider_quota_history")) {
-        setupDb.exec(statement);
-      }
-    }
+    ensureDatabaseSchema(setupDb);
     setupDb
       .prepare(
         "INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)",
@@ -197,7 +66,7 @@ test("既存 V6 DB へ非破壊で履歴テーブルを追加し、閉じた世�
     setupDb.close();
   }
 
-  const worker = createV6StorageWorkerBundle({ dbPath, userDataPath });
+  const worker = createStorageWorkerBundle({ dbPath, userDataPath });
   const sample = {
     providerId: "codex",
     observedAt: "2026-12-09T01:00:00.000Z",
@@ -249,22 +118,10 @@ test("既存 V6 DB へ非破壊で履歴テーブルを追加し、閉じた世�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "計測対象4 Provider の成功観測だけを隔離 SQLite へ記録し、公開契約と SQL の推移比較を保つ"
-// oracle = { type = "contract", ref = "src-electron/session/session-observability-service.ts; src-electron/provider-usage/provider-quota-history-store.ts" }
-// fault = "失敗前回値を保存する、公開 API へ内部欄を漏らす"
-// observable = "隔離 V6 DB の provider_quota_history 行、strict 公開 schema 検証、推移 SQL の実行結果"
-// observation_boundary = "public-boundary"
-// scope = "4 Provider アダプタ・SessionObservabilityService・MainObservabilityFacade・Storage Worker・SQLite 履歴"
-// lifecycle = "permanent"
-// impact = "契約最適化の履歴歪み、偽の実測混入、または既存公開 API 破壊を招く"
-// distinction = "単体関数テストではObservability 状態境界・Storage Worker 永続化・SQL 制約の接続を検証できない"
-// @end-test-value
 /** 4 Provider の本番入口を通して隔離 SQLite へ記録し、境界値・非実測除外・公開契約・SQL 推移を検証する。 */
 test("全 4 Provider の本番入口から成功実測だけを隔離 SQLite へ記録し SQL で推移を比較できる", async (t) => {
   const { userDataPath, dbPath } = createIsolatedDb(t);
-  const worker = createV6StorageWorkerBundle({ dbPath, userDataPath });
+  const worker = createStorageWorkerBundle({ dbPath, userDataPath });
   const service = new SessionObservabilityService({
     /** テスト内では Window 配信を行わない。 */
     onProviderQuotaTelemetryChanged: () => {},

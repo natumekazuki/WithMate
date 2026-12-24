@@ -48,18 +48,6 @@ const request = (headers?: HeadersInit) =>
 const assetPath = (provider: { pathname: string }, relativePath: string) =>
   new URL(relativePath, `https://preview.invalid${provider.pathname}`).pathname;
 
-// @test-value v2
-// kind = "contract"
-// claim = "HTML resource provider preserves directory-relative encoded asset paths, MIME, and byte ranges without modifying files"
-// oracle = { type = "contract", ref = "user request: original local HTML with relative CSS/JS/resources; HTTP byte range semantics" }
-// fault = "provider flattens nested paths, supplies script/style with incorrect MIME, or returns wrong media bytes"
-// observable = "provider pathname, CSS/JS response bodies and MIME, range status/body/headers"
-// observation_boundary = "public-boundary"
-// scope = "HTML resource provider and real local filesystem"
-// lifecycle = "permanent"
-// impact = "nested stylesheet/script references and media seeking remain usable"
-// distinction = "existing file explorer chunk tests do not exercise URL mapping, resource MIME, or HTTP ranges; this small filesystem test covers that boundary"
-// @end-test-value
 /** 符号化が必要なディレクトリでCSSの相対参照、スクリプトのMIME、動画の範囲応答が成立することを確認する。 */
 test("HTML resources preserve nested paths, MIME and ranges", async () => {
   const directory = await mkdtemp(
@@ -140,19 +128,6 @@ test("HTML resources preserve nested paths, MIME and ranges", async () => {
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "HTML assets preserve actual parent-directory semantics, stay inside the pinned root, and reject escaping symlinks and replaced roots"
-// oracle = { type = "contract", ref = "user request: retain Session/File Preview authorization and prevent arbitrary filesystem reads" }
-// fault = "URL normalization aliases a parent reference to another file or symlink/root replacement permits reading outside the pinned resource root"
-// observable = "rejection of normalized outside and invalid paths, outside junction and root replacement; correct body for a real root reentry"
-// observation_boundary = "public-boundary"
-// scope = "HTML resource provider plus identity-bound local file open"
-// lifecycle = "permanent"
-// impact = "untrusted HTML cannot read unrelated local files through resource requests"
-// distinction = "existing explorer tests do not cover the provider URL decoder, canonical absolute parent scope, and root lifetime together; small filesystem fixture retains direct coverage"
-// risk_tags = ["authorization", "privacy"]
-// @end-test-value
 /** 許可ルート外やルート差し替え後の読取りを拒み、絶対パス指定でも選択したHTMLの資産範囲を保つことを確認する。 */
 test("HTML resources reject traversal, escaping links and root replacement", async () => {
   const directory = await mkdtemp(
@@ -227,18 +202,6 @@ test("HTML resources reject traversal, escaping links and root replacement", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Git HTML assets come from the selected commit and regular blobs only, even when working files differ or missing assets exist locally"
-// oracle = { type = "contract", ref = "user request: Git preview must not silently use current resources" }
-// fault = "provider reads working tree data, follows a committed symlink, or falls back for an absent historical asset"
-// observable = "historical CSS response body and rejection for symlink/missing historical assets"
-// observation_boundary = "public-boundary"
-// scope = "resource provider and real Git history blob reader"
-// lifecycle = "permanent"
-// impact = "history preview remains reproducible and does not expose current files through commit links"
-// distinction = "existing history tests cover file chunks but not asset URL mapping or regular-blob enforcement; one tiny repository exercises these real Git contracts"
-// @end-test-value
 /** 選択コミットの通常ファイルだけを配信し、現在の作業ツリーやリンクへ解決しないことを確認する。 */
 test("Git HTML resources read selected-commit regular blobs only", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "withmate-html-git-"));

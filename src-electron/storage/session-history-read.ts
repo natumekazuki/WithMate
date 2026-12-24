@@ -72,9 +72,7 @@ export function checkSessionHistorySource(
   source: Source,
 ): SessionHistoryResult | null {
   const table =
-    source.kind === "main"
-      ? "session_messages_v6"
-      : "auxiliary_session_messages";
+    source.kind === "main" ? "session_messages" : "auxiliary_session_messages";
   const snapshot = readConversationQuerySnapshot(db, table, source.sessionId);
   if (!snapshot)
     return failure(
@@ -92,7 +90,7 @@ export function checkSessionHistorySource(
       );
     const parent = readConversationQuerySnapshot(
       db,
-      "session_messages_v6",
+      "session_messages",
       source.parent.sessionId,
     );
     if (!parent)
@@ -139,7 +137,7 @@ function readMessageSpeakers(
   const rows = db
     .prepare(
       `SELECT user_message_seq, COALESCE(dispatched_json, accepted_json) AS input_json
-    FROM session_turn_queue_v6 WHERE ${layout.owner} = ? ${isMain ? "AND auxiliary_session_id IS NULL" : ""}
+    FROM session_turn_queue WHERE ${layout.owner} = ? ${isMain ? "AND auxiliary_session_id IS NULL" : ""}
       AND incarnation_id = ? AND user_message_seq BETWEEN ? AND ? ORDER BY sequence`,
     )
     .all(sessionId, incarnationId, fromSeq, toSeq) as {
@@ -173,7 +171,7 @@ function readHistoryAssistant(
   sessionId: string,
 ) {
   const isMain = layout.owner === "session_id";
-  const sourceTable = isMain ? "sessions_v6" : "auxiliary_sessions";
+  const sourceTable = isMain ? "sessions" : "auxiliary_sessions";
   const source = db
     .prepare(
       `SELECT character_id, character_snapshot_json, ${isMain ? "incarnation_id" : "created_at"} AS incarnation_id
@@ -217,7 +215,7 @@ function readTurns(
   const rows = db
     .prepare(
       `SELECT id, phase, provider_id, model_id, user_message_seq, assistant_message_seq, error_summary
-    FROM session_turns_v6 WHERE ${layout.owner} = ?
+    FROM session_turns WHERE ${layout.owner} = ?
       AND (user_message_seq BETWEEN ? AND ? OR assistant_message_seq BETWEEN ? AND ?) ORDER BY id`,
     )
     .all(sessionId, fromSeq, toSeq, fromSeq, toSeq) as TurnRow[];
@@ -333,7 +331,7 @@ function readCurrentHistory(
   const window = { fromSeq: fromMessageSeq, toSeq: throughMessageSeq };
   const layout: Layout =
     source.kind === "main"
-      ? { table: "session_messages_v6", owner: "session_id" }
+      ? { table: "session_messages", owner: "session_id" }
       : { table: "auxiliary_session_messages", owner: "auxiliary_session_id" };
   const sourceFailure = checkSessionHistorySource(db, source);
   if (sourceFailure) return sourceFailure;

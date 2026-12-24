@@ -6,18 +6,6 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { SessionFileExplorerService } from "../../src-electron/files/session-file-explorer-service.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "PDF専用読込はroot外PDFをWorkspace・preview元・file URLから解決し、元bytesとrevisionを返す"
-// oracle = { type = "contract", ref = "src-shared/file-explorer/file-explorer-contract.ts: SessionPdfResourceRequest/SessionPdfChunkRequest" }
-// fault = "root制約で本文PDFを拒否する、相対基準を誤る、chunk bytesを欠落させる"
-// observable = "descriptorのkind・mimeType・absoluteFilePathとchunkのbytes・done・revision"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerService.inspectPdf/readPdfChunk"
-// lifecycle = "permanent"
-// impact = "本文から生成済みPDFを閲覧できなくなる"
-// distinction = "generic fileと画像testではPDF限定経路の実filesystem解決を保証できず、小さいfixtureで確認する"
-// @end-test-value
 /** Workspace 外の同じ PDF を基準の異なる相対パス、絶対パス、file URL で指定し、解決先と原本の bytes・revision が一致することを確認する。 */
 test("linked PDF reads resolve local targets and return revision-bound bytes", async () => {
   const directory = await mkdtemp(
@@ -74,18 +62,6 @@ test("linked PDF reads resolve local targets and return revision-bound bytes", a
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "PDF専用APIは非PDF・remote・別Session基準・Git相対参照と古いrevisionを拒否する"
-// oracle = { type = "contract", ref = "src-shared/file-explorer/file-explorer-contract.ts: SessionPdfResourceRequest/SessionPdfChunkRequest" }
-// fault = "pdf拡張子だけで任意textを返す、remote参照や別Session基準を許す、変更後bytesを返す"
-// observable = "inspectPdf/readPdfChunkの拒否Error"
-// observation_boundary = "public-boundary"
-// scope = "PDF自動読込の種別・参照・revision境界"
-// lifecycle = "permanent"
-// impact = "本文PDF読込が任意text読込へ拡大する、または変更途中のPDFを返す"
-// distinction = "型検査やgeneric file testでは自動PDF読込のbytes種別と認可を保証できず、小さい実fileで確認する"
-// @end-test-value
 /** PDF 以外の内容、ローカル以外の参照、別セッションや Git を基準にした参照を拒否し、検査後に変更された PDF の bytes も返さないことを確認する。 */
 test("linked PDF reads reject non-PDF targets and stale revisions", async () => {
   const directory = await mkdtemp(

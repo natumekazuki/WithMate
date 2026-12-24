@@ -3,7 +3,7 @@ import type {
   ModelCatalogProvider,
   ModelCatalogSnapshot,
 } from "../../src-shared/settings/model-catalog.js";
-import { CREATE_V6_PROVIDER_MODEL_CACHE_TABLE_SQL } from "../storage/database-schema-v6.js";
+import { CREATE_PROVIDER_MODEL_CACHE_TABLE_SQL } from "../storage/database-schema.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 
 /** プロバイダーが返したモデル候補と、それが有効な接続条件・取得日時の記録。 */
@@ -20,7 +20,7 @@ export class ModelCatalogStorage {
   /** モデル候補のキャッシュを読み書きする接続を開き、必要なテーブルを用意する。 */
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
-    this.db.exec(CREATE_V6_PROVIDER_MODEL_CACHE_TABLE_SQL);
+    this.db.exec(CREATE_PROVIDER_MODEL_CACHE_TABLE_SQL);
   }
 
   /** 接続条件の異なる行をまとめず、すべてのキャッシュ行をプロバイダー ID と条件キーの順に返す。 */

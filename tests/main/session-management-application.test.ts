@@ -148,18 +148,6 @@ function setup(entries: RelatedSession[]) {
   return { application: new SessionManagementApplication(deps), deps, calls };
 }
 
-// @test-value v2
-// kind = "security"
-// claim = "追加Directoryの一覧・追加・解除は実actor自身と直属子だけを対象とし、Auxiliary自身は所属Mainの識別を保持する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "親、兄弟、別Crew、旧incarnationを許可するか、Auxiliaryの所有Mainを誤認する"
-// observable = "許可対象と拒否コード、Directory callbackに渡る正確な対象と変更"
-// observation_boundary = "public-boundary"
-// scope = "session-directory-authorization"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// distinction = "一般Session metadataの読取や親子送信のtestではDirectory固有の対象制限を検証しない"
-// @end-test-value
 /** 自身と直接の子にだけディレクトリ操作を認め、Auxiliary では親への認可を暗黙に広げない。 */
 test("directory operations admit self and direct children with exact identities", async () => {
   const parent = main("parent"),
@@ -274,16 +262,6 @@ test("directory operations admit self and direct children with exact identities"
     "directories:aux:child:child-v1:remove:C:/shared",
   ]);
 });
-// @test-value v2
-// kind = "invariant"
-// claim = "通常送信は実親子の双方向だけを受理し兄弟宛と自己宛を拒否する"
-// oracle = { type = "contract", ref = "GitHub #835 通常送信と取消・Turn停止の公開契約" }
-// fault = "関連一覧にある任意Sessionへ送信を許可する"
-// observable = "application送信結果と拒否時のenqueue未実行"
-// observation_boundary = "public-boundary"
-// scope = "session-management-application"
-// lifecycle = "permanent"
-// @end-test-value
 /** 直接の親子間の送信では、保存する主体とターンに実行コンテキストの値を使うことを確認する。 */
 test("direct parent-child sending uses the actual actor and Turn", async () => {
   const parent = main("parent"),
@@ -346,16 +324,6 @@ test("direct parent-child sending uses the actual actor and Turn", async () => {
     );
   assert.equal(calls.length, 2);
 });
-// @test-value v2
-// kind = "invariant"
-// claim = "request keyの回復は保存済み送信元と対象の一致を必要とし全Crew読取から回復権限を導かない"
-// oracle = { type = "contract", ref = "GitHub #835 request key照会" }
-// fault = "別送信者のrequest keyからreceiptを返す"
-// observable = "get_receiptのSESSION_FORBIDDENと本人への返却"
-// observation_boundary = "public-boundary"
-// scope = "session-management-application"
-// lifecycle = "permanent"
-// @end-test-value
 /** 要求キーによる復旧では保存済みの主体と対象に一致することを要求し、現在の引数で上書きしない。 */
 test("request-key recovery verifies immutable saved actor and target", async () => {
   const parent = main("parent"),
@@ -399,16 +367,6 @@ test("request-key recovery verifies immutable saved actor and target", async () 
       error.code === "SESSION_FORBIDDEN",
   );
 });
-// @test-value v2
-// kind = "invariant"
-// claim = "Mainと同名IDのAuxiliary bindingをMainの送信actorへ読み替えない"
-// oracle = { type = "contract", ref = "GitHub #835 actual Main/Auxiliary identity" }
-// fault = "IDだけでactorを探索してAuxiliaryをMainとして認可する"
-// observable = "Auxiliaryの送信拒否とMain子からの送信成功"
-// observation_boundary = "public-boundary"
-// scope = "session-management-application"
-// lifecycle = "permanent"
-// @end-test-value
 /** 同じ識別子を持つ Main と Auxiliary を、保存した参照の種別で識別する。 */
 test("saved kind disambiguates colliding Main and Auxiliary IDs", async () => {
   const parent = main("parent"),
@@ -456,16 +414,6 @@ test("saved kind disambiguates colliding Main and Auxiliary IDs", async () => {
   );
   assert.equal(calls.length, 1);
 });
-// @test-value v2
-// kind = "security"
-// claim = "取消と停止は実直属親から子だけを許可し子が送信者でも親の制御権限を与えない"
-// oracle = { type = "contract", ref = "GitHub #835 未dispatch取消と実行中Turn停止の親限定契約" }
-// fault = "双方向送信の許可やreceipt送信実績を親Turn停止の許可へ拡大する"
-// observable = "取消と停止の成功方向、逆方向のSESSION_FORBIDDEN、実callback回数"
-// observation_boundary = "public-boundary"
-// scope = "session-management-application"
-// lifecycle = "permanent"
-// @end-test-value
 /** 子の受付とターンに対する管理操作を、記録された直接の親だけに認める。 */
 test("only the saved direct parent controls child receipts and Turns", async () => {
   const parent = main("parent"),
@@ -505,16 +453,6 @@ test("only the saved direct parent controls child receipts and Turns", async () 
   }
   assert.deepEqual(calls, ["cancel", "stop"]);
 });
-// @test-value v2
-// kind = "contract"
-// claim = "全Crewの公開保存readと明示対象CrewFolder参照は送信の親子権限に制限されない"
-// oracle = { type = "contract", ref = "GitHub #835 全Crewの読取と現在実行の参照 / #928 Crew共有保存場所" }
-// fault = "別Crewという理由で保存readを拒否するか対象FolderをactorのFolderへ付け替える"
-// observable = "全Crew一覧の対象metadata、別Crew getのFolder、execution read宛先"
-// observation_boundary = "public-boundary"
-// scope = "session-management-application"
-// lifecycle = "permanent"
-// @end-test-value
 /** 他 Crew を明示して読むときも、指定した保存済み対象と公開フォルダー参照を保つ。 */
 test("explicit cross-Crew reads preserve the saved target and public Folder reference", async () => {
   const actor = main("parent");

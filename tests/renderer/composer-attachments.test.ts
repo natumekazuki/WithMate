@@ -10,18 +10,6 @@ import {
 } from "../../src-electron/files/composer-attachments.js";
 import { formatMarkdownImageReference } from "../../src-shared/files/composer-image-reference.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "添付はworkspace自体のlinkを解決し、junction先が作業範囲内の時だけ受理して送信直前にも実体を再確認する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Composer attachment work scope" }
-// fault = "字句上workspace配下のjunctionで範囲外添付を受理する、workspace aliasを拒否する、またはcaptured後のlink差替えを見逃す"
-// observable = "添付候補のattachments/errorsとcaptured attachments再検証の成功・拒否"
-// observation_boundary = "public-boundary"
-// scope = "composer candidate and captured attachment validation with real directory links"
-// lifecycle = "permanent"
-// impact = "添付候補と実行時の作業範囲の食い違いを防ぐ"
-// distinction = "既存testの通常pathや型検査ではfilesystem linkの実体と再解決を確認できない;小さな一時directoryのみ使用する"
-// @end-test-value
 /** Workspace の別名は許容しつつ、添付はリンク先の実体が許可範囲にある場合だけ認め、取得後にリンク先を変えた場合も再検査する。 */
 test("添付はlink先の実体で作業範囲を判定しcaptured後の差替えも再検証する", async () => {
   const root = await mkdtemp(

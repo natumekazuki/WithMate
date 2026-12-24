@@ -52,18 +52,6 @@ function transport(): CodexAppServerTransport {
   });
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "initialize完了後に通知が先行しても並行requestの結果をIDで相関できる"
-// oracle = { type = "contract", ref = "https://developers.openai.com/codex/app-server/" }
-// fault = "通知を応答として扱う、または応答到着順でrequestを解決する"
-// observable = "request結果とnextEventから取得する日本語通知"
-// observation_boundary = "public-boundary"
-// scope = "Codex stdio transport"
-// lifecycle = "permanent"
-// impact = "turn開始応答と通知の順序でセッションが混線する"
-// distinction = "型検査では実processのJSONL順序や相関を検証できない;短いローカルprocessのみ使用"
-// @end-test-value
 /** 初期化後に通知が先着し応答順も逆転しても、RPCは要求IDで照合され、日本語通知はイベントとして届く。 */
 test("stdio initializes and correlates concurrent requests with early notifications", async () => {
   const sut = transport();
@@ -84,18 +72,6 @@ test("stdio initializes and correlates concurrent requests with early notificati
   assert.equal(sut.state, "closed");
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "server requestへ一回だけ応答しRPC errorのcodeとdataを呼出元へ返す"
-// oracle = { type = "contract", ref = "https://developers.openai.com/codex/app-server/" }
-// fault = "server request応答を捨てる、二重送信する、またはRPC errorを成功として扱う"
-// observable = "server側応答通知と二重respondのrejectおよびRPC errorのcodeとdata"
-// observation_boundary = "public-boundary"
-// scope = "Codex stdio transport server requests"
-// lifecycle = "permanent"
-// impact = "approval結果がサーバへ届かず処理が停止する"
-// distinction = "実processへの往復応答と一回性は型検査で確認できない"
-// @end-test-value
 /** サーバー要求へ二重応答できず、別のRPCの失敗はエラーコードとデータ付きで呼び出し元へ届く。 */
 test("server responses are one-shot and RPC errors preserve details", async () => {
   const sut = transport();
@@ -128,18 +104,6 @@ test("server responses are one-shot and RPC errors preserve details", async () =
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "abortとtimeoutで待機requestを解放し遅延応答後も次のrequestを正しく完了する"
-// oracle = { type = "contract", ref = "Issue #780 stdio transport cancellation and deadlines" }
-// fault = "取消済み応答を新しいrequestへ流用する、または待機promiseを解放しない"
-// observable = "abort/timeoutのrejectと後続echoの結果"
-// observation_boundary = "public-boundary"
-// scope = "Codex stdio request cancellation"
-// lifecycle = "permanent"
-// impact = "キャンセル後のセッション操作が停止または混線する"
-// distinction = "非同期のabortと遅延wire response競合は型やbuildでは検出できない"
-// @end-test-value
 /** 中止と期限切れで待機を終了し、それらの遅延応答を次のecho要求へ誤対応させない。 */
 test("abort and timeout settle callers without miscorrelating late responses", async () => {
   const sut = transport();
@@ -166,18 +130,6 @@ test("abort and timeout settle callers without miscorrelating late responses", a
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "不正JSONまたは途中終了したstdoutが待機requestとeventを失敗として解放する"
-// oracle = { type = "contract", ref = "Issue #780 no stdout failures hidden as success" }
-// fault = "不正stdoutを無視してrequestまたはeventを永久待機させる"
-// observable = "requestとnextEventのreject"
-// observation_boundary = "public-boundary"
-// scope = "Codex stdio disconnect"
-// lifecycle = "permanent"
-// impact = "壊れたCLI通信を実行成功と誤認する、またはturnが停止する"
-// distinction = "実stdout streamの終了はschema/type検査では確認できない"
-// @end-test-value
 /** stdoutが不正JSONまたは途中で切れたフレームを含む場合、待機中の要求とイベント消費をどちらも失敗させる。 */
 test("malformed and truncated stdout fail requests and event consumers", async () => {
   for (const method of ["malformed", "partial"]) {
@@ -195,18 +147,6 @@ test("malformed and truncated stdout fail requests and event consumers", async (
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "closeは所有processの子孫を終了し待機requestとeventを解放する"
-// oracle = { type = "contract", ref = "Issue #780 owned app-server process cleanup" }
-// fault = "root processのみ終了して子processを残す、またはpending promiseを残す"
-// observable = "子PIDの不存在とrequest/eventのreject"
-// observation_boundary = "public-boundary"
-// scope = "Codex stdio lifecycle"
-// lifecycle = "permanent"
-// impact = "session停止後もCLI実行processが残留する"
-// distinction = "実OSのprocess tree終了を静的検査では確認できない;所有fixture processのみ使用"
-// @end-test-value
 /** closeで子孫プロセスも終了させ、保留中の要求とイベント待ちを拒否する。 */
 test("close terminates owned descendants and settles pending consumers", async () => {
   const sut = transport();
@@ -223,18 +163,6 @@ test("close terminates owned descendants and settles pending consumers", async (
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "rootが自然終了しても所有子孫を終了しevent consumerへ切断を通知する"
-// oracle = { type = "contract", ref = "Issue #780 owned app-server process cleanup" }
-// fault = "root終了後に子孫を残す、またはcloseを待って切断検出が停止する"
-// observable = "nextEventのrejectと子PIDの不存在"
-// observation_boundary = "public-boundary"
-// scope = "Codex stdio abnormal exit lifecycle"
-// lifecycle = "permanent"
-// impact = "異常終了したCLIの子孫が次turnと同じworkspaceで競合する"
-// distinction = "active rootのclose testはroot不在時のcleanupを担わない;短い実process検証"
-// @end-test-value
 /** ルートが先に自然終了しても、イベント待ちに切断を返し、明示closeに頼らず子プロセスを終了させる。 */
 test("unexpected root exit cleans descendants without relying on a live root PID", async () => {
   const sut = transport();
@@ -260,18 +188,6 @@ test("unexpected root exit cleans descendants without relying on a live root PID
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Windows Job確保失敗時はapp-serverやsupervisorを起動しない"
-// oracle = { type = "contract", ref = "Issue #780 fail-closed Windows process ownership" }
-// fault = "Jobを確保できなくても非所有processへfallbackする"
-// observable = "ownership取得のthrowとspawn未呼出し"
-// observation_boundary = "component-behavior"
-// scope = "Codex Windows process ownership acquisition"
-// lifecycle = "permanent"
-// impact = "所有できないCLI子孫が停止後もworkspaceへアクセスする"
-// distinction = "実OSの成功系ではJob作成拒否の起動境界を確認できない"
-// @end-test-value
 /** WindowsのJob取得に失敗したら、所有権なしのプロセスを起動せずエラーにする。 */
 test("Windows ownership acquisition failure does not launch an unowned process", () => {
   let launched = false;
@@ -363,18 +279,6 @@ function cleanupFaultTransport(
   return { sut, calls, child, stdout, streams: [stdin, stdout, stderr] };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "小さい通知burstを順序どおり保持し、後続の承認・質問・terminalとRPC応答を失わない"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
-// fault = "正常burstを件数だけで拒否する、通知を間引く、またはRPC応答をevent consumer待ちにする"
-// observable = "未消費burst後のRPC結果、全deltaの順序、server requestのIDと一回応答、terminal通知"
-// observation_boundary = "public-boundary"
-// scope = "Codex stdio transport receive queue"
-// lifecycle = "permanent"
-// impact = "通常turnの本文・承認・質問・完了が欠落して中断することを防ぐ"
-// distinction = "既存相関testは小さいburstの滞留を確認しない;短いin-memory streamで全件と制御イベントを確認する"
-// @end-test-value
 /** 8,192件の小さな通知が未消費でもRPCを完了し、通知の順序と後続の承認・質問・完了を保つ。 */
 test("notification bursts preserve order, control events and RPC responses", async () => {
   const { sut, stdout } = cleanupFaultTransport("none");
@@ -445,18 +349,6 @@ test("notification bursts preserve order, control events and RPC responses", asy
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "大きい正常frameと合計32 MiBを超える通知をFIFOで処理し、後続RPCとterminalも受け取れる"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
-// fault = "正常な大きいframeや滞留を容量だけで拒否する、または消費時に通知を欠落させる"
-// observable = "RPC結果、全通知の本文と到着順、dequeue後の新通知、terminal"
-// observation_boundary = "public-boundary"
-// scope = "Codex stdio transport large valid data"
-// lifecycle = "permanent"
-// impact = "長いツール結果や集中した出力を人工的な容量超過で失わない"
-// distinction = "小delta burstでは単一frameと合計容量の境界を通らない;実プロトコルで36 MiBの受信本文を使用する"
-// @end-test-value
 /** 大きな正常フレームが複数滞留してもRPCは待たされず、通知と終端を到着順に取得できる。 */
 test("large valid frames drain in order without blocking RPC or terminal", async () => {
   const { sut, stdout } = cleanupFaultTransport("none");
@@ -506,18 +398,6 @@ test("large valid frames drain in order without blocking RPC or terminal", async
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "受信済み通知を到着順に取り出してから後続EOFまたはexitを失敗として通知し、待機RPCは即失敗する"
-// oracle = { type = "contract", ref = "docs/adr/002-provider-turn-terminal-and-cancellation.md#現在の適用範囲" }
-// fault = "切断時に受信済みitemやnative completedを破棄する、またはterminalなしEOFを成功として扱う"
-// observable = "待機RPCのreject、item/completed通知の順序、queue消費後のnextEventのreject"
-// observation_boundary = "public-boundary"
-// scope = "Codex stdio received-event and disconnect ordering"
-// lifecycle = "permanent"
-// impact = "providerが既に完了したturnを失敗へ変更し最終itemを失う"
-// distinction = "既存切断testは通知の消費待ちとの競合を作らない;in-memory streamでEOFとexitを決定論的に再現する"
-// @end-test-value
 /** EOFやプロセス終了でRPCを失敗させても、先に受信したイベントは破棄せず順に取り出せる。 */
 test("received events drain in order before EOF or exit rejects event consumers", async () => {
   for (const disconnect of ["eof", "exit"]) {
@@ -561,18 +441,6 @@ test("received events drain in order before EOF or exit rejects event consumers"
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "terminate失敗後もreleaseとstream解放を試しcloseは失敗を返しwhenClosedは終了確認を成功としない"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
-// fault = "terminate例外でcleanupを中断してresourceを残す、またはterminate失敗中にwhenClosedを成功解決する"
-// observable = "closeのAggregateError、release呼出回数、各streamのdestroyedとfailed状態、whenClosedの未解決"
-// observation_boundary = "public-boundary"
-// scope = "Codex transport OS cleanup failure"
-// lifecycle = "permanent"
-// impact = "OS終了API失敗時にresourceが残留する、または未終了processと次turnが競合する"
-// distinction = "成功系の実OS testでは終了API例外後のresource解放を確認できない;小さい所有境界fixtureで検出"
-// @end-test-value
 /** 終了処理の例外後も所有権とストリームの解放を試み、closeや終了確認を成功扱いにしない。 */
 test("terminate failure still releases ownership and streams while reporting failure", async () => {
   const { sut, calls, streams } = cleanupFaultTransport("terminate");
@@ -598,18 +466,6 @@ test("terminate failure still releases ownership and streams while reporting fai
   assert.equal(confirmedClosed, false);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "exit待ちtimeoutは有界に失敗を返しwhenClosedは遅延closeによる所有process終了確認後にだけ解決する"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
-// fault = "child closeが来ない場合にresourceを残す、またはclose確認前にwhenClosedを解決し遅延closeでも未解決にする"
-// observable = "closeのtimeoutを含むAggregateError、release回数、stream destroyedとfailed状態、遅延close前後のwhenClosed解決"
-// observation_boundary = "public-boundary"
-// scope = "Codex transport missing process-close notification"
-// lifecycle = "permanent"
-// impact = "終了待ち失敗でresourceが残る、次turnが未終了processと競合する、または終了後も再送を拒否する"
-// distinction = "実OS成功系はprocess-close通知欠落を発生させない;10ms deadlineの小さいfixtureを使用"
-// @end-test-value
 /** exit待ちが期限切れでも解放を済ませてエラーを返し、遅れてcloseが来るまで終了確認は保留する。 */
 test("exit timeout releases ownership and streams and remains a cleanup failure", async () => {
   const { sut, calls, child, streams } = cleanupFaultTransport("exit");
@@ -634,18 +490,6 @@ test("exit timeout releases ownership and streams and remains a cleanup failure"
   await assert.rejects(sut.close(), /cleanup failed/);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "release失敗を通知してwhenClosedを未解決にし保持したhandleの明示再close成功後に終了を確認できる"
-// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
-// fault = "未解放handleの再closeを拒否する、またはrelease失敗中にwhenClosedを解決し再close成功を通知しない"
-// observable = "初回closeのrelease failure、全stream destroyed、再closeのrelease回数とclosed状態、whenClosedの解決"
-// observation_boundary = "public-boundary"
-// scope = "Codex transport retained ownership release"
-// lifecycle = "permanent"
-// impact = "一時的なCloseHandle失敗後にresourceが残る、または未解放processと次turnが競合し終了後も再送不能になる"
-// distinction = "terminate/timeout fixtureとは異なるnative handleの保持・明示再解放を確認する"
-// @end-test-value
 /** 所有権を解放できなければエラーにし、明示的にcloseをやり直して解放できた時点で終了を確認する。 */
 test("release failure is reported and an explicitly repeated close releases the retained owner", async () => {
   const { sut, calls, streams } = cleanupFaultTransport("release");

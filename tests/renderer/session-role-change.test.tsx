@@ -138,18 +138,6 @@ function setup(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Role変更は対象と変更先をアプリ内で確認し、Cancel/Escapeでは送信せず、確認後の重複送信を防ぎ、失敗後に同じ対象へ再試行できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 非実行StandaloneのChange Role確認dialog" }
-// fault = "確認前または取消後に昇格する、二重送信する、失敗を成功扱いしてdialogを閉じる、またはretryの対象identityを失う"
-// observable = "production header/hookが描画するdialog、対象名とrole、focus、busy/disabled、error details、APIへ渡るSession/incarnation"
-// observation_boundary = "component-behavior"
-// scope = "Session headerからRole変更の確認・取消・失敗・再試行まで"
-// lifecycle = "permanent"
-// impact = "ユーザーの同意と異なるRole変更や、失敗後に回復できない操作を防ぐ"
-// distinction = "IPC/storageの認可testや共通a11y testでは検出できないheader ownerから確認dialogと昇格APIまでの接続を検証する"
-// @end-test-value
 /** Role 変更は明示確定でだけ対象の昇格を一度要求し、取消時のフォーカス復帰、処理中の操作抑止、失敗詳細と同じ対象への再試行を扱えることを確認する。 */
 test("Role変更はアプリ内で確認し、取消・busy・失敗後の再試行を扱う", async () => {
   const calls: string[][] = [];
@@ -231,18 +219,6 @@ test("Role変更はアプリ内で確認し、取消・busy・失敗後の再試
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "他条件では昇格できるStandaloneは参加OFFでも同じメニュー位置に理由付き無効項目を表示する"
-// oracle = { type = "contract", ref = "GitHub Issue #988: Session header Role availability" }
-// fault = "参加OFFでRole項目が消える・操作できる、または設定ONへの変更後も利用できない"
-// observable = "実ヘッダーメニューの項目順・文言・disabled、確認ダイアログとAPI呼び出し"
-// observation_boundary = "component-behavior"
-// scope = "SessionHeader と useSessionHeaderOperations"
-// lifecycle = "permanent"
-// impact = "利用できない理由を操作位置で分かるようにし、確認の抜け道を作らない"
-// distinction = "Main拒否テストでは画面に理由が残ることも同じ位置の操作が戻ることも観測できない"
-// @end-test-value
 /** 参加設定だけを切り替え、OFFでは理由を読み取れ、ONに戻すと同じ位置から確認を開けることを確かめる。 */
 test("Roleメニューは参加OFFの理由を同じ操作位置に残す", async () => {
   const calls: string[][] = [];
@@ -284,18 +260,6 @@ test("Roleメニューは参加OFFの理由を同じ操作位置に残す", asyn
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Role確認中に実行開始・read-only化・Session identity変更が起きても古い確認を別対象へ適用しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 自分自身の非実行Standaloneと保存identity" }
-// fault = "非同期確認を古い対象または実行中対象へ適用する、または切替後に古い確認画面を再表示する"
-// observable = "選択Sessionと状態を更新した後のdialog有無、昇格APIの呼出数と対象"
-// observation_boundary = "component-behavior"
-// scope = "Role確認中の対象・利用条件の変化"
-// lifecycle = "permanent"
-// impact = "native確認から非同期dialogになっても、利用者が確認した対象と実行条件を維持する"
-// distinction = "Mainの最終認可とは別に、rendererが古い同意を別の表示対象へ持ち越さないことを実イベントで確認する"
-// @end-test-value
 /** 確認中に実行状態・読み取り専用・incarnation が変わると確認を破棄し、新しい確認で指定した対象にだけ昇格 API を呼ぶことを確認する。 */
 test("Role確認は対象と実行可否の変化で閉じ、古い同意を持ち越さない", async () => {
   const calls: string[][] = [];

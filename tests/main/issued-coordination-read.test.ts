@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { CoordinationStorageV7 } from "../../src-electron/coordination/coordination-storage-v7.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
@@ -17,24 +17,12 @@ import {
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "receiptなし起票も正確なMain/Auxiliaryと起票Turnへ結び、保存本文を保って20件までのcursorで継続読取する"
-// oracle = { type = "contract", ref = "docs/design/session-history.md: list_issued_coordinations; docs/design/desktop-ui.md#turn-input-details" }
-// fault = "receiptで絞ってユーザー宛起票を落とす、別TurnやMain/Auxを混ぜる、userとassistantへ二重投影する、ページ境界で欠落する"
-// observable = "実SQLiteを通した公開readのID列・本文・sourceTurnId/sourceMessageSeq・cursorと不正identityの拒否"
-// observation_boundary = "public-boundary"
-// scope = "起票保存→exact owner/Turnの実readと公開schema。表示位置の厳密な発言順は対象外"
-// lifecycle = "permanent"
-// impact = "相談の欠落と別会話への誤帰属で判断対象を取り違える"
-// distinction = "型検査やrenderer fixtureでは実保存recordとTurn結合・keyset境界・親incarnationを確認できない"
-// @end-test-value
 /** 受領記録のない相談も起票元の Turn に結び付け、本文を保持してページをまたいで取得できることを確認する。 */
 test("issued Coordination reads preserve receipt-less Main and Auxiliary source membership", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-issued-read-"));
   const dbPath = join(directory, "test.db");
-  const sessions = new SessionStorageV6(dbPath),
-    turns = new SessionTurnStorageV6(dbPath),
+  const sessions = new SessionStorage(dbPath),
+    turns = new SessionTurnStorage(dbPath),
     auxiliary = new AuxiliarySessionStorage(dbPath);
   const store = new CoordinationStorageV7(dbPath),
     read = new SessionExecutionReadStorage(dbPath);

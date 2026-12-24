@@ -38,7 +38,7 @@ import {
 } from "../../src-electron/session/session-relationship-resolver.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import type {
@@ -99,7 +99,7 @@ async function fixture(provider = "codex") {
     ),
     workerOptions: { execArgv: ["--import", "tsx"] },
   };
-  const bundle = createV6StorageWorkerBundle(options);
+  const bundle = createStorageWorkerBundle(options);
   let api: AgentRuntimeApiHandle | undefined;
   try {
     await bundle.initialize();
@@ -876,18 +876,6 @@ test("orchestration off rejects parent Steer but preserves manual input to the r
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MCPとCLIで親だけが別方式の質問へ回答し、承認・URL・secretは同じGUI要求に残す"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/990" }
-// fault = "Steer非対応でRPCを拒否する、無効な回答で要求を消費する、またはGUIに委ねるデータ・操作をAgentへ渡す"
-// observable = "MCPとCLIの取得・拒否と受付結果、元のProvider待機結果、GUIから同じ要求を処理した結果"
-// observation_boundary = "public-boundary"
-// scope = "MCPとCLIの実HTTPから認証済みruntime、実Workerの関係照合、OpenCode変換と共通待機サービスまで。Provider外部接続はfixture"
-// lifecycle = "permanent"
-// impact = "正当な親が応答できない、別主体がユーザーの判断や秘密入力を横取りする"
-// distinction = "schemaやBuilder単体では認証・失効・GUIと共有する待機を同時に検証しない"
-// @end-test-value
 /** 非 Steer Provider の普通の質問には元の待機へ返し、ユーザーが処理する要求には接触できない。 */
 test("live requests share RPC resolution across MCP, CLI and the GUI without granting user decisions", async () => {
   const f = await fixture("opencode");
@@ -1405,18 +1393,6 @@ test("the exact Auxiliary caller can answer its managed Subagent through MCP and
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "非同期質問は元Turnに親の来歴付きで一度だけ入り、GUIとの競合・送達不明・旧Turnでは重複しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/990" }
-// fault = "Agent回答をユーザー入力の出所として保存する、同時にGUI回答を送る、結果不明を再送する"
-// observable = "共通の受付結果と保存された親の来歴、Providerへの入力回数とTurn、GUIからの遅延回答拒否"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCPとCLIから同じruntime、Codex質問の変換、実Storage Workerに到達。Provider送信応答はfixture"
-// lifecycle = "permanent"
-// impact = "回答が重複・消失するか、新しい作業のTurnに混入する"
-// distinction = "元Turnと要求の両方を指定し、異なる入口で同じ応答待ちを奪い合う"
-// @end-test-value
 /** Codex の非同期質問を親の来歴付きの実入力で処理し、送達結果が不明でも再送しない。 */
 test("live request answers retain the parent and original Codex Turn across GUI races and unknown delivery", async () => {
   const f = await fixture();
@@ -1575,18 +1551,6 @@ test("live request answers retain the parent and original Codex Turn across GUI 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "MCPとCLIの親Steerは同じ子Turnへ本文と実親来歴を保存し、pendingとconfirmed保存後それぞれ送信元無効化callbackを呼び、通常enqueueは次Turnを待ち保存設定を変えない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/938; https://github.com/natumekazuki/WithMate/issues/966; docs/design/desktop-ui.md#turn-input-details; docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "pendingまたは確定後の通知を欠落させる、Steerを通常queueへ送る、来歴をGUI扱いする、確定追加入力を取得できない、進行中設定や保存設定を変更する"
-// observable = "両入口の結果、実Workerの送信元・受信元読取と入力状態、Provider到達時および確定保存応答時からのruntime通知件数の増加と新規origin、Providerへのnative Turnと来歴、receipt状態とTurn設定"
-// observation_boundary = "public-boundary"
-// scope = "MCPとCLIの実HTTPからruntime・persistence・実Storage Workerまで。ProviderとcurrentTurn解決はfixture"
-// lifecycle = "permanent"
-// impact = "親の訂正が別作業へ届く、またはユーザーの発話と誤認される"
-// distinction = "schema検査とruntime単体では両入口から永続化・履歴読取までの接続を検証できない"
-// @end-test-value
 /** CLI と MCP の親 Steer が指定 Turn へ来歴付きで届き、保留・確定の履歴更新を通知する一方、通常送信は実行設定を変えず次 Turn を待つ。 */
 test("parent Steer preserves the exact Turn, attribution and settings through MCP and CLI", async () => {
   const f = await fixture();
@@ -1761,18 +1725,6 @@ test("parent Steer preserves the exact Turn, attribution and settings through MC
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "両入口のSteerは実直属親だけに許可し、旧世代・終了済Turn・非対応Providerを送信せず準備中の交代や失効も別Turnへ転送しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/938" }
-// fault = "子・兄弟・祖父母・Auxiliaryを親扱いする、終了・交代・非対応や失効後にProviderへ送信する"
-// observable = "両入口の拒否code/effectまたはnot-applied、Provider呼出数、子の保存入力件数"
-// observation_boundary = "public-boundary"
-// scope = "MCP/CLI→実認可・runtime、実Worker履歴、Provider/準備gateとAuxiliary metadataはfixture"
-// lifecycle = "permanent"
-// impact = "権限のないAgentや古い依頼が別作業の進行へ介入する"
-// distinction = "正常系とschemaでは関係・世代・非同期Turn交代を検出できない"
-// @end-test-value
 /** 直属の Main 親以外、旧世代・旧 Turn、非対応プロバイダー、準備中に失効した要求を両入口で拒否し、プロバイダー送信や保存入力を残さない。 */
 test("parent Steer rejects unrelated senders and never retargets stale or unsupported Turns", async () => {
   for (const provider of ["codex", "copilot", "claude", "opencode"]) {
@@ -1881,18 +1833,6 @@ test("parent Steer rejects unrelated senders and never retargets stale or unsupp
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "親SteerのProvider結果不明は未送信と区別して受信元・送信元から取得でき、各結果の保存後に新しい無効化callbackを呼び、ACK喪失や終端競合でも自動再送しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/938; https://github.com/natumekazuki/WithMate/issues/966; docs/design/desktop-ui.md#turn-input-details" }
-// fault = "pendingだけ通知して結果通知を欠落させる、送信後失敗をnot-appliedにする、確定保存を不明へ巻き戻す、未送信・不明を成功とする、終端が入力保存を追い越す"
-// observable = "両入口のeffect/outcome、実Workerの保存stateとinputOrigin、結果保存応答時点以降のruntime通知件数の増加と新規origin、送信元projection、Provider回数、保存終端と入力本文"
-// observation_boundary = "public-boundary"
-// scope = "production runtime/persistenceと実Worker。Provider失敗、begin/confirm後ACKと終端のgateをfixture注入"
-// lifecycle = "permanent"
-// impact = "訂正の重複配送または適用済みと誤認したまま運用する"
-// distinction = "通常Steer testは公開MCP/CLIの結果と保存された親来歴を照合しない"
-// @end-test-value
 /** 応答喪失と未送信を公開結果と送受信履歴で区別し、終端競合や確定応答の喪失でも確定入力を巻き戻さず自動再送しない。 */
 test("parent Steer reports uncertain delivery and preserves confirmed input across terminal races", async () => {
   for (const mode of [

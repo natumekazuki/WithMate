@@ -19,18 +19,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Sessionの設定とcatalogの初回取得失敗を個別に再試行でき、会話とdraftを保持し、両方の回復後にSendを有効化する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "設定取得失敗でSendが永久に無効になる、Retryが別のreadまで再実行する、または会話やdraftを初期化する"
-// observable = "実SessionWindowAppのRetry操作、取得回数、会話DOM identity、textarea値、Send disabled状態、関連errorのaria-describedby"
-// observation_boundary = "component-behavior"
-// scope = "Session settings read error recovery"
-// lifecycle = "permanent"
-// impact = "一時的なIPC失敗で作業が継続不能になり、Windowの再起動を強制される"
-// distinction = "型検査やsubscription単体testでは取得失敗から実画面の再試行とSend回復への接続を確認できない"
-// @end-test-value
 /** 設定とカタログの初回失敗を別々に再試行し、会話 DOM・下書き・選択したタブを保ったまま、両方の成功後にだけ送信可能になることを確かめる。 */
 test("Sessionの設定とcatalogを独立して再試行し会話とdraftを保持する", async () => {
   const { dom, closeDom } = createSessionWindowDom("https");

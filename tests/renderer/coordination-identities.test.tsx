@@ -11,18 +11,6 @@ import {
   useCoordinationIdentities,
 } from "../../src/coordination/use-coordination-identities.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Coordination identityは表示中の重複しないstable identityだけを読み、切替後の遅延応答を捨て、通信失敗を削除済みと混同しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Coordination; src-shared/coordination/coordination-window-contract.ts" }
-// fault = "非表示でも全件取得する、incarnationをまとめる、または古いpage応答を表示し通信失敗を削除済みに変える"
-// observable = "APIへ渡るidentity件数/値、hookの現在page表示metadata、失敗後の保持metadataとerror"
-// observation_boundary = "component-behavior"
-// scope = "useCoordinationIdentitiesの表示境界、重複排除、遅延応答と再取得"
-// lifecycle = "permanent"
-// impact = "相談の相手を取り違えず、非表示paneの不要取得と失敗による誤った削除表示を防ぐ"
-// distinction = "型検査やIPC testはReact表示切替と遅いpromiseの適用順を検出できない"
-// @end-test-value
 /** 表示対象の識別子だけを重複なく取得し、ページ切替後の遅延応答を捨てる。再取得失敗はメタデータを残すが、欠損の応答は null として区別する。 */
 test("Coordination identity reads follow only visible stable identities and retain failed metadata", async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>');

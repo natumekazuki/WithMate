@@ -7,18 +7,6 @@ import test from "node:test";
 import { saveSessionFile } from "../../src-electron/files/session-files.js";
 import { collectPastedSessionAttachments } from "../../src/chat/composer-paste-handlers.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "同名同内容は再利用を通知し、別内容は確認・取消・コピーで保存と参照を分ける"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md: Composerと保存" }
-// fault = "無確認置換する、取消fileを挿入する、再利用を通知しない、コピー時に元画像を上書きする"
-// observable = "確認対象名と回数、通知対象名、添付path/presentation、実保存内容とfile一覧"
-// observation_boundary = "consumer"
-// scope = "clipboard collector and actual session-file storage"
-// lifecycle = "permanent"
-// impact = "必要な添付参照の欠落と既存添付の無断変更を防ぐ"
-// distinction = "storage単体では同一paste内の順序と確認・挿入の結合を検証できず、mock保存では同内容再利用を保証できない"
-// @end-test-value
 /** 実ストレージを使い、同名同内容の再利用通知と、内容衝突の置換・取消・コピーが添付参照と保存内容の両方に反映されることを確かめる。 */
 test("paste collector integrates reuse, replace and per-file cancel with real storage", async () => {
   const root = await mkdtemp(
@@ -107,16 +95,6 @@ test("paste collector integrates reuse, replace and per-file cancel with real st
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "再確認が必要な保存結果は最新hashで再度確認し、全取消では参照を追加しない"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md: 確認中の変更とCancel" }
-// fault = "再確認を自動承認する、古いhashで再送する、または取消後に保存・挿入する"
-// observable = "確認されたhash列、保存要求のhash列、取消時の空添付配列"
-// observation_boundary = "consumer"
-// scope = "paste confirmation retry and cancellation"
-// lifecycle = "permanent"
-// @end-test-value
 /** 置換確認中に保存済み内容のハッシュが変わる場合、最新ハッシュで再確認し、取消後に再送も添付も行わないことを確かめる。 */
 test("paste collector repeats confirmation for a changed file and allows cancel", async () => {
   const confirmed: string[] = [];
@@ -159,19 +137,10 @@ test("paste collector repeats confirmation for a changed file and allows cancel"
   assert.deepEqual(attachments, []);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "実ファイルでない画像は時刻や順序によらず同内容を再利用し別内容を別保存する。候補の実内容不一致は拒否し、明示名の画像は同名確認を維持する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md: Composerと保存" }
-// fault = "同画像のfileを増殖させる、異なる画像を同じpathへまとめる、変更された候補を再利用・置換・コピーする、または実ファイルの同名確認を迂回する"
-// observable = "添付pathとpresentation、確認対象名、再利用通知、保存内容とfile件数、変更済み候補の拒否結果"
-// observation_boundary = "consumer"
-// scope = "clipboard image naming and actual session-file storage"
-// lifecycle = "permanent"
-// impact = "連続画像pasteを妨げず、過去メッセージと明示名fileの参照内容を保護する"
-// distinction = "storage単体や型検査では由来別命名・時刻をまたぐ再利用・候補の不一致拒否の結合を確認できず、実描画確認より低コストで継続検証できる"
-// @end-test-value
-/** 実ファイル由来でない画像は時刻や順序をまたいで内容ごとに再利用され、明示名を持つ実ファイルの衝突や保存済み候補の改変は見逃さないことを確かめる。 */
+/**
+ * 実ファイル由来でない画像は時刻や順序をまたいで内容ごとに再利用され、明示名を持つ実ファイルの衝突や保存済み候補の改変は見逃さないことを確かめる。
+ * 候補を上書きすると、同じパスを参照する過去のメッセージの画像まで変わってしまう。
+ */
 test("clipboard images reuse content-addressed files while file-backed images keep conflict handling", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-paste-image-"));
   try {

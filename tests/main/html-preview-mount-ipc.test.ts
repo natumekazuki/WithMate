@@ -153,18 +153,6 @@ async function harness() {
   };
 }
 
-// @test-value v2
-// kind = "security"
-// claim = "mount IPCは認可されたlinkとroot resourceを受け入れ、foreign owner・subframe・HTML guest・期限切れsourceをresource解決前に拒否する"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "mountが出自のownerを確認しない、HTML guestのmain-frame IPCを受理する、または失効済みsessionを許可する"
-// observable = "登録mount handlerの結果・拒否とresource resolver/service mount呼出回数"
-// observation_boundary = "public-boundary"
-// scope = "HTML mount IPCのsenderとsource認可"
-// lifecycle = "permanent"
-// impact = "HTMLや別Windowからlocal資源の認可を取得する権限逸脱を防ぐ"
-// distinction = "read IPC testはmount専用source認可とHTML session判定を通らないため、この小さなhandler testで確認する"
-// @end-test-value
 /** 正規のリンクとルート資源だけが認可を通り、不許可の送信元では資源を解決しないことを確かめる。 */
 test("HTML mount authorizes source and main app sender before resolving resources", async () => {
   const h = await harness();
@@ -203,18 +191,6 @@ test("HTML mount authorizes source and main app sender before resolving resource
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "非同期resource解決中にownerが変化またはdisposeしたmountは公開されず、成功mountへ渡す再認可も失効を検出する"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#html-preview-isolation" }
-// fault = "resource解決後の再認可やpending取消を省略し、失効したownerへmountを返す"
-// observable = "遅延mount promiseの拒否、service mount回数と渡されたauthorize callbackの拒否"
-// observation_boundary = "public-boundary"
-// scope = "HTML mount IPCの非同期認可・取消境界"
-// lifecycle = "permanent"
-// impact = "表示終了やowner切替後の遅延mountによるlocal資源公開を防ぐ"
-// distinction = "同期sender testと型検査ではawait中のowner・取消状態変化を検出できない"
-// @end-test-value
 /** 待機中に許可が失われたマウントを公開せず、完了済みマウントの再認可にも現在の状態を使う。 */
 test("HTML mount rechecks late authorization and respects pending cancellation", async () => {
   const h = await harness();

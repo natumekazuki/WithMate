@@ -471,18 +471,6 @@ async function mountHome(initial?: {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "HomeのMonitorは結果更新eventでMainとAuxの未読を独立表示し、既読へ戻しても行順・実行状態と操作先を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window" }
-// fault = "既読更新が反映されない、親子が一緒に既読になる、または既読化でerrorや行順を変える"
-// observable = "描画されたMain/Auxの未読class・accessible name、状態icon、行順、開くAPIの対象ID"
-// observation_boundary = "component-behavior"
-// scope = "HomeのMonitorのsnapshot購読と既読表示"
-// lifecycle = "permanent"
-// impact = "複数セッションの未確認結果と確認済み結果を識別できない"
-// distinction = "service/observer単体では最終consumerの更新配線とMain/Aux領域の独立性を検証できない"
-// @end-test-value
 /** 同じ親子カードでも未読状態は独立に変わり、既読にしても実行状態・順序・操作先を維持することを確認する。 */
 test("HomeのMonitorは結果更新でMain/Auxを独立に既読表示する", async () => {
   const h = await mountHome();
@@ -558,18 +546,6 @@ test("HomeのMonitorは結果更新でMain/Auxを独立に既読表示する", a
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HomeのMonitorは親・Auxiliary snapshotの初回取得・再取得失敗からMonitorだけをRetryし、pending中はbusyと重複防止を示しながら確定済みerrorと取得済み一覧を保持して回復する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#読込・空・失敗" }
-// fault = "Monitor snapshot失敗でRetryがない、busyとdisabledがなく連打で追加取得する、無関係な取得を起こす、またはpending中にerrorや既知の一覧を隠す"
-// observable = "Retryのdisabled/aria-busy/spinner、領域のaria-busy、再試行API件数、保持中の親/子表示とalert、成功後の更新されたAuxiliary preview"
-// observation_boundary = "component-behavior"
-// scope = "Home内MonitorとMonitor snapshot取得の失敗・再試行"
-// lifecycle = "permanent"
-// impact = "Auxiliaryの状態を対象面から回復できず、別の取得や利用可能な一覧まで巻き込む"
-// distinction = "refresher単体や型checkでは検出できないHomeのRetry配線と取得範囲を既存Home harnessで確認する"
-// @end-test-value
 /** 初回と再読込の両方で失敗したMonitorだけを再試行し、既知の行と失敗理由を保ったまま回復することを確認する。 */
 test("Home retries only the failed Monitor snapshot", async () => {
   for (const initiallyLoaded of [false, true]) {
@@ -687,18 +663,6 @@ test("Home retries only the failed Monitor snapshot", async () => {
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HomeのMonitorは軽量status通知でsummaryを再取得し、Main/Auxiliary取消待ちをRunningへ投影し、終端null後の最後の実終了だけでStoppedへ戻り、終了時は購読を解除する"
-// oracle = { type = "contract", ref = "GitHub Issue #783 / docs/design/desktop-ui.md Home Window" }
-// fault = "軽量status通知を購読しない、null通知で再取得しない、MainとAuxiliaryを取り違える、一方の実終了で親をStoppedへ移す、終了後も購読が残る"
-// observable = "描画sectionの所属、Main/Auxiliaryのaccessible status、Auxiliaryを開くID、終了後のstatus購読数"
-// observation_boundary = "component-behavior"
-// scope = "HomeApp Monitor初期snapshot・live無効化購読・展開/open操作"
-// lifecycle = "permanent"
-// impact = "Session Windowでは送信不能の会話を停止済みと誤認し、対象を開く導線でも会話を取り違える"
-// distinction = "pure projectionや型checkでは検出できないHomeApp取得・購読・DOM・open引数の結線を確認する"
-// @end-test-value
 /** 親子の取消待ちを再表示してRunning扱いにし、最後の実行が終了してからStoppedへ移すことを確認する。 */
 test("HomeのMonitorの再表示で取消待ちを復元し、最後の実終了でStoppedへ戻る", async () => {
   const home = await mountHome({
@@ -753,18 +717,6 @@ test("HomeのMonitorの再表示で取消待ちを復元し、最後の実終了
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Homeは古いturn通知を再取得契機としてのみ使い、遅い無効化済みMain/Auxiliary snapshotより現在の取消待ちと新turnを優先する"
-// oracle = { type = "contract", ref = "GitHub Issue #783 / docs/design/desktop-ui.md Home Window" }
-// fault = "旧通知payloadや遅延snapshotが取消待ちを消すか、新turnへ旧取消stateを戻す"
-// observable = "Main/Auxiliaryのaccessible statusとRunning/Stopped所属"
-// observation_boundary = "component-behavior"
-// scope = "HomeApp live通知とdeferred Main/Auxiliary取得の競合"
-// lifecycle = "permanent"
-// impact = "実行中の現在turnへ誤った取消表示を戻し、実停止していないAuxiliaryを停止済みと見せる"
-// distinction = "pure projectionや通常取得testにない非同期の逆順応答を、既存API mockとdeferredだけで検証する"
-// @end-test-value
 /** 過去の通知や遅れて到着した読取結果が、新しい取消状態やTurnを上書きしないことを確認する。 */
 test("旧turn通知と遅いsnapshotで現在のMain/Auxiliaryを巻き戻さない", async () => {
   const home = await mountHome({
@@ -832,18 +784,6 @@ test("旧turn通知と遅いsnapshotで現在のMain/Auxiliaryを巻き戻さな
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "RecentまたはPinnedだけの取得失敗で他方のSessionは表示され、使用中Characterを除いたRandom開始も可能である"
-// oracle = { type = "contract", ref = "GitHub Issue #754 / docs/adr/004-launch-character-random-selection.md Decision" }
-// fault = "一覧scopeの一件の失敗を全取得失敗として扱い、成功scopeの表示か独立した抽選入力を捨てる"
-// observable = "HomeのSession cardとcreateSessionのcharacterId"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppの初回・focus再取得とNew Session Random開始"
-// lifecycle = "permanent"
-// impact = "一部の一覧が使えないだけでSession再開・新規開始を失い、使用中Characterを重複選択する"
-// distinction = "summary query単体では確認できないHome表示とdialog起動要求までの結線を実API mockで観測する"
-// @end-test-value
 /** RecentとPinnedの片側が失敗しても他方は表示され、Randomは使用中キャラクターを選ばないことを確認する。 */
 test("RecentとPinnedの単独失敗を分離し、Randomは使用中Characterを避ける", async () => {
   const home = await mountHome();
@@ -888,18 +828,6 @@ test("RecentとPinnedの単独失敗を分離し、Randomは使用中Character�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "使用履歴の未完了・失敗中はRandomのStartが無効で、回復後と固定Character選択では開始でき、一覧回復は別の作成失敗を消さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / docs/adr/004-launch-character-random-selection.md Decision / GitHub Issues #754 and #755" }
-// fault = "履歴未準備のRandomでStartを有効にするか、回復後も無効にするか、一覧の状態変化で無関係な作成失敗を消す"
-// observable = "Startのdisabled、createSession呼出件数とcharacterId、dialogの閉鎖と作成失敗feedback・詳細の保持"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppの履歴取得とNew Session開始"
-// lifecycle = "permanent"
-// impact = "抽選重みが未確定の起動や固定Characterの不要な停止、実際の作成失敗の見落としにつながる"
-// distinction = "実行guardを直接呼ぶaction testとは別に、Homeの非同期取得からStartの有効状態・起動要求・feedback回復までの結線を検証する"
-// @end-test-value
 /** 利用履歴の取得状況による開始制限と固定キャラクターの開始を区別し、一覧の回復で作成失敗が消えないことを確認する。 */
 test("履歴未準備時のStart無効化と回復後の開始、作成失敗feedbackの保持を分離する", async () => {
   const home = await mountHome();
@@ -1008,18 +936,6 @@ test("履歴未準備時のStart無効化と回復後の開始、作成失敗fee
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Open summaryの失敗中は成功したRecent/Pinnedを保持しRandomを拒否し、回復後は再び開始できる"
-// oracle = { type = "contract", ref = "docs/adr/004-launch-character-random-selection.md Decision / GitHub Issue #754" }
-// fault = "open Window IDだけを確定済みと扱い、使用中Characterのsummary未取得でRandomを開始する"
-// observable = "HomeのRecent/Pinned card、createSession呼出件数とcharacterId"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppのopen summary取得とNew Session Random開始"
-// lifecycle = "permanent"
-// impact = "使用中Characterが除外されず、同じCharacterでSession Windowが重複起動する"
-// distinction = "open ID購読や抽選関数単体と異なり、summary取得失敗をまたぐHome全体の起動経路を検証する"
-// @end-test-value
 /** Openの要約取得が失敗しても他の一覧は維持し、Randomだけを止めて、回復後は現在使用中の候補を除くことを確認する。 */
 test("Open summary失敗でも一覧を保ちRandomだけ停止し、回復後は使用中Characterを除外する", async () => {
   const home = await mountHome();
@@ -1059,19 +975,10 @@ test("Open summary失敗でも一覧を保ちRandomだけ停止し、回復後�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "履歴とopen summaryが遅延中に追加pageを読み込んでも、後で届く履歴とopen summaryがRandom開始へ反映される"
-// oracle = { type = "contract", ref = "docs/adr/004-launch-character-random-selection.md Decision / GitHub Issue #754" }
-// fault = "paginationのrequest generation更新が進行中の履歴・open summary結果を破棄し、Randomを止め続けるか使用中Characterを除外しない"
-// observable = "追加Session card、createSession呼出件数・characterId"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppの履歴・open summary取得とRecent pagination、New Session Random開始"
-// lifecycle = "permanent"
-// impact = "一覧を進めた後にRandom開始が不必要に停止するか、使用中Characterが重複して選ばれる"
-// distinction = "取得generation helper単体では検出できないpaginationと独立scope取得の競合を実HomeAppで検証する"
-// @end-test-value
-/** ページ追加と別に待っている履歴・Open要約が後で届いても、Randomの開始条件に反映されることを確認する。 */
+/**
+ * ページ追加と別に待っている履歴・Open要約が後で届いても、Randomの開始条件に反映されることを確認する。
+ * ページ追加を理由に取得中の要約を破棄すると、使用中の Character を候補から除外できない。
+ */
 test("履歴とopen summaryの遅延中に追加pageが成功してもRandom開始へ反映する", async () => {
   const pendingUsage =
     deferred<Array<{ characterId: string; sessionKind: "default" }>>();
@@ -1144,18 +1051,6 @@ test("履歴とopen summaryの遅延中に追加pageが成功してもRandom開�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "追加page取得失敗時は既存rowを保持し、明示Retry成功後に続きを表示してerrorを解消する"
-// oracle = { type = "contract", ref = "GitHub Issue #754 / docs/design/desktop-ui.md RecentSessions" }
-// fault = "page失敗を空一覧へ変換するか、errorのままscroll監視が同じpageを自動再試行する"
-// observable = "Homeの既存・追加Session card、errorとRetry、page API呼出回数"
-// observation_boundary = "component-behavior"
-// scope = "HomeRecentSessionsPanelのpaginationとHomeApp取得"
-// lifecycle = "permanent"
-// impact = "既存Sessionへの到達性が失われるか、継続的な自動再試行で失敗を利用者が回復できない"
-// distinction = "page query helper単体では確認できない既存rowの保持とUI Retry導線を観測する"
-// @end-test-value
 /** 続きの取得に失敗しても既存の行を残し、明示Retryの成功でエラーを消して続きの行を追加することを確認する。 */
 test("追加pageの失敗は行を残し、Retryで続きを表示する", async () => {
   const home = await mountHome();
@@ -1231,18 +1126,6 @@ test("追加pageの失敗は行を残し、Retryで続きを表示する", async
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "検索変更後の最新取得が遅延中でも旧focus取得の失敗を適用せず、最新取得の成功で一覧とRandom開始を回復する"
-// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts queryの分離 / GitHub Issue #754" }
-// fault = "失効したRecentまたは履歴の失敗を最新取得待機中に反映してerror状態へ移す"
-// observable = "最新取得待機中の一覧feedbackとloading、履歴のRandom待機理由、成功後のSession cardとcreateSession要求"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppの検索・focus取得競合とRandom開始"
-// lifecycle = "permanent"
-// impact = "遅延した失敗が回復済みの一覧を失敗扱いにし、利用可能なSession開始を止める"
-// distinction = "generation helper単体では検出できない一覧と利用履歴それぞれの結果反映境界を観測する"
-// @end-test-value
 /** 検索変更後は以前の一覧・履歴取得の失敗を適用せず、最新の結果から一覧とRandom開始を回復することを確認する。 */
 test("検索後の最新取得待機中に旧一覧・履歴の失敗を適用しない", async () => {
   const home = await mountHome();
@@ -1318,18 +1201,6 @@ test("検索後の最新取得待機中に旧一覧・履歴の失敗を適用�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "通知・focus・検索・open ID変更が重なっても1件のrefresh完了を待って最新scopeへ収束し、失効した既読2page目を発行しない"
-// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts 再取得時の状態維持 / queryの分離" }
-// fault = "HomeAppがownerを迂回して通知ごとに取得する、古い既読pageを続ける、最新検索またはopen IDを失う"
-// observable = "page API呼出数・cursor・検索・open IDとHome/Monitorの描画内容"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppの既読pagination・通知集中・focus・検索・open ID更新"
-// lifecycle = "permanent"
-// impact = "readの増殖で最新表示を遅らせるか、別の検索・open Sessionを表示する"
-// distinction = "owner単体testにない実HomeAppの全購読経路と最新stateの接続を確認する"
-// @end-test-value
 /** 通知・フォーカス・検索・Open対象の変更を最新の取得条件へまとめ、旧条件の次ページを発行しないことを確認する。 */
 test("通知集中と検索・open変更は最新1件へ収束して旧2page目を停止する", async () => {
   const previousObserver = globalThis.IntersectionObserver;
@@ -1449,18 +1320,6 @@ test("通知集中と検索・open変更は最新1件へ収束して旧2page目�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Home headerの共通検索はSessionとMonitorのMain Character名とcatalog名へ届き、タブ往復で値を保持してClear Searchで両一覧へ復帰する"
-// oracle = { type = "contract", ref = "GitHub Issue #860 / docs/design/desktop-ui.md Home Window" }
-// fault = "検索stateが一覧の一方へ渡らない、タブ切替で入力を失う、clearが一方へ届かない、または入力ごとにcatalogを再取得する"
-// observable = "header入力値、Session/Monitor cardとCharacter名一覧、listCharacters呼出し回数、clear後のfocus"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppのheader検索・Session取得・Monitor投影・Character catalog結線"
-// lifecycle = "permanent"
-// impact = "同じ検索語なのに表示面ごとに別の対象を示し、paneを往復するたびに検索をやり直す"
-// distinction = "pure filterやbackend検索testでは検出できない共有stateと実React入力・タブ・clearの結線を既存Home harnessで確認する"
-// @end-test-value
 /** ヘッダー検索を三つのタブに共有し、タブの往復で入力を保ち、検索解除で元の一覧へ戻ることを確認する。 */
 test("header検索をSessions・Monitor・Charactersで共有し、タブ往復とclearで保持・復帰する", async () => {
   const home = await mountHome({ openIds: ["open", "other-open"] });
@@ -1570,18 +1429,6 @@ test("header検索をSessions・Monitor・Charactersで共有し、タブ往復�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "共通検索の適用待ちでは一覧を変えず、適用後もRecent/Pinnedの旧rowを独立した成功まで保持し、失敗したscopeはRetryで置換する。Monitorは新しい検索語で絞り込む"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Home Window / src/home/home-session-summary-query.ts 再取得時の状態維持" }
-// fault = "入力直後または新queryの取得開始時に旧rowを除去する、片方の成功で他方を消す、失敗を正常emptyにする、またはMonitorへ旧queryのrowを混入する"
-// observable = "入力直後と検索適用後のAPI要求、Recent/PinnedのDOM row保持・交換、Monitor title、取得失敗feedbackとRetry後の一覧"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppの共有入力debounceからSession page取得・部分成功/失敗・Monitor投影への接続"
-// lifecycle = "permanent"
-// impact = "検索中の一覧消失と再出現を避け、遅延や部分失敗でも既存Sessionへの到達性を保つ"
-// distinction = "hook timerやpure filterだけでは見えない、実入力から遅延APIとDOM更新までの表示保持を既存Home harnessで確認する"
-// @end-test-value
 /** 検索の適用待ちと片側取得の失敗では旧行を残し、成功したスコープだけを置換して、失敗側をRetryできることを確認する。 */
 test("検索の取得待ちと部分失敗で旧rowを保持し、成功したscopeだけ交換する", async () => {
   const home = await mountHome({ openIds: ["old-open", "fresh-open"] });
@@ -1679,18 +1526,6 @@ test("検索の取得待ちと部分失敗で旧rowを保持し、成功したsc
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "detailChanged:falseのID通知でもRecent/Pinnedの順序とmembershipを再取得し、openは該当IDだけを更新して部分失敗中もMonitorへ反映する"
-// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts 再取得時の状態維持" }
-// fault = "detailChanged:falseを無視する、通知rowだけを差し替えてpinや検索membershipを失う、またはopenの対象を取り違える"
-// observable = "page request scope・open ID、一覧rowの順序とMonitorのRunning表示・一覧error"
-// observation_boundary = "component-behavior"
-// scope = "HomeApp ID無効化scopeと部分成功投影"
-// lifecycle = "permanent"
-// impact = "更新されたSessionへ到達できないか、実行中のopen Sessionを停止済みと誤表示する"
-// distinction = "queryやprojection単体では判別できない通知payloadから取得scopeとDOMへの結線を確認する"
-// @end-test-value
 /** 詳細変更を伴わないID通知でも一覧の順序と構成を取り直し、Open側だけを該当IDに絞ることを確認する。 */
 test("ID通知は一覧membershipを取り直しopenだけ対象を絞る", async () => {
   const home = await mountHome({ openIds: ["open", "other-open"] });

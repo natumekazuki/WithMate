@@ -143,16 +143,6 @@ async function mountHome(
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "HomeのRecent Sessionsから未読数付きのMentionsに移動して返信を開け、Restore待機中に開いた返信の一覧は復元成功でMonitorに置き換わらない"
-// oracle = { type = "contract", ref = "Issue #658 A: Restoreの操作優先とMentionsの両立" }
-// fault = "Homeの全幅化で未読一覧と返信への遷移が切れる、またはRestore完了が後から選んだ返信の一覧を閉じる"
-// observable = "Recent SessionsとMentionsの表示、未読数、返信遷移の対象と位置、Restore後の選択タブ"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppのMentions・Recent SessionsとRestoreの競合"
-// lifecycle = "permanent"
-// @end-test-value
 /** 復元中に同じタブの返信を開くと、タブ選択が変わらなくてもその操作が優先される。 */
 test("Recent SessionsからMentionsで返信を開け、Restore成功後もMentionsを保つ", async () => {
   const target = {
@@ -225,16 +215,6 @@ test("Recent SessionsからMentionsで返信を開け、Restore成功後もMenti
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Restore成功は待ち時間中のタブ選択、Home検索編集、Schedulesのビュー・絞り込み・予約フォーム、通知によるCommand Run遷移を上書きしない"
-// oracle = { type = "contract", ref = "ISSUE-658 A Local PR v1 review" }
-// fault = "Restore開始時と現在のタブ名だけを比べるか、通知による遷移を明示選択として扱わない"
-// observable = "Homeの選択タブ、Schedulesの選択値、予約フォームの入力、通知が指定するCommand Runの本文、部分失敗の案内"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppのRestore完了とユーザー操作・Schedules通知の競合"
-// lifecycle = "permanent"
-// @end-test-value
 /** Restoreを保留して、後続の画面選択とコマンド実行詳細を優先することを確かめる。 */
 test("Restore待ちのタブ選択・Home検索・Schedulesの操作を保つ", async () => {
   const target = {
@@ -488,18 +468,6 @@ test("Restore待ちのタブ選択・Home検索・Schedulesの操作を保つ", 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Homeは初期復元候補の取得errorを表示し、障害解消後のfocus再取得で同じserviceの通知・候補・復元操作を回復する"
-// oracle = { type = "contract", ref = "docs/features/session-window-restore.md#失敗時の扱い" }
-// fault = "読込失敗を0件へ隠すか、回復してもerrorと無効な復元操作を残すか、正常時もfocusごとに再読込する"
-// observable = "実Home DOMのerrorとRestore button、serviceのstorage読込回数とopen対象"
-// observation_boundary = "consumer"
-// scope = "Home restore recovery subscription and focus"
-// lifecycle = "permanent"
-// impact = "一時障害後もRestore Sessionsが使用できない"
-// distinction = "service単体ではHome effectの再取得・通知・feedback・button結線を確認できない"
-// @end-test-value
 /** 復元候補の取得失敗は操作を無効にして表示し、障害解消後のフォーカスで再取得する。正常になればフォーカスで再読込せず、同じサービスで対象を開く。 */
 test("Homeは読込失敗後だけfocusで再取得し、同一serviceの復元操作を回復する", async () => {
   let available = false;
@@ -570,16 +538,6 @@ test("Homeは読込失敗後だけfocusで再取得し、同一serviceの復元�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Homeは回復通知後の古い初期取得errorを無視し、対象別復元失敗のfeedbackを通常の候補通知で消さない"
-// oracle = { type = "contract", ref = "docs/features/session-window-restore.md#失敗時の扱い" }
-// fault = "回復済み候補へ遅延errorを重ねるか、候補通知で対象別failureを隠す"
-// observable = "Home DOMのfeedback、Restore button、復元API呼出し数"
-// observation_boundary = "consumer"
-// scope = "Home restore snapshot notification and stale initial failure"
-// lifecycle = "permanent"
-// @end-test-value
 /** 候補通知で回復してから届いた旧取得エラーは表示せず、個別ウィンドウの復元失敗は、その後の通常の候補通知でも保持する。 */
 test("回復通知より古い取得errorを表示せず、対象別復元失敗は候補通知後も残す", async () => {
   let rejectInitial!: (error: Error) => void;
@@ -642,18 +600,6 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "HomeのRestore SessionsはMonitor一覧へ未読状態ごと復元し、成功時はWindowを開かずMonitorへ切り替える"
-// oracle = { type = "contract", ref = "docs/features/session-window-restore.md#復元操作" }
-// fault = "Restoreで別タブに残る、Windowを生成する、復元した対象や未読状態を表示できない、または行クリックで別Sessionを開く"
-// observable = "選択中タブ、openSession呼出し列、Home Monitorのカード一覧と未読表示、Restoreボタン状態"
-// observation_boundary = "consumer"
-// scope = "Home restore-to-monitor flow with unread state and row open"
-// lifecycle = "permanent"
-// impact = "復元先が分からない、または再開不要なSessionのWindowまで開いてしまう"
-// distinction = "Main単体ではタブ切替・Monitorの再描画・個別openの結線を検証できない"
-// @end-test-value
 /** 復元の成功後に Monitor へ移り、各行から必要な Window だけ開けることを確かめる。 */
 test("HomeのRestore Sessionsは成功時だけMonitorへ切り替え、行から個別openできる", async () => {
   const alpha = projectHomeSessionSummary(
@@ -837,18 +783,6 @@ test("HomeのRestore Sessionsは成功時だけMonitorへ切り替え、行か�
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "前回の有効候補が自動の実行監視で Monitor に表示されていても Home の Restore CTA を無効化せず、Restore 実行で重複なく復元資格を確定できる"
-// oracle = { type = "contract", ref = "src/home/HomeApp.tsx; src-electron/windows/session-window-bridge.ts" }
-// fault = "Monitor 表示中の ID を Home の Restore CTA から除外し、自動監視中の前回候補を復元できなくする"
-// observable = "Restore ボタンの活性状態、Restore 実行後の Monitor 行数・ボタン非活性・Quit 保存候補"
-// observation_boundary = "public-boundary"
-// scope = "home-restore-cta-with-auto-monitor"
-// lifecycle = "permanent"
-// impact = "予約実行などで自動監視された前回候補をユーザーが復元・保持できなくなる"
-// distinction = "Bridge 単体テストでは HomeApp の pendingSessionWindowRestoreIds フィルタによる CTA 無効化を検出できない"
-// @end-test-value
 /** 自動監視だけで Monitor に出ている前回候補でも Home の Restore CTA が有効なまま残り、重複なく復元できることを確かめる。 */
 test("Homeは自動監視だけでMonitor表示中の前回候補をRestore CTAから除外しない", async () => {
   const alpha = projectHomeSessionSummary(

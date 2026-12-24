@@ -10,18 +10,6 @@ import { registerWindowHandlers } from "../../src-electron/ipc/window.js";
 import type { MainIpcWindowDeps } from "../../src-electron/ipc/contracts.js";
 import { WITHMATE_SHOW_SESSION_FILE_PREVIEW_CONTEXT_MENU_CHANNEL } from "../../src-shared/ipc/withmate-ipc-channels.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Preview native menuはscopeに合うClose/Close Allの選択だけを返し、取消・表示失敗を区別する"
-// oracle = { type = "contract", ref = "src-shared/file-explorer/file-explorer-contract.ts SessionFilePreviewContextMenuRequest/Result" }
-// fault = "scopeとlabelを取り違える、未選択をcloseとして返す、選択後のpopup callbackでdismissedへ上書きする、表示失敗を取消に偽装する"
-// observable = "native menu項目・popup座標とWindow・選択結果・取消結果・表示失敗reject"
-// observation_boundary = "public-boundary"
-// scope = "Preview native menu selection boundary"
-// lifecycle = "permanent"
-// impact = "menu選択を実close成功と混同せずrendererが捕捉対象へ既存close APIを適用できる"
-// distinction = "renderer fixtureや型検査はnative popup callbackと項目clickの結果接続を保証しない"
-// @end-test-value
 /** Scope ごとの閉じる項目と表示位置を照合し、先に発生した選択・取消が後続イベントで変わらず、表示自体の失敗は reject になることを確かめる。 */
 test("Preview native menuは選択と取消を返し表示失敗をrejectする", async () => {
   const window = {} as BrowserWindow;
@@ -77,19 +65,6 @@ test("Preview native menuは選択と取消を返し表示失敗をrejectする"
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Preview menu IPCはHome実Windowだけを認可しscopeと非負整数座標のstrict requestのみdelegateへ渡す"
-// oracle = { type = "contract", ref = "src-electron/ipc/window.ts Home-only Preview management IPC" }
-// fault = "Monitor等のWindowにもmenuを許可する、不正scope/座標/余分fieldがnative menuへ届く、選択返却を変更する"
-// observable = "登録handlerの返却値とdelegate引数、許可外senderと不正requestの例外、delegate呼出し数"
-// observation_boundary = "public-boundary"
-// scope = "Preview context menu IPC authorization and validation"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "別rendererからHomeのnative menuを操作せず異常座標でnative popupを呼ばない"
-// distinction = "service testやpreload型ではMainのsender identityとunknown入力境界を保証できない"
-// @end-test-value
 /** 実 Home と一致する送信元の健全な要求だけを delegate に渡し、他 Window と範囲外の座標や余分なキーをその前に拒否する。 */
 test("Preview menu IPCはHomeのみを認可しstrict requestを検証する", async () => {
   const handlers = new Map<string, (...args: unknown[]) => unknown>();

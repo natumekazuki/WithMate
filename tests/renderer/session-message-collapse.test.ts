@@ -60,18 +60,6 @@ function buildBookmarkProjectionTargets() {
   );
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "折りたたみpreviewはMarkdownと空白を正規化して160 code pointsへ収め、派生する本文がなければ空を返す"
-// oracle = { type = "contract", ref = "src/ui/markdown/MessageRichText.tsx; src/chat/conversation/session-message-collapse.ts のpreview投影" }
-// fault = "空本文に代替文を生成する、本来の本文を代替文と誤認して除く、または上限を超える"
-// observable = "通常本文、summaryが空のMarkdown、本文が実際にNo contentである場合、長文のprojected textとcode point長"
-// observation_boundary = "public-boundary"
-// scope = "session-message-plain-text-projection"
-// lifecycle = "permanent"
-// impact = "実在しない本文の表示、本物の本文の欠落、長いsummaryでの見通し悪化を防ぐ"
-// distinction = "代替文の削除と、その文言を含む実在本文の保持を同じ投影境界で区別する"
-// @end-test-value
 /** Markdown記号と空白を正規化し、投影が空なら代替文を生成せず、長文は省略記号込みで160コードポイントに収める。 */
 test("plain-text projection は Markdown と空白を正規化し、160 code pointsへ収める", () => {
   assert.equal(
@@ -88,16 +76,6 @@ test("plain-text projection は Markdown と空白を正規化し、160 code poi
   assert.equal(projected.slice(0, -1), "あ".repeat(159));
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "persisted session/auxiliary の user/assistant は live bridge key を含め collapse target になり、synthetic live assistant は除外される"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
-// fault = "message sourceとdisplay keyの差だけで保存済みレスポンスがcollapse targetから除外される"
-// observable = "buildMessageCollapseTargetsのkey・sourceKind・role配列"
-// observation_boundary = "component-behavior"
-// scope = "session-message-collapse"
-// lifecycle = "permanent"
-// @end-test-value
 /** 表示キーがlive形式でも永続化済みのuser・assistantは折りたたみ対象に含め、sourceが配信中の合成応答だけを除外する。 */
 test("collapse target は persisted session/auxiliary の user/assistantだけを採用する", () => {
   const targets = buildMessageCollapseTargets(
@@ -135,18 +113,6 @@ test("collapse target は persisted session/auxiliary の user/assistantだけ�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "message projection は persisted source の bookmark state を navigator entry へ引き継ぎ、source identityを保持する"
-// oracle = { type = "contract", ref = "src/chat/conversation/session-message-bookmark-operation.ts: projection と identity" }
-// fault = "projectionがbookmark stateを落とすか、Auxiliary messageをMain sourceとして扱う"
-// observable = "buildMessageCollapseTargetsとbuildMessageNavigatorEntriesのsource/isBookmarked"
-// observation_boundary = "implementation"
-// scope = "message-collapse-bookmark-projection"
-// lifecycle = "permanent"
-// impact = "filter対象や本文のtoggle対象を誤り、別messageのbookmarkを変更する"
-// distinction = "DOM操作ではなく、Messages filterと本文toggleが参照するprojection contractを直接確認する"
-// @end-test-value
 /** MainとAuxiliaryのsourceを区別し、しおりの有無を各ナビゲーター項目へ引き継ぐ。 */
 test("collapse target は bookmark state と persisted source identity を navigatorへ引き継ぐ", () => {
   const targets = buildBookmarkProjectionTargets();

@@ -12,14 +12,14 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { SessionFileExplorerService } from "../../src-electron/files/session-file-explorer-service.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createOrVerifyAppDatabase } from "../../src-electron/storage/app-database-bootstrap.js";
 
 /** 指定の作業領域を持つファイルピン検証用の Main を組み立てる。 */
 function newSession(id: string, workspacePath: string) {
@@ -37,18 +37,6 @@ function newSession(id: string, workspacePath: string) {
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "親SessionのPinはMainとAuxで共有し再起動保持され、別親には共有せずroot除去・rename後も解除できる"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: Files Pin" }
-// fault = "Pinをactive Sessionだけに保存するか、利用不可参照を削除するか、再起動で保存内容を失う"
-// observable = "serviceで取得したPin、利用不可理由、解除後の一覧"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerServiceとSessionStorageV6のPin保存・取得・解除"
-// lifecycle = "permanent"
-// impact = "作業目印の喪失とSession間の混入を防ぐ"
-// distinction = "既存Session Pinとは異なるroot参照の永続化と認可変更を実SQLite・filesystemで確認する"
-// @end-test-value
 /** 同じ親の Main と Auxiliary でピンを共有し、再接続や対象ファイルの利用不能を経ても解除できることを確認する。 */
 test("Files Pin は親で共有し保存・利用不可・復帰・解除を維持する", async () => {
   const temporary = await mkdtemp(
@@ -56,12 +44,12 @@ test("Files Pin は親で共有し保存・利用不可・復帰・解除を維�
   );
   const workspace = path.join(temporary, "workspace");
   const additional = path.join(workspace, "Docs");
-  const dbPath = path.join(temporary, "withmate-v6.db");
-  let storage: SessionStorageV6 | null = null;
+  const dbPath = path.join(temporary, "withmate.sqlite");
+  let storage: SessionStorage | null = null;
   try {
     await mkdir(additional, { recursive: true });
     await writeFile(path.join(additional, "Guide.txt"), "guide");
-    storage = new SessionStorageV6(dbPath);
+    storage = new SessionStorage(dbPath);
     const parent = storage.insertSession(newSession("main", workspace));
     const other = storage.insertSession(newSession("other", workspace));
     let allowed = [additional];
@@ -109,7 +97,7 @@ test("Files Pin は親で共有し保存・利用不可・復帰・解除を維�
     assert.equal((await service.listSessionFilePins("aux")).length, 3);
     assert.deepEqual(await service.listSessionFilePins("other"), []);
     storage.close();
-    storage = new SessionStorageV6(dbPath);
+    storage = new SessionStorage(dbPath);
     assert.equal((await service.listSessionFilePins("main")).length, 3);
     allowed = [];
     const withoutRoot = await service.listSessionFilePins("aux");
@@ -167,27 +155,14 @@ test("Files Pin は親で共有し保存・利用不可・復帰・解除を維�
   }
 });
 
-// @test-value v2
-// kind = "security"
-// claim = "Pinはtraversal・symlink・認可外rootを拒否し、保存遅延中のowner再作成とDB失敗を成功や0件にしない"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: Files Pin" }
-// fault = "未認可pathまたは古いSession incarnationの参照を保存するかDB例外を空一覧に変換する"
-// observable = "Pinと一覧APIの拒否Errorおよび再作成ownerの空一覧"
-// observation_boundary = "public-boundary"
-// scope = "SessionFileExplorerServiceのPin認可と保存境界"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "Pin経由のアクセス権拡大と削除したSessionの目印混入を防ぐ"
-// distinction = "既存preview検証にないPin書込遅延・storage errorを注入し保存結果を確認する"
-// @end-test-value
 /** ピン登録での不許可パスと所有者の交代を拒否し、ストレージの失敗を隠さないことを確認する。 */
 test("Files Pin は認可・owner世代・DB失敗の境界を維持する", async () => {
   const temporary = await mkdtemp(
     path.join(os.tmpdir(), "withmate-file-pin-security-"),
   );
   const workspace = path.join(temporary, "workspace");
-  const dbPath = path.join(temporary, "withmate-v6.db");
-  let storage: SessionStorageV6 | null = null;
+  const dbPath = path.join(temporary, "withmate.sqlite");
+  let storage: SessionStorage | null = null;
   try {
     await mkdir(workspace);
     await writeFile(path.join(workspace, "file.txt"), "file");
@@ -196,7 +171,7 @@ test("Files Pin は認可・owner世代・DB失敗の境界を維持する", asy
       path.join(workspace, "link.txt"),
       "file",
     );
-    storage = new SessionStorageV6(dbPath);
+    storage = new SessionStorage(dbPath);
     let parent = storage.insertSession(newSession("main", workspace));
     let replaceOwner = false;
     const service = new SessionFileExplorerService({
@@ -251,27 +226,15 @@ test("Files Pin は認可・owner世代・DB失敗の境界を維持する", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Pinの追加・列挙・解除は実storage Workerの許可commandとして永続化へ接続される"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: Files Pin" }
-// fault = "Workerのallowlistまたはcommandの転送を欠落しPin APIがMain単体では動いてもruntimeで拒否される"
-// observable = "Worker store経由のPin一覧と解除後の空一覧"
-// observation_boundary = "public-boundary"
-// scope = "V6StorageWorkerBundleのSession file pin command"
-// lifecycle = "permanent"
-// impact = "実アプリのPin主要動作がWorker境界で不成立になることを防ぐ"
-// distinction = "同期storeのtestや型検査では保証しない実Workerのcommand許可とtransportを確認する"
-// @end-test-value
 /** ピンの追加・一覧・解除が実ストレージ Worker のコマンド経由で機能することを確認する。 */
 test("Files Pin は実storage Workerのcommandで保存・取得・解除できる", async () => {
   const temporary = await mkdtemp(
     path.join(os.tmpdir(), "withmate-file-pin-worker-"),
   );
-  let bundle: ReturnType<typeof createV6StorageWorkerBundle> | null = null;
+  let bundle: ReturnType<typeof createStorageWorkerBundle> | null = null;
   try {
-    const { dbPath } = await createOrVerifyV6FreshDatabase(temporary);
-    bundle = createV6StorageWorkerBundle({
+    const { dbPath } = await createOrVerifyAppDatabase(temporary);
+    bundle = createStorageWorkerBundle({
       dbPath,
       userDataPath: temporary,
       workerUrl: new URL(
@@ -314,18 +277,6 @@ test("Files Pin は実storage Workerのcommandで保存・取得・解除でき�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Pin一覧は保存済み参照だけを内容read・tree走査なしで最大4項目並列検査する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: Files Pin" }
-// fault = "登録数分のstatを無制限並列実行するか内容read・全tree走査を行う"
-// observable = "lstatの最大同時実行数、検査path集合と取得したPin一覧"
-// observation_boundary = "component-behavior"
-// scope = "SessionFileExplorerService.listSessionFilePinsの参照検査"
-// lifecycle = "permanent"
-// impact = "多数の深いPinでもFiles表示がfilesystem呼出の無制限増加や全走査を引き起こさない"
-// distinction = "型検査や小数正常系では確認できない多数Pinの同時IO上限と対象限定を測定する"
-// @end-test-value
 /** 保存済みの各パスだけを調べ、同時に確認するピンを最大四件に制限することを確認する。 */
 test("Files Pin の参照検査は最大4項目並列で保存pathのみを扱う", async () => {
   const temporary = await mkdtemp(

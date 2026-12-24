@@ -9,18 +9,6 @@ import {
   registerSessionWindowCssStub,
 } from "../support/session-window-fixture.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Session WindowのMain/Auxiliary live本文は選択中の会話へ届き、Auxiliaryのterminalは保存本文へ一度だけ収束する。本文だけの更新、Files tab変更、Glossary検索は無関係なAuxiliary一覧の全summaryを再投影せず、Auxiliary draftを保持する。Directory追加dialogは送信先切替で閉じ、Files取得ownerは送信先切替へ追従する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: UI Implementation Boundary; pending中のlive activity / streaming response; AgentのFile Explorer" }
-// fault = "rootが全文live snapshotやFiles tab/Glossary検索で一覧summaryを全件評価する、会話のlive購読が失われる、terminal後にliveと保存本文が二重表示される、補助機能の操作でAuxiliary draftが消える、送信先切替で追加dialogが残る、またはFiles取得ownerが送信先切替へ追従しない"
-// observable = "実AppのMain/Auxiliary会話本文、Glossary検索owner、Auxiliary composer draft、summary characterIconPath getter読取回数、追加dialogの開閉状態、Files取得APIのSession ID"
-// observation_boundary = "component-behavior"
-// scope = "SessionWindowApp conversation update boundariesとFiles／Directory追加対象。live本文は非同期の表示反映を待ち、terminal本文は直ちに確認する"
-// lifecycle = "permanent"
-// impact = "長い会話・多数Auxiliaryの実行中に無関係な一覧処理が波及し、応答の消失や重複で会話を読めなくなる"
-// distinction = "hook単体や型検査ではroot→ChatWindow→会話列の購読・表示とAuxiliary一覧への伝播を同時に検証できない。壁時計性能値をCI合否に使わない"
-// @end-test-value
 /** 実行中の本文が対象会話だけに届いて保存済み本文へ収束し、補助機能の操作が一覧投影や別対象の草稿に波及しないことを確認する。 */
 test(
   "Session Windowのlive本文は一覧投影を広げず会話へ届きterminal本文へ収束する",

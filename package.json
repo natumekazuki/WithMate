@@ -1,6 +1,6 @@
 {
   "name": "withmate",
-  "version": "10.1.0",
+  "version": "10.2.0",
   "description": "キャラクターロールプレイ対応 coding agent デスクトップアプリ",
   "private": true,
   "main": "dist-electron/src-electron/main.js",
@@ -156,12 +156,6 @@
     "win": {
       "icon": "build/icon.ico",
       "artifactName": "${productName} Setup ${version}.${ext}",
-      "extraResources": [
-        {
-          "from": "dist-electron/installer/withmate-db-handoff.mjs",
-          "to": "withmate-db-handoff.mjs"
-        }
-      ],
       "target": [
         "nsis"
       ]

@@ -28,17 +28,6 @@ function createSession(overrides?: Partial<Session>): Session {
   };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "authoring snapshotのnull入力をstorageへ保持して渡し、canonical resultをfull runtime、summary cache、broadcastへ反映する"
-// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts: persistRunningTurnStart" }
-// fault = "nullをundefinedへ変換してsnapshot clearを失うか、commit後にstaleなpin、title、snapshotをcacheへ戻す"
-// observable = "storage引数のnull snapshotとmessage数、返却Sessionのsnapshot/title/pin/thread/messages、cacheとbroadcast対象ID"
-// observation_boundary = "component-behavior"
-// scope = "SessionPersistenceService.persistRunningTurnStart"
-// lifecycle = "permanent"
-// distinction = "storage atomicityではなく三状態DTOのnull伝播とcommit後のcanonical result合成を観測する"
-// @end-test-value
 /** 開始時の明示 null を専用ストレージへ渡し、確定結果の同時更新済みタイトルと pin を戻り値・キャッシュに反映したうえで対象 ID だけを通知する。 */
 it("authoring snapshotのnull入力を保持し、canonical resultをcacheへ反映してbroadcastする", async () => {
   const oldSnapshot = {
@@ -140,17 +129,6 @@ it("authoring snapshotのnull入力を保持し、canonical resultをcacheへ反
   assert.deepEqual(broadcasts, [[initial.id]]);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Character authoring runtime clearは専用storage resultからfull runtimeとsummary cacheを構築し、generic upsertやrunning開始保存を使わない"
-// oracle = { type = "adr", ref = "ADR-010#Authoring-snapshot-lifecycle" }
-// fault = "validation前clearがfull-session rewriteに退行するか、commit後のcacheに古いsnapshotまたはthreadを残す"
-// observable = "generic/running-start callback未実行、返却Sessionのsnapshot/thread/messages/runState、cacheとbroadcast対象ID"
-// observation_boundary = "component-behavior"
-// scope = "SessionPersistenceService.clearCharacterAuthoringRuntimeState"
-// lifecycle = "permanent"
-// distinction = "running開始のnull伝播ではなく、messageを所有しない専用metadata clearのcanonical projectionを観測する"
-// @end-test-value
 /** Authoring の clear は専用保存だけで snapshot と thread を消し、既存履歴を保った戻り値と summary キャッシュを作り、対象だけを通知する。 */
 it("authoring runtime clearは専用storageだけを使いcanonical resultをcacheへ反映する", async () => {
   const oldSnapshot = {

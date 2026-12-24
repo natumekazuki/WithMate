@@ -15,7 +15,7 @@ import {
   SENT_INSTRUCTION_CARD_PAGE_SIZE,
   type SentInstructionCard,
   type SentInstructionCardRequest,
-} from "../../src-shared/session/session-execution-read.js";
+} from "../../src-shared/session/session-execution-window-contract.js";
 
 /** 読取所有者と Main の incarnation 付き対象を同一セッションから組み立てる。 */
 const context = (sessionId: string): TurnInputReadContext => ({
@@ -168,18 +168,6 @@ async function harness(
   }
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信一覧は表示範囲の全送信を自動取得し、送信元通知後も更新状態を反映して削除済みreceiptを残さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details" }
-// fault = "先頭pageだけを表示する、古いpageを残す、または通知後の配送状態を表示しない"
-// observable = "hook consumerのreceipt列と状態"
-// observation_boundary = "consumer"
-// scope = "送信一覧hookの自動page読取と通知後refresh。storageは決定的page応答で代替"
-// lifecycle = "permanent"
-// impact = "読み返し中の送信が消えたり、削除済み・古い配送状態を利用者が誤認することを防ぐ"
-// distinction = "storage paging testと型検査ではrendererの通知と追加閲覧状態の結合を検証できない"
-// @end-test-value
 /** 範囲内の送信を最後のページまで取得し、送信元の通知後は新しい状態を反映して削除された受領票を除くことを確認する。 */
 test("sent deliveries load all bounded pages and refresh automatically", async () => {
   const length = 2 * SENT_INSTRUCTION_CARD_PAGE_SIZE + 3;
@@ -214,18 +202,6 @@ test("sent deliveries load all bounded pages and refresh automatically", async (
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "送信記録は後続pageの完了を待たずに表示し、途中失敗した目録で既知のカードを削除せず再試行できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details" }
-// fault = "最終pageまでカードを隠す、途中pageにない既知のカードを消す、または再試行で続きを取得できない"
-// observable = "後続page待機・失敗・再試行後のreceipt ID列とエラー"
-// observation_boundary = "consumer"
-// scope = "表示範囲の自動page取得と失敗・再試行、APIを制御したhook consumer"
-// lifecycle = "permanent"
-// impact = "利用者が送信内容の欠落や取得失敗に気付けず、内容を確認できなくなる"
-// distinction = "storageのpaging testは画面側の段階表示と失敗時の回復を観測しない"
-// @end-test-value
 /** 後続ページの待機中も最初のカードを表示し、途中失敗からの再試行で既知のカードを失わずに読み直すことを確認する。 */
 test("sent deliveries appear before later pages and recover from a read failure", async () => {
   let initial = true;
@@ -292,18 +268,6 @@ test("sent deliveries appear before later pages and recover from a read failure"
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "receiptのない実行も明示WithMate Turnで送信を取得し、owner切替と非表示後の古い応答を新しい会話へ反映しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details" }
-// fault = "保存seqなしでは明示WithMate Turnから読まない、または切替前・非表示前の遅延応答を適用する"
-// observable = "共通読取へ渡るliveTurnIds/messageSeqsとowner切替・非表示後のhook receipt列"
-// observation_boundary = "consumer"
-// scope = "送信一覧hookの明示WithMate Turnと非同期応答寿命"
-// lifecycle = "permanent"
-// impact = "進行中送信の欠落と別Sessionの送信内容の誤表示を防ぐ"
-// distinction = "storageの正確なowner照合だけではrendererが旧応答を別表示へ採用しないことを検証できない"
-// @end-test-value
 /** 履歴にない実行も明示された WithMate Turn で取得し、owner 切替や非表示後に古い応答が混入しないことを確認する。 */
 test("sent delivery reads accept an explicit WithMate live Turn and discard obsolete responses", async () => {
   const requests: ReadRequest[] = [];
@@ -369,18 +333,6 @@ test("sent delivery reads accept an explicit WithMate live Turn and discard obso
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ送信元Turnのreceiptと直接Steerを別keyで保持し、送信元通知で直接入力の4状態と全pageを更新する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/966; docs/design/desktop-ui.md#turn-input-details" }
-// fault = "receiptとmessageの数値sequence衝突または片方のcursor消失で入力を落とす、直接Steerだけが更新されない、または無関係な送信元通知で再読する"
-// observable = "hook consumerの安定keyとstate、別送信元通知後のrequest件数"
-// observation_boundary = "consumer"
-// scope = "送信元hookの2 evidence sourceの独立keysetとsource限定invalidation。IPCは決定的page fixture"
-// lifecycle = "permanent"
-// impact = "同じTurnの複数指示が欠落する、または未確定入力が古い状態のままになる"
-// distinction = "storage testではrendererの2一覧合成と自動pageの再取得、通知filterを確認できない"
-// @end-test-value
 /** 受領票と直接 Steer が番号を共有しても全ページで別々のキーを維持し、正しい送信元の通知だけで入力状態を読み直すことを確認する。 */
 test("receipts and direct Steers retain separate keys, paging and source invalidation", async () => {
   const states = ["pending", "confirmed", "unknown", "not-sent"] as const;

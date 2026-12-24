@@ -8,9 +8,9 @@ import {
   locateReply,
   locateSentInstruction,
 } from "../../src/chat/conversation/reply-location.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
-import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
-import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
+import { SessionTurnStorage } from "../../src-electron/session/session-turn-storage.js";
+import { SessionTurnQueueStorage } from "../../src-electron/session/session-turn-queue-storage.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
 import {
   buildNewSession,
@@ -22,27 +22,15 @@ import {
   conversationThreadsResultSchema,
 } from "../../src-shared/session/conversation-threads.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
-import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "旧送信receipt引用と@宛先は、受信先の発言や同文の別送信ではなく、親側の正確な送信カードだけを指す"
-// oracle = { type = "contract", ref = "src/chat/conversation/reply-location.ts; docs/design/desktop-ui.md#main-conversation-switcher" }
-// fault = "宛先の保存seqで移動する、同文の別receiptやSteerを採用する、世代が異なるか投影外でもリンクを出す"
-// observable = "実SQLiteの送信履歴から確定した会話枠・親側seq・receipt／Steerのカードキー、世代違い／投影外のリンク可否"
-// observation_boundary = "public-boundary"
-// scope = "引用と宛先メンションの送信位置解決、実SQLiteの読取との接続。DOMは対象外"
-// lifecycle = "permanent"
-// impact = "同じ指示が複数ある履歴で利用者が別の指示へ誘導される"
-// distinction = "SQLiteの取得単体と画面表示の検査だけでは投影先・送信元・receiptの三つの照合を検出できない"
-// @end-test-value
 /** 実SQLiteに同文の送信とSteerを保存し、引用は指定receiptの送信カードへ戻り、宛先参照はカード種別に応じたキーを使うことを確認する。世代違いと投影外は移動先を返さない。 */
 test("legacy reply receipts locate only the exact outgoing card in its parent's projection", async () => {
   const dir = await mkdtemp(join(tmpdir(), "withmate-reply-location-"));
   const db = join(dir, "synthetic.db");
-  const sessions = new SessionStorageV6(db);
-  const turns = new SessionTurnStorageV6(db);
-  const queue = new SessionTurnQueueStorageV6(db);
+  const sessions = new SessionStorage(db);
+  const turns = new SessionTurnStorage(db);
+  const queue = new SessionTurnQueueStorage(db);
   const read = new SessionExecutionReadStorage(db);
   try {
     const seed = buildNewSession({

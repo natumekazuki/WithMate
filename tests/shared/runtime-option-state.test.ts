@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  buildSessionWithApprovalMode,
   buildSessionWithCodexSandboxMode,
   buildSessionWithModelChange,
   buildSessionWithReasoningEffort,
@@ -29,47 +28,6 @@ const providerCatalog = {
     },
   ],
 } satisfies ModelCatalogProvider;
-
-/** 承認の選択が変われば、Session の識別情報を維持しつつ新しい方針と指定時刻を反映する。 */
-test("buildSessionWithApprovalMode は approval mode と updatedAt を反映する", () => {
-  const session = {
-    id: "session-1",
-    approvalMode: "on-request" as const,
-    provider: "codex",
-    updatedAt: "2026-06-07T00:00:00.000Z",
-  };
-
-  const nextSession = buildSessionWithApprovalMode(
-    session,
-    "never",
-    "2026-06-07T01:00:00.000Z",
-  );
-
-  assert.deepEqual(nextSession, {
-    id: "session-1",
-    approvalMode: "never",
-    provider: "codex",
-    updatedAt: "2026-06-07T01:00:00.000Z",
-  });
-});
-
-/** 現在と同じ承認方針は更新不要を表す null を返し、時刻だけの変更を作らない。 */
-test("buildSessionWithApprovalMode は同じ approval mode なら no-op を返す", () => {
-  const session = {
-    id: "session-1",
-    approvalMode: "on-request" as const,
-    updatedAt: "2026-06-07T00:00:00.000Z",
-  };
-
-  assert.equal(
-    buildSessionWithApprovalMode(
-      session,
-      "on-request",
-      "2026-06-07T01:00:00.000Z",
-    ),
-    null,
-  );
-});
 
 /** Codex の Sandbox を read-only に変えた場合、元の Session に新しいモードと時刻を反映する。 */
 test("buildSessionWithCodexSandboxMode は sandbox mode と updatedAt を反映する", () => {
@@ -112,16 +70,6 @@ test("buildSessionWithCodexSandboxMode は同じ sandbox mode なら no-op を�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "明示model変更はSDK既定Depthと新しいmodelをpatchへ反映する"
-// oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-// fault = "未対応Depthを前modelから引き継ぐかmodel変更を失う"
-// observable = "modelとDepthとupdatedAtのpatch"
-// observation_boundary = "public-boundary"
-// scope = "model-change-patch"
-// lifecycle = "permanent"
-// @end-test-value
 /** 移行先モデルで high を使えない場合に、選択したモデルとその既定の minimal を時刻とともに反映する。 */
 test("buildSessionWithModelChange は model catalog selection を session patch に反映する", () => {
   const session = {
@@ -145,16 +93,6 @@ test("buildSessionWithModelChange は model catalog selection を session patch 
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "明示Depth変更はmodelを変えずDepthと更新日時をpatchへ反映する"
-// oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-// fault = "Depth変更が別modelへ変更するか更新を失う"
-// observable = "modelとDepthとupdatedAtのpatch"
-// observation_boundary = "public-boundary"
-// scope = "depth-change-patch"
-// lifecycle = "permanent"
-// @end-test-value
 /** GPT Fast を維持して、選択した minimal と更新時刻を反映する。 */
 test("buildSessionWithReasoningEffort は reasoning effort selection を session patch に反映する", () => {
   const session = {
@@ -179,16 +117,6 @@ test("buildSessionWithReasoningEffort は reasoning effort selection を session
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同じ実行設定の明示更新でも現在値と指定更新日時を返す"
-// oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-// fault = "同値選択でpatchを失うか指定日時を捨てる"
-// observable = "modelとDepthとupdatedAtのpatch"
-// observation_boundary = "public-boundary"
-// scope = "same-selection-patch"
-// lifecycle = "permanent"
-// @end-test-value
 /** モデルと深度の更新は承認とは異なり、同じ選択でも指定時刻付きの Session を返すことを確認する。 */
 test("model / reasoning effort helper は同じ選択でも既存どおり patch を返す", () => {
   const session = {
@@ -227,18 +155,6 @@ test("model / reasoning effort helper は同じ選択でも既存どおり patch
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "明示model変更は表示時の候補定義でDepthを解決し、reasoning変更はSDK固有の文字列を保持する"
-// oracle = { type = "contract", ref = "src/settings/runtime-option-state.ts" }
-// fault = "表示候補を更新後一覧で拒否・置換するか、SDK固有のreasoning値を拒否・置換する"
-// observable = "model変更のmodelとDepth、reasoning変更の保存値"
-// observation_boundary = "public-boundary"
-// scope = "runtime option model catalog validation"
-// lifecycle = "permanent"
-// impact = "表示中の候補を確定できないかSDK固有のDepthを利用できなくなる"
-// distinction = "rendererの明示変更helper経由で共有モデル契約の保存への伝播を確認する"
-// @end-test-value
 /** モデル変更は一覧外でも指定候補の定義を使い、深度変更は SDK 固有の値を汎用値へ置き換えない。 */
 test("model helperは選択候補の定義を使いreasoning helperはSDK固有値を保持する", () => {
   const session = {

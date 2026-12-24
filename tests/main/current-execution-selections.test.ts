@@ -24,16 +24,6 @@ function createSession() {
   });
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "同一アプリの現在選択は保存応答を重ねても維持され、ownerの再作成とstorage generation終了で破棄される"
-// oracle = { type = "contract", ref = "src-electron/session/current-execution-selections.ts" }
-// fault = "古い保存結果を再表示するか、削除前の選択を別incarnationへ適用する"
-// observable = "MainStoreContextのSession選択投影とprovider初期選択"
-// observation_boundary = "component-behavior"
-// scope = "current-execution-selections"
-// lifecycle = "permanent"
-// @end-test-value
 /** 保存スナップショットで名前とメッセージを更新しても現在のモデル選択は維持され、所有者の再作成やストア参照の破棄時に持ち越されない。 */
 it("現在選択と保存snapshotを分けてownerとgenerationの寿命を守る", () => {
   const context = new MainStoreContext();
@@ -66,16 +56,6 @@ it("現在選択と保存snapshotを分けてownerとgenerationの寿命を守�
   context.clearReferences();
   assert.equal(context.executionSelections.latestForProvider("codex"), null);
 });
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary選択は親ownerに従い、別会話と混ざらず親の再作成で消える"
-// oracle = { type = "contract", ref = "src-electron/session/current-execution-selections.ts" }
-// fault = "親の同ID再作成にAuxiliaryの旧選択を持ち越す"
-// observable = "Auxiliaryに適用したmodelと親再作成後のprovider初期選択"
-// observation_boundary = "component-behavior"
-// scope = "current-execution-selections"
-// lifecycle = "permanent"
-// @end-test-value
 /** Auxiliary のモデル選択を親と別の作成時刻の会話から区別し、同一 ID の親を再作成すると旧選択が破棄されることを確認する。 */
 it("Auxiliaryの現在選択を親ownerへ閉じる", () => {
   const context = new MainStoreContext();

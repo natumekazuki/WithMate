@@ -8,11 +8,9 @@ import type {
   ExecutionReadInput,
   SentInstructionBodyRequest,
   SentInstructionCardRequest,
-} from "../../src-shared/session/session-execution-read.js";
-import {
-  executionOperationRequestSchemas,
-  executionWindowRequestSchemas,
-} from "../../src-shared/session/session-execution-read.js";
+} from "../../src-shared/session/session-execution-window-contract.js";
+import { executionOperationRequestSchemas } from "../../src-shared/session/session-execution-read.js";
+import { executionWindowRequestSchemas } from "../../src-shared/session/session-execution-window-contract.js";
 import {
   sessionTargetSchema,
   sessionTargetMainId,
@@ -43,10 +41,10 @@ import { readConversationQuerySnapshot } from "./conversation-query.js";
 import { readConversationThreads } from "./conversation-threads.js";
 import { readSessionHistory } from "./session-history-read.js";
 import { readSessionLogs } from "./session-log-read.js";
-import { registerSessionActivityTime } from "../session/session-storage-v6.js";
+import { registerSessionActivityTime } from "../session/session-storage.js";
 import type { SessionLogRequest } from "../../src-shared/session/session-log-read.js";
 import { readSandboxSelection } from "./provider-sandbox-selection.js";
-import { ensureV6Schema } from "./database-schema-v6.js";
+import { ensureDatabaseSchema } from "./database-schema.js";
 import { openAppDatabase } from "./sqlite-connection.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
@@ -176,7 +174,7 @@ function senderTheme(
   const readMain = (id: string) =>
     db
       .prepare(
-        "SELECT incarnation_id, character_id, character_snapshot_json, runtime_policy_json FROM sessions_v6 WHERE id = ?",
+        "SELECT incarnation_id, character_id, character_snapshot_json, runtime_policy_json FROM sessions WHERE id = ?",
       )
       .get(id) as
       | {
@@ -357,16 +355,14 @@ function readTurnInputDisplay(
   reference: TurnInputDisplayReference,
 ): Result {
   const mainTarget = target.kind === "main";
-  const table = mainTarget
-    ? "session_messages_v6"
-    : "auxiliary_session_messages";
+  const table = mainTarget ? "session_messages" : "auxiliary_session_messages";
   const owner = mainTarget ? "session_id" : "auxiliary_session_id";
   const targetRow = (
     mainTarget
-      ? db.prepare("SELECT incarnation_id FROM sessions_v6 WHERE id = ?")
+      ? db.prepare("SELECT incarnation_id FROM sessions WHERE id = ?")
       : db.prepare(`SELECT a.created_at AS incarnation_id, a.parent_session_id, p.incarnation_id AS parent_incarnation
         FROM auxiliary_sessions a
-        JOIN sessions_v6 p ON p.id = a.parent_session_id WHERE a.id = ?`)
+        JOIN sessions p ON p.id = a.parent_session_id WHERE a.id = ?`)
   ).get(target.sessionId) as
     | {
         incarnation_id: string;
@@ -416,10 +412,10 @@ function readTurnInputDisplay(
       json_extract(COALESCE(dispatched_json, accepted_json, captured_json), '$.origin') AS theme_origin_json,
       COALESCE(json_extract(dispatched_json, '$.retrySource'), json_extract(accepted_json, '$.retrySource')) AS retry_source_json,
       CASE WHEN json_type(${receiptInput}, '$.coordination') = 'object' THEN ${receiptInput} END AS coordination_input_json
-    FROM session_turn_queue_v6 WHERE ${where} AND incarnation_id = ? AND ${column} = ? LIMIT 2`,
+    FROM session_turn_queue WHERE ${where} AND incarnation_id = ? AND ${column} = ? LIMIT 2`,
       )
       .all(target.sessionId, target.incarnationId, value) as DisplayReceipt[];
-  const turns = `SELECT id, phase, user_message_seq, assistant_message_seq FROM session_turns_v6 WHERE ${where}`;
+  const turns = `SELECT id, phase, user_message_seq, assistant_message_seq FROM session_turns WHERE ${where}`;
   /** 対象に属する Turn の入出力位置とフェーズを ID で読む。 */
   const readTurn = (id: string | null | undefined) =>
     id
@@ -563,7 +559,7 @@ function readTurnInputDisplay(
       continue;
     const actor = db
       .prepare(
-        "SELECT session_role FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
+        "SELECT session_role FROM sessions WHERE id = ? AND incarnation_id = ?",
       )
       .get(sender.actorSessionId, sender.actorIncarnationId) as
       { session_role: SessionRole } | undefined;
@@ -583,7 +579,7 @@ function readTurnInputDisplay(
           .prepare(
             `
     SELECT accepted_json, COALESCE(dispatched_json, captured_json) AS comparison_json
-    FROM session_turn_queue_v6 WHERE id = ?`,
+    FROM session_turn_queue WHERE id = ?`,
           )
           .get(receipt.id) as
           | { accepted_json: string | null; comparison_json: string | null }
@@ -644,7 +640,7 @@ export class SessionExecutionReadStorage {
   /** 既存アプリ DB を開き、保存本文の長さを UTF-16 単位で取得する関数を登録する。 */
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
-    ensureV6Schema(this.db);
+    ensureDatabaseSchema(this.db);
     registerSessionActivityTime(this.db);
     this.db.function(
       "withmate_execution_utf16_length",
@@ -714,7 +710,7 @@ export class SessionExecutionReadStorage {
       return readTurnInputDisplay(this.db, target, request);
     const table =
       target.kind === "main"
-        ? "session_messages_v6"
+        ? "session_messages"
         : "auxiliary_session_messages";
     const owner =
       target.kind === "main" ? "session_id" : "auxiliary_session_id";
@@ -749,7 +745,7 @@ export class SessionExecutionReadStorage {
         .get(target.sessionId) as { parent_session_id: string };
       const main = readConversationQuerySnapshot(
         this.db,
-        "session_messages_v6",
+        "session_messages",
         target.mainSessionId,
       );
       if (
@@ -856,7 +852,7 @@ export class SessionExecutionReadStorage {
     const queueParams = [target.sessionId, target.incarnationId];
     const receiptColumns =
       "id, sequence, state, captured_json, accepted_json, dispatched_json, turn_id, input_turn_id, user_message_seq, updated_at";
-    const receiptQuery = `SELECT ${receiptColumns} FROM session_turn_queue_v6 WHERE ${queueWhere} AND incarnation_id = ?`;
+    const receiptQuery = `SELECT ${receiptColumns} FROM session_turn_queue WHERE ${queueWhere} AND incarnation_id = ?`;
     const turnWhere =
       target.kind === "main"
         ? "session_id = ? AND auxiliary_session_id IS NULL"
@@ -891,7 +887,7 @@ export class SessionExecutionReadStorage {
         ? []
         : (this.db
             .prepare(
-              `SELECT id, phase, user_message_seq, assistant_message_seq FROM session_turns_v6 WHERE ${turnWhere} AND (${clauses.join(" OR ")})`,
+              `SELECT id, phase, user_message_seq, assistant_message_seq FROM session_turns WHERE ${turnWhere} AND (${clauses.join(" OR ")})`,
             )
             .all(
               target.sessionId,
@@ -940,7 +936,7 @@ export class SessionExecutionReadStorage {
         const rows = this.db
           .prepare(
             `SELECT m.id, m.seq, m.body, m.session_id, recipient.incarnation_id
-          FROM session_messages_v6 m JOIN sessions_v6 recipient ON recipient.id=m.session_id
+          FROM session_messages m JOIN sessions recipient ON recipient.id=m.session_id
           WHERE json_extract(m.body, '$.turnInput.origin.actorKind')=?
             AND json_extract(m.body, '$.turnInput.origin.actorSessionId')=?
             AND json_extract(m.body, '$.turnInput.origin.actorIncarnationId')=?
@@ -1038,7 +1034,7 @@ export class SessionExecutionReadStorage {
         .prepare(
           `SELECT q.id, q.sequence, q.state, q.session_id, q.auxiliary_session_id, q.incarnation_id,
         parent.incarnation_id AS main_incarnation_id, q.accepted_json AS input_json, q.source_display_position, q.source_display_verified
-        FROM session_turn_queue_v6 q JOIN sessions_v6 parent ON parent.id=q.session_id
+        FROM session_turn_queue q JOIN sessions parent ON parent.id=q.session_id
         LEFT JOIN auxiliary_sessions auxiliary ON auxiliary.id=q.auxiliary_session_id AND auxiliary.parent_session_id=parent.id
         WHERE json_extract(q.accepted_json, '$.origin.actorKind')=?
           AND json_extract(q.accepted_json, '$.origin.actorSessionId')=?
@@ -1137,7 +1133,7 @@ export class SessionExecutionReadStorage {
       id
         ? (this.db
             .prepare(
-              `SELECT ${turnColumns} FROM session_turns_v6 WHERE ${turnWhere} AND id = ?`,
+              `SELECT ${turnColumns} FROM session_turns WHERE ${turnWhere} AND id = ?`,
             )
             .get(target.sessionId, id) as Turn | undefined)
         : undefined;
@@ -1312,12 +1308,12 @@ export class SessionExecutionReadStorage {
         options.kind === "turns"
           ? this.db
               .prepare(
-                `SELECT COUNT(*) AS count FROM session_turns_v6 WHERE ${turnWhere}`,
+                `SELECT COUNT(*) AS count FROM session_turns WHERE ${turnWhere}`,
               )
               .get(target.sessionId)
           : this.db
               .prepare(
-                `SELECT COUNT(*) AS count FROM session_turn_queue_v6 WHERE ${queueWhere} AND incarnation_id = ?`,
+                `SELECT COUNT(*) AS count FROM session_turn_queue WHERE ${queueWhere} AND incarnation_id = ?`,
               )
               .get(...queueParams)
       ) as { count: number };
@@ -1331,7 +1327,7 @@ export class SessionExecutionReadStorage {
           ? (
               this.db
                 .prepare(
-                  `SELECT ${turnColumns} FROM session_turns_v6 WHERE ${turnWhere} ORDER BY id LIMIT ? OFFSET ?`,
+                  `SELECT ${turnColumns} FROM session_turns WHERE ${turnWhere} ORDER BY id LIMIT ? OFFSET ?`,
                 )
                 .all(target.sessionId, limit, offset) as Turn[]
             ).map((turn) => describeExecution(undefined, turn))
@@ -1400,7 +1396,7 @@ export class SessionExecutionReadStorage {
       else {
         const matchingTurns = this.db
           .prepare(
-            `SELECT ${turnColumns} FROM session_turns_v6 WHERE ${turnWhere} AND (user_message_seq = ? OR assistant_message_seq = ?)`,
+            `SELECT ${turnColumns} FROM session_turns WHERE ${turnWhere} AND (user_message_seq = ? OR assistant_message_seq = ?)`,
           )
           .all(target.sessionId, ref.messageSeq, ref.messageSeq) as Turn[];
         if (matchingTurns.length > 1)

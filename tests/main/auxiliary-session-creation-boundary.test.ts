@@ -13,6 +13,7 @@ import {
 } from "../../src-shared/session/session-state.js";
 import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
+import type { SessionApprovalChoice } from "../../src-shared/settings/session-approval-choice.js";
 import { DEFAULT_CODEX_SANDBOX_MODE } from "../../src-shared/settings/codex-sandbox-mode.js";
 import type {
   CharacterCatalogEntry,
@@ -26,7 +27,7 @@ import {
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
-import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionStorage } from "../../src-electron/session/session-storage.js";
 import { ProviderRuntimeOperationCoordinator } from "../../src-electron/providers/provider-runtime-operation-coordinator.js";
 import { openAuxiliaryCreationStorage } from "./fixtures/auxiliary-runtime.js";
 
@@ -192,24 +193,12 @@ function characterCandidates(): CharacterCatalogEntry[] {
   }));
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "Claude Auxiliaryは有効な承認方針だけ保存し、Reviewerを伴う変更は確認済みの場合に一括保存する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
-// fault = "非対応や未確認の組合せを保存するか、確認済み変更を保存できない"
-// observable = "作成・更新APIのrejectとACK、SQLiteの作成件数・保存approvalMode・codexReviewer"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-explicit-claude-approval"
-// lifecycle = "permanent"
-// impact = "見かけ上正常な新規Auxiliaryが送信不能になることを防ぐ"
-// distinction = "共通enumや送信時validationでは作成APIが保存前に拒否することを保証できず、短い実DB確認で維持する"
-// @end-test-value
-/** Claudeで非対応の承認方針を保存せず、確認を伴うReviewer変更だけを原子的に反映することを確かめる。 */
+/** Claudeの共通選択と旧承認方針への変更を、実際の保存値で確認する。 */
 test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作成する", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-claude-approval-"),
   );
-  const sessionStorage = new SessionStorageV6(path.join(directory, "app.db"));
+  const sessionStorage = new SessionStorage(path.join(directory, "app.db"));
   const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
   let main = parent({ characterRuntimeSnapshot: null });
   const snapshot = catalog();
@@ -273,6 +262,7 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
       approvalMode: SessionExecutionOptions["approvalMode"],
       codexReviewer: SessionExecutionOptions["codexReviewer"],
       previousApprovalMode?: SessionExecutionOptions["approvalMode"],
+      approvalChoice?: SessionApprovalChoice,
     ) =>
       service.setAuxiliaryExecutionOptions({
         auxiliarySessionId: created.id,
@@ -286,6 +276,7 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
         ...(previousApprovalMode
           ? { confirmedReviewerChange: { previousApprovalMode } }
           : {}),
+        approvalChoice,
       });
     assert.deepEqual(await update("on-request", "auto-review"), {
       status: "accepted",
@@ -335,6 +326,21 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
     );
     await update("never", "auto-review");
     await assert.rejects(
+      update("on-request", "auto-review", undefined, "user"),
+      /Approval choice does not match/,
+    );
+    assert.equal(
+      storage.getAuxiliarySession(created.id)?.approvalMode,
+      "never",
+    );
+    await update("on-request", "user", undefined, "user");
+    assert.equal(
+      storage.getAuxiliarySession(created.id)?.codexReviewer,
+      "user",
+    );
+    await update("on-request", "auto-review", undefined, "auto-review");
+    await update("never", "auto-review", undefined, "auto-run");
+    await assert.rejects(
       update("plan", "user"),
       /reviewer is not supported with this approval mode/,
     );
@@ -370,24 +376,12 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "新規Auxiliaryは同じ親の保存済みCharacterをIDで避け、枯渇時だけMain以外で重複できる"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "表示名・他の親の使用状況を除外に使う、非表示会話を無視する、または枯渇時に作成を拒否する"
-// observable = "作成結果のCharacter ID列、再取得した既存会話・snapshot・draft・threadの一致"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-character-selection"
-// lifecycle = "permanent"
-// impact = "再表示可能な会話との不要な重複と、Character数による作成制限を防ぐ"
-// distinction = "既存のMain除外testでは親別の保存済み使用状況と枯渇境界を検証できず、短い実DB testで保持する"
-// @end-test-value
 /** 同じ親の永続会話は非表示でも使用済みと見なし、未使用候補が尽きたときだけ親以外の重複を許す。 */
 test("Auxiliary Characterは同じ親の保存済み使用状況を優先し枯渇時に重複を許可する", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-character-usage-"),
   );
-  const sessionStorage = new SessionStorageV6(path.join(directory, "app.db"));
+  const sessionStorage = new SessionStorage(path.join(directory, "app.db"));
   const storage = new AuxiliarySessionStorage(path.join(directory, "app.db"));
   const main = parent({ characterRuntimeSnapshot: null });
   let currentParent = parent({
@@ -470,18 +464,6 @@ test("Auxiliary Characterは同じ親の保存済み使用状況を優先し枯�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "同じ候補から並行準備したAuxiliaryはcommit時に再選択し、未使用候補を使い切るまで重複せず保存する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "古い使用状況のまま並行要求を保存する、再選択したIDとsnapshotを混同する、または同一要求の再送を増殖させる"
-// observable = "並行作成のID・Character ID・snapshot ID、保存行数、再送結果の同一ID"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-character-commit-race"
-// lifecycle = "permanent"
-// impact = "同時追加でも未使用Character優先と既存のrequest冪等性を維持する"
-// distinction = "逐次選択testでは生じない同一snapshot準備の競合をbarrierと実coordinatorで再現し、小さい実DBで検証する"
-// @end-test-value
 /** 同じ候補を準備した並行要求を保存時に再選定し、別々のIDと対応するsnapshotを割り当てる。 */
 test("Auxiliary並行作成は未使用Characterを確定し枯渇後も作成を継続する", async () => {
   for (const mode of ["context", "request-id", "no-request-id"] as const) {
@@ -568,24 +550,13 @@ test("Auxiliary並行作成は未使用Characterを確定し枯渇後も作成�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "別枝の管理Subagentが先に確定した候補をAuxiliaryが選び直し、枯渇時は補助、別枝、遠い祖先の順で譲る。定義を読めない候補は飛ばして確定する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/657" }
-// fault = "補助利用を親ごとに分け、別枝の管理Subagentとの競合や祖先の距離を無視する"
-// observable = "競合作成の保存済みCharacter IDと、候補枯渇時の作成結果"
-// observation_boundary = "public-boundary"
-// scope = "crew-character-selection"
-// lifecycle = "permanent"
-// impact = "並行依頼や候補枯渇時に、より身近な会話のCharacterと重複する"
-// @end-test-value
 /** 保存直前に別枝が同じ候補を使ったときの選び直しと、保存された系譜に基づく緩和順を検証する。 */
 test("CrewのAuxiliaryと管理Subagentは別枝で競合を避け、枯渇時はより遠い会話を再利用する", async (t) => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-crew-characters-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const mains = new SessionStorageV6(dbPath);
+  const mains = new SessionStorage(dbPath);
   const storage = new AuxiliarySessionStorage(dbPath);
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -776,18 +747,6 @@ test("CrewのAuxiliaryと管理Subagentは別枝で競合を避け、枯渇時�
   assert.equal((await create()).characterId, "branch");
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "未使用Characterへのsnapshot再準備は広域排他を塞がず、取消・snapshot失敗・親やstorageやCharacterの変更時は保存しない"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "再準備をcoordinator内で待つ、再試行が最終検証を省略する、または保存前失敗をunknownや成功にする"
-// observable = "再準備中のprovider操作完了、作成拒否、状態通知、既存行の一致と保存件数"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-character-repreparation-boundary"
-// lifecycle = "permanent"
-// impact = "重複回避の再試行が取消や保存ownerを破り孤児会話を作ることを防ぐ"
-// distinction = "初回準備の境界testでは通らない再準備経路を決定的barrierで検証し、少数の実DB操作で安全条件を保つ"
-// @end-test-value
 /** 候補再準備中も別操作が排他を使え、取消や依存変更後に未確定の会話を保存しないことを確認する。 */
 test("Auxiliary Character再準備は排他を解放し取消と保存前の再検証を維持する", async () => {
   for (const failure of [
@@ -923,18 +882,6 @@ test("Auxiliary Character再準備は排他を解放し取消と保存前の再�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "active Characterが親しかいなければ親を再利用し、active候補が0件またはsnapshot不一致の場合は失敗する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "親だけのとき作成を拒否する、archived Characterを抽選する、または別Characterのsnapshotを保存する"
-// observable = "親Characterで作成成功、候補なしとsnapshot不一致のエラー、保存行数1"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-character-selection-failure"
-// lifecycle = "permanent"
-// impact = "意図しないCharacter identityで会話を開始することを防ぐ"
-// distinction = "既存のnull snapshot testにない候補0とidentity不一致を小さい実DBで検証する"
-// @end-test-value
 /** 親しか使えない場合は作成を続け、候補なしとsnapshot不一致は保存しない。 */
 test("Auxiliaryは唯一のactiveな親を再利用するが候補なしとsnapshot不一致を拒否する", async () => {
   const directory = await mkdtemp(
@@ -997,18 +944,6 @@ test("Auxiliaryは唯一のactiveな親を再利用するが候補なしとsnaps
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary作成の準備待機はprovider操作を塞がず、取得した選択を保存まで保持する"
-// oracle = { type = "contract", ref = "accepted behavior: discovery updates preserve captured selections" }
-// fault = "準備中にprovider操作を直列化する、または取得したruntime選択を再取得で置換する"
-// observable = "準備barrier中のprovider操作完了、作成結果のmodelとdepth"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-session-creation-boundary"
-// lifecycle = "permanent"
-// impact = "作成中にmodelが勝手に変わることやruntime操作の不要な待機を防ぐ"
-// distinction = "型検査や既存のstorage CRUD testでは、準備とcommitの間のcoordinator境界を観測できない"
-// @end-test-value
 /** 準備中も別のProvider操作を進められ、最初に捕捉したモデルと深度を再解決で置き換えないことを確認する。 */
 test("Auxiliary作成は準備中のprovider操作を塞がずcaptured選択を保存する", async () => {
   const directory = await mkdtemp(
@@ -1099,18 +1034,6 @@ test("Auxiliary作成は準備中のprovider操作を塞がずcaptured選択を�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary作成の保存前再検証失敗は確定failedとして終端し、結果不明へ昇格しない"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "保存dispatch前のCharacter利用不可をunknown扱いにして再照会を要求する"
-// observable = "failed通知、unknown通知なし、保存行なし"
-// observation_boundary = "implementation"
-// scope = "auxiliary-creation-commit-validation"
-// lifecycle = "permanent"
-// impact = "保存されていない要求を再試行不能なunknownへ固定しない"
-// distinction = "Character利用不可を検出してもcommit状態を先に通知する実装では保存前失敗とdispatch後不明を区別できない"
-// @end-test-value
 /** 保存前に選択したCharacterを利用できなくなった場合、結果不明ではなく確定失敗を通知する。 */
 test("Auxiliary作成の保存前再検証失敗はfailedで終端する", async () => {
   const directory = await mkdtemp(
@@ -1171,18 +1094,6 @@ test("Auxiliary作成の保存前再検証失敗はfailedで終端する", async
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "保存済みAuxiliaryへの遅延cancelと並行queryは、別要求の取消回収による世代更新や古いlookup失敗をまたいでもID付きcommittedへ収束する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "遅延cancelが保存済み作成を隠す、古いlookup失敗で確定を戻す、IDなしのcommittedを返す、または確定後の取消予約が同一要求の再送を拒否する"
-// observable = "並行queryと遅延cancelのID付きcommitted、lookup失敗後の通知state、回復後再送の同一ID、保存行数"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-creation-cancel-race"
-// lifecycle = "permanent"
-// impact = "commit先行時にrendererへ取消済みを誤通知しない"
-// distinction = "cancel先着testではcommit後にregistryから消えたrequestの保存結果確認を検証しない"
-// @end-test-value
 /** 保存後の遅延取消と並行照会は、古い照会の遅延や失敗にかかわらず作成済みIDへ収束する。 */
 test("Auxiliary作成成功後の遅延cancelはcommittedへ解決する", async () => {
   const directory = await mkdtemp(
@@ -1311,18 +1222,6 @@ test("Auxiliary作成成功後の遅延cancelはcommittedへ解決する", async
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "取消lookup待機中のcreateを抑止し、lookup失敗は再照会で収束し、owner失効はexpiredとして扱う"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "空のlookup結果を待つ間にcreateがregistryへ登録され、cancelが古い結果でcancelled tombstoneを作る"
-// observable = "cancel結果、作成拒否、lookup失敗後の再照会とowner失効時の終端state、保存行なし"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-creation-cancel-lookup-race"
-// lifecycle = "permanent"
-// impact = "遅延lookupとrenderer再送の競合で作成要求を誤って隠さない"
-// distinction = "通常のcancel先着・遅延cancelではlookup await中の同一request登録を観測できない"
-// @end-test-value
 /** 取消に必要な永続照会の途中は新規作成を抑止し、照会失敗は再照会へ、owner失効は期限切れへ収束させる。 */
 test("Auxiliary作成はcancelの永続化lookup中に割り込んだcreateと競合しても収束する", async () => {
   const directory = await mkdtemp(
@@ -1427,18 +1326,6 @@ test("Auxiliary作成はcancelの永続化lookup中に割り込んだcreateと�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary作成のcancel先着はcommitを止め、処理終了後はレコードを回収して旧世代の同一要求を拒否する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "cancel受付前に作成を開始する、またはcancel後の同一要求を再実行する"
-// observable = "取消結果、作成拒否、保存行なし、処理終了後のcreationRecords件数"
-// observation_boundary = "implementation"
-// scope = "auxiliary-creation-lifecycle"
-// lifecycle = "permanent"
-// impact = "取消要求の蓄積によるMainのメモリ増加と、late create responseによる不要な作成を防ぐ"
-// distinction = "型検査やstorage CRUDでは観測できないcancel後の非同期settlementとレコード解放を、短いbarrier付き実DB testで継続検証する"
-// @end-test-value
 /** 取消が作成より先なら墓標で後続を拒否し、終端を回収した後も旧世代を再実行しないことを確認する。 */
 test("Auxiliary作成のcancel先着は未作成要求をtombstoneで拒否する", async () => {
   const directory = await mkdtemp(
@@ -1517,9 +1404,9 @@ test("Auxiliary作成のcancel先着は未作成要求をtombstoneで拒否す�
     releaseParent();
     await assert.rejects(creation, /Auxiliary Session creation was canceled/);
     assert.equal(
-      (service as unknown as { creationRecords: Map<string, unknown> })
-        .creationRecords.size,
-      0,
+      (await service.getAuxiliaryCreation(request)).status,
+      "expired",
+      "処理終了後は取消済みレコードを回収し、再照会で取消状態を残さない",
     );
     await assert.rejects(
       service.createAuxiliarySession(request),
@@ -1532,18 +1419,6 @@ test("Auxiliary作成のcancel先着は未作成要求をtombstoneで拒否す�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "永続化lookup中にcancelされたAuxiliary作成要求はregistryへ再登録されず、同一要求を二重作成しない"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "lookup完了後にcancel tombstoneを上書きする、または同一requestの並行createを二重commitする"
-// observable = "lookup barrier中のcancel結果、両createの拒否、保存行数0"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-creation-lookup-race"
-// lifecycle = "permanent"
-// impact = "renderer再送とcancelの競合による孤児Auxiliaryを防ぐ"
-// distinction = "親取得barrierだけでは永続化lookup後のregistry再確認を検証できない"
-// @end-test-value
 /** 作成の永続照会を待つ間に取消と同一要求が到着しても、墓標を上書きせず両要求で保存しないことを確認する。 */
 test("Auxiliary作成はpersisted lookup中のcancelと並行createを安全に収束する", async () => {
   const directory = await mkdtemp(
@@ -1610,18 +1485,6 @@ test("Auxiliary作成はpersisted lookup中のcancelと並行createを安全に�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "unknownのAuxiliary作成結果はDB確定までregistryに保持し、後からcommit済み行を再発見した時だけcommittedへ解決する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "unknownをregistryから回収して同一requestを再実行可能にする、または遅延commit済み行を見失う"
-// observable = "DB未検出queryのunknown、同じclientRequestIdの後発行検出時のcommittedとID"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-creation-unknown-recovery"
-// lifecycle = "permanent"
-// impact = "commit結果不明時の二重作成と孤児化を防ぐ"
-// distinction = "通常のcommit成功・失敗testではDB未検出からcommit確定へ遷移するqueryを観測できない"
-// @end-test-value
 /** 保存応答が不明な受付を、未検出だけでは取り消さず、後発行を検出したときに作成済みIDへ解決する。 */
 test("Auxiliary作成のunknownはDB未検出後も保持し、後発commitをqueryで解決する", async () => {
   const directory = await mkdtemp(
@@ -1690,18 +1553,6 @@ test("Auxiliary作成のunknownはDB未検出後も保持し、後発commitをqu
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary作成は同一request IDの同一入力だけをdedupeし異なる入力を拒否する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "異なる入力を既存作成へ結合する、または同一入力を二重保存する"
-// observable = "一致するparentSessionId・provider・runtimeSelectionでの同一結果IDと、provider差異エラー"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-creation-lifecycle"
-// lifecycle = "permanent"
-// impact = "再送の安全性とclientRequestId契約を維持する"
-// distinction = "既存の再送testではrequest ID再利用時の入力差異を検証しない"
-// @end-test-value
 /** 同じ要求IDの一致する再送は一件へまとめ、入力が変わった場合には別要求としても受理しない。 */
 test("Auxiliary作成は同一request IDの異なる入力を拒否する", async () => {
   const directory = await mkdtemp(
@@ -1743,18 +1594,6 @@ test("Auxiliary作成は同一request IDの異なる入力を拒否する", asyn
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary作成のowner解放は旧generationのcommitを失効させる"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "閉じたownerまたは置換前の親へ作成結果を書き込む"
-// observable = "旧作成の拒否、generation変更、保存行なし"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-creation-generation"
-// lifecycle = "permanent"
-// impact = "window close/reopen後の遅延作成による別scope汚染を防ぐ"
-// distinction = "通常の親identity testではowner解放によるgeneration失効を確認しない"
-// @end-test-value
 /** owner解放前に始まった準備は、世代が進んだ親へ保存できないことを確認する。 */
 test("Auxiliary作成のowner解放は旧generationを失効させる", async () => {
   const directory = await mkdtemp(
@@ -1826,18 +1665,6 @@ test("Auxiliary作成のowner解放は旧generationを失効させる", async ()
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary作成は保存済みclientRequestIdを新Serviceからqueryして再送結果を回収する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
-// fault = "応答消失後にcommit済み行を見失い、同一要求を二重作成する"
-// observable = "新Serviceのqueryがcommit済みsession IDを返す"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-creation-reconnect"
-// lifecycle = "permanent"
-// impact = "renderer応答消失時の安全な再接続を可能にする"
-// distinction = "process内dedupe testではService再生成後の保存結果lookupを確認しない"
-// @end-test-value
 /** サービスを新しくしても、旧サービスがDBに確定した要求をclientRequestIdで照会できることを確認する。 */
 test("Auxiliary作成はService再生成後も保存済みclientRequestIdをqueryできる", async () => {
   const directory = await mkdtemp(
@@ -1885,18 +1712,6 @@ test("Auxiliary作成はService再生成後も保存済みclientRequestIdをquer
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliary作成は準備中に交換された親storageを読み書きせず、親のincarnation/Character変更と保存を競合させない"
-// oracle = { type = "adr", ref = "docs/adr/007-provider-runtime-selection-inheritance.md" }
-// fault = "閉じた旧storageへcommitし、置き換え後の親やCharacterを古いsnapshotで保存する"
-// observable = "storage交換・親identity変更時のreject、旧storageのclose後も例外種別が契約エラーであること、保存行なし"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-session-creation-boundary"
-// lifecycle = "permanent"
-// impact = "旧DBへの書込みと親に紐づかないAuxiliary作成を防ぐ"
-// distinction = "通常の作成成功testではcommit中のstorage/parent交換を観測できない"
-// @end-test-value
 /** 親やストレージが読込み途中で置き換わった場合は、閉じた旧DBを使わず明示的な取消を返す。 */
 test("Auxiliary作成はcommit前のstorage・親identity交換を拒否する", async () => {
   const directory = await mkdtemp(
@@ -2178,18 +1993,6 @@ test("Auxiliary作成はcommit前のstorage・親identity交換を拒否する",
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary作成commitは同一親identityの最新speed/reviewerを保存し、同一clientRequestIdの並行再送を一行へ収束する"
-// oracle = { type = "adr", ref = "docs/adr/007-provider-runtime-selection-inheritance.md" }
-// fault = "準備時の親設定を保存する、または並行再送で複数rowを作る"
-// observable = "保存済みAuxiliaryの親設定、並行結果の同一ID、clientRequestId別のrow数"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-session-creation-boundary"
-// lifecycle = "permanent"
-// impact = "ユーザーが変更した実行設定を失わず、再送による重複セッションを防ぐ"
-// distinction = "既存の単独作成testではcommit直前の親更新と並行再送の収束を同時に検出できない"
-// @end-test-value
 /** 準備後に変わった親の速度とReviewerを保存へ反映し、同一要求の並行再送を一行にまとめる。 */
 test("Auxiliary作成commitは最新親設定を保存し同一clientRequestIdを収束する", async () => {
   const directory = await mkdtemp(
@@ -2253,18 +2056,6 @@ test("Auxiliary作成commitは最新親設定を保存し同一clientRequestId�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "異なるIDの未作成取消を繰り返しても終端レコードは増えず、旧世代の遅延createを拒否し登録済みの別要求と新しい作成は継続できる"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Runtime Model（取消済み作成レコードの回収）" }
-// fault = "取消済みレコードを蓄積する、回収後に取消済み要求を保存する、または世代更新で登録済みの別要求を取り消す"
-// observable = "creationRecords件数、unknownからcancelledへの再照会、旧要求の作成拒否、別要求と新contextの保存結果"
-// observation_boundary = "implementation"
-// scope = "auxiliary-creation-cancellation-retention"
-// lifecycle = "permanent"
-// impact = "長時間稼働するMainのメモリ増加と、取消済み会話の復活・無関係な作成の中断を防ぐ"
-// distinction = "型・buildや単発の取消testでは蓄積と受付世代切替の影響を観測できない。時刻待ちなしの有限回ループと一つの実DBで資源回収契約を検証する"
-// @end-test-value
 /** 取消済みレコードを回収しつつ、旧世代の遅延要求とまだ登録中の別要求を区別する。 */
 test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して登録済み要求を維持する", async () => {
   const directory = await mkdtemp(
@@ -2300,9 +2091,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
     getCatalog: () => catalog(),
     provider: new ProviderRuntimeOperationCoordinator(),
   });
-  const records = (
-    service as unknown as { creationRecords: Map<string, unknown> }
-  ).creationRecords;
   let creation:
     ReturnType<AuxiliarySessionService["createAuxiliarySession"]> | undefined;
   try {
@@ -2335,7 +2123,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
           (await service.cancelAuxiliaryCreation(request)).status,
           "unknown",
         );
-        assert.equal(records.size, 2);
         storage.listAuxiliarySessions = originalList;
         assert.equal(
           (await service.getAuxiliaryCreation(request)).status,
@@ -2347,7 +2134,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
           "cancelled",
         );
       }
-      assert.equal(records.size, 1);
       assert.equal(
         (await service.getAuxiliaryCreation(request)).status,
         "expired",
@@ -2364,7 +2150,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
     releaseParent();
     const created = await creation;
     assert.equal(created.clientRequestId, admittedRequest.clientRequestId);
-    assert.equal(records.size, 0);
     const next = await service.createAuxiliarySession({
       ...admittedRequest,
       clientRequestId: "fresh-request",
@@ -2373,7 +2158,6 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
       ),
     });
     assert.notEqual(next.id, created.id);
-    assert.equal(records.size, 0);
     assert.equal(originalList(currentParent.id).length, 2);
   } finally {
     releaseParent();
@@ -2384,25 +2168,13 @@ test("Auxiliaryの取消レコードは回収し、遅延要求を拒否して�
   }
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "Auxiliaryの軽量変更は履歴を再読込せず、実行中のbookmarkと次送信向け実行設定を更新でき、失敗や遅延検証・checkpointの後も最後の選択を保持する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md: 実行設定と Send; docs/design/session-run-lifecycle.md: GUI Turn Queue" }
-// fault = "軽量変更が全履歴をhydrationする、実行中のbookmarkや次送信向け設定を拒否する、または失敗・遅延検証・checkpointで現在選択を消す"
-// observable = "title/bookmark保存結果とservice summary・storageの実行設定"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-narrow-mutations"
-// lifecycle = "permanent"
-// impact = "大量履歴の読み込み遅延または次Turnで旧model選択の実行を招く"
-// distinction = "保存値だけを見るstorage testではserviceのhydration境界とmemory選択を検出できない"
-// @end-test-value
 /** 実行中の軽量更新を全履歴なしで行い、失敗や遅延した検証後も次の送信に使う最新設定を保つ。 */
 test("Auxiliary軽量変更は全履歴を読まずcheckpoint失敗後も現在選択を保持する", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-narrow-mutation-"),
   );
   const dbPath = path.join(directory, "app.db");
-  const sessionStorage = new SessionStorageV6(dbPath);
+  const sessionStorage = new SessionStorage(dbPath);
   sessionStorage.upsertSession(
     parent({ characterId: "", characterRuntimeSnapshot: null }),
   );

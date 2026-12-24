@@ -10,18 +10,6 @@ import {
 import type { Message } from "../../src-shared/session/session-state.js";
 import type { SessionSteerOrigin } from "../../src-shared/session/session-turn-queue.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "直接Steerは保存された入力自身の親発言者・avatar・色・From導線を再表示後も保ち、送信元変更を色へ反映し、開始Turnの別actorを通常ユーザーや旧入力へ帰属させない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/942; https://github.com/natumekazuki/WithMate/issues/958; docs/design/desktop-ui.md#turn-input-details" }
-// fault = "queueのないSteerをユーザー表示する、開始actorで置換する、個別messageと異なる色を使う、または全追加入力を親発言へ変える"
-// observable = "実SessionMessageColumnのrow種別・保存名・avatar・色・@宛先・FromのopenSession対象、remount後の一致、送信元更新・削除後の色と配送不明の理由"
-// observation_boundary = "consumer"
-// scope = "保存message→実chat column→turn-input readerとheader、IPC execution読取をfixture化"
-// lifecycle = "permanent"
-// impact = "利用者が親の追加指示を自分の発言と誤認し送信元へ辿れなくなる"
-// distinction = "queue rowや保存testではqueueのない追加入力と開始Turnのorigin競合を検出できない。少数messageのDOMで継続確認する"
-// @end-test-value
 /** 再マウント後も直接Steer固有の発言者を表示し、開始Turnの発言者や通常の追加入力と混同しないことを確認する。 */
 test("direct Steer attribution survives remount and stays separate from the Turn starter", async () => {
   const dom = new JSDOM("<div id='root'></div>", {

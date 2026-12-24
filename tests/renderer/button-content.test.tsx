@@ -7,18 +7,6 @@ import { JSDOM } from "jsdom";
 
 import { ButtonContent } from "../../src/ui/button-content.js";
 
-// @test-value v2
-// kind = "invariant"
-// claim = "ButtonContentは通常内容を同じDOMとレイアウトに保持し、busy中だけ視覚的に隠して共通spinnerを重ね、終了後に通常表示へ戻す"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#ボタン" }
-// fault = "busy切替で通常内容を取り除くか支援技術から隠す、spinnerを通常flowへ追加する、または完了後も通常表示へ戻さない"
-// observable = "idle・busy・終了後のlabel DOM identityとtext、computed opacity・position、aria-hiddenとspinnerの所属"
-// observation_boundary = "component-behavior"
-// scope = "shared-button-content-lifecycle"
-// lifecycle = "permanent"
-// impact = "保存等の操作名の喪失と、状態切替による操作領域の伸縮につながる共通部品の欠陥を防ぐ"
-// distinction = "consumerごとのdisabledや文言testでは共通部品と実CSSの接続を確認できない。小さいDOM検証で状態表現の契約を保ち、実寸は実描画で確認する"
-// @end-test-value
 /** 実CSSの適用下で、busy時も操作ラベルのDOMと支援技術向けの表示を保ち、spinnerだけを重ねて、解除時に元の表示へ戻ることを確認する。 */
 test("ButtonContent は通常内容を保持してbusy表示から復帰する", async () => {
   const css = await readFile(

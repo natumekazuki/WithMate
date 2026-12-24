@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  runAuxiliaryApprovalModeChangeOperation,
   runAuxiliaryModelChangeOperation,
   runAuxiliaryReasoningEffortChangeOperation,
   runAuxiliarySandboxModeChangeOperation,
@@ -58,31 +57,6 @@ function makeAuxiliarySession(
   };
 }
 
-/** Auxiliary の承認変更が他の設定に波及しないよう、更新関数へ渡す差分を確認する。 */
-describe("runAuxiliaryApprovalModeChangeOperation", () => {
-  /** untrusted から never へ切り替えると、承認方針と更新時刻だけが変わる。 */
-  it("approval mode patch を active session updater に渡す", async () => {
-    const current = makeAuxiliarySession();
-    let updated: AuxiliarySession | null = null;
-
-    await runAuxiliaryApprovalModeChangeOperation({
-      approvalMode: "never",
-      /** 更新レシピを選択中の Auxiliary に適用し、永続化を通さず承認変更の結果を取得する。 */
-      updateActiveAuxiliarySession: async (recipe) => {
-        updated = recipe(current);
-      },
-      /** 承認を切り替えた時刻が更新後のレコードに使われるよう、時刻値を固定する。 */
-      createTimestampLabel: () => "updated",
-    });
-
-    assert.deepEqual(updated, {
-      ...current,
-      approvalMode: "never",
-      updatedAt: "updated",
-    });
-  });
-});
-
 /** Auxiliary の Sandbox 選択を、対象 Session への更新レシピとして確かめる。 */
 describe("runAuxiliarySandboxModeChangeOperation", () => {
   /** workspace-write から read-only への切替で、承認やモデルを変えず Sandbox と更新時刻だけを反映する。 */
@@ -110,16 +84,6 @@ describe("runAuxiliarySandboxModeChangeOperation", () => {
 
 /** モデル変更で、新モデルでも選べる深度が保たれることを確認する。 */
 describe("runAuxiliaryModelChangeOperation", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliary model操作はmodelとDepthを対象updaterへ反映する"
-  // oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-  // fault = "変更が対象updaterへ渡らないか既存設定を消す"
-  // observable = "updaterのAuxiliary Session patch"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-model-operation"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** GPT-5.4 から GPT-5.5 に変えても共通の medium を保持し、他の設定を書き換えない。 */
   it("model selection patch を active session updater に渡す", async () => {
     const current = makeAuxiliarySession();
@@ -148,16 +112,6 @@ describe("runAuxiliaryModelChangeOperation", () => {
 
 /** 選択モデルに対応する深度が、そのモデルを変えず Auxiliary に反映されることを確認する。 */
 describe("runAuxiliaryReasoningEffortChangeOperation", () => {
-  // @test-value v2
-  // kind = "contract"
-  // claim = "Auxiliary Depth操作はmodelを維持して指定Depthを対象updaterへ反映する"
-  // oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-  // fault = "Depthを置換するか対象modelを変える"
-  // observable = "updaterのAuxiliary Session patch"
-  // observation_boundary = "public-boundary"
-  // scope = "auxiliary-depth-operation"
-  // lifecycle = "permanent"
-  // @end-test-value
   /** GPT-5.5 の medium を high に変更し、同じモデルのまま深度と更新時刻だけを更新する。 */
   it("reasoning effort selection patch を active session updater に渡す", async () => {
     const current = makeAuxiliarySession({ model: "gpt-5.5" });

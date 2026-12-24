@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { createStorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
   SessionTurnQueueService,
   type SessionTurnQueueServiceDeps,
@@ -39,7 +39,7 @@ async function fixture() {
     ),
     workerOptions: { execArgv: ["--import", "tsx"] },
   };
-  let bundle = createV6StorageWorkerBundle(options);
+  let bundle = createStorageWorkerBundle(options);
   await bundle.initialize();
   /** 各要求にセッションの ID と現在の incarnation を組み合わせる。 */
   const owner = (session: Session) => ({
@@ -211,7 +211,7 @@ async function fixture() {
     /** 同一 DB の保存済み状態を、新たに起動する Worker から読み取れるようにする。 */
     async reopen() {
       await bundle.client.close();
-      bundle = createV6StorageWorkerBundle(options);
+      bundle = createStorageWorkerBundle(options);
       await bundle.initialize();
     },
     /** Worker が DB を閉じた後に一時領域を削除する。 */
@@ -222,17 +222,6 @@ async function fixture() {
   };
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "遅延報告は受付を返して送信元Turn保存までclaim/Steerを拒否し、後続即時入力を妨げず、exact Turn保存後wakeだけで通常Turnを実行する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "未保存報告を開始する、先頭待機で即時配送を塞ぐ、送信元の最新Turnまで待つ、またはwakeが実Workerで接続されない"
-// observable = "遅延ACKのqueuedと即時ACKのstarting、claim/Steer拒否、dispatch順、保存された送信元本文/phase、dispatch originと宛先本文/receipt終端"
-// observation_boundary = "public-boundary"
-// scope = "SessionTurnQueueServiceと実Storage Worker/SQLiteの受付・source終端transaction・claim・宛先終端transaction"
-// lifecycle = "permanent"
-// distinction = "fake queue portやschema testでは実SQL条件とWorkerのwake引数転送および保存順を検証できない"
-// @end-test-value
 /** 一致する送信元 Turn の保存まで遅延配送を保留し、後続の即時配送は先に処理する。 */
 test("delayed delivery waits for exact saved source Turn without blocking immediate work", async () => {
   const f = await fixture();
@@ -346,18 +335,6 @@ test("delayed delivery waits for exact saved source Turn without blocking immedi
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常受付と同時に確保する枠は新着優先ではなく、送信元待ちから解放された先行予約に渡す"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue; docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "先行予約が適格になった後でも新着を先にclaim・dispatchする"
-// observable = "新着のACKと最初の変更通知後のactive一覧、全dispatchの順番"
-// observation_boundary = "public-boundary"
-// scope = "実Storage Worker/SQLiteとSessionTurnQueueServiceの同時受付・claim。送信元の終端保存後、宛先wake前の新規受付"
-// lifecycle = "permanent"
-// impact = "受付済みの先行指示より後の依頼が先に実行される"
-// distinction = "通常wakeでのFIFOや適格性のtestでは、受付時claimが同じ選定を使うことを確認できない"
-// @end-test-value
 /** 新しい受け付けと同時に、すでに適格になった先行項目を優先して開始する。 */
 test("admission claims an eligible predecessor before the new send", async () => {
   const f = await fixture();
@@ -405,18 +382,6 @@ test("admission claims an eligible predecessor before the new send", async () =>
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "同時claimのWorker返信を失っても元request IDの再照会で別claimやdispatchを作らず、起動で未開始をFailedに収束し後続だけ実行する"
-// oracle = { type = "contract", ref = "src-electron/session/session-turn-queue-storage-v6.ts; docs/design/session-run-lifecycle.md#persistence-expectations" }
-// fault = "返信喪失後に開始確保済みの入力を再実行する、稼働中の照会不明を無視する、または起動回収後も既存後続を止める"
-// observable = "元request IDのreceipt identityと状態、履歴件数、再open後のfailedとdispatchの順番"
-// observation_boundary = "public-boundary"
-// scope = "実Workerの受付・claim commit直後にアダプターで返信喪失を注入し、同一DBを再openする通常queue"
-// lifecycle = "permanent"
-// impact = "開始の結果が不明な依頼を重複実行したり、その成果を前提に後続を実行したりする"
-// distinction = "既存の再起動testは別transactionでclaimしたfixtureであり、受付とclaimの返信が一緒に失われる境界を通らない"
-// @end-test-value
 /** 受付結果を受け取れなかった再送で既存の開始を繰り返さず、後続を回収後に処理する。 */
 test("lost atomic admission reply never dispatches the unknown claim again", async () => {
   const f = await fixture();
@@ -478,17 +443,6 @@ test("lost atomic admission reply never dispatches the unknown claim again", asy
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "保存済み失敗・取消も遅延配送を解除するが、不明状態・異incarnation・不明Turnは解除せず、取消済み配送は復活しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "completedしか解除しない、unknownを成功扱いする、source identityを無視する、または取消済み報告を再実行する"
-// observable = "実Workerのreceipt sourceTurnPhase、claim不可、失敗/取消保存後のdispatch origin、取消receipt状態"
-// observation_boundary = "public-boundary"
-// scope = "実SQLite source phase/identity条件とSessionTurnQueueServiceの再評価"
-// lifecycle = "permanent"
-// distinction = "completed正常系では失敗・取消とunknownの違い、identity不一致、取消済みの保持を検出できない"
-// @end-test-value
 /** 失敗と取消の確定で配送を解放する一方、送信元を確認できないものと配送取消済みのものは実行しない。 */
 test("source failure and cancellation release delivery but unknown identities do not", async () => {
   const f = await fixture();
@@ -567,17 +521,6 @@ test("source failure and cancellation release delivery but unknown identities do
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "再openした実Workerは保存済み送信元Turnの遅延受付を再評価し追加送信なしで実行する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "待機条件がmemoryだけに残るか起動時pending owner列挙から遅延受付が漏れる"
-// observable = "close前queuedとreopen後同receiptのcompleted、dispatch一件と保存されたsource phase"
-// observation_boundary = "public-boundary"
-// scope = "Storage Worker close/reopenとSessionTurnQueueService.startの永続再評価"
-// lifecycle = "permanent"
-// distinction = "同processのwake正常系は保存済み受付とsource終端の再読込みを確認できない"
-// @end-test-value
 /** Worker を開き直した後、再送なしで保存済みの適格な配送を再開する。 */
 test("reopened Worker resumes saved eligible delayed receipt without another send", async () => {
   const f = await fixture();
@@ -632,19 +575,10 @@ test("reopened Worker resumes saved eligible delayed receipt without another sen
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "取消終端の保存後も実解放前の送信元Turnは配送/Steerを開始せず、即時入力を進め、解放後は別Turn実行中でも配送する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api; docs/design/session-run-lifecycle.md#session-run-cancel" }
-// fault = "保存済canceledだけで実解放前にclaim/Steerする、待機を表示しない、または後続別Turnまで待つ"
-// observable = "即時ACKのstarting、宛先のdispatch順、Steer拒否、公開queue/receiptのsourceTurnPendingRelease、実解放後の同receipt完了"
-// observation_boundary = "public-boundary"
-// scope = "実Worker/SQLiteとSessionTurnQueueService/MainSessionTurnQueueFacadeのruntime解放port接続"
-// lifecycle = "permanent"
-// impact = "取消待ちの送信元処理と宛先の成果物確認・変更が同時に走ることを防ぐ"
-// distinction = "runtimeのguard testだけでは実SQLの適格条件・Steer・宛先queueのgateと表示投影を確認できない"
-// @end-test-value
-/** 保存済みの取消と実行の解放を区別し、解放待ちの表示と後続の配送順を確認する。 */
+/**
+ * 保存済みの取消と実行の解放を区別し、解放待ちの表示と後続の配送順を確認する。
+ * 取消を保存しても送信元が動いている間は、宛先による成果物の確認や変更と競合し得る。
+ */
 test("saved cancellation still waits for exact source execution release", async () => {
   const f = await fixture();
   let queue: SessionTurnQueueService | undefined;
@@ -736,16 +670,6 @@ test("saved cancellation still waits for exact source execution release", async 
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "起動回収で実在する元TurnのFailedが永続確定したときだけ遅延配送を進める"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#persistence-expectations; docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "失敗保存を別transactionに分け、rollback・別incarnation・未保存Turnの条件で遅延配送を開始する"
-// observable = "Worker再open後の元Turnと本文、保存失敗後のphase、再開後のdispatch ID・origin phaseと待機receipt"
-// observation_boundary = "public-boundary"
-// scope = "実Storage Workerのstartup recoveryとafter_source_turn queue"
-// lifecycle = "permanent"
-// @end-test-value
 /** 起動回収で終端が確認できた正確な送信元の配送だけを解放し、確認不能な要求は保留する。 */
 test("起動回収が実在する元Turnを確定した場合にだけ遅延配送を開始する", async () => {
   const f = await fixture();
@@ -772,7 +696,7 @@ test("起動回収が実在する元Turnを確定した場合にだけ遅延配�
     const dispatched: SessionTurnQueueReceipt[] = [];
     service = f.service(recipient, dispatched);
     db.exec(
-      "CREATE TRIGGER fail_recovery BEFORE UPDATE ON session_turns_v6 WHEN NEW.phase = 'failed' BEGIN SELECT RAISE(ABORT, 'recovery refused'); END",
+      "CREATE TRIGGER fail_recovery BEFORE UPDATE ON session_turns WHEN NEW.phase = 'failed' BEGIN SELECT RAISE(ABORT, 'recovery refused'); END",
     );
     await assert.rejects(service.start(), /recovery refused/);
     assert.equal(dispatched.length, 0);

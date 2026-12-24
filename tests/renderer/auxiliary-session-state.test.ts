@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  applyAuxiliarySessionApprovalModeChange,
   applyAuxiliarySessionCodexSandboxModeChange,
   applyAuxiliarySessionPatch,
   applyAuxiliarySessionComposerDraftPatch,
@@ -73,16 +72,6 @@ function createAuxiliarySession(
   };
 }
 
-// @test-value v2
-// kind = "invariant"
-// claim = "渡された確定assistant応答だけをMarkdown平文化し、previewをUnicode上限内へ投影する"
-// oracle = { type = "contract", ref = "issue-710-preview-final-response" }
-// fault = "中間／tool／失敗メッセージを確定応答として扱うか、Markdown記号や長文をそのまま一覧previewへ採用する"
-// observable = "buildAuxiliaryPreviewの返却文字列"
-// observation_boundary = "declaration"
-// scope = "auxiliary-preview"
-// lifecycle = "permanent"
-// @end-test-value
 /** 確定応答のMarkdownをプレーンテキスト化し、絵文字を分割せずに240文字に収める。 */
 test("buildAuxiliaryPreview は確定応答の冒頭をMarkdown平文化して使う", () => {
   assert.equal(
@@ -112,31 +101,11 @@ test("buildAuxiliaryPreview は確定応答の冒頭をMarkdown平文化して�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "buildAuxiliaryPreviewは未送信を表す空のmessagesから空文字列を返す"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: Preview contract" }
-// fault = "空のmessagesに対して日本語またはその他の既定タイトルをpreviewとして返す"
-// observable = "buildAuxiliaryPreview([])の返却文字列"
-// observation_boundary = "declaration"
-// scope = "auxiliary-initial-preview"
-// lifecycle = "permanent"
-// @end-test-value
 /** まだ送信されていない会話にはプレビュー本文を割り当てない。 */
 test("buildAuxiliaryPreview は未送信Auxiliaryのpreviewを空文字列にする", () => {
   assert.equal(buildAuxiliaryPreview([]), "");
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "confirmed finalがないpreviewはassistant joinを採用せず最新user本文へ限定する"
-// oracle = { type = "contract", ref = "issue-710-preview-legacy-safe-fallback" }
-// fault = "旧Auxiliaryのassistant中間block結合値を最終応答として一覧へ表示する"
-// observable = "buildAuxiliaryPreviewの返却文字列"
-// observation_boundary = "declaration"
-// scope = "auxiliary-preview"
-// lifecycle = "permanent"
-// @end-test-value
 /** 確定応答がなければ途中のアシスタント文を連結せず、最新のユーザー本文を使う。 */
 test("buildAuxiliaryPreview はconfirmed finalなしではuser previewへ戻す", () => {
   assert.equal(
@@ -150,16 +119,6 @@ test("buildAuxiliaryPreview はconfirmed finalなしではuser previewへ戻す"
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "新しい確定応答がないstreaming／失敗では保存済みpreviewを維持する"
-// oracle = { type = "contract", ref = "issue-710-preview-stability" }
-// fault = "未確定の失敗通知やstreaming途中の本文で前回previewを巻き戻す"
-// observable = "resolveAuxiliaryPreviewの返却文字列"
-// observation_boundary = "declaration"
-// scope = "auxiliary-preview"
-// lifecycle = "permanent"
-// @end-test-value
 /** 失敗時やストリーミング中に新しい確定応答がなければ、保存済みのプレビューを維持する。 */
 test("resolveAuxiliaryPreview は応答なしの失敗やstreamingで前回値を保つ", () => {
   assert.equal(
@@ -174,16 +133,6 @@ test("resolveAuxiliaryPreview は応答なしの失敗やstreamingで前回値�
   );
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "normalizeAuxiliarySessionは不正な新形式Character snapshotを旧形式の欠落として扱わない"
-// oracle = { type = "contract", ref = "issue-710-character-snapshot-identity" }
-// fault = "不正snapshotをlegacy欠落として正規化し、後段のidentity検査を迂回する"
-// observable = "normalizeAuxiliarySessionのcharacterRuntimeSnapshotInvalid"
-// observation_boundary = "declaration"
-// scope = "auxiliary-session-state-normalization"
-// lifecycle = "permanent"
-// @end-test-value
 /** 壊れた新形式のキャラクタースナップショットを、旧形式の項目欠落と区別する。 */
 test("normalizeAuxiliarySession は不正な新形式snapshotを識別する", () => {
   const session = normalizeAuxiliarySession({
@@ -194,17 +143,10 @@ test("normalizeAuxiliarySession は不正な新形式snapshotを識別する", (
   assert.equal(session?.characterRuntimeSnapshotInvalid, true);
 });
 
-// @test-value v2
-// kind = "invariant"
-// claim = "新形式AuxiliaryのcharacterIdとsnapshot.characterIdの不一致・片欠けはlegacy fallbackへ変換しない"
-// oracle = { type = "contract", ref = "issue-710 Character identity consistency" }
-// fault = "別Characterのsnapshotを親Characterへ黙って差し替える"
-// observable = "normalizeAuxiliarySessionのcharacterRuntimeSnapshotInvalid"
-// observation_boundary = "declaration"
-// scope = "auxiliary-character-migration"
-// lifecycle = "permanent"
-// @end-test-value
-/** 新形式のIDとスナップショットの不一致・片方欠落を拒み、両方がない旧形式は区別する。 */
+/**
+ * 新形式のIDとスナップショットの不一致・片方欠落を拒み、両方がない旧形式は区別する。
+ * 新形式の不整合を旧形式とみなすと、別の Character の情報を親のもので置き換えてしまう。
+ */
 test("normalizeAuxiliarySession は新形式Character identityの不一致と片欠けを識別する", () => {
   const snapshot = {
     characterId: "char-snapshot",
@@ -293,26 +235,6 @@ test("applyAuxiliarySessionRuntimeOptionsPatch は runtime option と updatedAt 
   );
 });
 
-/** 承認モードだけの変更で他の実行設定を保持する。 */
-test("applyAuxiliarySessionApprovalModeChange は approval mode と updatedAt だけを更新する", () => {
-  const session = createAuxiliarySession({
-    approvalMode: "untrusted",
-  });
-
-  assert.deepEqual(
-    applyAuxiliarySessionApprovalModeChange(
-      session,
-      "on-request",
-      "2026-01-02T00:00:00.000Z",
-    ),
-    {
-      ...session,
-      approvalMode: "on-request",
-      updatedAt: "2026-01-02T00:00:00.000Z",
-    },
-  );
-});
-
 /** Codexのサンドボックスだけを切り替え、他の選択を維持する。 */
 test("applyAuxiliarySessionCodexSandboxModeChange は sandbox mode と updatedAt だけを更新する", () => {
   const session = createAuxiliarySession({
@@ -333,16 +255,6 @@ test("applyAuxiliarySessionCodexSandboxModeChange は sandbox mode と updatedAt
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary model patchは指定modelとDepthと更新日時だけを変える"
-// oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-// fault = "model変更で既存session fieldを消すか更新を失う"
-// observable = "Auxiliary Session patch"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-model-selection-patch"
-// lifecycle = "permanent"
-// @end-test-value
 /** モデルと推論深度を一組でパッチし、他の設定に触れない。 */
 test("applyAuxiliarySessionModelSelectionPatch は model selection と updatedAt だけを更新する", () => {
   const session = createAuxiliarySession({
@@ -409,16 +321,6 @@ test("applyAuxiliarySessionCustomAgentPatch は custom agent と updatedAt だ�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary明示model変更はSDK既定Depthへ切り替え他設定を維持する"
-// oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-// fault = "未対応Depthを継続するか他設定を消す"
-// observable = "Auxiliary Session patch"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-model-change"
-// lifecycle = "permanent"
-// @end-test-value
 /** モデルを明示的に変更したとき、新モデルの既定の推論深度を採用する。 */
 test("applyAuxiliarySessionModelChange は model selection と updatedAt だけを更新する", () => {
   const session = createAuxiliarySession({
@@ -442,16 +344,6 @@ test("applyAuxiliarySessionModelChange は model selection と updatedAt だけ�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary明示Depth変更はmodelと他設定を維持する"
-// oracle = { type = "contract", ref = "Issue #879 discovered models and preserved execution selections" }
-// fault = "Depth変更がmodelまたは他設定を変える"
-// observable = "Auxiliary Session patch"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-depth-change"
-// lifecycle = "permanent"
-// @end-test-value
 /** 現在モデルの推論深度だけを変更し、モデル本体や他の項目は保持する。 */
 test("applyAuxiliarySessionReasoningEffortChange は reasoning effort と updatedAt だけを更新する", () => {
   const session = createAuxiliarySession({
@@ -476,18 +368,6 @@ test("applyAuxiliarySessionReasoningEffortChange は reasoning effort と update
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryの明示model変更は表示時の候補定義でDepthを解決しDepth変更はSDK固有値を保持する"
-// oracle = { type = "contract", ref = "src-shared/auxiliary/auxiliary-session-state.ts" }
-// fault = "表示候補を最新一覧で拒否・置換するかSDK固有のDepthを拒否・置換する"
-// observable = "model変更のmodelとDepth、Depth変更のreasoningEffort"
-// observation_boundary = "public-boundary"
-// scope = "applyAuxiliarySessionReasoningEffortChange model catalog validation"
-// lifecycle = "permanent"
-// impact = "保存されたSDK固有のDepthを編集または再送できなくなる"
-// distinction = "rendererから利用する公開helper経由で候補の検証とSDK固有値の保持を確認する"
-// @end-test-value
 /** 表示した候補の既定深度を採用し、カタログにあるSDK固有の深度もそのまま確定する。 */
 test("Auxiliaryの表示候補を確定しSDK固有Depthを保持する", () => {
   const session = createAuxiliarySession({
@@ -598,18 +478,6 @@ test("resolveAuxiliarySessionSendPreflight は送信文を trim する", () => {
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "resolveAuxiliarySessionSendPreflightは空message・実行中・composer blockを理由別に分類し、利用者向けmessageとtrim済み本文を返す"
-// oracle = { type = "contract", ref = "Issue #731 Auxiliary send preflight" }
-// fault = "空messageまたはrunningを送信可能として扱うか、blocked reasonとmessageを取り違えて本文を返す"
-// observable = "resolveAuxiliarySessionSendPreflightのblockedReason、blockedMessage、userMessage"
-// observation_boundary = "public-boundary"
-// scope = "resolveAuxiliarySessionSendPreflight blocked reasons"
-// lifecycle = "permanent"
-// impact = "Auxiliary送信前の停止理由を識別し、空送信や実行中の重複送信を防ぐ"
-// distinction = "UI側のerror renderingではなく、送信actionが消費するpreflight resultの分類契約を確認する"
-// @end-test-value
 /** 入力なし、実行中、入力欄の送信制限を別の理由として通知する。 */
 test("resolveAuxiliarySessionSendPreflight は送信前 block 理由を返す", () => {
   assert.deepEqual(
@@ -701,18 +569,6 @@ test("resolveAuxiliarySessionSendTarget は session 変更と running を区別�
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "編集対象resolverは実行中も同ownerの現行Auxiliaryを返し異なるID/親/incarnationを拒否する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: 次の依頼の編集面" }
-// fault = "running編集を黙って捨てるか別ownerのSessionを編集対象へ返す"
-// observable = "現行Session参照またはnullの戻り値"
-// observation_boundary = "public-boundary"
-// scope = "Auxiliary editable target resolution"
-// lifecycle = "permanent"
-// impact = "次依頼のdirectory選択が消えるか切替後の別会話へ反映される"
-// distinction = "backend mutation testはRenderer共有resolverの対象選択を通らない"
-// @end-test-value
 /** ID・親・世代が一致する編集対象は実行中でも返し、別の所有者は拒む。 */
 test("resolveEditableActiveAuxiliarySession は保存対象の active session を返す", () => {
   const activeSession = createAuxiliarySession();
@@ -761,18 +617,6 @@ test("resolveEditableActiveAuxiliarySession は保存対象の active session �
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary編集recipeは同ownerの現在Sessionへ適用しtitle以外の本文/runStateを保持して異なるIDを拒否する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md" }
-// fault = "古いactive Sessionを基底にして現行本文を失うか異なるownerへ編集を適用する"
-// observable = "recipe適用結果のtitle/本文/runStateとowner不一致のnull"
-// observation_boundary = "public-boundary"
-// scope = "Auxiliary editable recipe resolution"
-// lifecycle = "permanent"
-// impact = "会話の編集を反映できないか現在会話の状態を戻す"
-// distinction = "resolver参照のtestだけではrecipeに渡された実基底を検証できない"
-// @end-test-value
 /** 最新の対象へタイトル変更だけを適用し、実行状態や本文を保つ。 */
 test("buildEditableActiveAuxiliarySessionPatch は保存対象 session に recipe を適用する", () => {
   const activeSession = createAuxiliarySession({ title: "active" });
@@ -832,18 +676,6 @@ test("resolveAuxiliarySessionDisplayAfterMessageIndex は初回 Auxiliary anchor
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary初回送信は親の最終message位置を表示anchorへ捕捉し、user messageを追加したrunning sessionを返す"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md" }
-// fault = "初回送信時のanchorが失われる、またはrunning stateと送信本文が保存候補へ反映されない"
-// observable = "runningSessionのdisplayAfterMessageIndex、runState、composerDraft、messages、updatedAt"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-running-transition"
-// lifecycle = "permanent"
-// impact = "送信したAuxiliaryが親会話の誤った位置に表示されるか、実行状態と本文が一致しなくなる"
-// distinction = "既存anchorを維持する再送caseとは異なり、最初のanchor捕捉を確認する"
-// @end-test-value
 /** 初回送信で親の末尾をアンカーにし、下書きの消去と本文追加を実行中状態に反映する。 */
 test("buildAuxiliarySessionRunningTransition は初回 anchor と running state を組み立てる", () => {
   const session = createAuxiliarySession({
@@ -873,18 +705,6 @@ test("buildAuxiliarySessionRunningTransition は初回 anchor と running state 
   );
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary再送時は既存表示anchorを保持し、過去本文に新たなuser messageを続ける"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md" }
-// fault = "再送時に表示anchorを現在の親末尾へ移すか、過去本文を失う"
-// observable = "runningSessionのdisplayAfterMessageIndexとmessages"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary-running-transition"
-// lifecycle = "permanent"
-// impact = "Auxiliaryの表示位置と会話履歴が送信前後で変わる"
-// distinction = "初回送信のanchor捕捉では検出できない再送時の位置・履歴保持を確認する"
-// @end-test-value
 /** 既存アンカーを取り直さず、以前の本文に新しいユーザーメッセージを追加する。 */
 test("buildAuxiliarySessionRunningTransition は既存 anchor を維持する", () => {
   const session = createAuxiliarySession({

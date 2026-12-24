@@ -9,18 +9,6 @@ import type {
   FileRootGitChangeScope,
 } from "../../src-shared/file-explorer/file-explorer-contract.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Changesとcommitの行一覧はviewportに限定して描画し、高さ0からの復帰とresizeで選択・折りたたみ・途中scroll・diff導線を維持する。同一データの再描画ではscope投影を走査し直さない"
-// oracle = { type = "contract", ref = "accepted requirement: bounded Changes/History virtualization and state-preserving tab return; docs/design/desktop-ui.md Agent File Explorer" }
-// fault = "高さ0で全件DOMを作る、復帰時に行が欠落する、scrollや選択を失う、またはloading/selection更新だけで全entriesを再走査する"
-// observable = "DOM行数・位置、scrollTop、選択class、directory expanded、diff callback、entriesのscopes読み取り回数"
-// observation_boundary = "component-behavior"
-// scope = "FileRootChangesGroup: default Changes scopesとHistory commit scopes、0/360/180px viewport、Historyは親scrollと120pxのheader位置"
-// lifecycle = "permanent"
-// impact = "多数の変更を持つSessionで非表示タブのDOM/CPU負荷を抑えながら、表示復帰後の閲覧とdiff操作を保つ"
-// distinction = "既存pane testの固定viewportでは計測0・表示復帰・同一データの再走査を検出できない。小さいJSDOM検証で継続する表示範囲と状態保持の契約を守る"
-// @end-test-value
 /** ChangesとHistory双方で高さ0から復帰しても描画はビューポート内に限り、折りたたみ・選択・スクロールとdiff導線を維持する。同じ変更データは選択・読込だけの更新で再走査しない。 */
 test("Changes group はviewportの復帰と状態保持をboundedな描画で行う", async () => {
   const previousGlobals = new Map<string, PropertyDescriptor | undefined>();

@@ -7,18 +7,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { AuxiliaryLaunchProviderDialog } from "../../src/chat/AuxiliaryLaunchProviderDialog.js";
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryを背景のtriggerから開くと、provider取得中・失敗・0件でもfocusをdialog内に移し、利用可能な開始・取消を優先してTabを内部に保ちEscape後はtriggerへ戻す"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
-// fault = "初期focus先のStartがdisabledな時に背景へfocusを残すか、通常のStart優先・取消への到達・閉じた後の復帰を壊す"
-// observable = "実dialogのactiveElement、両方向TabのdefaultPreventedと移動先、Escape後のdialog不在とtrigger focus"
-// observation_boundary = "component-behavior"
-// scope = "Auxiliary dialogのempty/loading/error/ready/作成中からの初期表示とkeyboard操作"
-// lifecycle = "permanent"
-// impact = "keyboard利用者がprovider未準備時にもdialogを閉じ、作成待ちでは取消へ到達できる"
-// distinction = "静的markup検査や作成開始後のfocus testでは検出できない、背景triggerから開くeffectとfocus復帰を少数のDOM条件で保持する"
-// @end-test-value
 /** 追加ボタンから開いたダイアログにフォーカスを移し、候補の有無や準備状態に応じて Tab を内部に保ち、Escape で元のボタンに戻す。 */
 test("Auxiliary dialog focuses inside on open and restores its trigger across provider states", async (t) => {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost/" });
@@ -221,16 +209,6 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliary起動dialogは利用可能なcoding providerと起動操作を表示し、dialogのaccessible nameを提供する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#auxiliary-session-issue-710" }
-// fault = "起動可能なprovider・起動操作・dialogのaccessible nameのいずれかが表示結果から欠落する"
-// observable = "dialogとpickerのaccessible name、Codex/Copilot候補、Start操作"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-launch-dialog"
-// lifecycle = "permanent"
-// @end-test-value
 /** 利用可能な Provider と開始操作を、アクセシブル名のあるダイアログに表示し、推論や Sandbox の選択肢は出さない。 */
 test("AuxiliaryLaunchProviderDialog は Provider だけを選択対象として描画する", () => {
   const html = renderToStaticMarkup(
@@ -263,18 +241,6 @@ test("AuxiliaryLaunchProviderDialog は Provider だけを選択対象として�
   assert.doesNotMatch(html, /Sandbox/);
 });
 
-// @test-value v2
-// kind = "regression"
-// claim = "Auxiliary起動dialogはprovider catalogのloading/errorを空一覧へ誤変換せず、ready後は有効な先頭候補を選択可能にする"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#auxiliary-session-issue-710" }
-// fault = "ロード中・失敗時に通常の空一覧または古いfeedbackを表示するか、ready後のprovider全件がtabIndex -1になって開始できない"
-// observable = "loading status、error detailsの入口とRetry、正常0件での開始不可、ready後の先頭providerのaria-selected/tabIndex"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-launch-provider-load-state"
-// lifecycle = "permanent"
-// impact = "provider catalogの非同期状態を正しく通知し、選択可能なproviderだけを起動対象にする"
-// distinction = "ready空一覧だけでなくloading/error/ready遷移とprovider選択の契約を同一dialogで検証する"
-// @end-test-value
 /** 読込中と取得失敗を空の取得結果と区別し、候補取得後は選択と起動が可能になることを確認する。 */
 test("AuxiliaryLaunchProviderDialog は provider catalog の loading/error と ready 選択を区別する", () => {
   /** 空一覧を既定とし、取得状態や候補だけを差し替えてダイアログの公開マークアップを比較する。 */

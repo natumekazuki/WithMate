@@ -22,16 +22,6 @@ test("resolveChatWindowModeFromSearch は sessionId がない通常 window を�
   });
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "Session window routingは登録されたAgent用の表示targetを返す"
-// oracle = { type = "contract", ref = "src/chat/ChatWindowAppRouter.tsx" }
-// fault = "通常Sessionを対応するchat window componentへルーティングしない"
-// observable = "resolveChatWindowModeTargetが返す登録target"
-// observation_boundary = "public-boundary"
-// scope = "Session window target routing"
-// lifecycle = "permanent"
-// @end-test-value
 /** 通常エージェントのモードが、呼び出し側の指定した描画先に対応することを確認する。 */
 test("resolveChatWindowModeTarget は mode kind に対応する target を解決する", () => {
   const targets = {
